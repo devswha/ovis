@@ -31,6 +31,9 @@ export const userText = (turn: ConversationTurn): string => turn.parts.filter((p
  */
 function useMetaTap() {
   const [open, setOpen] = useChatRowToggle("meta-open", false);
+  // a tap that only puts a selection away: the press collapses it before the click is heard
+  const dismissed = useRef(false);
+  const onPointerDown = (): void => { dismissed.current = window.getSelection()?.isCollapsed === false; };
   const onClick = (event: MouseEvent<HTMLElement>): void => {
     if (window.matchMedia?.("(pointer: coarse)").matches !== true) return;
     // a dialog drawn through a portal (a diagram's lightbox) passes its clicks up the React tree
@@ -40,10 +43,10 @@ function useMetaTap() {
     const control = (event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [tabindex], [contenteditable=true], .markdown-mermaid");
     if (control !== null && turn.contains(control)) return;
     const selection = window.getSelection();
-    if (selection !== null && !selection.isCollapsed && turn.contains(selection.anchorNode)) return;
+    if (dismissed.current || (selection !== null && !selection.isCollapsed && turn.contains(selection.anchorNode))) return;
     setOpen(!open);
   };
-  return { "data-meta-open": open || undefined, onClick };
+  return { "data-meta-open": open || undefined, onPointerDown, onClick };
 }
 
 export function CopyButton({ text, getText, label, className = "icon-button chat-copy", children, onResult }: { text?: string; getText?: () => string; label: string; className?: string; children?: React.ReactNode; onResult: (ok: boolean) => void }) {

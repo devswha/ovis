@@ -129,6 +129,18 @@ describe("an assistant turn's TXT copy derives its words only when copied", () =
     expect(turn.hasAttribute("data-meta-open")).toBe(false);
   });
 
+  it("on touch leaves the copy row alone for a tap that only puts a selection away", async () => {
+    await renderTurn(assistantTurn(["An answer."]));
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({ matches: query === "(pointer: coarse)" }) });
+    const turn = page.one(".chat-turn-agent");
+    const words = page.one(".chat-turn-agent p");
+    page.window.getSelection()!.selectAllChildren(words as never);
+    await act(async () => { words.dispatchEvent(new page.window.PointerEvent("pointerdown", { bubbles: true }) as unknown as Event); });
+    page.window.getSelection()!.removeAllRanges(); // the press collapses it before the click
+    await act(async () => { words.click(); });
+    expect(turn.hasAttribute("data-meta-open")).toBe(false);
+  });
+
   it("leaves the copy row alone for a tap on a link, and for any click with a mouse", async () => {
     await renderTurn(assistantTurn(["See [the docs](https://example.com/docs)."]));
     const turn = page.one(".chat-turn-agent");
