@@ -83,3 +83,139 @@
     animation: none;
   }
 }
+
+/* the menu the switch opens (ModelMenu): a .menu through a portal, over the drawer as the row menu is, its right edge
+   on the pill's. It is as wide as its two rows ask for, up to the cap; a list takes that width and sets none, so
+   opening one moves no edge. Its rows are a step under a menu's own: the lists are long and the menu stays small */
+.composer-model-menu {
+  --model-row: calc(var(--control-h) - var(--space-half));
+  --model-rows: 8.5;
+  position: fixed;
+  z-index: calc(var(--z-drawer) + 1);
+  min-width: var(--menu-w-sm);
+  max-width: min(var(--menu-w), calc(100vw - var(--space-4)));
+}
+
+.composer-model-menu .menu-item {
+  min-height: var(--model-row);
+}
+
+.composer-model-menu .menu-item:focus-visible {
+  outline: var(--ring);
+  outline-offset: calc(var(--ring-offset) * -1);
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.composer-model-menu .menu-item[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+/* the agents' row before the PC has listed them: it keeps its place and takes no press */
+.composer-model-menu .menu-item[aria-disabled="true"] {
+  background: transparent;
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.composer-model-picks {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.composer-model-part {
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+/* the model's name gives way to the row; the effort's word does not */
+.composer-model-part:first-child {
+  flex: 1 1 auto;
+}
+
+.composer-model-part-name,
+.composer-model-dot {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.composer-model-dot {
+  padding-inline: var(--space-half);
+}
+
+.composer-model-part-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-model-part svg {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.composer-model-part[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.composer-model-rule {
+  flex: none;
+  height: var(--hairline);
+  margin: var(--space-1) 0;
+  background: var(--border);
+}
+
+/* eight rows whole, and of a longer list half of the ninth, which says it goes on; with the two rows beside it never
+   more than half the screen (--model-room), down to three and a half rows on a screen too short for a list in its
+   half (a phone on its side). Past that the rows scroll */
+.composer-model-list {
+  --model-room: calc(var(--app-height, 100dvh) / 2 - var(--model-row) * 2 - var(--space-5));
+  --model-least: calc(var(--model-row) * 3.5);
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  width: 0;
+  min-width: 100%;
+  min-height: 0;
+  max-height: max(var(--model-least), min(calc(var(--model-row) * var(--model-rows)), var(--model-room)));
+}
+
+/* a screen that leaves less room ends the list on half a row too, where a list cut between two rows would look whole */
+@supports (height: round(down, 1px, 1px)) {
+  .composer-model-list {
+    max-height: max(var(--model-least), min(calc(var(--model-row) * var(--model-rows)), calc(round(down, var(--model-room) - var(--model-row) / 2, var(--model-row)) + var(--model-row) / 2)));
+  }
+}
+
+.composer-model-rows {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.composer-model-rows .menu-item[aria-checked="true"] .menu-item-main {
+  font-weight: var(--fw-selected);
+}
+
+/* the checked box in the row's own ink: its check says the state, and on the hover fill an accent would be faint */
+.composer-model-recap[aria-checked="true"] svg {
+  color: currentColor;
+}
+
+@media (pointer: coarse) {
+  .composer-model-menu {
+    --model-row: var(--touch-target);
+    --model-rows: 6.5;
+  }
+}

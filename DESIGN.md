@@ -4365,7 +4365,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   only the first letter drawn as a capital (`::first-letter`, the text is not rewritten); a pane
   that records no level draws no dot and no dash, only the name. On the
   fill the ring's track is `--border-strong`; a ring left bare on the card keeps `--border`.
-  No part carries a chevron: herdr owns the agent, so none of them opens a menu. It is display only: a `span` with no role, no
+  Where the pane's agent takes no change from Ovis, no part carries a chevron and none opens a menu: the pill is display only, a `span` with no role, no
   focus, no hover or pressed state, no pointer cursor and no chevron; the ring inside it is the
   one thing a keyboard reaches on desktop (`tabindex="0"`; while its focus is visible its number
   stands in a tooltip above it, `--bg-elevated` on `--border-strong`, which no box around it
@@ -4373,6 +4373,36 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   sentence; behind a name the id is also repeated as `.visually-hidden` text, since a touch
   cannot reach a title. A pane that names no model draws no pill: the mark and the ring stand
   alone, with a dim `Model —` and the level between them if the pane records only a level.
+- Where the agent does take a change (`GET /api/pane/model` answers: an ACP child, a Codex on Ovis's own server, an
+  OmO terminal), the model and the level are one button in the pill (`.composer-model-switch`, `ComposerModel.tsx`)
+  with a `--icon-size-xs` chevron after them. The chevron's slot draws the spinner while a change is out and a
+  `--status-blocked` alert when the agent refused one, so the button keeps its size in every state. It opens the model
+  menu (`.composer-model-menu`): a `.menu` through a portal, over the drawer as the row menu is, its right edge on the
+  pill's, `--menu-w-sm` to `--menu-w` wide, with no title and no sentence. It follows T3 Code's model picker: a small
+  popup whose rows scroll under a height cap, with the reasoning level a control of its own beside the model's. It
+  has two rows. The first is **Model `<name>` ▾ · Effort `<level>` ▾**, each half a button (the label in `--text-dim`,
+  the value at `--fw-medium`, cut with an ellipsis where the row has no room); an agent that reports no efforts gets
+  the model's half alone. The second is **Other agent…**, while the PC has another agent to offer. A press on any of
+  the three opens its list, one list at a time, on the menu's side away from the pill: the menu hangs from its edge at
+  the pill, above a pill in the lower half of the screen and below one in the upper half, told by the pill's place
+  alone, so the row that was pressed never moves. Rows are `--control-h` less `--space-half` tall with a mouse and
+  `--touch-target` under a finger. A list shows eight rows and half of a ninth (six and a half under a finger) and
+  never makes the menu taller than half the screen, ending on half a row there too so that it reads as going on; a
+  screen too short for a list in its half (a phone on its side) still gets three and a half rows. Past that the rows
+  scroll. A phone gets the same popover, not a sheet. The
+  model and effort lists are `menuitemradio` rows with a check on the one the agent runs; a pick closes the menu, and
+  the pill then shows what the agent answers. The agents' list starts with one checkbox row, **Pass a summary** (on
+  by default), which stays put above the agents as they scroll. An agent's row (its mark and its name) opens the New
+  tab dialog in the pane's folder with that agent chosen and, while the box is checked, the conversation's recap as the
+  first message (`lib/conversationRecap.ts`). Escape closes an open list first and then the menu; the arrows, Home
+  and End move through its rows; a press outside, the focus leaving it and a phone's Back close it, and the focus
+  returns to the pill.
+- Layout: the model menu - a fixed row of triggers with one list that grows away from its anchor ->
+  `scroll-body-shell`
+  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/viewport-shell/scroll-body-shell.md>); scroll
+  owner: `.composer-model-rows`, the open list's one scroller, under the summary row and beside the trigger rows,
+  which never scroll; anti-patterns: a title or a sentence above the rows, every list drawn at once, a list that moves
+  the row that opened it, a full-height sheet on a phone.
 - Before a session's first message no transcript names its model, so the pill takes it from the
   agent's own screen (`server/start-screen.ts`), as the Codex and Claude apps show the model in
   their composers before anything is sent: Claude Code's model under its title, and the live

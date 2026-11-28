@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Cpu, Gauge, LoaderCircle, MessageSquareText, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronDown, LoaderCircle, Square, SquareCheck, TriangleAlert } from "lucide-react";
 
 import "./ComposerModel.css";
 
 import type { AgentKind } from "../../shared/agents.ts";
 import type { ConversationMetadata } from "../../shared/protocol.ts";
-import type { PaneModelState } from "../../shared/pane-model.ts";
+import type { PaneModelChoice, PaneModelState } from "../../shared/pane-model.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
+import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { agentDisplayLabel } from "../lib/compose.ts";
 import { conversationRecap } from "../lib/conversationRecap.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
+import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { typeAheadFocused } from "../lib/typeAhead.ts";
 import { userErrorMessage } from "../lib/userError.ts";
 
 type Change = { model: string } | { effort: string };
@@ -67,20 +70,25 @@ interface ModelSwitchProps {
   children: ReactNode;
 }
 
-/** The pill's model and level as a button: the agent's models and efforts, and a new tab with another agent. */
+/** The pill's model and level as a button, which opens the menu below. */
 export function ModelSwitch({ paneId, agent, control, onSwitchAgent, children }: ModelSwitchProps) {
   const t = useT();
   const { fetchAgentKinds, fetchPaneConversation } = useMachineApi();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [agents, setAgents] = useState<AgentKind[]>([]);
+  // null until the PC has listed them once: the menu then keeps their row's place, so it does not grow under the pointer
+  const [agents, setAgents] = useState<AgentKind[] | null>(null);
   const [recap, setRecap] = useState(true);
   const { state, phase, change } = control;
+  const close = useCallback(() => setOpen(false), []);
 
   useEffect(() => {
     if (!open || onSwitchAgent === undefined) return;
     let current = true;
-    fetchAgentKinds().then((kinds) => { if (current) setAgents(kinds.filter((kind) => kind.kind !== "" && kind.kind !== agent)); }, () => {});
+    fetchAgentKinds().then(
+      (kinds) => { if (current) setAgents(kinds.filter((kind) => kind.kind !== "" && kind.kind !== agent)); },
+      () => { if (current) setAgents((known) => known ?? []); },
+    );
     return () => { current = false; };
   }, [open, onSwitchAgent, fetchAgentKinds, agent]);
 
@@ -91,28 +99,12 @@ export function ModelSwitch({ paneId, agent, control, onSwitchAgent, children }:
     onSwitchAgent(kind, conversationRecap(turns, agentDisplayLabel(agent)));
   };
 
-  const items: RowMenuItem[] = [];
-  if (state !== null) {
-    // the check marks the current one: an icon repeated on every row would say nothing
-    state.models.forEach((model, at) => items.push({ id: `model:${model.id}`, label: model.label, icon: Cpu, glyph: false, ...(at === 0 ? { heading: t("Model") } : {}),
-      checked: model.id === state.current.model, run: () => change({ model: model.id }) }));
-    state.efforts.forEach((effort, at) => items.push({ id: `effort:${effort.id}`, label: effort.label, icon: Gauge, glyph: false,
-      ...(at === 0 ? { heading: t("Reasoning effort"), divider: items.length > 0 } : {}),
-      checked: effort.id === state.current.effort, run: () => change({ effort: effort.id }) }));
-  }
-  if (onSwitchAgent !== undefined && agents.length > 0) {
-    // the summary choice before the agents it applies to, where a long list cannot push it out of sight
-    items.push({ id: "recap", label: t("Pass a summary of this conversation"), icon: MessageSquareText, checked: recap, keepOpen: true,
-      heading: t("Continue in a new tab with"), divider: items.length > 0, run: () => setRecap((on) => !on) });
-    for (const kind of agents) items.push({ id: `agent:${kind.kind}`, label: kind.label, icon: Cpu, glyph: <AgentMark agent={kind.kind} size={16} />, run: () => void switchTo(kind.kind) });
-  }
-
   const failed = phase.kind === "failed";
   const title = failed ? phase.reason || t("The agent did not take that choice") : t("Change the model or agent");
   return (
     <>
       <button ref={anchor} type="button" className={`composer-model-info composer-model-switch${failed ? " is-failed" : ""}`}
-        aria-haspopup="menu" aria-expanded={open} aria-busy={phase.kind === "changing" || undefined} title={title}
+        aria-haspopup="dialog" aria-expanded={open} aria-busy={phase.kind === "changing" || undefined} title={title}
         onClick={() => { control.settle(); setOpen((now) => !now); }}>
         {children}
         <span className="composer-model-switch-glyph" aria-hidden="true">
@@ -120,9 +112,162 @@ export function ModelSwitch({ paneId, agent, control, onSwitchAgent, children }:
         </span>
         {failed && <span className="visually-hidden">{title}</span>}
       </button>
-      {open && anchor.current && items.length > 0 && (
-        <RowMenu anchor={anchor.current} title={t("Model and reasoning")} items={items} align="start" onClose={() => setOpen(false)} />
+      {open && anchor.current && state !== null && (
+        <ModelMenu anchor={anchor.current} state={state} agents={onSwitchAgent === undefined ? [] : agents} recap={recap} onRecap={setRecap}
+          onChange={change} onSwitch={(kind) => void switchTo(kind)} onClose={close} />
       )}
     </>
+  );
+}
+
+type List = "model" | "effort" | "agent";
+
+interface ModelMenuProps {
+  anchor: HTMLElement;
+  state: PaneModelState;
+  /** the agents a new tab can go on with: null while the first read of them is out, none where no such tab opens */
+  agents: readonly AgentKind[] | null;
+  recap: boolean;
+  onRecap: (pass: boolean) => void;
+  onChange: (wanted: Change) => void;
+  onSwitch: (kind: string) => void;
+  onClose: () => void;
+}
+
+const named = (choices: readonly PaneModelChoice[], id: string | null): string => choices.find((choice) => choice.id === id)?.label ?? id ?? "—";
+
+/**
+ * What the pill opens: one row that names the model and the effort the agent runs, and one for another agent. Each
+ * of the three opens a short list of its own, one at a time, on the menu's side away from the pill: the menu grows
+ * from its edge at the pill (useRowMenuPosition's pinned), so the row that was pressed stays under the pointer.
+ */
+function ModelMenu({ anchor, state, agents, recap, onRecap, onChange, onSwitch, onClose }: ModelMenuProps) {
+  const t = useT();
+  const id = useId();
+  const surface = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState<List | null>(null);
+  usePhoneSheetBack(onClose);
+  const place = useRowMenuPosition({ anchor, surface, align: "end", sheet: false, pinned: true, onClose });
+  const offered = { model: state.models.length > 0, effort: state.efforts.length > 0, agent: agents !== null && agents.length > 0 };
+  const list = asked !== null && offered[asked] ? asked : null;
+  const empty = !offered.model && !offered.effort && agents !== null && !offered.agent;
+
+  useEffect(() => { if (empty) onClose(); }, [empty, onClose]);
+  useEffect(() => {
+    window.requestAnimationFrame(() => surface.current?.querySelector<HTMLElement>("button")?.focus());
+  }, []);
+  useLayoutEffect(() => () => {
+    if (!typeAheadFocused() && anchor.isConnected) anchor.focus({ preventScroll: true });
+  }, [anchor]);
+  // the list that opens takes the focus at the choice in force, which also scrolls that row into its view
+  useLayoutEffect(() => {
+    if (list === null) return;
+    const rows = document.getElementById(`${id}-list`);
+    (rows?.querySelector<HTMLElement>('[aria-checked="true"]') ?? rows?.querySelector<HTMLElement>("button"))?.focus();
+  }, [id, list]);
+
+  // the button takes the focus before its list goes: a row that left with the focus on it would take the menu along (onBlur)
+  const show = (next: List | null, trigger: HTMLElement | null | undefined): void => {
+    trigger?.focus({ preventScroll: true });
+    setAsked(next);
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (list === null) onClose();
+      else show(null, surface.current?.querySelector<HTMLElement>('[aria-expanded="true"]'));
+    };
+    const onPointer = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (!surface.current?.contains(target) && !anchor.contains(target)) onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, [anchor, onClose, list]);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step === 0 && event.key !== "Home" && event.key !== "End") return;
+    const stops = [...(surface.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+    const from = stops.indexOf(document.activeElement as HTMLElement);
+    const last = stops.length - 1;
+    event.preventDefault();
+    stops[event.key === "Home" ? 0 : event.key === "End" ? last : from < 0 ? (step > 0 ? 0 : last) : (from + step + stops.length) % stops.length]?.focus();
+  };
+  const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
+    const next = event.relatedTarget as Node | null;
+    if (next && (surface.current?.contains(next) || anchor.contains(next))) return;
+    onClose();
+  };
+
+  const choices = list === "model" ? state.models : list === "effort" ? state.efforts : [];
+  const chosen = list === "model" ? state.current.model : state.current.effort;
+  const home = Math.max(0, choices.findIndex((choice) => choice.id === chosen));
+  const part = (which: "model" | "effort", name: string, value: string): ReactNode => (
+    <button type="button" id={`${id}-${which}`} className="menu-item composer-model-part" aria-expanded={list === which} aria-controls={list === which ? `${id}-list` : undefined}
+      onClick={(event) => show(list === which ? null : which, event.currentTarget)}>
+      <span className="composer-model-part-name">{name}</span>{" "}
+      <span className="composer-model-part-value" title={value}>{value}</span>
+      <ChevronDown aria-hidden="true" />
+    </button>
+  );
+  const rows = list !== null && (
+    <div id={`${id}-list`} className="composer-model-list">
+      {/* the summary choice stays above the agents it applies to, however far they are scrolled */}
+      {list === "agent" && (
+        <button type="button" role="checkbox" aria-checked={recap} className="menu-item composer-model-recap" onClick={() => onRecap(!recap)}>
+          {recap ? <SquareCheck aria-hidden="true" /> : <Square aria-hidden="true" />}
+          <span className="menu-item-main">{t("Pass a summary")}</span>
+        </button>
+      )}
+      <div className="composer-model-rows" role="menu" aria-labelledby={`${id}-${list}`}>
+        {list === "agent" ? agents?.map((kind, index) => (
+          <button key={kind.kind} type="button" role="menuitem" tabIndex={index === 0 ? 0 : -1} className="menu-item" onClick={() => { onClose(); onSwitch(kind.kind); }}>
+            <AgentMark agent={kind.kind} size={16} />
+            <span className="menu-item-main">{kind.label}</span>
+          </button>
+        )) : choices.map((choice, index) => (
+          <button key={choice.id} type="button" role="menuitemradio" aria-checked={choice.id === chosen} tabIndex={index === home ? 0 : -1} className="menu-item"
+            onClick={() => { onClose(); onChange(list === "model" ? { model: choice.id } : { effort: choice.id }); }}>
+            <span className="menu-item-main">{choice.label}</span>
+            {choice.id === chosen && <Check aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  const rule = rows && <span className="composer-model-rule" role="separator" />;
+  const up = place !== null && "bottom" in place;
+
+  if (empty) return null;
+  return createPortal(
+    <div ref={surface} className="menu composer-model-menu" role="dialog" aria-label={t("Model and reasoning")} style={place ?? { visibility: "hidden" }}
+      onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={(event) => event.preventDefault()}>
+      {up && rows}
+      {up && rule}
+      {(offered.model || offered.effort) && (
+        <div className="composer-model-picks">
+          {offered.model && part("model", t("Model"), named(state.models, state.current.model))}
+          {offered.model && offered.effort && <span className="composer-model-dot" aria-hidden="true">·</span>}
+          {offered.effort && part("effort", t("Effort"), named(state.efforts, state.current.effort))}
+        </div>
+      )}
+      {(agents === null || offered.agent) && (
+        <button type="button" id={`${id}-agent`} className="menu-item" aria-expanded={list === "agent"} aria-controls={list === "agent" ? `${id}-list` : undefined}
+          aria-disabled={agents === null || undefined} onClick={(event) => { if (agents !== null) show(list === "agent" ? null : "agent", event.currentTarget); }}>
+          <span className="menu-item-main">{t("Other agent…")}</span>
+        </button>
+      )}
+      {!up && rule}
+      {!up && rows}
+    </div>,
+    document.body,
   );
 }

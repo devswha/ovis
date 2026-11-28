@@ -276,9 +276,8 @@ export const COMPOSER_KO: Record<string, string> = {
   "Not sent: no agent is running in this pane. Your message stayed here.": "보내지 않음: 이 패널에서 실행 중인 에이전트가 없습니다. 메시지는 그대로 남아 있습니다.",
   "1 comment": "코멘트 1개",
   "{count} comments": "코멘트 {count}개",
-  "Reasoning effort": "추론 강도",
-  "Continue in a new tab with": "새 탭에서 이어 갈 에이전트",
-  "Pass a summary of this conversation": "이 대화 요약 넘기기",
+  "Other agent…": "다른 에이전트…",
+  "Pass a summary": "요약 넘기기",
   "The agent did not take that choice": "에이전트가 그 선택을 받지 않았습니다",
   "Change the model or agent": "모델이나 에이전트 바꾸기",
 };

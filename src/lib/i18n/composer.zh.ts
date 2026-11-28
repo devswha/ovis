@@ -276,9 +276,8 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Not sent: no agent is running in this pane. Your message stayed here.": "未发送：此窗格中没有运行的代理。消息仍保留在这里。",
   "1 comment": "1 条评论",
   "{count} comments": "{count} 条评论",
-  "Reasoning effort": "推理强度",
-  "Continue in a new tab with": "在新标签页中继续，使用",
-  "Pass a summary of this conversation": "传递此对话的摘要",
+  "Other agent…": "其他 Agent…",
+  "Pass a summary": "传递摘要",
   "The agent did not take that choice": "Agent 未接受该选择",
   "Change the model or agent": "更改模型或 Agent",
 };
