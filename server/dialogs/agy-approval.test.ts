@@ -87,6 +87,60 @@ describe("Antigravity CLI (agy) approval dialog reader", () => {
     expect(agentPickerWaits("agy", multi.screen)).toBe(true);
   });
 
+  test("leaves commands with hidden lines to the terminal even when the header is >64 rows above or scrolled off", () => {
+    const bodyLines = Array.from({ length: 70 }, (_, index) => `   line ${index + 1}`);
+    const tallWithHeader = [
+      "Command",
+      "────────────────────────────────────────────────────────────",
+      "",
+      "Requesting permission for:",
+      ...bodyLines,
+      "   ⋯ (2 lines hidden)",
+      "",
+      "Run this command?",
+      "> 1. Yes, run command",
+      "  2. No, cancel",
+      "",
+      "  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command",
+      "esc to cancel                         Gemini 4 Neon · xhigh",
+      "",
+    ].join("\n");
+    expect(parseInteractivePrompt("agy", tallWithHeader)).toBeNull();
+    expect(agyApprovalLeftToTerminal(tallWithHeader)).toBe(true);
+    expect(registry.waits("agy", tallWithHeader)).toBe(true);
+    expect(agyApprovalWaits(tallWithHeader)).toBe(true);
+
+    const headerScrolledOff = tallWithHeader.split("\n").slice(3).join("\n");
+    expect(parseInteractivePrompt("agy", headerScrolledOff)).toBeNull();
+    expect(agyApprovalLeftToTerminal(headerScrolledOff)).toBe(true);
+    expect(registry.waits("agy", headerScrolledOff)).toBe(true);
+    expect(agyApprovalWaits(headerScrolledOff)).toBe(true);
+  });
+
+  test("consumes wrapped multi-line approval hints without rejecting them as trailing output", () => {
+    const wrappedHint = [
+      "Command",
+      "────────────────────────────────────────",
+      "",
+      "Requesting permission for:",
+      "   touch demo.flag",
+      "",
+      "Run this command?",
+      "> 1. Yes, run command",
+      "  2. No, cancel",
+      "",
+      "  ↑/↓ Navigate · tab Amend ·",
+      "  ctrl+g edit/expand command",
+      "esc to cancel       Gemini 4 Neon · high",
+      "",
+    ].join("\n");
+    const prompt = parseInteractivePrompt("agy", wrappedHint);
+    expect(prompt).not.toBeNull();
+    expect(prompt!.kind).toBe("approval");
+    expect(prompt!.body).toBe("touch demo.flag");
+    expect(agyApprovalWaits(wrappedHint)).toBe(true);
+  });
+
   test("rejects stale approval text once later output appears below the hint", () => {
     const short = turns.find((turn) => turn.turn === "short-a1")!;
     const stale = `${short.screen.trimEnd()}\nuser@host:~$ echo done\n`;

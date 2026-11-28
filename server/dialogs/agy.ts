@@ -62,6 +62,8 @@ export const AGY_ASK_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?\benter\s+(?:Submit
  * On narrow panes (47 cols), `ctrl+g edit/expand command` can clip to `ctrl+g edit/expand`.
  */
 export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b)/i;
+const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)))+$/i;
+const AGY_APPROVAL_COMMAND_HINT_RE = /\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b/i;
 
 const AGY_HIDDEN_LINES_RE = /^⋯\s*\(\d+\s+lines?\s+hidden\)$/u;
 const AGY_REQUESTING_RE = /^Requesting permission for:$/u;
@@ -308,8 +310,29 @@ interface ParsedAgyApproval {
   readonly truncated: boolean;
 }
 
+function agyApprovalHintIndex(lines: string[]): number {
+  const shown = lines.map(cleanLine).filter(Boolean);
+  if (!shown.slice(-6).some((_, at, tail) => AGY_APPROVAL_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return -1;
+  const hintIndex = findLastIndex(lines, (_, index) => AGY_APPROVAL_HINT_RE.test(wrapped(lines, index)));
+  if (hintIndex < 0 || AGY_ASK_HINT_RE.test(wrapped(lines, hintIndex))) return -1;
+  // Consume the complete wrapped approval hint (1–3 rows) so a split `tab Amend ·` / `ctrl+g edit/expand command`
+  // is never rejected as trailing output, while unrelated lines after the hint still fail closed.
+  const span = [3, 2, 1].find((rows) =>
+    hintIndex + rows <= lines.length
+    && AGY_APPROVAL_HINT_WHOLE_RE.test(lines.slice(hintIndex, hintIndex + rows).map(cleanLine).filter(Boolean).join(" ")),
+  );
+  if (span === undefined) return -1;
+  const below = lines.slice(hintIndex + span).filter((line) => cleanLine(line) !== "");
+  if (below.length === 0) return hintIndex;
+  if (below.length !== 1) return -1;
+  const row = below[0]!.replace(ANSI_RE, "");
+  return /^esc to cancel *$/.test(row)
+    || (AGY_FOOTER_RE.test(row) && startScreenMetadata("agy-transcript", row).model !== null)
+    ? hintIndex : -1;
+}
+
 function findAgyApprovalHeader(lines: string[], hintIndex: number): number {
-  for (let index = hintIndex - 1; index >= Math.max(0, hintIndex - 64); index -= 1) {
+  for (let index = hintIndex - 1; index >= 0; index -= 1) {
     const title = cleanLine(lines[index]!);
     if (!title || title === "Question" || title.length > 64 || /^[>●○▸❯›]/.test(title) || isDivider(lines[index]!)) continue;
     if (SOLID_RULE_RE.test(cleanLine(lines[index + 1] ?? ""))) return index;
@@ -319,12 +342,8 @@ function findAgyApprovalHeader(lines: string[], hintIndex: number): number {
 
 function readAgyApproval(screen: string): ParsedAgyApproval | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
-  const shown = lines.map(cleanLine).filter(Boolean);
-  if (!shown.slice(-6).some((_, at, tail) => AGY_APPROVAL_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return null;
-  const hintIndex = findLastIndex(lines, (_, index) => AGY_APPROVAL_HINT_RE.test(wrapped(lines, index)));
-  if (hintIndex < 0 || !agyHintEndsScreen(lines, hintIndex, AGY_APPROVAL_HINT_RE)) return null;
-  // An ask_question dialog has its own reader (`agy-question`) and always ends its hint with `esc Skip`.
-  if (AGY_ASK_HINT_RE.test(wrapped(lines, hintIndex))) return null;
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return null;
 
   const headerIndex = findAgyApprovalHeader(lines, hintIndex);
   if (headerIndex < 0) return null;
@@ -397,29 +416,25 @@ function readAgyApproval(screen: string): ParsedAgyApproval | null {
  */
 export function agyApprovalWaits(screen: string): boolean {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
-  const shown = lines.map(cleanLine).filter(Boolean);
-  if (!shown.slice(-6).some((_, at, tail) => AGY_APPROVAL_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return false;
-  const hintIndex = findLastIndex(lines, (_, index) => AGY_APPROVAL_HINT_RE.test(wrapped(lines, index)));
-  if (hintIndex < 0 || !agyHintEndsScreen(lines, hintIndex, AGY_APPROVAL_HINT_RE)) return false;
-  if (AGY_ASK_HINT_RE.test(wrapped(lines, hintIndex))) return false;
-  return findAgyApprovalHeader(lines, hintIndex) >= 0;
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return false;
+  return findAgyApprovalHeader(lines, hintIndex) >= 0 || AGY_APPROVAL_COMMAND_HINT_RE.test(wrapped(lines, hintIndex));
 }
 
 /**
  * Whether an Antigravity approval dialog must be answered in the terminal (e.g. a multiline command whose lines
  * Antigravity folded behind `⋯ (N lines hidden)` or a body exceeding `CARD_BODY_MAX`). Neither `agy-approval` nor
- * a generic fallback card answers it.
+ * a generic fallback card answers it, even when a tall command scrolled the dialog's header off the top of the pane.
  */
 export function agyApprovalLeftToTerminal(screen: string): boolean {
   const parsed = readAgyApproval(screen);
   if (parsed !== null) return parsed.truncated;
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
-  const hintIndex = findLastIndex(lines, (_, index) => AGY_APPROVAL_HINT_RE.test(wrapped(lines, index)));
-  if (hintIndex < 0 || !agyHintEndsScreen(lines, hintIndex, AGY_APPROVAL_HINT_RE)) return false;
-  if (AGY_ASK_HINT_RE.test(wrapped(lines, hintIndex))) return false;
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return false;
   const headerIndex = findAgyApprovalHeader(lines, hintIndex);
-  if (headerIndex < 0) return false;
-  return lines.slice(headerIndex + 2, hintIndex).some((line) => AGY_HIDDEN_LINES_RE.test(cleanLine(line)));
+  const start = headerIndex >= 0 ? headerIndex + 2 : 0;
+  return lines.slice(start, hintIndex).some((line) => AGY_HIDDEN_LINES_RE.test(cleanLine(line)));
 }
 
 export function parseAgyApproval(screen: string): ParsedPrompt | null {
