@@ -397,7 +397,13 @@ function readAgyApproval(screen: string): ParsedAgyApproval | null {
 
   const rawBodyLines = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
   if (rawBodyLines.length === 0) return null;
-  const truncated = rawBodyLines.some((line) => AGY_HIDDEN_LINES_RE.test(line));
+  // A command's own lines can draw a title over a rule: the header found is then inside the command, and the rows
+  // above it (and any fold marker there) would be missing from the card. Only the dialog's one
+  // `Requesting permission for:` line directly under the header proves the body is whole.
+  const requesting = lines.slice(0, questionIndex).flatMap((line, index) => AGY_REQUESTING_RE.test(cleanLine(line)) ? [index] : []);
+  const bodyStart = Math.min(headerIndex, requesting[0] ?? headerIndex);
+  const truncated = requesting.length > 1 || (requesting.length === 1 && requesting[0]! < headerIndex)
+    || lines.slice(bodyStart, questionIndex).some((line) => AGY_HIDDEN_LINES_RE.test(cleanLine(line)));
   const detailLines = AGY_REQUESTING_RE.test(rawBodyLines[0]!) && rawBodyLines.length > 1 ? rawBodyLines.slice(1) : rawBodyLines;
   const body = detailLines.join("\n");
   return {
