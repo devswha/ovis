@@ -195,7 +195,8 @@ export function sessionRuns(runs: readonly PiRun[], path: string): PiRun[] {
   try { names.add(realpathSync(path)); } catch {}
   const id = piUnwrittenHeaderId(path);
   if (id !== null) names.add(id);
-  return runs.filter((run) => run.session !== null && names.has(run.session));
+  // pi names its file by the path it was opened by, which a linked folder makes another path to the same file
+  return runs.filter((run) => run.session !== null && (names.has(run.session) || (id !== null && piUnwrittenHeaderId(run.session) === id)));
 }
 
 const iso = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();

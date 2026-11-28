@@ -68,6 +68,7 @@ describe("pi-subagents runs", () => {
     const runs = [piRun("a", { ...running, sessionId: file }), piRun("b", { ...running, sessionId: id }), piRun("c", { ...running, sessionId: "/s/other.jsonl" })];
     expect(sessionRuns(runs, file).map((run) => run.id)).toEqual([RUN, RUN]);
     expect(sessionRuns(runs, "/s/other.jsonl")).toHaveLength(1);
+    expect(sessionRuns(runs, `/real/s/2026-11-28T19-47-56-104Z_${id}.jsonl`)).toHaveLength(2);
   });
 
   it("are looked for where the pi process keeps them", () => {

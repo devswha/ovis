@@ -173,13 +173,14 @@ interface Tracked extends SessionTasks {
   pane: HerdrPane & { agent: TaskAgent }; agent: TaskAgent; path: string; started: number | null; owner: string | null; resolvedAt: number;
   ino: number; offset: number; decoder: StringDecoder; partial: string; told: string | null; running: number;
   /** pi: the folder its runs are kept in, and what was read of it */
-  runs?: string; runCache?: Map<string, { stamp: string; run: PiRun | null }>;
+  runs?: string; runCache?: Map<string, { stamp: string; run: PiRun | null }>; listCache?: Map<string, { stamp: string; run: PiRun | null }>;
 }
 
 /** pi: the session's runs, those marked active only unless `all` (the task list's, which shows ended ones too) */
 function readPi(tracked: Tracked, now: number, all = false): PiRun[] {
-  tracked.runCache ??= new Map();
-  const runs = tracked.runs === undefined ? [] : sessionRuns(readPiRuns(tracked.runs, tracked.runCache, all), tracked.path);
+  // the list keeps a cache of its own: the poll's holds the active runs only
+  const cache = all ? (tracked.listCache ??= new Map()) : (tracked.runCache ??= new Map());
+  const runs = tracked.runs === undefined ? [] : sessionRuns(readPiRuns(tracked.runs, cache, all), tracked.path);
   tracked.tasks = new Map(runs.filter((run) => piRunLive(run, now)).map((run) => [run.id, { at: run.startedAt ?? now, due: null }]));
   return runs;
 }
