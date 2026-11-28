@@ -320,6 +320,10 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
         expect(agentsUnder("root")).toEqual([]);
         await menuOf("root");
         expect(menuItem("fold").textContent?.trim()).toBe("Expand");
+        await pressMenu("fold");
+        expect(agentsUnder("root")).toEqual(["root:p"]);
+        await act(async () => { row("root").click(); });
+        await menuOf("root");
         await pressMenu("new-tab");
         expect(agentsUnder("root")).toEqual(["root:p"]);
         expect(page.window.localStorage.getItem("ovis:worktree-group-collapsed:local:r")).toBeNull();
@@ -338,6 +342,12 @@ describe("the sidebar on a PC the Herdr app lays out", () => {
     await draw(withAgents(roster([workspace("root", worktree(false)), workspace("child", worktree(true))])), TUI, false, { filter });
     expect(agentsUnder("root")).toEqual(["root:p"]);
     expect(row("root").getAttribute("aria-expanded")).toBe("true");
+    // the arrows follow what the row says: ArrowLeft folds the agents it shows, ArrowRight brings them back
+    const arrow = async (key: string) => { await act(async () => { row("root").dispatchEvent(keyPress(key, false)); }); };
+    await arrow("ArrowLeft");
+    expect([row("root").getAttribute("aria-expanded"), agentsUnder("root")]).toEqual(["false", []]);
+    await arrow("ArrowRight");
+    expect([row("root").getAttribute("aria-expanded"), agentsUnder("root")]).toEqual(["true", ["root:p"]]);
   });
 
   it("lets a TUI PC's rows be dragged and moved with Alt+arrows", async () => {

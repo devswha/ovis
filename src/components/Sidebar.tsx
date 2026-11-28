@@ -803,7 +803,6 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
       ? collapsed && (filtered === null || filterFolds.has(repoKey) || !allWorkers.some((entry) => filtered.matchedPanes.has(entry.pane.pane_id)))
       : agentsFolded(workspace.workspace_id, allWorkers));
     const workers = agentsAway ? [] : allWorkers;
-    const rowFolded = repoFold ? collapsed : agentsAway;
     const toggleFold = (): void => { if (repoFold) toggleWorktrees(repoKey, collapsed); else toggleAgents(workspace.workspace_id, agentsAway); };
     // a folded group's parent stands for its worktrees too, as herdr's collapsed parent does:
     // a checkout that waits or has finished must not hide behind the fold
@@ -869,7 +868,11 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
             if (event.defaultPrevented) return;
             if (foldable && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
               event.preventDefault();
-              if ((event.key === "ArrowLeft") !== rowFolded) toggleFold();
+              // judged by what the row says (its agents shown or not): under a filter a folded repository can show its
+              // agents, and then ArrowLeft folds them away again rather than opening the worktrees
+              if ((event.key === "ArrowLeft") === agentsAway) return;
+              if (repoFold) toggleWorktrees(repoKey, event.key === "ArrowRight");
+              else toggleFold();
               return;
             }
             if (event.key !== "Enter" && event.key !== " ") return;
