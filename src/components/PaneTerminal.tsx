@@ -105,7 +105,6 @@ export interface PaneTerminalProps {
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
   cwd?: string | null;
-  workspaceId?: string | null;
   workspaceLabel?: string | null;
   machineName?: string;
   view: PaneView;
@@ -165,7 +164,6 @@ export function PaneTerminal({
   plan = null,
   backgroundWait = false,
   cwd = null,
-  workspaceId = null,
   workspaceLabel = null,
   machineName = "",
   view,
