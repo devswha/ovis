@@ -1,2 +1,2 @@
 ### Fixed
-- Screen readers no longer announce a failed herdr update twice, and announce the Restart offer after an update as a status, not an alert.
+- Screen readers announce a refused herdr update retry once, not again with the failed update's output, and no longer announce an update that needs a restart as an alert.

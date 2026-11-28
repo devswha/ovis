@@ -124,11 +124,11 @@ describe("update failure announcements", () => {
     }
   });
 
-  it("announces a refused retry once, not again with the failed update's output still shown", () => {
+  it.each(["Download failed", ""])("announces a refused retry once, not again with the failed update's output (%p) still shown", (output) => {
     const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
     Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
     const hook = spyOn(herdrUpdate, "useHerdrUpdate").mockReturnValue({
-      status: { supported: true, phase: "error", server_version: "1.0", binary_version: "1.0", stale: false, output: "Download failed", finished_at: null },
+      status: { supported: true, phase: "error", server_version: "1.0", binary_version: "1.0", stale: false, output, finished_at: null },
       error: "The update request was refused", busy: false, request: async () => undefined,
     });
     try {
@@ -136,7 +136,7 @@ describe("update failure announcements", () => {
         createElement(HerdrUpdateControls, { enabled: true, herdrVersion: "1.0" })));
       expect(html.match(/role="alert"/g)).toHaveLength(1);
       expect(html).toMatch(/role="alert">The update request was refused/);
-      expect(html).toContain("Download failed");
+      expect(html).toContain(output || "printed nothing");
     } finally {
       hook.mockRestore();
       if (languages) Object.defineProperty(navigator, "languages", languages);

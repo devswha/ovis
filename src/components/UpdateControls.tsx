@@ -223,7 +223,7 @@ export function HerdrUpdateControls({ enabled, herdrVersion, showVersion = false
     {(error || busy) && <p className="settings-hint" role={error ? "alert" : "status"}>{error ?? t("Updating herdr…")}</p>}
     {!busy && status.output && <pre className="update-output" role={status.phase === "error" && !error ? "alert" : undefined} data-failed={status.phase === "error" || undefined}>{status.output}</pre>}
     {/* a failure herdr printed nothing for still says it failed */}
-    {!busy && !status.output && status.phase === "error" && <p className="settings-hint" role="alert">{t("herdr could not be updated, and it printed nothing to say why.")}</p>}
+    {!busy && !status.output && status.phase === "error" && <p className="settings-hint" role={error ? undefined : "alert"}>{t("herdr could not be updated, and it printed nothing to say why.")}</p>}
     </div></div>
   </section>;
 }
