@@ -70,8 +70,9 @@ async function earlierTrial(trial: string, count: number): Promise<Bun.Subproces
 }
 
 async function join_(args: readonly string[], env: Record<string, string>, shell = "sh"): Promise<{ code: number; out: string }> {
+  // detached: a session of its own, so join.sh never finds the runner's terminal to ask its question on
   const child = Bun.spawn([shell, join(kit, "join.sh"), ...args], {
-    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     env: { PATH: `${stubs}:${process.env["PATH"] ?? ""}`, LANG: "C", XDG_RUNTIME_DIR: folder("run"), OVIS_JOIN_TEST_PLAIN_SERVER: "1", ...env },
   });
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
