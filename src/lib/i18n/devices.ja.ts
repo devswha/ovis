@@ -364,7 +364,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Other PCs this PC can reach. Add goes in over SSH, installs Ovis there if it is missing, and adds it to your account.": "この PC から届くほかの PC です。「追加」を押すと SSH で入り、Ovis がなければインストールして、あなたのアカウントに加えます。",
   "SSH config": "SSH 設定",
   "A PC not in the list": "一覧にない PC",
-  "user@host or address": "user@host またはアドレス",
   "Enter an SSH address, such as user@host.": "user@host のような SSH アドレスを入力してください。",
   "Add it from that PC (ovis add, or Add this PC to my account there); update an Ovis older than 0.5.10 first": "その PC から追加してください（ovis add、またはその PC の「この PC をアカウントに追加」）。0.5.10 より古い Ovis は先に更新してください",
   "{name} moved to a new key since you asked. Nothing was removed: press Remove again to remove it.": "確認のあとに {name} が新しいキーに移りました。何も削除していません。削除するにはもう一度「削除」を押してください。",

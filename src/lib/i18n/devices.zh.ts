@@ -364,7 +364,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Other PCs this PC can reach. Add goes in over SSH, installs Ovis there if it is missing, and adds it to your account.": "这台电脑能连到的其他电脑。点“添加”会通过 SSH 登录，没有 Ovis 时先安装，再加入你的账户。",
   "SSH config": "SSH 配置",
   "A PC not in the list": "不在列表中的电脑",
-  "user@host or address": "user@host 或地址",
   "Enter an SSH address, such as user@host.": "请输入 SSH 地址，例如 user@host。",
   "Add it from that PC (ovis add, or Add this PC to my account there); update an Ovis older than 0.5.10 first": "请在那台 PC 上添加（ovis add，或在其窗口中选择“将此 PC 添加到我的账户”）；早于 0.5.10 的 Ovis 需先更新",
   "{name} moved to a new key since you asked. Nothing was removed: press Remove again to remove it.": "确认之后 {name} 换成了新的密钥。没有移除任何内容：要移除它，请再次点击移除。",

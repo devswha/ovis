@@ -364,7 +364,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Other PCs this PC can reach. Add goes in over SSH, installs Ovis there if it is missing, and adds it to your account.": "이 PC에서 닿는 다른 PC예요. 추가를 누르면 SSH로 들어가, Ovis가 없으면 설치하고 내 계정에 넣어요.",
   "SSH config": "SSH 설정",
   "A PC not in the list": "목록에 없는 PC",
-  "user@host or address": "user@host 또는 주소",
   "Enter an SSH address, such as user@host.": "user@host 같은 SSH 주소를 입력하세요.",
   "Add it from that PC (ovis add, or Add this PC to my account there); update an Ovis older than 0.5.10 first": "그 PC에서 추가하세요(ovis add 또는 그 PC의 '이 PC를 내 계정에 추가'). Ovis가 0.5.10보다 오래됐다면 먼저 업데이트하세요",
   "{name} moved to a new key since you asked. Nothing was removed: press Remove again to remove it.": "확인한 뒤에 {name} 기기가 새 키로 바뀌었어요. 아무것도 제거하지 않았으니, 제거하려면 다시 제거를 누르세요.",
