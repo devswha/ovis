@@ -378,6 +378,7 @@ export const DEVICES_JA: Record<string, string> = {
   "{name} was listed in your account with a sign-in code and never added. It leaves your account; to add it later, start again on {name}.": "{name} はサインインコードでアカウントに登録されましたが、追加されていません。アカウントから外れます。後で追加するには {name} でやり直してください。",
   "This PC is in another account. Sign in with {provider}.": "この PC は別のアカウントに接続されています。{provider} でサインインしてください。",
   "This PC is in another account.": "この PC は別のアカウントに接続されています。",
+  "Moving this PC to this account…": "この PC をこのアカウントに移しています…",
   "Move this PC to this account": "この PC をこのアカウントに移す",
   "Sign in with the PC's account": "PC のアカウントでサインイン",
   "Couldn't move this PC. Try again.": "PC を移せませんでした。もう一度お試しください。",

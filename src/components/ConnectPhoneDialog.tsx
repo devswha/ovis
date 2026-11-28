@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, RefreshCw, Smartphone, X } from "lucide-react";
 
@@ -10,7 +10,7 @@ import type { AddPcPreset } from "../lib/actions.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession } from "../lib/account/store.ts";
 import { pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
 import { listOfferedPc } from "../lib/account/addThisPc.ts";
-import { cancelPcMove, MOVE_STATUS_MS, moveThisPc, pcMoveStatus } from "../lib/account/movePc.ts";
+import { cancelPcMove, MOVE_STATUS_MS, moveFromGoneAccount, moveThisPc, pcMoveStatus } from "../lib/account/movePc.ts";
 import { decodeOffer } from "../../shared/relay-offer.ts";
 import { AccountService } from "../lib/account/service.ts";
 import type { AddConnectionTab } from "../lib/addConnectionRequest.ts";
@@ -26,9 +26,10 @@ import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { nativeModalOver, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { announcePairingCode, announceQrCodeEnded, DEVICES_CHANGED_EVENT, inRelayShell, PAIRING_CODE_EVENT, tellOtherWindowsQrCodeEnded, type AnnouncedCode, type RelayState } from "../lib/useRelay.ts";
-import type { AccountMoveAnswer, PairedDevice, PairingCode, PortalStatus, RemoteAccess } from "../../shared/protocol.ts";
+import type { AccountMoveAnswer, AccountMoveStatus, PairedDevice, PairingCode, PortalStatus, RemoteAccess } from "../../shared/protocol.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { PROVIDER_NAMES } from "./AccountPcs.tsx";
+import { OtherAccountNotice, type OtherAccount } from "./OtherAccountNotice.tsx";
 import { AddThisPc, useSignInAgainHere, type SignedInHere } from "./AccountSection.tsx";
 import { PhonePanel, QrReveal, ShareLink } from "./PhonePanel.tsx";
 import { QrCode } from "./QrCode.tsx";
@@ -850,6 +851,19 @@ function CommandToCopy({ command }: { command: string }) {
 }
 
 /**
+ * The move a PC whose account no longer exists makes by itself, into the account its own window is signed in to: the
+ * rule and the move are moveFromGoneAccount's, which the window's own look runs too (useOwnWindowPrompts.ts). Null
+ * where it moved nothing and the PC is not in `into`.
+ */
+async function moveByItself(into: string): Promise<AccountMoveAnswer | null> {
+  // a signal of its own, never the dialog's: that look may have joined this very move, which a closed dialog must not end
+  const answer = await moveFromGoneAccount(new AbortController().signal);
+  if (answer !== null) return answer;
+  // it did not apply: that look may have moved the PC meanwhile
+  return (await pcAccountStatus(apiFetch)).account === into ? { state: "moved", account: into } : null;
+}
+
+/**
  * The Ovis relay, the owner's on a direct page. With an account, either state ends in AccountQr: the relay's QR code
  * behind a press for a PC in no account, and for a PC that is in one a QR code that opens this PC's page in the Ovis
  * app, which signs in to that account and joins it there (no code, key or token in it).
@@ -880,17 +894,12 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [signedInProvider, setSignedInProvider] = useState<AccountSession["provider"] | null>(null);
   const [pcAccount, setPcAccount] = useState<string | null | undefined>(undefined);
-  // signed in to another account than the one this PC is in: the PC's last status read says how its owner signed in to that one
+  // signed in to another account than the one this PC is in
   const elsewhere = signedIn && accountId !== null && typeof pcAccount === "string" && pcAccount !== accountId ? pcAccount : null;
-  const [pcWay, setPcWay] = useState<{ readonly account: string | null; readonly provider: AccountProvider | null } | null>(null);
-  const onPcStatus = useCallback((status: PcAccountStatus) => { setPcWay({ account: status.account, provider: status.provider ?? null }); }, []);
-  const otherAccountLine = elsewhere !== null && pcWay?.account === elsewhere ? (
-    <p className="settings-hint" role="note" data-testid="connect-other-account">
-      {pcWay.provider === null
-        ? t("This PC is in another account. Sign in the way you used when you first added this PC.")
-        : t("This PC is in another account. Sign in with {provider}.", { provider: PROVIDER_NAMES[pcWay.provider] })}
-    </p>
-  ) : null;
+  // what this PC last said of the account it is in: how its owner signed in to it, and whether it still exists
+  const [pcSaid, setPcSaid] = useState<{ readonly account: string | null; readonly provider: AccountProvider | null; readonly gone: boolean } | null>(null);
+  const onPcStatus = useCallback((status: PcAccountStatus) => { setPcSaid({ account: status.account, provider: status.provider ?? null, gone: status.accountGone === true }); }, []);
+  const other = elsewhere !== null && pcSaid?.account === elsewhere ? pcSaid : null;
   const signInView = useRef<HTMLDivElement>(null);
   /** the sign-in that just finished on this tab, handed once to Add this PC below, which offers its one press at once */
   const signedInHere = useRef<SignedInHere | null>(null);
@@ -903,6 +912,8 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   const moveEnabled = signInAgain !== undefined && account?.opensAll?.() === true;
   const [switchSignIn, setSwitchSignIn] = useState<string | null>(null);
   const [moveTo, setMoveTo] = useState<string | null>(null);
+  /** Move this PC to this account was pressed for the move under way: it keeps its button and its Cancel, where one this PC makes or takes up by itself is only said */
+  const [pressed, setPressed] = useState(false);
   const [moveAnswer, setMoveAnswer] = useState<AccountMoveAnswer | "failed" | null>(null);
   const moveRequest = useRef<AbortController | null>(null);
   /** the destination of a move the PC answered pending: it finishes that by itself, and this tab reads until it has */
@@ -932,14 +943,19 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
     }, MOVE_STATUS_MS);
     return () => { read.abort(); clearTimeout(timer); };
   }, [settling, settleReads, acceptMove]);
-  const startMove = useCallback((into: string, resuming: boolean) => {
+  /** One move at a time into `into`, and its answer taken: a pressed one (`byPress`), one this PC began, or the one it makes by itself (null: that moved nothing). */
+  const runMove = useCallback((into: string, byPress: boolean, move: (signal: AbortSignal) => Promise<AccountMoveAnswer | null>) => {
     if (moveRequest.current !== null) return;
     const run = new AbortController();
     moveRequest.current = run;
     setMoveTo(into);
+    setPressed(byPress);
     setMoveAnswer(null);
-    void moveThisPc(into, run.signal, resuming).then((answer) => {
-      if (!run.signal.aborted) acceptMove(answer, into);
+    void move(run.signal).then((answer) => {
+      if (run.signal.aborted) return;
+      // the move this PC makes by itself did not apply, and the PC is still where it was: Move this PC is there to press
+      if (answer === null) setMoveAnswer("failed");
+      else acceptMove(answer, into);
     }, (error: unknown) => {
       if (run.signal.aborted) return;
       console.warn("Ovis: the PC move could not finish", error instanceof Error ? error.name : error);
@@ -948,18 +964,35 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
       if (moveRequest.current === run) { moveRequest.current = null; setMoveTo(null); }
     });
   }, [acceptMove]);
+  const startMove = useCallback((into: string, resuming: boolean) => runMove(into, !resuming, (signal) => moveThisPc(into, signal, resuming)), [runMove]);
+  // out of an account that no longer exists this PC moves by itself, into the account its own window is signed in to
+  // (moveByItself): `from>into` of the one this tab is to follow
+  const goneMove = moveEnabled && other?.gone === true && accountId !== null ? `${other.account}>${accountId}` : null;
+  /** the `goneMove` this tab has read the PC's journal for: from then on only a move under way keeps the moving line up */
+  const [goneLooked, setGoneLooked] = useState<string | null>(null);
+  /** What this PC says of a move as the tab comes up (null: it could not say): one under way is taken up, one given up is told. */
+  const moveRead = useEffectEvent((status: AccountMoveStatus | null) => {
+    // the move it makes by itself is asked for here once, so this tab sees it end
+    const asks = goneMove !== null && goneMove !== goneLooked;
+    setGoneLooked(goneMove);
+    if (moveRequest.current !== null) return;
+    // the PC could not say how a move stands: none is asked for unseen, and Move this PC is there to press
+    if (status === null) { if (asks) setMoveAnswer("failed"); return; }
+    if (status.into !== null) startMove(status.into, true);
+    // none again after one into this account was given up (moveFromGoneAccount's own rule): its notice stands instead
+    else if (asks && accountId !== null && status.aborted?.account !== accountId) runMove(accountId, false, () => moveByItself(accountId));
+    else if (status.aborted !== undefined) acceptMove(status.aborted);
+  });
   useEffect(() => {
     if (!active || !moveEnabled || pcAccount === undefined) return;
     const read = new AbortController();
-    void pcMoveStatus(read.signal).then(({ into, aborted }) => {
-      if (read.signal.aborted || moveRequest.current !== null) return;
-      if (into !== null) startMove(into, true);
-      else if (aborted !== undefined) acceptMove(aborted);
-    }, (error: unknown) => {
-      if (!read.signal.aborted) console.warn("Ovis: the pending PC move could not be read", error instanceof Error ? error.name : error);
+    void pcMoveStatus(read.signal).then((status) => { if (!read.signal.aborted) moveRead(status); }, (error: unknown) => {
+      if (read.signal.aborted) return;
+      console.warn("Ovis: the pending PC move could not be read", error instanceof Error ? error.name : error);
+      moveRead(null);
     });
     return () => read.abort();
-  }, [active, moveEnabled, pcAccount, accountId, acceptMove, startMove]);
+  }, [active, moveEnabled, pcAccount, accountId, goneMove]);
   useEffect(() => () => { moveRequest.current?.abort(); moveRequest.current = null; }, []);
   const stopMove = (into: string) => {
     moveRequest.current?.abort();
@@ -1022,7 +1055,14 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
       pcAccount={pcIn} onPcAccount={setPcAccount} onPcStatus={onPcStatus} onPairingHeld={onPairingHeld} onRevokedAll={onRevokedAll}
       first={bare} pairHere={addsOverSsh} {...(pairShared === undefined ? {} : { pairShared })} relayControls={ownSwitch ? <>{relaySwitch}{switchFailure}{startFailure}</> : null} />
   );
-  const moveGuide = moveEnabled && elsewhere !== null && accountId !== null && switchSignIn !== accountId;
+  // the moving line stands until this tab has read the journal for that move, and then while a move no press began is under way
+  const moving = goneMove !== null && (goneLooked !== goneMove || (!pressed && (moveTo !== null || settling !== null)));
+  const pendingMove = moveAnswer !== null && moveAnswer !== "failed" && moveAnswer.state === "pending";
+  const otherAccount: OtherAccount | null = elsewhere === null || accountId === null ? null
+    : moving ? { kind: "moving" }
+    : moveEnabled && switchSignIn !== accountId ? { kind: "choose", busy: moveTo !== null, cancellable: moveTo !== null || pendingMove, failed: moveAnswer === "failed" || moveAnswer?.state === "sign_in" }
+    : other !== null ? { kind: "sign-in", provider: other.provider }
+    : null;
   const abortedMove = moveAnswer !== null && moveAnswer !== "failed" && moveAnswer.state === "aborted" ? moveAnswer : null;
   const abandonedListing = !moveEnabled || abortedMove === null ? null : (
     <p className="settings-hint" role="status">{t("This PC is still listed in {account}; remove it there if you don't want it.", {
@@ -1034,25 +1074,16 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
     <>
       <div ref={signInView} className="connect-signin" data-testid="connect-signin">
         {signInStatus}
-        {moveGuide ? <>
-          <p className="settings-hint" role="note" data-testid="connect-other-account">{t("This PC is in another account.")}</p>
-          <div className="account-device-actions">
-            <button type="button" className="btn btn-primary" disabled={moveTo !== null} aria-busy={moveTo !== null}
-              onClick={() => startMove(accountId, false)}>{t("Move this PC to this account")}</button>
-            {moveTo !== null || (moveAnswer !== null && moveAnswer !== "failed" && moveAnswer.state === "pending")
-              ? <button type="button" className="btn btn-ghost" onClick={() => stopMove(accountId)}>{t("Cancel")}</button>
-              : <button type="button" className="btn btn-ghost" onClick={() => setSwitchSignIn(accountId)}>{t("Sign in with the PC's account")}</button>}
-          </div>
-          {(moveAnswer === "failed" || moveAnswer?.state === "sign_in")
-            && <p className="settings-hint" role="alert">{t("Couldn't move this PC. Try again.")}</p>}
-        </> : <>
-          {otherAccountLine}
+        {otherAccount !== null && accountId !== null && (
+          <OtherAccountNotice state={otherAccount} onMove={() => startMove(accountId, false)} onCancel={() => stopMove(accountId)} onSignIn={() => setSwitchSignIn(accountId)} />
+        )}
+        {(otherAccount === null || otherAccount.kind === "sign-in") && (
           <RelaySignIn key={accountId ?? ""} service={account.service} onSignedIn={(session) => {
             signedInHere.current = { account: session.account, adds: false };
             setSignedInProvider(session.provider);
             account.onSignedIn(on && pcIn !== null && session.account === pcIn);
           }} />
-        </>}
+        )}
         {abandonedListing}
       </div>
       {qr(false)}

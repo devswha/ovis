@@ -5269,7 +5269,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   as FilesDialog's tabs), and under each the things that way found, each with one action, then a
   field to type one. If the PC's own window is signed in to a different account, the relay tab keeps
   this hierarchy: one line explaining the mismatch, **Move this PC to this account** as the primary
-  action, then a quiet button for the PC's existing sign-in path. **SSH** (only for the PC's owner
+  action, then a quiet button for the PC's existing sign-in path; while a PC whose account no longer
+  exists moves there by itself, the line is **Moving this PC to this account…** with no button, and
+  the buttons come back if that move could not be made (`OtherAccountNotice`). **SSH** (only for the PC's owner
   on its own page) lists the PCs saved in herdr (**Connect**), the server's ssh config hosts and its
   Tailscale login's PCs, one row each: the name,
   the address dim and ellipsized (under the name on a phone), a neutral pill for where it was found
