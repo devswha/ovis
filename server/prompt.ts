@@ -11,6 +11,7 @@ import { processAlive, processStartedAt, processStartUpperBoundAsync } from "./p
 import { commandInvocations, commandOutcome, CommandReservations, dialogSettlingScreen, ownsCommandDialog, WINDOW_MS as COMMAND_WINDOW_MS, type CommandSend } from "./outcome.ts";
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "./codex.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
+import { isAgyProcessName } from "./agy-store.ts";
 import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
 import { kiroRecord } from "./dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "./pi.ts";
@@ -916,6 +917,17 @@ async function kiroOwnsInput(paneId: string): Promise<boolean> {
 }
 
 /**
+ * Whether Antigravity CLI holds the pane's input (its process is in the pane's foreground), not a shell it was
+ * suspended behind (Ctrl+Z) or exited to: the screen can still hold its approval dialog after it leaves, and a key
+ * answered there would go to the shell. Windows lists no foreground process group, so agy stays readable there.
+ */
+async function agyOwnsInput(paneId: string): Promise<boolean> {
+  if (process.platform === "win32") return true;
+  const info = await paneProcessInfo(paneId).catch(() => null);
+  return (info?.foreground_processes ?? []).some((entry) => isAgyProcessName(entry.name));
+}
+
+/**
  * The foreground process is Hermes itself: its own executable, Python running its entry script,
  * or the installer's inline CLI launcher. Other Python code must not take an approval's keys
  * even when its arguments contain a path named Hermes.
@@ -1353,6 +1365,21 @@ async function readKnownPrompt(
     prompt = bound(prompt!);
     rebind = bound;
   }
+  // Antigravity's approval answers by keys that grant or refuse: offered only while agy holds the input
+  if (agent === "agy" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "agy-approval" && !(await agyOwnsInput(paneId))) {
+    return { prompt: null, screen, suppressFallback: true };
+  }
+  // Antigravity's tool approval, with the verbatim command its conversation database holds when the dialog shows it whole (record-cards.ts)
+  const agyApproval = agent === "agy" && prompt !== null ? parsedByPublicPrompt.get(prompt) : undefined;
+  if (agyApproval?.responder === "agy-approval") {
+    const request = await recordRequest(paneId, agent);
+    const bound = (card: InteractivePrompt): InteractivePrompt => {
+      const parsed = parsedByPublicPrompt.get(card);
+      return parsed ? publicPrompt(withRecord(parsed, request, screen, recordFor(agent)!)) : card;
+    };
+    prompt = bound(prompt!);
+    rebind = bound;
+  }
   // a Codex question its own server waits on: the card is that request's, and an answer goes to it only (codex-question.ts)
   if (agent === "codex" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "codex-question") {
     const bound = (card: InteractivePrompt): InteractivePrompt => {
@@ -1645,7 +1672,7 @@ export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], optio
 const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
   "claude-approval", "claude-confirm", "claude-plan", "claude-question", "claude-submit", "cmd-question",
   "codex-approval", "codex-question", "codex-async-question", "codex-queued-question", "codex-menu",
-  "agy-question", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
+  "agy-question", "agy-approval", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
   "omp-approval", "omp-form", "omp-question", "omp-submit", "opencode-v1-question", "opencode-question", "opencode-permission",
 ]);
 
