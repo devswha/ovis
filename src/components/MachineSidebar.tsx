@@ -490,7 +490,7 @@ function MachineGroup({ machine, headerless = false, canHide, onHide, ...props }
             manageButton.current?.focus({ preventScroll: true });
           }}
     /> : undefined;
-  return <section className={`machine-group${current ? " is-current" : ""}${online ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}`} hidden={hidden} aria-label={t("PC {name}", { name: machine.name })}>
+  return <section className={`machine-group${current ? " is-current" : ""}${online ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}`} hidden={hidden && lostWords === null} aria-label={t("PC {name}", { name: machine.name })}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact} current={current} name={renameField} titleRef={titleButton}
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
