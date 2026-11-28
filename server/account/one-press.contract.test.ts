@@ -1419,6 +1419,50 @@ test.skipIf(process.platform !== "linux")("sibling unlisting: re-added to the sa
   } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
 });
 
+test.skipIf(process.platform !== "linux")("under a lock, a start from the closed-copy folder keeps the screen-approved phone in both folders", async () => {
+  const screen = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = screen.writable.getWriter();
+  const f = await pc({ server: { desktopOwner: { input: screen.readable, write() {} } } });
+  await setUpFor(f, "acct_1");
+  await admitAt(f, "acct_1");
+  expect((await press(f, "acct_1")).status).toBe(200);
+  const proof = await provingDevice(f, await f.offerCode());
+  await proof.pending;
+  const approval = f.app.context.services.localConfirms!.pending().find(e => e.action.kind === "approve_key")!;
+  const admitted = Promise.withResolvers<string>();
+  proof.link.onFrame = frame => { if (frame.type === FrameType.AUTH_OK) admitted.resolve(frame.payload.device_id); };
+  await writer.write(new TextEncoder().encode(`${JSON.stringify({ approve: approval.id })}\n`));
+  const id = await bounded(admitted.promise);
+  expect(f.stored().find(row => row.id === id)).toMatchObject({ origin: { from: "pc" } });
+  f.app.context.services.safetyLog!.appendLock({ account: "acct_1" });
+  await f.app.stop();
+  const root = mkdtempSync(join(tmpdir(), "closed-copy-lock-"));
+  try {
+    const active = join(root, "herdr-web-ui"), sibling = join(root, "ovis");
+    cpSync(f.stateDir, active, { recursive: true });
+    // the closed copy is this PC's other folder: it holds the PC's relay identity, and a real start writes its rows
+    mkdirSync(join(sibling, "relay"), { recursive: true, mode: 0o700 });
+    cpSync(join(active, "relay", "identity.json"), join(sibling, "relay", "identity.json"));
+    const signIn = async (stateDir: string) => {
+      const app = createServer({ port: 0, hostname: "127.0.0.1", token: "", tailscaleOwner: null, registerBridge: false, sidecar: false,
+        stateDir, siblingStateDir: stateDir === active ? sibling : active, accountService: { url: "https://account.test", fetch: f.account.fetch } });
+      const closes: (() => void)[] = [];
+      try {
+        const session = await relayConnection({ app, stateDir, closes, close() {} });
+        return await session.auth({ id, keys: proof.device.keys, publicKey: proof.device.spki })
+          .then(async () => (await ask(session, "/api/devices")).status, () => 401);
+      } finally { for (const close of closes) close(); await app.stop(); }
+    };
+    const copy = (dir: string) => (JSON.parse(readFileSync(join(dir, "devices.json"), "utf8")) as { devices: { id: string; origin?: { from: string } }[] }).devices.find(row => row.id === id);
+    // the PC's own folder starts first, and its merge writes the closed copy into the sibling folder
+    const own = await signIn(active);
+    const fromCopy = await signIn(sibling);
+    const ownAgain = await signIn(active);
+    expect({ own, fromCopy, ownAgain, active: copy(active)?.origin?.from, sibling: copy(sibling) === undefined ? "gone" : copy(sibling)?.origin ?? "no origin" })
+      .toEqual({ own: 200, fromCopy: 200, ownAgain: 200, active: "pc", sibling: "no origin" });
+  } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
+});
+
 test.skipIf(process.platform !== "linux").each([false, true])("service unlisting keeps a locally paired linked phone through offline restart (locked: %s)", async locked => {
   const screen = new TransformStream<Uint8Array, Uint8Array>();
   const writer = screen.writable.getWriter();
