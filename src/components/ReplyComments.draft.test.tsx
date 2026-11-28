@@ -23,16 +23,21 @@ describe("reply comment drafts in two split slots of one pane", () => {
   const saved = new Map<string, PropertyDescriptor | undefined>();
   beforeEach(() => {
     page = openPage("http://ovis.test/");
-    for (const key of ["localStorage", "sessionStorage", "HTMLElement", "Element", "Node", "Text", "NodeFilter", "getSelection", "getComputedStyle", "matchMedia", "requestAnimationFrame"] as const) {
+    for (const key of ["localStorage", "sessionStorage", "HTMLElement", "Element", "Node", "Text", "NodeFilter", "getSelection", "matchMedia", "requestAnimationFrame"] as const) {
       saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
       Object.defineProperty(globalThis, key, { configurable: true, value: (page.window as unknown as Record<string, unknown>)[key] });
     }
   });
   afterEach(async () => {
-    await page.close();
-    for (const [key, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    // the pane's comment store outlives the page
+    replyComments.clear(KEY);
+    try {
+      await page.close();
+    } finally {
+      for (const [key, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
     }
   });
 
