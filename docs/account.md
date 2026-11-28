@@ -948,7 +948,7 @@ typed and nothing is approved on the PC. Because the code admits whoever holds i
 - The QR code is shown alone. No code to type is made for it (`POST /api/relay/code` is not sent):
   a typed code would have the same power, putting the PC in the account of whoever types it at
   app.ovis.sh, and is far easier to read off a screen, a recording or a clipboard than a QR code
-  is to scan. Its six-digit code is its own, never one the Tailscale tab or Pair with a code showed as digits, and
+  is to scan. Its six-digit code is its own, never one Pair with a code showed as digits, and
   **New code** ends it and asks for the offer again (no `POST /api/devices/pair/start`). A device
   without a camera pairs with the code under the relay tab's Pair with a code, or the PC is added by signing in on it (below).
 - While the QR code is up, and while a notice is, the page reads `GET /api/account/status` and the
@@ -2708,6 +2708,18 @@ The service rings the account's other subscribed devices when a PC joins the dir
 `POST /v1/admissions`. Every ring is the same payload,
 `{ "pane_id": null, "title": "Ovis", "body": "Your Ovis account has news", "tag": "ovis-account" }`,
 with nothing about which device or PC: the app asks its PCs.
+
+The phone apps put one ([native-app.md](native-app.md#push-in-the-app), `src/lib/account/doorbell.ts`): signed in,
+with notifications already allowed (it never asks for them; turning a PC's alerts on, which does, puts it too), the
+app subscribes at the push relay for this key in a slot of its own apart from every PC's, and puts it with the
+sign-in, again when the endpoint or keys change; it records what it puts before the PUT goes. Every end of that
+sign-in on the device sends `DELETE /v1/push` with the sign-in's own token first, once a PUT under way has landed: a
+sign-out (before `POST /v1/signout`), Sign out every device (before `POST /v1/signout/all`), and a sign-in that takes
+its place (adding a way in, signing in again in place). The service keeps a subscription after its sign-in ends. A browser puts none, as the
+service takes only the relay's endpoints. A tapped ring opens the app, which reads `GET /v1/admissions` and opens
+the newest join of the last 90 seconds (`PAIR_APPROVAL_MS`) waiting at a PC this device is paired with: that PC's
+page shows its approval card (`remote-pairings`, "Who may admit a device"), and the number pick is unchanged. With
+none waiting, the app only opens.
 
 Limits: an account lists at most 100 PCs (409 `directory_full`), rings for admissions 10 times
 and makes 600 requests in 10 minutes (429 `too_many_admissions`, 429 `rate_limited`), and holds at
