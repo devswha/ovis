@@ -4156,6 +4156,11 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).activity).toBe("idle");
     add(2, "USER_INPUT", "try again");
     expect((await page()).activity).toBe("working");
+    // a background command Agy cancelled has the same status, but a ledger line, and the turn goes on
+    add(3, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 99" } }] });
+    add(4, "GENERIC", "Tool is running as a background task", { status: "RUNNING" });
+    db.exec("UPDATE steps SET status = 6 WHERE idx = 4");
+    expect((await page()).activity).toBe("working");
   });
   it("does not complete activity from a partial, unadmitted or unfinished planner answer", async () => {
     add(0, "USER_INPUT", "one");

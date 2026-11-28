@@ -34,7 +34,9 @@ A tool the person denies ends the turn too: Agy 1.5.19 fails that step (`ERROR`,
 "user denied permission") and ends the turn, so that failed last step clears Working without being rendered.
 A tool that failed by itself does not, as Agy carries on. A reply the person stops (Esc, Ctrl+C or Stop)
 is never exported: Agy 1.5.19 keeps it only in the database, as the last step with status 6, so the
-catalog query reads that one status too, and the database's last step having it ends the turn. The
+catalog query reads that one status too, and the database's last step having it ends the turn when
+the ledger has no line for it (a background command Agy cancelled has the same status and a
+`RUNNING` line, and Agy carries on). The
 answer's version takes in the activity, as such a stop leaves the ledger as it was. No other status
 number is read for activity. A bare `/compact` is answered by its `CHECKPOINT` alone, which
 ends that turn; with a message, Agy carries on after the checkpoint.
