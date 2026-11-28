@@ -15,7 +15,7 @@ import { PaneCachedContext, PanePresentedContext, PaneShownContext, PaneSubmitCo
 import { cachedPaneCells, orderedPaneCells, visitPaneTab } from "../lib/paneTabCache.ts";
 import { routeMissing } from "../lib/api.ts";
 import { layoutCells, zoomMode } from "../lib/layoutMap.ts";
-import { CRAMPED_QUERY, layoutTopology, paneContextPress, paneFieldTarget, paneInput, SOLO_PANE_QUERY, soloPane, splitPath, splitRatioAt, tabRowHidden, withoutTabTwins } from "../lib/paneCanvas.ts";
+import { CRAMPED_QUERY, layoutTopology, paneContextPress, paneFieldTarget, paneInput, SOLO_PANE_QUERY, soloPane, splitPath, splitRatioAt, tabRowHidden } from "../lib/paneCanvas.ts";
 import { rosterPanes } from "../lib/dagPane.ts";
 import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -318,8 +318,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
     if (!includeTabRow && !tabRowHidden(cramped, tabs, tabsInHeader)) return paneItemsFor(target, use);
     const row = rowItems(target);
     // a one-pane-at-a-time canvas omits split and zoom, but keeps unzoom to free the other panes
-    const own = withoutTabTwins(paneItemsFor(target, use).filter((item) => !narrow || (item.id === "zoom" ? layout?.zoomed : item.id !== "split-right" && item.id !== "split-down" && item.id !== "bring-pane")),
-      row.tab, rosterPanes(snapshot?.panes.filter((item) => item.tab_id === target.tab_id) ?? []).length === 1);
+    const own = paneItemsFor(target, use).filter((item) => !narrow || (item.id === "zoom" ? layout?.zoomed : item.id !== "split-right" && item.id !== "split-down" && item.id !== "bring-pane"));
     return [row.panes, own, row.tab].filter((group) => group.length > 0)
       .flatMap((group, at) => at === 0 ? group : group.map((item, index) => index === 0 ? { ...item, divider: true } : item));
   };

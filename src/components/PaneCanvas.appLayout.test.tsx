@@ -175,22 +175,22 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
     layouts: [],
   };
 
-  it("gives a lone one-pane tab with no row Move to workspace and Close tab, as the row's menu does, and no pane twin of the tab's items", async () => {
+  it("gives a lone one-pane tab with no row Move to workspace and Close tab, as the row's menu does", async () => {
     phone = true;
     const itemsOf = await draw(TUI, movable);
-    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["new-terminal", "move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
+    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["rename", "close", "new-terminal", "move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
   });
 
   it("keeps a lone tab with no row on a PC the Herdr app lays out to Close tab, with no move or rename", async () => {
     phone = true;
     const itemsOf = await draw(APP_CORE, movable);
-    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["new-terminal", "new-agent-tab", "close-tab"]);
+    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["close", "new-terminal", "new-agent-tab", "close-tab"]);
   });
 
   it("gives a lone tab with no row on a core whose layout Ovis keeps the same menu as herdr's TUI", async () => {
     phone = true;
     const itemsOf = await draw(OVIS_CORE, movable);
-    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["new-terminal", "move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
+    expect(itemsOf(movable.panes[0] as HerdrPane)).toEqual(["rename", "close", "new-terminal", "move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
   });
 
   it("leaves no actions behind for the header's menu once the canvas is gone", async () => {

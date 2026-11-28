@@ -76,7 +76,7 @@ import { formatKeys, shortcutDisplayKeys, useShortcuts } from "./lib/shortcuts.t
 import { useHerdrPrefixKeys } from "./lib/herdrKeys.ts";
 import { useMediaQuery } from "./lib/useMediaQuery.ts";
 import { useAnnouncedText } from "./lib/useAnnouncedText.ts";
-import { CRAMPED_QUERY, paneContextPress, soloPane, tabRowHidden } from "./lib/paneCanvas.ts";
+import { CRAMPED_QUERY, paneContextPress, soloPane, tabRowHidden, withoutTabTwins } from "./lib/paneCanvas.ts";
 import { useTabSheet } from "./lib/useTabSheet.ts";
 import type { AppActions, PaneView, PaneControls } from "./lib/actions.ts";
 import { removePushSubscription } from "./lib/push.ts";
@@ -842,14 +842,15 @@ export function App() {
   const currentTabInMore = paneActionsInMore && selectedPane ? snapshot?.tabs.find((tab) => tab.tab_id === selectedPane.tab_id) : undefined;
   const currentTabPlace = currentTabInMore && snapshot ? snapshot.tabs.filter((tab) => tab.workspace_id === selectedPane!.workspace_id).indexOf(currentTabInMore) + 1 : 1;
   const currentTabName = currentTabInMore ? (customTabLabel(currentTabInMore, currentTabPlace) ?? tabLabel(currentTabInMore, t, currentTabPlace)) : null;
-  const paneMoreItems = paneActionsInMore && selectedPane ? (paneActionsRef.current?.(selectedPane, { includeTabRow: true }) ?? []).map((item, index): RowMenuItem => ({
+  const paneRowItems = paneActionsInMore && selectedPane ? paneActionsRef.current?.(selectedPane, { includeTabRow: true }) ?? [] : [];
+  const paneMoreItems = !selectedPane ? [] : withoutTabTwins(paneRowItems, paneRowItems, rosterPanes(snapshot?.panes.filter((item) => item.tab_id === selectedPane.tab_id) ?? []).length === 1).map((item, index): RowMenuItem => ({
     ...item, divider: index === 0 || item.divider,
     ...(item.id === "rename-tab" && currentTabName ? { hint: currentTabName, title: `${item.label} · ${currentTabName}` } : {}),
     run: () => {
       const fresh = paneActionsRef.current?.(selectedPane, { includeTabRow: true }).find((action) => action.id === item.id);
       if (fresh && !fresh.disabled) fresh.run();
     },
-  })) : [];
+  }));
   const moreBase = alertsOffDot ? t("More · alerts are off") : t("More");
   const moreLabel = waitingInMore ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
   const findInTerminal: RowMenuItem[] = selectedPane && !selectedPane.restore_error ? [{ id: "find", label: t("Find in terminal"), icon: Search, run: actions.openFind }] : [];

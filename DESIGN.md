@@ -1516,7 +1516,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The `⋯` beside the selected tab holds the same tab actions (the strip's `+` opens a shell tab, so
   New tab with agent… stays here) and also carries the open pane's actions, less Split and Zoom where a phone shows one pane at a time.
   In a tab of one pane it leaves out the pane's Rename pane, Clear pane name and Close pane: the tab's
-  own Rename tab and Close tab do the same there, and the header's More does likewise.
+  own Rename tab and Close tab do the same there, and the header's More does likewise. The pane's
+  right-click menu, the palette and the Close pane shortcut keep the pane's own items.
   Touch and narrow layouts keep that `⋯` in view; a desktop with a mouse (`hover: hover`,
   `pointer: fine`, wider than 768px) draws it on the selected tab only, in its place at rest but
   hidden (`opacity` 0, `visibility` hidden, so the strip never reflows), and fades it in
