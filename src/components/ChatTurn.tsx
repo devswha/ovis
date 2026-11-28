@@ -34,9 +34,13 @@ function useMetaTap() {
   const onClick = (event: MouseEvent<HTMLElement>): void => {
     if (window.matchMedia?.("(pointer: coarse)").matches !== true) return;
     // a dialog drawn through a portal (a diagram's lightbox) passes its clicks up the React tree
-    if (!event.currentTarget.contains(event.target as Node)) return;
-    if ((event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [tabindex], [contenteditable=true], .markdown-mermaid") !== null) return;
-    if (window.getSelection()?.isCollapsed === false) return;
+    const turn = event.currentTarget;
+    if (!turn.contains(event.target as Node)) return;
+    // only inside the message: the pane around it is focusable too
+    const control = (event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [tabindex], [contenteditable=true], .markdown-mermaid");
+    if (control !== null && turn.contains(control)) return;
+    const selection = window.getSelection();
+    if (selection !== null && !selection.isCollapsed && turn.contains(selection.anchorNode)) return;
     setOpen(!open);
   };
   return { "data-meta-open": open || undefined, onClick };

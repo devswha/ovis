@@ -117,7 +117,8 @@ describe("an assistant turn's TXT copy derives its words only when copied", () =
   });
 
   it("on touch opens the copy row with a tap on the words, never with a tap on a copy button", async () => {
-    await renderTurn(assistantTurn(["An answer."]));
+    // inside a focusable pane, as PaneCanvas draws it: only what is inside the message is a control
+    await page.render(<SettingsProvider><section tabIndex={-1}><Turn {...turnProps(assistantTurn(["An answer."]))} /></section></SettingsProvider>);
     Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({ matches: query === "(pointer: coarse)" }) });
     const turn = page.one(".chat-turn-agent");
     await clickCopy("Copy as markdown");

@@ -86,8 +86,10 @@ async function check(browser: Browser, origin: string, width: number, theme: "da
     const reply = scope.locator("article.chat-turn-agent").last();
     await reply.scrollIntoViewIfNeeded();
     // a mouse shows the copy row on hover, a finger with a tap on the reply's words
-    if (phone) await reply.getByText("Done.", { exact: true }).tap();
-    else await reply.hover();
+    if (phone) {
+      await reply.getByText("Done.", { exact: true }).tap();
+      assert.notEqual(await reply.getAttribute("data-meta-open"), null, `${width} ${theme}: a tap on the words opens the copy row`);
+    } else await reply.hover();
     await reply.getByRole("button", { name: "Copy as markdown", exact: true }).click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert.equal(copied, REPLY, `${width} ${theme}: MD copy keeps the source`);
