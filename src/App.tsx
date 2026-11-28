@@ -135,7 +135,6 @@ import { useT } from "./lib/i18n.ts";
 import { useConnectionChip, useServerMessageHandler } from "./lib/useConnectionChip.ts";
 import { connectionWord, useHeaderConnection, type HeaderConnection } from "./lib/headerConnection.ts";
 import { useRestoreHeld } from "./lib/pageRestore.ts";
-import { ConnectionRouteMark } from "./components/ConnectionRouteMark.tsx";
 import { StatusBar } from "./components/StatusBar.tsx";
 import { LensToggle } from "./components/LensToggle.tsx";
 import { PcLoadStatus } from "./components/MachineStats.tsx";
@@ -312,7 +311,7 @@ export function App() {
   const { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, viewing, openFile, closeFile, hideFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, openDiffFile, reportFileKind, toggleFilePresentation, viewFile } = useFilePanels({ settings, filePanelAvailable, selectedPaneId, selectedMachineId });
   // a diff's line notes go to its own pane: none while this window only watches that pane
   const diffPaneObserving = usePaneObserving(diffViewing?.paneId ? paneStorageId(diffViewing.machineId, diffViewing.paneId) : null);
-  const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, onSettingsPage } = useSettingsDialog(initialLink);
+  const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
@@ -493,7 +492,7 @@ export function App() {
     selectTargetRef.current(machineId, view.selection, undefined, true);
     if (listed) inbox.show();
   };
-  const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait: () => inbox.leave() });
+  const { takeNotificationTargetRef } = useNotificationTargets({ machinesRef, selectTargetRef, selectionHint, pendingLink, pendingFile, setLinkLanded, linkSince, rosterSeq, setLinkTick, load, onLinkWait: () => inbox.leave(), onLanding: closeSettingsForLanding });
 
 
   const { selectedPane } = useSelectedPane({ snapshot, selectedPaneId });
@@ -846,7 +845,6 @@ export function App() {
     },
   })) : [];
   const moreBase = alertsOffDot ? t("More · alerts are off") : t("More");
-  const moreLabel = waitingInMore ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
   const findInTerminal: RowMenuItem[] = selectedPane && !selectedPane.restore_error ? [{ id: "find", label: t("Find in terminal"), icon: Search, run: actions.openFind }] : [];
   const findGroup = [...findInTerminal, ...paneMoreItems.filter((item) => item.id === "search-conversation")].map((item) => ({ ...item, divider: false }));
   const paneGroup = paneMoreItems.filter((item) => item.id !== "search-conversation" && !item.id.startsWith("pane:"));
@@ -907,7 +905,12 @@ export function App() {
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.
   const statusBarShown = wideScreen && keyboardLikely && selectedPane !== null && crumb !== null && !guideShown && !inMode;
-  const waitingDot = waitingInMore && !statusBarShown && !inboxWide;
+  // one count per screen: the sidebar foot's Inbox badge while it shows (a phone's open drawer too), else More's dot or the status bar
+  const waitingDot = waitingInMore && !statusBarShown && !inboxWide && !footShown && !drawerModal;
+  const moreLabel = waitingDot ? `${moreBase} · ${t("{count} waiting for you", { count: moreWaiting })}` : moreBase;
+  // More's header keeps only the path (the status bar's tooltip has it from 769px) and an omo goal
+  const moreCrumbPath = !statusBarShown ? crumb?.path ?? null : null;
+  const moreCrumbGoal = sessionLines?.goal ?? null;
   const openNewOn = (id: string): void => { setNewSessionMachineId(id); setNewTab(null); setNewSessionOpen(true); setDrawerOpen(false); };
   const threadDrawn = inMode && !inbox.shown;
   const paneSplit = splitOn && !threadDrawn;
@@ -1148,16 +1151,10 @@ export function App() {
           <RowMenu
             anchor={more.anchor}
             title={t("More")}
-            header={crumb && !inbox.shown && !(inMode && moreOnList) ? (
+            header={crumb && !inbox.shown && !(inMode && moreOnList) && (moreCrumbPath !== null || moreCrumbGoal !== null) ? (
               <div className={`header-more-crumb${inMode ? " is-inbox" : ""}`}>
-                {!statusBarShown && selectedTitle !== null && <span className="header-more-title">{selectedAgent ? `${agentName(selectedAgent)} · ${selectedTitle}` : selectedTitle}</span>}
-                {!statusBarShown && <span>{currentTabName ? `${crumb.place} › ${currentTabName}` : crumb.place}</span>}
-                {!statusBarShown && crumb.path !== null && <span className="header-more-path">{crumb.path}</span>}
-                {sessionLines !== null && <span className="header-more-session">
-                  <span>{sessionLines.totals}</span>
-                  {sessionLines.goal !== null && <span>{sessionLines.goal}</span>}
-                </span>}
-                <ConnectionRouteMark portal={auth?.via === "portal"} ingress={security.state === "known" ? security.summary.observed_ingress : null} />
+                {moreCrumbPath !== null && <span className="header-more-path">{moreCrumbPath}</span>}
+                {moreCrumbGoal !== null && <span>{moreCrumbGoal}</span>}
               </div>
             ) : undefined}
             items={inMode ? modeMoreItems : moreItems}
@@ -1392,7 +1389,7 @@ export function App() {
           session={sessionShort.length > 0 ? sessionShort.join(" · ") : null}
           pcLoad={pcLoadOn(settings, machines) ? <PcLoadStatus key={selectedMachine?.id ?? ""} machine={selectedMachine ?? null} /> : null}
           watching={viewOnly(selectedMachineId)}
-          waiting={sessionTally.waiting} onNextWaiting={nextWaiting === null ? null : openNextWaiting}
+          waiting={footShown ? 0 : sessionTally.waiting} onNextWaiting={nextWaiting === null ? null : openNextWaiting}
           connection={headerConnection ?? (chipConnected ? "live" : "lost")}
           connectionWord={headerConnection === "reconnecting" || headerConnection === "failed" ? connectionWord(headerConnection, t) : chipConnected ? t("Connected") : connWord} />}
         </div>
