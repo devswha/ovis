@@ -1139,11 +1139,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - From `769px` with a fine pointer (a touch screen keeps the room for its key bar) the pane column ends in a 28px status bar (`.status-bar`, after the Herdr app's
   workspace status line) on `--bg-panel` under a `--divider` rule: the PC › workspace (› folder)
   and the branch at its start, the session's worked time; at its end View only on a watching
-  device, a tinted "N waiting for you" button that opens the next session waiting, and the
-  connection (Connected, or the word while it is not live). The header draws no session counts
-  and no connection route; More's first item still jumps to the next waiting session, with a
-  waiting dot on its button on a phone. More's header keeps the session's lines and the route, and
-  the place and path where no status bar shows them.
+  device, a tinted "N waiting for you" button that opens the next session waiting (not drawn while
+  the sidebar's foot shows its Inbox count), and the connection (Connected, or the word while it
+  is not live). The header draws no session counts and no connection route; More's first item
+  still jumps to the next waiting session, with a waiting dot on its button on a phone. More's
+  header keeps only the path where no status bar shows it, and an omo goal's line.
   `--divider` (each theme's `--border-strong`) draws the lines between the shell's regions: the
   sidebar's seam, the status bar's rule, the tabs' rules; `--border` stays for lines inside a
   region.
@@ -1515,6 +1515,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   pane's tab, and is not offered where the strip is left out (a lone tab on a cramped screen).
   The `⋯` beside the selected tab holds the same tab actions (the strip's `+` opens a shell tab, so
   New tab with agent… stays here) and also carries the open pane's actions, less Split and Zoom where a phone shows one pane at a time.
+  In a tab of one pane it leaves out Close pane, which Close tab does there, and Clear pane name,
+  which is Rename pane saved empty; Rename pane stays, since the pane's label (the sidebar's, the
+  alerts') is not the tab's. The header's More does likewise. The pane's right-click menu, the
+  palette and the Close pane shortcut keep the pane's own items.
   Touch and narrow layouts keep that `⋯` in view; a desktop with a mouse (`hover: hover`,
   `pointer: fine`, wider than 768px) draws it on the selected tab only, in its place at rest but
   hidden (`opacity` 0, `visibility` hidden, so the strip never reflows), and fades it in
@@ -1522,7 +1526,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   itself has keyboard focus, or while its menu is open; it is named "Actions for {tab}" with
   `aria-haspopup="menu"`. Right-click and the context-menu key open the full tab menu as before.
   A lone pane beside such a `⋯` draws no second ellipsis (its actions are in the tab's menu), on a
-  desktop as on touch. The pane's own context menu carries pane actions; it opens at the pointer
+  desktop as on touch. Nor does a lone pane under the header's tab strip (from 769px, one pane in
+  view): the header's More, beside the strip, lists its actions after its own items, splits and zoom
+  included, so two `⋯` buttons never stand one above the other. The pane's own context menu carries pane actions; it opens at the pointer
   without changing which pane is focused. The pane header's ellipsis opens the same menu on touch.
   A phone (at most 640px wide, the sheets' width) draws its tabs as Settings -> Appearance -> Tabs on
   a phone says, a choice of the device's (`phoneTabs`, #3375). Under the header, the default, is the
@@ -2717,7 +2723,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   it, and a touch screen no shortcut), **Alerts**, **Settings**. In a phone's thread also,
   between the first two and the last two, the next waiting agent, Find, **Browse files**,
   **Copy link** and what the pane's menu adds for what it shows (Search conversation, the
-  mirror's width, unsent text), under More's header of the pane's title, place and path, whose fixed lines never scroll there:
+  mirror's width, unsent text), under More's header of the pane's path (and an omo goal), whose fixed lines never scroll there:
   only a path longer than six lines scrolls, in its own lines (`.header-more-crumb.is-inbox`; the
   classic app's header scrolls as a whole). On a
   wide window the column has no More: Back to Ovis, Alerts and Settings are buttons of the rail,
@@ -3588,16 +3594,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   own durations, each one's "Worked for"; **Worked at least …** until the chat has loaded back to the
   beginning), the transcript file's size (`transcript_bytes` on the newest conversation page), and
   a Target glyph with the omo goal's status. It is its own item after the crumb, so it wraps out of
-  sight before the crumb does, and it gives the line to the connection's word. Its tooltip, and the
-  More menu's header under the path at every width, say it in full: the totals (an unknown one says
-  so) and `Goal: objective · status · time`. The Codex desktop app shows a thread's active goal by
+  sight before the crumb does, and it gives the line to the connection's word. Its tooltip says it in
+  full: the totals (an unknown one says so) and `Goal: objective · status · time`; the More menu's
+  header repeats only the goal line, under the path. The Codex desktop app shows a thread's active goal by
   its title the same way; Ovis puts it on the crumb line because the header is one line. A Codex
   goal (kept in Codex's own state store, not the rollout) is not read.
 - The More menu (`.header-more-button`, the `RowMenu` popover, a bottom sheet at `<=640px`) opens
-  with the location on two lines, "PC › workspace" then the full path in mono. Where no status bar
-  shows, the pane's whole title and its agent lead those lines (`.header-more-title`, `--text`
-  `--fw-medium`, "Claude Code · Guard the export button"): the header cuts a long title short and a
-  touch has no tooltip, so More is where a phone reads it in full. Its first item,
+  with one line, the full path in mono, where no status bar shows (the status bar's tooltip has it),
+  and an omo goal's line when the chat has one. It repeats no title, PC, workspace, session totals
+  or connection route: the header, the sidebar and the status bar already say them, and none is
+  something to act on. Its first item,
   at every width, is **Search panes and actions**, which opens the command palette (its shortcut
   as the item's hint where the pointer is fine); then **Find in terminal**, **Browse files** (at
   `<=768px` only: from `769px` Files is the header's own button), **Copy link** and **Alerts**,
@@ -3640,29 +3646,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the PC and split half the header shows, by the half that reported it: a recovery on one PC or half
   is not said once another is shown, and a pane's first connection is not a reconnect. A stalled
   output, which retries nothing, gets no line: the chip says disconnected. The return sends nothing: a draft stays a draft.
-- In More's header, one quiet mark says how this device reaches Ovis (`.conn-route`,
-  `components/ConnectionRouteMark.tsx`, `lib/connectionRoute.ts`): a 14px glyph and one short
-  `--text-dim` word, **relay** (the hosted shell, or a request Portal vouched for, whatever signed it in; once the
-  app's relay channel moves to a direct carrier, which it does only on a PC whose Direct connection is on,
-  **direct** with the Wi-Fi glyph on the PC's private address, or
-  **Tailscale** "Directly over Tailscale, not through the relay" on its Tailscale one, never Wi-Fi for a phone on mobile data), **Tailscale** (a tailnet address, or a
-  request the server saw come through serve; a MagicDNS name alone says "Via Tailscale, or Funnel
-  from the internet", since the name serves both), **LAN** (a private address or a local-only name), **direct** (any other
-  address, a bare machine name and a request the server saw come through Funnel included) or
-  **local** (loopback: this PC, or a tunnel to another, which nothing can tell apart). The route,
-  not the connection's state, is its title and accessible text ("Via Tailscale"); the chip tells the
-  state. It is read from what the page owns and the server's own word on the request
-  (`observed_ingress`), never guessed. It is not a button and never wraps. The phone app's demo
-  shows none. It
-  follows Paseo's app, which says beside a host whether it is reached directly or through its relay.
 - The header draws no session counts: the sidebar and each tab's mark say every session's state, and
-  the status bar (from `769px` with a fine pointer) its waiting count. Its "N waiting for you" button
+  one place per screen says how many wait: the sidebar foot's Inbox badge while the sidebar (or a phone's drawer) shows,
+  else the status bar (from `769px` with a fine pointer) or More's dot. The folded Agents section
+  adds no "N need you" of its own. The status bar's "N waiting for you" button
   (`lib/headerSessions.ts` `nextWaitingTarget`) opens the next waiting session after the selected one in
   the roster's order, wrapping, never the selected one and never one a zoomed tab hides; with none
   to open it stays a button, `aria-disabled`, so a keyboard's focus is not dropped. It follows
   Slack's "next unread". More carries the same jump: **Open the next session waiting for you** is
-  its first item, and where no status bar shows the count its button wears a `--status-blocked` dot
-  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name.
+  its first item, and where neither the sidebar foot nor the status bar shows the count its button wears a `--status-blocked` dot
+  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name;
+  elsewhere its name is plain More.
   The dot says the count itself: with `data-count` its `::after` widens it into a `--status-blocked`
   pill from the dot's own corner, the numeral in `--fs-meta` `--fw-semibold` `--status-ink`, its
   line box `--lh-tight` so it scales with the type, so a phone reads how many wait without opening
@@ -3754,8 +3748,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   including one that reached its end without a scroll. This is the return
   behavior requested for the [Codex desktop app](https://github.com/openai/codex/issues/58227),
   applied to Ovis's panes and lenses.
-- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen; with any
-  coarse pointer (a phone, or a touch screen beside a mouse) it is always visible. With a mouse and no touch screen (`(hover: hover) and
+- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen. Where the
+  primary pointer is coarse (a phone) it waits, visually hidden but still read and shown on focus,
+  for a tap on the message's words, and a second tap hides it again (`useMetaTap`, as the Claude
+  iOS app keeps a message's actions off the transcript until you act on it); a tap on a control, a
+  link, the time or a diagram is not for it. A touch screen beside a mouse always shows it. With a mouse and no touch screen (`(hover: hover) and
   (pointer: fine) and (not (any-pointer: coarse))`): from 481px a user turn's time and copy sit
   beside its bubble, and an answer has one copy glyph (it copies Markdown) with a **Plain text**
   text button in the regular weight beside it. Otherwise the answer keeps two labelled buttons,
@@ -4336,22 +4333,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   sends nothing, and an empty, refused or too-long clipboard is said in the note, never cut to fit.
   The Codex and Claude apps have no such button; it follows the terminal key bar's Paste here.
   The message's text starts `--space-4` in (`--space-3` on a phone, `480px` and below).
-- The strip (`.composer-strip`) tucked under the card, as t3code's composer context strip: the
-  card's own `--bg-elevated` with a `--border` hairline, inset on each side by the card's radius
-  (`--radius-2xl`, never under `--space-5`) so it stays under the card's straight bottom edge,
-  its top `--space-4` under the card, where the card's hairline and `--shadow-card` part the two,
-  and only its bottom corners rounded (`--radius-xl`); `--space-5` top padding (so `--space-1`
-  shows under the card), `--space-3` at the sides, `--space-1` under. It names the pane's
-  working folder at its start (lucide `Folder`, the folder's last name, the whole path in its
-  `title`) and the branch at its end (lucide `GitBranch`), each a glyph the text's size and a
-  name in `--text-dim` at `--fs-xs`, `--chip-h` tall; a name that does not fit is cut short.
-  A linked worktree's folder takes lucide `FolderGit2` and the word Worktree after its name, in
-  a `--border` hairline box with `--radius-sm` corners.
-  Nothing in it is pressed. `composerStrip` (`src/lib/composerStrip.ts`) decides what it draws from
-  the composer's optional `cwd` and `branch`: a blank one is absent, and with neither there is no
-  strip at all. A phone (`640px` and below, or a coarse pointer) draws no strip: the screen is the
-  conversation's. The card stands over it (`z-index: 1`, so its popovers go with it and still rise
-  over the transcript).
 - Empty chat (`.composer-greeting`): one line on the composer's column, directly over it,
   `What should <agent> do in <folder>?` in `--text-strong`, `--fs-display`, `--fw-semibold`, `--tracking-display`, centred,
   and under it `PC · full path` in `--text-dim`, `--fs-sm`. Both wrap anywhere. While dictation's
@@ -5058,6 +5039,18 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   closed entry (the palette's), stays open: those steps, and the address the app writes on the entry
   left, are no Back of the user's. Its own step that lands over a second after it was asked for is
   taken for one, as Back then may be the user's.
+- A link or a tapped alert that lands while Settings is open closes it, as Escape does, so the pane
+  it names is shown (#3971): an `ovis://open` link in the desktop app, an alert tapped in a browser
+  or the phone app, also one that names the pane already selected. T3 Code and Paseo do the same:
+  their Settings is a route, and a tapped notification navigates to its thread or agent, away from
+  it (T3 Code's `ThreadNotificationCoordinator`, Paseo's `notification-open`); Ovis draws Settings
+  over the pane, so it closes it. Settings stays open while one of its fields, or a field of a
+  dialog over it, still holds text typed into it (a memory note, a webhook address, a device's new
+  name): its choices are saved as they are made and typed text is not, so the pane changes beneath
+  as before and closing is the user's. A search field is no such text. The pane is selected first
+  and Settings closes in the commit after, so the step back off its history entry stays its own and
+  the pane is said on the entry beneath, as when the user closes Settings over a pane that changed.
+  The New workspace dialog stays open as before: all it holds is input still to be sent.
 - Pages, in order (eight): **Appearance** (theme, dark theme, light theme, density, language;
   **Typography**: interface font size; **Sidebar**: sidebar rows, agents order), **Chat**
   (panes open in, show thinking, chat width, chat font size; **Composer**: Enter sends; **Quick
@@ -5269,7 +5262,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   as FilesDialog's tabs), and under each the things that way found, each with one action, then a
   field to type one. If the PC's own window is signed in to a different account, the relay tab keeps
   this hierarchy: one line explaining the mismatch, **Move this PC to this account** as the primary
-  action, then a quiet button for the PC's existing sign-in path. **SSH** (only for the PC's owner
+  action, then a quiet button for the PC's existing sign-in path; while a PC whose account no longer
+  exists moves there by itself, the line is **Moving this PC to this account…** with no button, and
+  the buttons come back if that move could not be made (`OtherAccountNotice`). **SSH** (only for the PC's owner
   on its own page) lists the PCs saved in herdr (**Connect**), the server's ssh config hosts and its
   Tailscale login's PCs, one row each: the name,
   the address dim and ellipsized (under the name on a phone), a neutral pill for where it was found
@@ -5286,8 +5281,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a container), as another user, or whose User a Match may set is a row of its own, by its alias,
   with its port in the dim text, and only the PC's own plain row takes that PC's Tailscale answer
   (Added, In your account, the update line). Nothing merges by name: two hosts of one HostName stay
-  two (`lib/reachablePcs.ts`). Under the list, **A PC not in the list** takes user@host or another PC's
-  https address and connects it as the SSH tab's field does. **Phones and
+  two (`lib/reachablePcs.ts`). It has no field of its own: a PC not in the list is typed in the SSH
+  tab's, and a list that could not be read is said, with **Try again**, here and not in the SSH tab
+  (owner, 2026-11-28: no input in two tabs). **Phones and
   devices** stacks, under a hairline each, the Tailscale address and QR code, the six-digit pairing
   code (`components/CompactPair.tsx`, started when the tab first opens) and Portal where the server
   offers it. **Ovis relay** is the account's, and draws buttons, not sentences, by state: signed
@@ -5303,7 +5299,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   this PC in the account and the relay online, the tab is the signed-in line and the phone's QR code,
   no list of the account's PCs (the sidebar has them). Where Add PC over SSH adds a PC to the account
   (this PC's own window, signed in to the account this PC is in, as `sshAddOffered` says), the tab
-  puts its phone part first, laid out as the Tailscale tab's top (owner, 2026-11-23): the QR code that
+  puts its phone part first (owner, 2026-11-23): the QR code that
   opens this PC's page (below), and beside it Pair with a code's six digits, made only on a press
   (**Get a pairing code**, then Refresh and Copy), then the signed-in line; no Pair with a code below
   it. Nothing that admits a device by itself is made as the tab opens: a code drawn at once would let
@@ -5346,15 +5342,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   linked), and it is deliberate here: a pairing QR code on a PC with members would let in whoever
   scans it with nobody approving, so that PC's QR code only opens its page and the account's own
   approval decides. Relay pairing without the
-  account, a code from another PC and Tailscale PCs added through the relay are gone from it. Every tab
-  ends in its phone part (`PhoneScan`, `.connect-phone-scan`: a hairline above, a phone icon and
-  one line, **Scan it with the Ovis app on your phone**, then that way's QR code with the code it
-  carries in `CompactPair`, or the one Tailscale step that gives this PC an address); there is no
-  separate Phones and devices tab (owner, 2026-11-22: a phone sees at once which QR code is its
-  own), as Tailscale's and WhatsApp's add-a-device screens put the QR code on the screen of the way
-  it connects. A window with no tab (a phone's page, the hosted shell, a device that only watches)
+  account, a code from another PC and Tailscale PCs added through the relay are gone from it. The phone
+  part (`PhoneScan`, `.connect-phone-scan`: a hairline above, a phone icon and one line, **Scan it with
+  the Ovis app on your phone**, then the QR code) is the relay tab's alone, and a touch screen
+  (`(pointer: coarse)`) is drawn none, since it cannot scan itself; the six-digit code is Pair with a
+  code's alone, and the Tailscale tab keeps only the one Tailscale step that gives this PC an address,
+  above its list (`.connect-tailscale-step`; owner, 2026-11-28: the same code and QR code stood in two
+  tabs; the setup guide's Tailscale way still draws that address as a QR code); there is no separate
+  Phones and devices tab. A window with no tab (a phone's page, the hosted shell, a device that only watches)
   shows what pairs a device without signing in alone. A tab once opened stays mounted, so its code
-  is not minted again; Tailscale and Direct share the PC's one pending code. The dialog closes by itself once My devices sees the device a code let in.
+  is not minted again. The dialog closes by itself once My devices sees the device a code let in.
 - The Ovis relay's own group in More settings: its state as the row's sentence with the switch,
   then **Reset relay identity** (confirmed in the shared `ConfirmDialog`; none for a serve-only
   install, which refuses it). Not shown in the hosted shell or to a read-only device.
@@ -6277,13 +6274,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   code**, a quiet ghost button; and last a `--fs-xs` dim line, "The account only lists your PCs.
   Sessions stay end-to-end encrypted." Continuing without an account opens Add a PC with this device's own
   pairings.
-  If a first GitHub or Google sign-in may match an existing account, the provider buttons give way
-  to one compact choice in the same column (also in the desktop account and connection sheets).
-  Like the existing account actions, it leads with the account decision: a heading names the
-  existing provider, one line explains linking, then **Sign in with {provider} to connect** is
-  primary and **Create a new account** is neutral. A wrong provider account puts the reason beside
-  the choices. If the provider is unavailable here, only account creation is offered. No email
-  address, provider picker or account merge is shown.
 - Add-a-PC sheet and Ready checkpoint (AddPcSheet.tsx, RelayShell.tsx, EnrollmentStatus.tsx,
   lib/relay/shell.tsx): a modal sheet `--relay-sheet-w` (520 px) wide with four
   segmented bars and a step list, in the mode the row picked, named in `data-add-pc-mode` and its
