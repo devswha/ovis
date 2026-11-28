@@ -94,7 +94,7 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
   const versionEnv = options.versionEnv ?? env;
   const probing = () => probeEnv ??= harmless === null ? versionEnv : {
     ...versionEnv,
-    PATH: [...new Set(checkedDirs(dirsOn(env["PATH"])))].join(delimiter) || checkedDirs(SYSTEM_PATH).join(delimiter) || "/nonexistent",
+    PATH: [...new Set(checkedDirs(dirsOn(env["PATH"])))].join(delimiter) || checkedDirs(SYSTEM_PATH).join(delimiter) || NO_PATH,
   };
   // Windows' trust boundary: the profile as the OS gives it, never a HOME the environment sets
   const profile = options.home ?? (env["USERPROFILE"] || homedir());
@@ -164,6 +164,11 @@ function insideProfile(bin: string, home: string): { bin: string; refused: strin
 
 /** the PATH a probe gets when no PATH folder passes the check */
 const SYSTEM_PATH = ["/usr/bin", "/bin"];
+/**
+ * the PATH a probe gets when not even SYSTEM_PATH passes: a file, so no account can make a folder there
+ * (`/nonexistent`, the home Debian gives nobody, may be created and owned by it)
+ */
+const NO_PATH = "/dev/null";
 
 /** the most links followed to reach one candidate, as the kernel allows (Linux's MAXSYMLINKS) */
 const MAX_LINKS = 40;

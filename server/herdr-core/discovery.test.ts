@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -210,6 +210,19 @@ it.skipIf(process.platform !== "linux" || setfacl === null)("refuses a group-wri
   // a named group the check does not trust
   expect(Bun.spawnSync([setfacl!, "-x", "u:nobody", "-m", "g:nogroup:rwx", join(root, "bin")]).exitCode).toBe(0);
   expect(ownedByUser(bin, (gid) => gid === process.getgid!())).toBe(false);
+});
+
+it.skipIf(!unix)("gives the probe a PATH nothing can be found in when no folder passes the check, not one an account could create", async () => {
+  const { root } = scratch();
+  const seenPath = join(root, "path.seen");
+  mkdirSync(join(root, "named"), { mode: 0o755 });
+  writeFileSync(join(root, "named", "hc"), `#!/bin/sh\nprintf '%s' "$PATH" > '${seenPath}'\nprintf 'hc 0.1.17\\n'\n`, { mode: 0o755 });
+  // no user id: every folder fails the check, /usr/bin and /bin too, as in a sandbox that shows / as another account's
+  const uid = spyOn(process, "getuid").mockReturnValue(undefined as unknown as number);
+  try {
+    expect((await findHc({ env: { OVIS_HC_BIN: join(root, "named", "hc"), PATH: "/usr/bin:/bin" }, home: root, loginShellPath: async () => null, usualDirs: [] }))?.version).toBe("0.1.17");
+  } finally { uid.mockRestore(); }
+  for (const dir of readFileSync(seenPath, "utf8").split(":")) expect(statSync(dir).isDirectory()).toBe(false);
 });
 
 it.skipIf(process.platform !== "linux" || setfacl === null)("without getfacl, trusts a group-writable private folder that has no ACL, and refuses one that has", async () => {
