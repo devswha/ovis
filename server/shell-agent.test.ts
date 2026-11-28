@@ -495,6 +495,11 @@ for (const name of ["bash", "zsh"]) {
       const onPath = catalogLocator({ probe: agentPathProbe({ shell, env: { HOME: home, ZDOTDIR: home, PATH: `${join(home, "path")}:/usr/bin:/bin` }, aliases: ["claude"] }), servicePath: () => "/nonexistent" });
       expect(await onPath("claude")).toBe(join(home, "path/claude"));
       expect(await new AgentDetector({ home, locate: onPath }).aliasTarget("claude")).toBeNull();
+      // nor when the alias names that same PATH file: the agent is started by name, as before
+      writeFileSync(join(home, name === "zsh" ? ".zshrc" : ".bash_profile"), `${rc}alias claude=${join(home, "path/claude")}\n`);
+      const same = catalogLocator({ probe: agentPathProbe({ shell, env: { HOME: home, ZDOTDIR: home, PATH: `${join(home, "path")}:/usr/bin:/bin` }, aliases: ["claude"] }), servicePath: () => "/nonexistent" });
+      expect(await same("claude")).toBe(join(home, "path/claude"));
+      expect(await new AgentDetector({ home, locate: same }).aliasTarget("claude")).toBeNull();
       expect(existsSync(ran)).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });

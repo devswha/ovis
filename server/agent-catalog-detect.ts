@@ -110,6 +110,8 @@ export function catalogLocator(options: { probe: LoginPathProbe | null; serviceP
     const target = login?.aliases !== undefined && Object.hasOwn(login.aliases, binary) ? login.aliases[binary]! : null;
     return target !== null && isAbsolute(target) && isExecutableFile(target) ? target : null;
   };
+  // an alias counts only where neither PATH has the binary: a PATH copy is started by name, whatever its alias names
+  const onPath = (binary: string): boolean => find(binary, servicePath()) !== null || (kept?.path != null && find(binary, kept.path) !== null);
   const locate = async (binary: string, checkProfile = true): Promise<string | null> => {
     const own = find(binary, servicePath());
     if (own !== null || options.probe === null) return own;
@@ -134,7 +136,7 @@ export function catalogLocator(options: { probe: LoginPathProbe | null; serviceP
     reading = run;
     return run.then(() => undefined);
   };
-  return Object.assign(locate, { searchPath: () => [servicePath(), kept?.path ?? ""].filter((part) => part !== "").join(delimiter), refresh, problem: () => options.probe?.problem?.() ?? null, alias: (binary: string) => aliased(binary, kept) });
+  return Object.assign(locate, { searchPath: () => [servicePath(), kept?.path ?? ""].filter((part) => part !== "").join(delimiter), refresh, problem: () => options.probe?.problem?.() ?? null, alias: (binary: string) => onPath(binary) ? null : aliased(binary, kept) });
 }
 
 /**
