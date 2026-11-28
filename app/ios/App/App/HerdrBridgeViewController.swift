@@ -1371,6 +1371,31 @@ class HerdrBridgeViewController: CAPBridgeViewController {
         shown.carryThenOpen(link, from: webView)
     }
 
+    /// A tapped ring of the account's doorbell (OvisPushPlugin.tapped): the shell answers it (src/lib/account/doorbell.ts)
+    /// by opening the PC where a join waits, read from the account service, never from the ring. A page of the shell on
+    /// screen is told at once; any other screen (a PC at its own address, the app's own page) gives way to the shell's
+    /// first screen, the current PC kept to go back to. The shell's page also takes the ring as it starts (OvisPush
+    /// takeRing), so before the app's first screen is made (a tap that launched the app) only a current PC that is not
+    /// the shell's gives way. While a sheet is over the page nothing changes on screen.
+    static func openRing() {
+        OvisPushPlugin.ringTapped = true
+        guard let root = window?.rootViewController else {
+            if let current = PCStore.current, !Home.sameOrigin(URL(string: current), PCStore.shellOrigin) { PCStore.homeAttempt("#pcs") }
+            return
+        }
+        if root.presentedViewController != nil { return }
+        if let shown = root as? HerdrBridgeViewController, !shown.replaced, let webView = shown.webView,
+           Home.sameOrigin(webView.url, PCStore.shellOrigin) {
+            webView.evaluateJavaScript(ringScript)
+            return
+        }
+        PCStore.homeAttempt("#pcs")
+        reopen()
+    }
+
+    /// ACCOUNT_RING_EVENT in src/lib/account/doorbell.ts.
+    private static let ringScript = "window.dispatchEvent(new Event('ovis-account-ring')); true"
+
     /// Opens `link`'s PC once the page in `webView` kept what it holds in memory alone, or a second on, whichever comes
     /// first: a page that does not answer keeps the alert waiting no longer.
     private func carryThenOpen(_ link: Alert.Link, from webView: WKWebView) {

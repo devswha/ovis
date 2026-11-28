@@ -446,12 +446,18 @@ export class AccountService {
     return kept;
   }
 
-  /** Ends exactly this token family, without ever reading or writing the current session. */
-  static async revokeSession(session: AccountSession, options: { readonly fetch?: Fetch; readonly now?: () => number } = {}): Promise<void> {
+  /**
+   * Ends exactly this token family, without ever reading or writing the current session. `doorbell`: this phone put a
+   * doorbell for the sign-in (account/doorbell.ts), which goes first: the account service keeps a subscription after its
+   * sign-in ends, and would ring the phone for an account it left. Its removal failing does not keep the sign-in.
+   */
+  static async revokeSession(session: AccountSession, options: { readonly fetch?: Fetch; readonly now?: () => number; readonly doorbell?: boolean } = {}): Promise<void> {
     const send = options.fetch ?? fetch;
-    const signOut = (live: AccountSession) => send(new URL("/v1/signout", live.service), {
-      method: "POST", headers: { authorization: `Bearer ${live.access_token}` }, redirect: "error",
-    });
+    const signOut = async (live: AccountSession) => {
+      const authorization = `Bearer ${live.access_token}`;
+      if (options.doorbell === true) await send(new URL("/v1/push", live.service), { method: "DELETE", headers: { authorization }, redirect: "error" }).catch(() => undefined);
+      return send(new URL("/v1/signout", live.service), { method: "POST", headers: { authorization }, redirect: "error" });
+    };
     if (session.expires_at - REFRESH_EARLY_MS > (options.now ?? Date.now)()) {
       const response = await signOut(session);
       if (response.ok) return;
@@ -773,6 +779,31 @@ export class AccountService {
         : { country: null, city: null };
       return [{ key: entry.key, label, server_id: entry.server_id, at: entry.at, os: accountOsOf(entry.os), ...place }];
     });
+  }
+
+  /** The account service's VAPID key (GET /v1/push/key), which a phone registers at the push relay for: no sign-in is sent. */
+  async pushKey(signal?: AbortSignal): Promise<string> {
+    const { session } = await this.snapshot();
+    const response = await this.fetch(new URL("/v1/push/key", session.service), signal === undefined ? {} : { signal });
+    if (!response.ok) throw await failure(response);
+    const body: unknown = await response.json();
+    if (!isRecord(body) || typeof body.public_key !== "string") throw new AccountServiceError(502, "invalid_answer", "The account service sent no push key");
+    return body.public_key;
+  }
+
+  /**
+   * This sign-in's doorbell (PUT /v1/push): the one subscription the account service rings for it, a new one replacing
+   * it. Put only when it differs from the one this device put for the sign-in, which is kept for its sign-out to remove.
+   */
+  async putDoorbell(subscription: { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }): Promise<void> {
+    const started = await this.snapshot();
+    const signInId = started.session.sign_in_id ?? legacySignInId(started.session.refresh_token);
+    const doorbell = { sign_in_id: signInId, endpoint: subscription.endpoint, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth };
+    const put = await this.options.store.get("doorbell");
+    if (put !== undefined && Object.entries(doorbell).every(([name, value]) => put[name as keyof typeof put] === value)) return;
+    await this.forSnapshot(started).call("PUT", "/v1/push", { endpoint: doorbell.endpoint, keys: { p256dh: doorbell.p256dh, auth: doorbell.auth } });
+    // kept only over the sign-in it was put for: one that ended meanwhile has nothing for a later sign-out to remove
+    await this.options.store.updateMany(["session", "doorbell"], (current) => current.session !== undefined && sameSignIn(current.session, started.session) ? { ...current, doorbell } : current);
   }
 
   /**
@@ -1176,21 +1207,21 @@ export class AccountService {
   async signOut(locallyEnded?: () => void): Promise<void> {
     let ended: AccountSession | undefined;
     let cleared = false;
-    await this.options.store.updateMany(["session", "generation"], (current) => {
+    // the doorbell this phone put for the sign-in that ends, taken in the same write: its removal goes with the revoke
+    let doorbell = false;
+    await this.options.store.updateMany(["session", "generation", "doorbell"], (current) => {
       const from = this.options.signIn;
-      if (from !== undefined && (current.session === undefined || !sameSignIn(current.session, from))) {
-        ended = from;
-        return current;
-      }
-      if (current.session === undefined) return current;
-      ended = current.session;
-      cleared = true;
-      return { generation: crypto.randomUUID() };
+      if (from !== undefined && (current.session === undefined || !sameSignIn(current.session, from))) ended = from;
+      else if (current.session !== undefined) { ended = current.session; cleared = true; }
+      if (ended === undefined) return current;
+      doorbell = current.doorbell?.sign_in_id === (ended.sign_in_id ?? legacySignInId(ended.refresh_token));
+      const rest = doorbell ? { ...current, doorbell: undefined } : current;
+      return cleared ? { generation: crypto.randomUUID(), doorbell: undefined } : rest;
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     locallyEnded?.();
     const session = ended;
-    if (session !== undefined) await this.lock(() => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now }));
+    if (session !== undefined) await this.lock(() => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now, doorbell }));
   }
 
   /** Forgets the refused token only while it and its generation are still current. */

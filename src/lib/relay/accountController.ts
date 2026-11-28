@@ -34,6 +34,8 @@ import { readSeenPcs } from "../account/seenPcs.ts";
 import { deleteAccount as deleteAccountOf, holdingSessionStore, installSignInAgain } from "../account/deleteAccount.ts";
 import type { LeaveOutcome } from "../account/hostedSignIn.ts";
 import { leaveAccount } from "../account/leave.ts";
+import { watchAccountDoorbell } from "../account/doorbell.ts";
+import { serverIdOfPath, serverScopePath } from "../shellMode.ts";
 import { nativeSignIn, nativeSignInAvailable, SignInNotWanted } from "../account/native.ts";
 import { deviceOs, thisDeviceLabel } from "../phone.ts";
 import { currentLocale, t } from "../i18n.ts";
@@ -176,6 +178,11 @@ export function createAccountController(mount: RelayShellMount, view: {
       migration: { scale: pageScale, removed: (id) => ownRemovals(accountStore, id) },
     });
   const followed = lists === null ? null : followAccountList(lists);
+  // the account's doorbell on this phone, from the shell's own pages (account/doorbell.ts); a tapped ring opens its PC here
+  if (accountService !== null && mount.accountStore === undefined && mount.accountFetch === undefined) {
+    const navigate = mount.navigate ?? ((path: string) => window.location.assign(path));
+    watchAccountDoorbell({ service: account, devices: () => store.list(), here: () => serverIdOfPath(window.location.pathname), open: (serverId) => navigate(serverScopePath(serverId)) });
+  }
   // which build of the phone app this page runs in: only the QA twin may turn the waits of a move down
   if (lists !== null && mount.accountList === undefined) void readAppId({ has: hasNativeMethod, call: (plugin, method) => callNative(plugin, method) });
   // the page's own list is the one a card that lets a device in signs with (account/pageList.ts)
