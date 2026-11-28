@@ -2331,6 +2331,16 @@ shortIt("resolves its exact first exchange beside a different same-directory con
   expect(await transcriptPath(root, root, home, [fixturePane(root), fixturePane("peer")])).toBe(path);
 });
 
+shortIt("resolves a short first exchange beside an older same-directory conversation that Codex compressed (.jsonl.zst)", async () => {
+  const created = await shortSession();
+  const other = join(home, "sessions", "other.jsonl");
+  shortRollout(other, "Other fixture", "A different short reply.");
+  addShortThread("other", other, created - 60_000, "Other fixture");
+  writeFileSync(`${other}.zst`, Bun.zstdCompressSync(fs.readFileSync(other)));
+  rmSync(other);
+  expect(await resolve()).toBe(path);
+});
+
 shortIt("rejects unknown or matching peer screens when a header has scrolled away", async () => {
   await shortSession();
   for (const peer of [shortScreen.replace("OpenAI Codex (v1.0)\n", ""), "", "Working…", new Error("fixture pane disappeared")]) {
