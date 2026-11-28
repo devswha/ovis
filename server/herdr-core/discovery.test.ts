@@ -240,7 +240,7 @@ it.skipIf(process.platform !== "linux" || setfacl === null)("leaves a folder's d
   expect(ownedByUser(later, ownGroup)).toBe(false);
 });
 
-it("keeps a macOS ACL read until the path changes, not shorter than a look for hc stands", () => {
+it.skipIf(!unix)("keeps a macOS ACL read until the path changes, not shorter than a look for hc stands", () => {
   const { root } = scratch();
   const listing = "drwxr-xr-x+ 2 me staff 64 Nov  8 13:57 x\n 0: group:everyone deny delete\n";
   const reads = spyOn(Bun, "spawnSync").mockImplementation((() => ({ exitCode: 0, stdout: Buffer.from(listing) })) as unknown as typeof Bun.spawnSync);
@@ -251,14 +251,32 @@ it("keeps a macOS ACL read until the path changes, not shorter than a look for h
     setSystemTime(new Date(Date.now() + 2 * 60_000));
     expect(ask()).toBe(false);
     expect(reads).toHaveBeenCalledTimes(1);
-    // a changed ACL changes the path's ctime
-    chmodSync(root, 0o755);
+    // a changed ACL changes the path's ctime; a chmod also changes its mode, which shows where the ctime ticks coarsely
+    expect(statSync(root).mode & 0o777).not.toBe(0o711);
+    chmodSync(root, 0o711);
     expect(ask()).toBe(false);
     expect(reads).toHaveBeenCalledTimes(2);
   } finally {
     setSystemTime();
     reads.mockRestore();
   }
+});
+
+it.skipIf(!unix)("reads a Linux ACL again once the path changes, within one reader", () => {
+  const { root } = scratch();
+  const listing = join(root, "listing");
+  const getfacl = join(root, "getfacl");
+  writeFileSync(getfacl, `#!/bin/sh\ncat '${listing}'\n`, { mode: 0o755 });
+  writeFileSync(listing, "user::rwx\ngroup::r-x\nmask::rwx\nother::r-x\n");
+  const folder = join(root, "bin");
+  mkdirSync(folder, { mode: 0o755 });
+  const reader = aclReader({ platform: "linux", getfacl });
+  const ask = () => reader.grantsWrite(folder, process.getuid!(), () => false);
+  expect(ask()).toBe(false);
+  // the owning group gets write, and the folder's mode changes with it, as a chgrp or setfacl changes its stamp
+  writeFileSync(listing, "user::rwx\ngroup::rwx\nmask::rwx\nother::r-x\n");
+  chmodSync(folder, 0o775);
+  expect(ask()).toBe(true);
 });
 
 it.skipIf(!unix)("gives the probe a PATH nothing can be found in when no folder passes the check, not one an account could create", async () => {

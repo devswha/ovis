@@ -313,10 +313,23 @@ export function privateGroup(user: string, gid: number, groups: string, passwd: 
 /** how long reading one ACL may take: one that does not answer counts as granting */
 const ACL_READ_TIMEOUT_MS = 2_000;
 /**
- * macOS ACL reads, each kept while the path's inode and ctime stay (a changed ACL changes the ctime): the walk
- * from `/` asks the same folders on every look, and each read blocks the event loop
+ * macOS ACL reads, each kept while the path's stamp stays: the walk from `/` asks the same folders on every look,
+ * and each read blocks the event loop
  */
-const macAcls = new Map<string, { changed: string; grants: boolean }>();
+const macAcls = new Map<string, { stamp: string; grants: boolean }>();
+
+/**
+ * what a cached ACL answer for `path` holds for: its inode, ctime, mode, owner and group (a changed ACL, chmod or
+ * chgrp changes the ctime, and the last three also show where the ctime ticks coarsely); null when it cannot be read
+ */
+function aclStamp(path: string): string | null {
+  try {
+    const stats = statSync(path);
+    return `${stats.ino}:${stats.ctimeMs}:${stats.mode}:${stats.uid}:${stats.gid}`;
+  } catch {
+    return null;
+  }
+}
 
 export interface AclReader {
   darwin: boolean;
@@ -327,7 +340,7 @@ export interface AclReader {
 }
 
 /**
- * Reads ACLs, each path once. On Linux (only asked when the group bits allow write) from
+ * Reads ACLs, each path once until its stamp changes (aclStamp). On Linux (only asked when the group bits allow write) from
  * `getfacl`: a named user other than this one or root, or a named group or the owning group
  * `harmless` does not name, holding write that the mask lets through (linuxAclGrantsWrite). Without
  * getfacl, `ls -ld` says whether the path has an ACL at all: with none the group bits are the
@@ -336,8 +349,8 @@ export interface AclReader {
  */
 export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: string | null } = {}): AclReader {
   const darwin = (options.platform ?? process.platform) === "darwin";
-  const cache = new Map<string, boolean>();
-  const listings = new Map<string, string | null>();
+  const cache = new Map<string, { stamp: string; grants: boolean }>();
+  const listings = new Map<string, { stamp: string; listing: string | null }>();
   let getfacl = options.getfacl;
   const read = (argv: string[]) => {
     try {
@@ -347,26 +360,28 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
       return null;
     }
   };
-  /** `getfacl -cpn` of `path`, each read once; null when it cannot be read, undefined without getfacl */
+  /** `getfacl -cpn` of `path`, read again once its stamp changes; null when it cannot be read, undefined without getfacl */
   const facl = (path: string): string | null | undefined => {
     if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });
     if (getfacl === null) return undefined;
-    if (!listings.has(path)) listings.set(path, read([getfacl, "-cpn", "--", path]));
-    return listings.get(path);
+    const stamp = aclStamp(path);
+    if (stamp === null) return null;
+    const kept = listings.get(path);
+    if (kept?.stamp === stamp) return kept.listing;
+    const listing = read([getfacl, "-cpn", "--", path]);
+    listings.set(path, { stamp, listing });
+    return listing;
   };
   const grants = (path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean => {
     if (darwin) {
-      let changed: string;
-      try {
-        const stats = statSync(path);
-        changed = `${stats.ino}:${stats.ctimeMs}`;
-      } catch { return true; }
+      const stamp = aclStamp(path);
+      if (stamp === null) return true;
       const kept = macAcls.get(path);
-      if (kept?.changed === changed) return kept.grants;
+      if (kept?.stamp === stamp) return kept.grants;
       const listing = read(["/bin/ls", "-lde", "--", path]);
       if (listing === null) return true;
       const answer = macAclGrantsWrite(listing, userInfo().username);
-      macAcls.set(path, { changed, grants: answer });
+      macAcls.set(path, { stamp, grants: answer });
       return answer;
     }
     const acl = facl(path);
@@ -383,8 +398,12 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
   return {
     darwin,
     grantsWrite(path, uid, harmless) {
-      let answer = cache.get(path);
-      if (answer === undefined) cache.set(path, answer = grants(path, uid, harmless));
+      const stamp = aclStamp(path);
+      if (stamp === null) return true;
+      const kept = cache.get(path);
+      if (kept?.stamp === stamp) return kept.grants;
+      const answer = grants(path, uid, harmless);
+      cache.set(path, { stamp, grants: answer });
       return answer;
     },
     masks: (path) => !darwin && /^mask::/m.test(facl(path) ?? ""),
