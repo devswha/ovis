@@ -3971,6 +3971,23 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
     expect(await resolve()).toBeNull();
   });
 
+  // Codex 0.171 compresses a rollout idle for a week into `<name>.jsonl.zst` and removes the `.jsonl`; the row names the
+  // `.zst` only later
+  for (const named of ["the .jsonl it was made from", "its .jsonl.zst"]) it(`binds a short answer beside an older thread of the folder that Codex compressed, its row naming ${named}`, async () => {
+    foreground = live;
+    writeRollout(path, thread, turn("t1", asked, "ok"));
+    const older = folderThread(otherThread, turn("t9", "An earlier question.", "An earlier answer."));
+    writeFileSync(`${older}.zst`, Bun.zstdCompressSync(fs.readFileSync(older)));
+    rmSync(older);
+    if (named.endsWith(".zst")) {
+      const db = new Database(join(home, "state_5.sqlite"));
+      db.query("UPDATE threads SET rollout_path = ? WHERE id = ?").run(`${older}.zst`, otherThread);
+      db.close();
+    }
+    screen = footed([`› ${asked}`], ["• ok"]);
+    expect(await resolve()).toBe(path);
+  });
+
   it.skipIf(process.getuid?.() === 0)("takes no short answer while a thread's rollout cannot be read (the pane's own)", async () => {
     foreground = live;
     writeRollout(path, thread, turn("t1", asked, "ok"));
