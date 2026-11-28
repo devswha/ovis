@@ -243,6 +243,6 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
   test("reads a file outside the workspace with its third choice and reason", () => {
     const prompt = parseInteractivePrompt("agy", screen("create-outside"))!;
     expect(prompt.options.map((option) => option.label)).toEqual(["Yes, allow creation", "Yes, and always allow non-workspace access", "No, deny creation"]);
-    expect(prompt.body.split("\n").at(-1)).toBe("Reason: outside workspace");
+    expect(prompt.body?.split("\n").at(-1)).toBe("Reason: outside workspace");
   });
 });
