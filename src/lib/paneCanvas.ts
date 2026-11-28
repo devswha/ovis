@@ -6,6 +6,14 @@ export const SOLO_PANE_QUERY = "(max-width: 768px)";
 export const CRAMPED_QUERY = "(max-width: 768px) and (max-height: 700px)";
 export const tabRowHidden = (cramped: boolean, tabCount: number, inHeader: boolean): boolean => inHeader || (cramped && tabCount === 1);
 
+const TAB_TWINS: Readonly<Record<string, string>> = { rename: "rename-tab", "clear-name": "rename-tab", close: "close-tab" };
+
+/** In a tab of one pane the pane's Rename, Clear name and Close do what the tab's own Rename tab and Close tab do: only the tab's stay. */
+export function withoutTabTwins<T extends { id: string }>(paneItems: readonly T[], tabItems: readonly { id: string }[], onePane: boolean): T[] {
+  if (!onePane) return [...paneItems];
+  return paneItems.filter((item) => !tabItems.some((tab) => tab.id === TAB_TWINS[item.id]));
+}
+
 /**
  * The pane a tab shows alone, or null when every pane is drawn: herdr's zoomed pane, else on a
  * narrow screen the selected pane (herdr's focused one, then the first, while the selection is

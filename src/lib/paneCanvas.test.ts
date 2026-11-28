@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { CRAMPED_QUERY, layoutTopology, paneContextPress, tabRowHidden, soloPane, splitPath, splitRatioAt } from "./paneCanvas.ts";
+import { CRAMPED_QUERY, layoutTopology, paneContextPress, tabRowHidden, soloPane, splitPath, splitRatioAt, withoutTabTwins } from "./paneCanvas.ts";
 import type { PaneLayoutSnapshot } from "../../shared/protocol.ts";
 
 const layout: PaneLayoutSnapshot = {
@@ -67,5 +67,19 @@ describe("the compact-height tab strip", () => {
   it("leaves out every row whose tabs the phone header lists", () => {
     expect(tabRowHidden(false, 3, true)).toBe(true);
     expect(tabRowHidden(true, 3, true)).toBe(true);
+  });
+});
+
+describe("withoutTabTwins", () => {
+  const pane = [{ id: "search-conversation" }, { id: "rename" }, { id: "clear-name" }, { id: "split-right" }, { id: "close" }];
+  const ids = (items: { id: string }[]) => items.map((item) => item.id);
+
+  it("leaves a one-pane tab's rename and close to the tab's own items", () => {
+    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }, { id: "close-tab" }], true))).toEqual(["search-conversation", "split-right"]);
+  });
+
+  it("keeps a pane's item the tab does not offer, and every item of a split tab", () => {
+    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }], true))).toEqual(["search-conversation", "split-right", "close"]);
+    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }, { id: "close-tab" }], false))).toEqual(ids(pane));
   });
 });

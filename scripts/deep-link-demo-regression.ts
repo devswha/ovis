@@ -657,11 +657,11 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
     await more.tap();
     await sheet.waitFor();
     await openMoreGroup(page, "pane");
-    await page.getByRole("button", { name: "Rename pane", exact: true }).tap();
-    const creation = page.getByRole("dialog", { name: /^Rename pane · / });
+    await page.getByRole("button", { name: /^Rename tab\b/ }).tap();
+    const creation = page.getByRole("dialog", { name: /^Rename tab · / });
     await creation.waitFor();
-    await page.waitForTimeout(150); // fixed wait: the Rename pane dialog may not close
-    assert.equal(await creation.isVisible(), true, "the Rename pane dialog stays up after the sheet's entry settles");
+    await page.waitForTimeout(150); // fixed wait: the Rename tab dialog may not close
+    assert.equal(await creation.isVisible(), true, "the Rename tab dialog stays up after the sheet's entry settles");
     assert.equal(await page.evaluate(() => history.length), length + 1, "the dialog took the sheet's entry");
     await page.goBack();
     await creation.waitFor({ state: "detached" });
@@ -692,5 +692,5 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
   } finally {
     await phone.close();
   }
-  console.log("PASS a phone's sheet, plan and palette close on Back without leaving their pane; Cancel and Rename pane leave no Back step behind");
+  console.log("PASS a phone's sheet, plan and palette close on Back without leaving their pane; Cancel and Rename tab leave no Back step behind");
 });
