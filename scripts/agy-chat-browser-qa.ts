@@ -23,12 +23,12 @@ const lock = join(root, "presence", `${session}.lock`);
 writeFileSync(path, ""); writeFileSync(lock, "");
 const catalog = join(root, "conversations", `${session}.db`);
 const db = new Database(catalog);
-db.exec("PRAGMA journal_mode=WAL; CREATE TABLE steps(idx INTEGER PRIMARY KEY)");
+db.exec("PRAGMA journal_mode=WAL; CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
 let index = 0;
 const add = (type: string, content = "", extra = {}) => {
   const step_index = index++;
   appendFileSync(path, JSON.stringify({ step_index, type, content, status: "DONE", ...extra }) + "\n");
-  db.query("INSERT INTO steps VALUES (?)").run(step_index);
+  db.query("INSERT INTO steps(idx) VALUES (?)").run(step_index);
 };
 const executable = join(root, "agy");
 copyFileSync(SLEEP, executable); chmodSync(executable, 0o755);

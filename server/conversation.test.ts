@@ -16,7 +16,7 @@ import { claudeImageType } from "./claude-transcript.ts";
 import { toolVerb } from "../src/lib/toolVerbs.ts";
 import { continuesHistory } from "../src/lib/chatRows.ts";
 import type { ConversationTurn } from "../shared/protocol.ts";
-import { agyCatalog, agyToolOutput, parseAgyTranscript } from "./agy.ts";
+import { agyCatalogRows, agyToolOutput, parseAgyTranscript } from "./agy.ts";
 import * as filePool from "./file-pool.ts";
 import { agyStoreFromLocks } from "./agy-store.ts";
 import * as agyStore from "./agy-store.ts";
@@ -4059,7 +4059,7 @@ describe("Agy native ledger through shared paging", () => {
   let root: string, path: string, db: Database;
   const row = (step_index: number, type: string, content = "", extra = {}) => JSON.stringify({ step_index, type, status: "DONE", created_at: "2026-01-01T00:00:00Z", content, ...extra }) + "\n";
   const add = (index: number, type: string, content = "", extra = {}) => {
-    db.query("INSERT OR REPLACE INTO steps VALUES (?)").run(index);
+    db.query("INSERT OR REPLACE INTO steps(idx) VALUES (?)").run(index);
     appendFileSync(path, row(index, type, content, extra));
   };
   const page = () => agyTranscriptPage(path);
@@ -4071,7 +4071,7 @@ describe("Agy native ledger through shared paging", () => {
     mkdirSync(join(root, "conversations"));
     db = new Database(join(root, "conversations", `${session}.db`));
     db.exec("PRAGMA synchronous = OFF");
-    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY)");
+    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
     writeFileSync(path, "");
     forgetTranscriptState();
   });
@@ -4107,13 +4107,56 @@ describe("Agy native ledger through shared paging", () => {
     forgetTranscriptState();
     expect((await page()).activity).toBe("idle");
   });
+  it("ends activity when the person denies a tool, as Agy 1.5.19 then ends the turn", async () => {
+    const denied = (what: string) => ({ status: "ERROR", error: `permission check failed for ${what}: user denied permission to run command:\n${what}\nDo not attempt to circumvent this denial.` });
+    add(0, "USER_INPUT", "remove the flag");
+    add(1, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "rm a1.flag" } }] });
+    expect((await page()).activity).toBe("working");
+    add(2, "GENERIC", "Encountered error in step execution: permission check failed", denied("rm a1.flag"));
+    expect((await page()).activity).toBe("idle");
+    forgetTranscriptState();
+    expect((await page()).activity).toBe("idle");
+    // a tool that failed by itself is no answer of the person's: Agy carries on with the turn
+    add(3, "USER_INPUT", "try a command");
+    add(4, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "false" } }] });
+    add(5, "GENERIC", "Encountered error in step execution", { status: "ERROR", error: "command exited with status 1" });
+    expect((await page()).activity).toBe("working");
+    add(6, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "rm a1.flag" } }] });
+    add(7, "GENERIC", "Encountered error in step execution: permission check failed", denied("rm a1.flag"));
+    expect((await page()).activity).toBe("idle");
+    add(8, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "view_file", args: { AbsolutePath: "/fiction.txt" } }] });
+    expect((await page()).activity).toBe("working");
+  });
+  it("ends activity at the checkpoint a bare /compact writes, as Agy 1.5.19 answers it with nothing else", async () => {
+    const request = (text: string) => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfictional\n</ADDITIONAL_METADATA>`;
+    add(0, "USER_INPUT", request("/compact"));
+    expect((await page()).activity).toBe("working");
+    add(1, "CHECKPOINT", "# Resuming from a compaction");
+    expect((await page()).activity).toBe("idle");
+    // with a message, Agy carries on after its checkpoint
+    add(2, "USER_INPUT", request("/compact then list the files"));
+    add(3, "CHECKPOINT", "# Resuming from a compaction");
+    expect((await page()).activity).toBe("working");
+  });
+  it("ends activity when the person stops a reply, which Agy 1.5.19 keeps only in its database", async () => {
+    add(0, "USER_INPUT", "write a long poem");
+    // the reply being written is a database step the ledger does not have yet
+    db.exec("INSERT INTO steps(idx, status) VALUES (1, 1)");
+    expect((await page()).activity).toBe("working");
+    db.exec("UPDATE steps SET status = 6 WHERE idx = 1");
+    expect((await page()).activity).toBe("idle");
+    forgetTranscriptState();
+    expect((await page()).activity).toBe("idle");
+    add(2, "USER_INPUT", "try again");
+    expect((await page()).activity).toBe("working");
+  });
   it("does not complete activity from a partial, unadmitted or unfinished planner answer", async () => {
     add(0, "USER_INPUT", "one");
     add(1, "PLANNER_RESPONSE", "", { thinking: "saved reasoning" });
     expect((await page()).activity).toBe("working");
     add(2, "PLANNER_RESPONSE", "unfinished", { status: "RUNNING" });
     expect((await page()).activity).toBe("working");
-    db.exec("INSERT INTO steps VALUES (3)");
+    db.exec("INSERT INTO steps(idx) VALUES (3)");
     const final = row(3, "PLANNER_RESPONSE", "complete");
     appendFileSync(path, final.slice(0, -2));
     expect((await page()).activity).toBe("working");
@@ -4121,7 +4164,7 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).activity).toBe("idle");
     appendFileSync(path, row(4, "USER_INPUT", "export ahead of DB"));
     expect((await page()).activity).toBe("idle");
-    db.exec("INSERT INTO steps VALUES (4)");
+    db.exec("INSERT INTO steps(idx) VALUES (4)");
     expect((await page()).activity).toBe("working");
     forgetTranscriptState();
     expect((await page()).activity).toBe("working");
@@ -4162,7 +4205,7 @@ describe("Agy native ledger through shared paging", () => {
   });
   it("replays repeated/backward indices and allows database-only rows", async () => {
     add(0, "USER_INPUT", "one"); add(1, "PLANNER_RESPONSE", "old");
-    db.query("INSERT INTO steps VALUES (?)").run(2);
+    db.query("INSERT INTO steps(idx) VALUES (?)").run(2);
     add(3, "USER_INPUT", "two"); add(4, "PLANNER_RESPONSE", "discard");
     const before = (await page());
     add(3, "USER_INPUT", "replacement");
@@ -4179,7 +4222,7 @@ describe("Agy native ledger through shared paging", () => {
   });
   it("ignores an incomplete tail and does not settle a running row", async () => {
     add(0, "USER_INPUT", "one");
-    db.query("INSERT INTO steps VALUES (1)").run();
+    db.query("INSERT INTO steps(idx) VALUES (1)").run();
     const text = row(1, "PLANNER_RESPONSE", "complete");
     appendFileSync(path, text.slice(0, -3));
     expect((await page()).turns).toHaveLength(1);
@@ -4195,7 +4238,7 @@ describe("Agy native ledger through shared paging", () => {
     const initial = (await page());
     appendFileSync(path, row(1, "PLANNER_RESPONSE", "lagged"));
     expect((await page()).turns).toHaveLength(1);
-    db.exec("INSERT INTO steps VALUES (1)");
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
     const caughtUp = (await page());
     expect(caughtUp.history_id).toBe(initial.history_id);
     expect(caughtUp.turns).toHaveLength(2);
@@ -4210,7 +4253,7 @@ describe("Agy native ledger through shared paging", () => {
     const before = (await page());
     db.exec("DELETE FROM steps WHERE idx=1");
     const cut = (await page());
-    db.exec("INSERT INTO steps VALUES (1)");
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
     expect((await page()).turns).toEqual(cut.turns);
     expect((await page()).history_id).toBe(cut.history_id);
     add(1, "GENERIC", "replacement");
@@ -4267,7 +4310,7 @@ describe("Agy native ledger through shared paging", () => {
       if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
       calls += 1;
       if (calls === call) during();
-      return [...agyCatalog(task.path)] as never;
+      return agyCatalogRows(task.path) as never;
     });
   };
   it("keeps output refs when the ledger's state is forgotten while its catalog is read", async () => {
@@ -4318,7 +4361,7 @@ describe("Agy native ledger through shared paging", () => {
     const initial = await page();
     const inode = fs.statSync(path).ino;
     const oldTail = fs.statSync(path).size - Buffer.byteLength(tail);
-    db.exec("INSERT INTO steps VALUES (3); PRAGMA wal_checkpoint(TRUNCATE)");
+    db.exec("INSERT INTO steps(idx) VALUES (3); PRAGMA wal_checkpoint(TRUNCATE)");
     const prefix = row(0, "USER_INPUT", "new longer") + row(1, "EPHEMERAL_MESSAGE", hidden.slice(7));
     expect(Buffer.byteLength(prefix)).toBe(oldTail);
     writeFileSync(path, prefix + tail + row(3, "USER_INPUT", "next"));
@@ -4358,7 +4401,7 @@ describe("Agy native ledger through shared paging", () => {
     try {
       const greeting = await paneConversation(pane.pane_id);
       expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
-      db.query("INSERT INTO steps VALUES (0)").run();
+      db.query("INSERT INTO steps(idx) VALUES (0)").run();
       expect(await paneConversation(pane.pane_id, undefined, { history_id: greeting.history_id })).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
       writeFileSync(path, row(0, "USER_INPUT", "first prompt"));
       const written = await paneConversation(pane.pane_id);
@@ -4366,17 +4409,17 @@ describe("Agy native ledger through shared paging", () => {
       rmSync(path);
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
       forgetTranscriptState();
-      db.query("INSERT INTO steps VALUES (1)").run();
+      db.query("INSERT INTO steps(idx) VALUES (1)").run();
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
       forgetTranscriptState();
       db.exec("DELETE FROM steps");
-      db.query("INSERT INTO steps VALUES (500)").run();
+      db.query("INSERT INTO steps(idx) VALUES (500)").run();
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
     } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
   });
   it("does not greet on a cold Agy read with only catalog step zero and no ledger", async () => {
     rmSync(path);
-    db.query("INSERT INTO steps VALUES (0)").run();
+    db.query("INSERT INTO steps(idx) VALUES (0)").run();
     const pane = { pane_id: "agy-cold", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
     const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
       panes: [pane], agents: [], layouts: [], tabs: [], workspaces: [], protocol: 1, version: "test",
@@ -4540,7 +4583,7 @@ describe("Agy native ledger through shared paging", () => {
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
         if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) throw new Error("transient WAL copy race");
-        return [...agyCatalog(task.path)] as never;
+        return agyCatalogRows(task.path) as never;
       });
       const recovered = await paneConversation(pane.pane_id, undefined, { history_id: initial.history_id });
       expect(recovered.turns).toHaveLength(2);
@@ -4578,7 +4621,7 @@ describe("Agy native ledger through shared paging", () => {
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
         if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) { renameSync(other, path); throw new Error("transient WAL copy race"); }
-        return [...agyCatalog(task.path)] as never;
+        return agyCatalogRows(task.path) as never;
       });
       utimesSync(join(root, "conversations", `${session}.db`), new Date(), new Date());
       writeFileSync(other, row(0, "USER_INPUT", "OTHER SESSION SECRET") + row(1, "PLANNER_RESPONSE", "OTHER SESSION SECRET"));
