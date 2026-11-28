@@ -5,12 +5,22 @@ import { ChevronDown, ChevronRight, Minus, Plus, RotateCcw, type LucideIcon } fr
 import { DEFAULT_SETTINGS, useSettings, type Settings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { focusInOtherModal } from "../lib/useFocusTrap.ts";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
 import "./SettingsControls.css";
 
 export const SettingsQuery = createContext<readonly string[]>([]);
 
 export const SettingsBare = createContext<boolean | "rows">(false);
+
+/**
+ * A touch screen with a phone's short side (500px or less; the smallest tablet's is 744), in either orientation:
+ * no wheel, no keyboard, no large screen.
+ */
+const TOUCH_PHONE_QUERY = "(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)";
+
+/** Settings a phone cannot use are left out there, without a word about why. */
+export const useTouchPhone = (): boolean => useMediaQuery(TOUCH_PHONE_QUERY);
 
 const folded = (text: string): string => text.normalize("NFKC").toLocaleLowerCase();
 
@@ -328,6 +338,10 @@ function RowSentence({ row, drawn, children }: { row: HTMLElement; drawn: RefObj
       window.removeEventListener("resize", place);
     };
   }, [row, drawn]);
+  // a copy made while its sentence is already scrolled starts where the sentence is, not at its top
+  useLayoutEffect(() => {
+    if (copy.current && box.current) copy.current.scrollTop = box.current.scrollTop;
+  }, [at]);
   const cut = at === null || at.holes.length === 0 ? undefined
     : `path(evenodd, "M0 0H${at.width}V${at.height}H0Z${at.holes.map((hole) => ` M${hole.left} ${hole.top}H${hole.right}V${hole.bottom}H${hole.left}Z`).join("")}")`;
   return createPortal(

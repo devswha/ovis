@@ -1,16 +1,21 @@
 # Linking devices with an account
 
-Signing in to an account lets one approval add a device to every PC of that account, and one tap
-remove a lost device from all of them. The account only finds PCs and carries messages: who gets
-into a PC is still decided by that PC's own device list (`devices.json`), as with
+Signing in to an account opens every PC of that account on the device, and one tap removes a lost
+device from all of them. With Step 2 on, the default ([Turning Step 2 off](#turning-step-2-off)), a PC
+in an account lets in the devices the account service lists for that account (its snapshot), and
+each PC keeps its own approve and block. With Step 2 off, the account only finds PCs and carries
+messages: who gets into a PC is decided by that PC's own device list (`devices.json`), as with
 [pairing through the relay](relay.md#who-gets-in). This page is the contract between the PC
 (`server/account/`), the apps and the account service. The code is in
 [`shared/account-records.ts`](../shared/account-records.ts); tests use the in-memory service in
 [`shared/account-service-fake.ts`](../shared/account-service-fake.ts).
 
 In the apps: the iPhone and Android apps open on the account's sign-in, and a first sign-in makes the
-account ([Sign-in methods](#sign-in-methods)). A new device then joins the account's PCs with one
-approval on a device already in it that drives the PC asked: the new device leads with **Get approved
+account, or joins the account that already has its verified email
+([Sign-in methods](#sign-in-methods)). A PC with Step 2 on joins the account with one press of **Add this PC to my
+account** on its own page ([In one press](#adding-a-pc)), and the account's devices then open it.
+On a PC with Step 2 off, a new device joins the account's PCs with one approval on a device already
+in it that drives the PC asked: the new device leads with **Get approved
 on a device you already use**, the device in use asks **Add a new device?** and has its person pick the
 number the new device shows, and the new device confirms **The numbers match**
 ([Who may admit a device](#who-may-admit-a-device)). The approver's signed `add` then reaches each PC
@@ -25,8 +30,11 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 
 ## Rules
 
-1. **`devices.json` is the only authority.** The account service and the records it carries never
-   admit a device by themselves. **Revoke** and **Revoke all** on the PC always work and always win.
+1. **The PC decides who gets in.** With Step 2 off, `devices.json` is the only authority: the
+   account service and the records it carries never admit a device by themselves. While a code made
+   for an account lives, a link also needs the service's admission for its key, on top of that code
+   ([The account's word](#the-accounts-word)), with Step 2 on or off. With Step 2 on,
+   the PC also lets in the devices on the account's snapshot ([Turning Step 2 off](#turning-step-2-off)). **Revoke** and **Revoke all** on the PC always work and always win.
 2. **One account key per client.** A client (phone app, browser, the desktop app's view of other
    PCs) holds one ECDSA P-256 key for the account, made by WebCrypto as non-extractable and kept in
    its own IndexedDB database (`ovis-account`). On every PC of the account that key is the device's
@@ -50,7 +58,9 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
    (`server_id`, a name, the PC's relay public key and the relay it is reached through; no account
    or device keys), a mailbox of signed records per PC, and admission requests. First-link
    admission trusts it: while a code made to put a PC in an account lives, its word on a device's
-   key lets that device in ([The account's word](#the-accounts-word)).
+   key lets that device in ([The account's word](#the-accounts-word)). With Step 2 on, the PC also
+   trusts the service's snapshot of the account's devices: a device it lists gets in unless the PC
+   blocks it.
 8. **Tailscale is not membership.** A PC found on your Tailscale is added over SSH (Add a connection →
    Tailscale, [remote-pcs.md](remote-pcs.md)), and one an older Ovis added through the relay with a code that
    PC handed over to your own Tailscale login is a paired device of that PC. Neither is an account member by itself: membership comes only from the
@@ -577,7 +587,9 @@ making them members of the destination):
   the service, and answers `200 { "state": "prepare", "pc": { "server_id", "public_key", "relay",
   "name"? } }`: what the window lists in the destination (`PUT /v1/pcs/{server_id}`) before it
   admits it (`POST /v1/pcs/{server_id}/admit`) with its own sign-in. `provider` is how that sign-in
-  was made; the PC names it for its relay pass once it is in the destination.
+  was made; the PC names it for its relay pass once it is in the destination. `from`, sent by the
+  automatic move out of a gone account, is the account it saw gone: a PC no longer in it answers
+  `409 source_changed` and starts nothing.
 - `{ "into" }` takes the destination's admission, asks for a relay pass under it, and switches the
   binding in one write: `200 { "state": "moved", "account" }`. `200 { "state": "sign_in", "account" }`
   when no admission waits yet (the window lists and admits the PC first); `202 { "state": "pending" }`
@@ -593,8 +605,14 @@ the old account (`POST /v1/pcs/{server_id}/leave`) until that answers 204, and o
 journal. A move given up answers `aborted` with its `reason`: `cancelled`, `relay_limit` (the
 destination has no relay slot for another PC), `list_account` (either account keeps a signed list,
 which this move does not support), `listing_changed` (the destination's listing changed before the
-switch) or `binding_changed` (the PC left its account meanwhile). A move given up never removes the
-destination's listing: the window says the PC is still listed there, to remove there if it is not
+switch) or `binding_changed` (the PC left its account meanwhile). An old account that no longer
+exists (`403 not_listed` with `account_gone`: deleted, or folded into the account of its verified
+email) does not stop the switch: there is nothing left to apply from it. Outside a move such a PC stays
+bound to it, rows and all, and `GET /api/account/status` says `account_gone: true`: its own window,
+signed in to another account, moves it there with no question, at once after a sign-in there, else
+within a minute, unless a move there was given up. A removal by an account that still exists never
+says `account_gone`: the PC leaves as before, during a move too (`binding_changed`). A move given up
+never removes the destination's listing: the window says the PC is still listed there, to remove there if it is not
 wanted. `GET` answers `{ "into" }`, the destination of a move under way (else `null`), and while the
 PC stays in its account the last move given up as `aborted`. One press still refuses to move a PC
 that is already in an account.
@@ -932,7 +950,7 @@ typed and nothing is approved on the PC. Because the code admits whoever holds i
 - The QR code is shown alone. No code to type is made for it (`POST /api/relay/code` is not sent):
   a typed code would have the same power, putting the PC in the account of whoever types it at
   app.ovis.sh, and is far easier to read off a screen, a recording or a clipboard than a QR code
-  is to scan. Its six-digit code is its own, never one the Tailscale tab or Pair with a code showed as digits, and
+  is to scan. Its six-digit code is its own, never one Pair with a code showed as digits, and
   **New code** ends it and asks for the offer again (no `POST /api/devices/pair/start`). A device
   without a camera pairs with the code under the relay tab's Pair with a code, or the PC is added by signing in on it (below).
 - While the QR code is up, and while a notice is, the page reads `GET /api/account/status` and the
@@ -1160,15 +1178,13 @@ wait: for the PC the wait listed (the PC's address must still answer for it, and
 again), with exactly the sign-in just made, never one another tab stored meanwhile. A second refusal
 leaves the wait with no offer (it offers it once) and says why that press added nothing.
 
-The account's other devices are told: the service sends them its usual push, and at the top of the
-opened Ovis a notice names the new PC (only on a device that first signed in to the account before the
-PC was added, by that first sign-in's `signed_in_at`, kept on the device: a device that joins later finds it already
-in the account, and a later sign-in, such as Sign in again to remove the PC, keeps it told), with **I didn't add this**, which removes it from the
-account's list at once (`DELETE /v1/pcs/{server_id}`); its close button only hides it. The overview
-page shows neither: it lists the PC as any other, with no quick **Open** while it is new unless this
-device paired with it by hand (then **Open** is the person's own tap). A PC added under the first-PC
-exception is told, once, to the first devices that join the account after it (`admitted_before_you`
-on its directory entry), however much later. For 24 hours (`new_until` on its directory entry) the
+The account's other devices are told: the service sends them its usual push, and the account's list of
+PCs in Settings marks the new PC **New PC**; neither the sidebar nor the top of the opened Ovis shows
+a notice for it. The overview page lists the PC as any other, with no quick **Open** while it is new
+unless this device paired with it by hand (then **Open** is the person's own tap). A PC added under
+the first-PC exception (`admitted_before_you` on its directory entry) never opens by itself on the
+devices that join the account after it, except where an older build's notice for it was closed
+(**Yes**) there. For 24 hours (`new_until` on its directory entry) the
 PC is marked new on them: it is never selected or opened by itself and no device signs in to it on
 its own. A load or a reload of its own page (where a tap on its row in My PCs leads) only puts up
 its join sheet. So does a launch that picks it, asking it nothing, when this device may sign in to
@@ -1557,7 +1573,7 @@ is what authenticates the PC.
 ## On the PC
 
 - Membership lives on the rows of `devices.json` (`account`, `added_by`); the PC's account is the
-  account of its members. Tombstones live beside it, in `account-tombstones.json` (readable by your
+  one its binding in `account-pc.json` names. Tombstones live beside it, in `account-tombstones.json` (readable by your
   user only), each with the signed `remove`s that made it, as received, one per signer (at most
   8). A tombstone file that will not parse is not an empty one: account records are then
   refused (`account_unavailable`) until it is restored, and so are a code started through the relay
@@ -1656,6 +1672,15 @@ the pending request beside the device. Choose **Revoke** there to stop its acces
 Step 2 is on by default. Only the exact value `0` turns it off. An unset or empty value, `1`,
 `false`, and all other values leave it on.
 
+Four places say whether Step 2 is on. Both the service and the PC can turn it off, so both are kept:
+
+| where | what | when it is off |
+|---|---|---|
+| account service | its Step 2 switch | a listed PC gets `step2_off` on its snapshot read, and account devices wait |
+| PC | `OVIS_ACCOUNT_OPENS_ALL` | only `0` turns it off (below) |
+| PC | `service_step2` in `account-pc.json` | the service's last word for this binding (`off`, `revision`), kept on disk |
+| app | the PC offers `account-opens-all/1` | the app never asks the service to add the PC in one press |
+
 - **herdr plugin:** Set `OVIS_ACCOUNT_OPENS_ALL=0` in
   `~/.config/herdr/plugins/config/devswha.ovis/.env`, then restart only the Ovis plugin.
 - **Desktop app:** There is no in-app switch yet. If you launch Ovis yourself, set
@@ -1663,6 +1688,7 @@ Step 2 is on by default. Only the exact value `0` turns it off. An unset or empt
 
 ### The account's signed list on a PC
 
+The signed list is frozen: it is off in production for every account and will be removed later.
 An account may have a [signed list](account-list.md) of its devices and PCs: every entry is signed by
 a member, and a member checks each one itself. The account service stores the list and decides which
 accounts have one. A PC follows the list in one of two ways.
@@ -2483,7 +2509,8 @@ OAuth's authorization code flow with PKCE, `S256` only:
    types or scans it on any device, chooses GitHub or Google there, signs in, and confirms on the
    page in the same browser; the polls are the same. A client refuses an answer naming any other
    page, and shows no QR code for a link carrying another code. Signing in this way adds no PC and
-   no device: adding still needs an approval on a device already in the account. The start may
+   no device: the service admits no PC on such a sign-in (`own_sign_in_required`,
+   [In one press](#adding-a-pc)). The start may
    carry `label` (1-48 characters, no control characters) and `os`, which the page's confirmation
    shows (Who is asking, below); a provider's own device start takes neither.
    The relay tab of Add a connection signs in this way too, from its own Sign in rather than Settings:
@@ -2509,7 +2536,8 @@ service that has no Google client.
 GitHub asks for `read:user user:email` and Google for `openid email`. The service keeps none of
 the provider's tokens, and no email address, name or GitHub login, past the sign-in: only a keyed
 fingerprint of the verified address (GitHub's primary verified one, Google's when `email_verified`),
-an HMAC-SHA256 under a key only the service holds, for the hint below. From Google's identity token it reads `sub` (the account's key for that
+an HMAC-SHA256 under a key only the service holds, so a new sign-in with that email can join the
+account that already has it, under the conditions below. From Google's identity token it reads `sub` (the account's key for that
 Google user) and its email, checks `iss`, `aud` and `exp` (and, in the redirect sign-in, the `nonce` it sent; Google's
 device flow carries none), and drops the rest.
 
@@ -2526,10 +2554,8 @@ before, or keeps a signed list; otherwise it makes a new account. A known identi
 empty may be folded the same way into the account of its email (`how: "fold"`). Every device of the
 account is rung. When the service cannot check the email at all it answers `error=email_unavailable`
 (400 `email_unavailable` to the Apple grant and to a device poll): the client says it could not check the
-email and offers the sign-in again, which is no refusal. A service with linking off ignores `link`;
-one started with `create=ask` there comes back with `error=existing_account&existing_provider=<provider>`
-instead of making an account, and one started with `create=never` with `error=no_account` when there's
-no account to sign in to. A signed-in person adds another method on purpose, from Settings:
+email and offers the sign-in again, which is no refusal. A service with linking off ignores `link`.
+A signed-in person adds another method on purpose, from Settings:
 
 | request | body | answer |
 |---|---|---|
@@ -2684,6 +2710,18 @@ The service rings the account's other subscribed devices when a PC joins the dir
 `POST /v1/admissions`. Every ring is the same payload,
 `{ "pane_id": null, "title": "Ovis", "body": "Your Ovis account has news", "tag": "ovis-account" }`,
 with nothing about which device or PC: the app asks its PCs.
+
+The phone apps put one ([native-app.md](native-app.md#push-in-the-app), `src/lib/account/doorbell.ts`): signed in,
+with notifications already allowed (it never asks for them; turning a PC's alerts on, which does, puts it too), the
+app subscribes at the push relay for this key in a slot of its own apart from every PC's, and puts it with the
+sign-in, again when the endpoint or keys change; it records what it puts before the PUT goes. Every end of that
+sign-in on the device sends `DELETE /v1/push` with the sign-in's own token first, once a PUT under way has landed: a
+sign-out (before `POST /v1/signout`), Sign out every device (before `POST /v1/signout/all`), and a sign-in that takes
+its place (adding a way in, signing in again in place). The service keeps a subscription after its sign-in ends. A browser puts none, as the
+service takes only the relay's endpoints. A tapped ring opens the app, which reads `GET /v1/admissions` and opens
+the newest join of the last 90 seconds (`PAIR_APPROVAL_MS`) waiting at a PC this device is paired with: that PC's
+page shows its approval card (`remote-pairings`, "Who may admit a device"), and the number pick is unchanged. With
+none waiting, the app only opens.
 
 Limits: an account lists at most 100 PCs (409 `directory_full`), rings for admissions 10 times
 and makes 600 requests in 10 minutes (429 `too_many_admissions`, 429 `rate_limited`), and holds at
@@ -2863,9 +2901,11 @@ Seoul, South Korea", leaving out what is unknown ([Adding a PC](#adding-a-pc), "
   sign with it.
 - **Someone who gets a person to type their device code at GitHub** (device-code phishing, true of
   every RFC 8628 sign-in) gets a sign-in to that person's account: they can list, rename and remove
-  its PCs in the directory, fill mailboxes, post admissions and spend the ring budget. They still
-  cannot add a device to a PC: that takes a member's signature and the PC's own `devices.json`, and
-  a join is still compared digit by digit on a device already linked. The page asks to enter a
+  its PCs in the directory, fill mailboxes, post admissions and spend the ring budget. Such a
+  sign-in can't add a PC (`own_sign_in_required`). With Step 2 off it can't add a device to a PC
+  either: that takes a member's signature and the PC's own `devices.json`, and a join is compared
+  digit by digit on a device already linked. With Step 2 on, a PC lets in what the account's
+  snapshot lists, so this rests on the service's rules for which keys it lists. The page asks to enter a
   code only if this page showed it, and GitHub's page names the app (Ovis).
 
 ## What a device remembers of its PCs
