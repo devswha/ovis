@@ -15,6 +15,8 @@ import { AccountPcError, enrollOnPc, keepRemovals, PEER_STATUS_MS, linkThisDevic
 import { deleteAccount as deleteAccountOf, holdingSessionStore, installSignInAgain } from "../account/deleteAccount.ts";
 import type { LeaveOutcome, Shown } from "../account/hostedSignIn.ts";
 import { leaveAccount } from "../account/leave.ts";
+import { watchAccountDoorbell } from "../account/doorbell.ts";
+import { serverIdOfPath, serverScopePath } from "../shellMode.ts";
 import { nativeSignIn, nativeSignInAvailable, SignInNotWanted } from "../account/native.ts";
 import { deviceOs, thisDeviceLabel } from "../phone.ts";
 import { currentLocale, t } from "../i18n.ts";
@@ -90,6 +92,14 @@ export function createAccountController(mount: RelayShellMount, view: {
     : new AccountService({ store: accountStore, ...(mount.accountFetch ? { fetch: mount.accountFetch } : {}) });
   const label = mount.label ?? thisDeviceLabel();
   const open = mount.open ?? openRelayTransport;
+  // the account's doorbell on this phone, from the shell's own pages (account/doorbell.ts); a tapped ring opens its PC
+  // here, and from the moment one is being answered the page opens nothing by itself (`ringing`, shell.tsx's launch)
+  let ringing = false;
+  let stopDoorbell: (() => void) | undefined;
+  if (accountService !== null) {
+    const navigate = mount.navigate ?? ((path: string) => window.location.assign(path));
+    stopDoorbell = watchAccountDoorbell({ service: account, devices: () => store.list(), here: () => serverIdOfPath(window.location.pathname), open: (serverId) => navigate(serverScopePath(serverId)), ringing: () => { ringing = true; } });
+  }
   const forgotten = new Map<string, number>();
   const running = new Map<Promise<unknown>, string>();
   // the cancels of the enrollments running now, by PC: a Forget or a leave also ends what each has out (a request to
@@ -251,6 +261,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   const dispose = (): void => {
     if (refreshTimer !== undefined) { clearInterval(refreshTimer); refreshTimer = undefined; }
     document.removeEventListener("visibilitychange", seen);
+    stopDoorbell?.();
   };
   const invalidate = (): void => { deletion = undefined; generation++; directory = []; dropKnownPcs(); accountView = { kind: "signed-out", error: null }; armRefresh(); };
   /**
@@ -534,8 +545,9 @@ export function createAccountController(mount: RelayShellMount, view: {
       if (pending?.link !== undefined) {
         if (pending.pc !== undefined) toPc?.(pending.pc);
         const result = await methods.finish({ ...pending, link: pending.link }, returned);
-        ended?.(pending.pc === undefined ? undefined : {
-          provider: pending.provider, refused: result.error === null ? null : signInFailure(result.error),
+        if (pending.pairing !== undefined) carried?.(pending.pairing);
+        ended?.(pending.pc === undefined && pending.pairing === undefined ? undefined : {
+          provider: pending.provider, refused: result.error === null || pending.pairing !== undefined ? null : signInFailure(result.error),
         });
         await refresh(true, false, "skip");
         return;
@@ -919,7 +931,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   const listedNow = (): Promise<readonly AccountProvider[]> => answered().then((said) => said.listed);
   return { dispose, get state() { return accountView; }, get directory() { return directory; },
     get openKey() { return accountView?.kind === "signed-in" && listedFor?.epoch === generation ? listedFor.openKey : null; },
-    get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, reread, stored, storedAccount, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
+     get signedInAs() { return accountView?.kind === "signed-in" ? shownFor : undefined; }, /** a tapped ring of the account is answered on this page (account/doorbell.ts) */ get ringing() { return ringing; }, enabled: accountService !== null, providers, offered: offeredNow, listed: listedNow, load, refresh, refreshNow, reread, stored, storedAccount, signIn, signInAgain, signOut, leave, deleteAccount, signOutEverywhere, freshSignIn, prepare, enroll, cancelEnrollment, armRefresh,
     methods: methods.methods, addMethod: (provider: AccountProvider, shown: AccountSession, pc?: string) => methods.addMethod(provider, shown, pc === undefined ? undefined : { pc }), removeMethod: methods.removeMethod, notMe: methods.notMe, signInAgainForMethod: methods.signInAgain,
     get methodsChange() { return methods.last; } };
 }
