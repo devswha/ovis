@@ -26,14 +26,16 @@ export const userText = (turn: ConversationTurn): string => turn.parts.filter((p
 
 /**
  * On touch a message's time and copy row wait for a tap on the message (ChatView.css): a tap on its
- * words shows them and a second hides them. A tap on a control or a link, or one that ends a
- * selection, is not for the row.
+ * words shows them and a second hides them. A tap on a control, a link, the time or a diagram,
+ * one inside a dialog the message opened, or one that ends a selection, is not for the row.
  */
 function useMetaTap() {
   const [open, setOpen] = useChatRowToggle("meta-open", false);
   const onClick = (event: MouseEvent<HTMLElement>): void => {
     if (window.matchMedia?.("(pointer: coarse)").matches !== true) return;
-    if ((event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [contenteditable=true]") !== null) return;
+    // a dialog drawn through a portal (a diagram's lightbox) passes its clicks up the React tree
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    if ((event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [tabindex], [contenteditable=true], .markdown-mermaid") !== null) return;
     if (window.getSelection()?.isCollapsed === false) return;
     setOpen(!open);
   };

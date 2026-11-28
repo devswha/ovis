@@ -127,4 +127,15 @@ describe("an assistant turn's TXT copy derives its words only when copied", () =
     await act(async () => { page.one(".chat-turn-agent p").click(); });
     expect(turn.hasAttribute("data-meta-open")).toBe(false);
   });
+
+  it("leaves the copy row alone for a tap on a link, and for any click with a mouse", async () => {
+    await renderTurn(assistantTurn(["See [the docs](https://example.com/docs)."]));
+    const turn = page.one(".chat-turn-agent");
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({ matches: query === "(pointer: coarse)" }) });
+    await act(async () => { page.one(".chat-turn-agent a").dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event); });
+    expect(turn.hasAttribute("data-meta-open")).toBe(false);
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: () => ({ matches: false }) });
+    await act(async () => { page.one(".chat-turn-agent p").click(); });
+    expect(turn.hasAttribute("data-meta-open")).toBe(false);
+  });
 });
