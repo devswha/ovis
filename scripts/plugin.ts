@@ -419,8 +419,12 @@ function recordedServer(pid: number): "ours" | "replaced" | "unrecorded" {
   const birth = parseBirth(owner.birth);
   if (birth !== null && birth.platform === process.platform) return now.state === "unknown" || now.birth.value === birth.value ? "ours" : "replaced";
   if (owner.birth_unknown !== true) return "unrecorded";
-  if (recordedAt < Date.now() - uptime() * 1000 - 1000) return "replaced";
-  return now.state === "identified" && startedAfter(now.birth.value, recordedAt) ? "replaced" : "ours";
+  return birthlessReplaced(recordedAt, now.state === "identified" && startedAfter(now.birth.value, recordedAt)) ? "replaced" : "ours";
+}
+
+/** A record start wrote without a birth names another process now: it is from before this boot, or that process started after it. */
+function birthlessReplaced(recordedAt: number, startedAfterRecord: boolean): boolean {
+  return recordedAt < Date.now() - uptime() * 1000 - 1000 || startedAfterRecord;
 }
 
 /**
@@ -758,7 +762,7 @@ type StopDependencies = {
   readonly processTable: typeof windowsProcessTable;
   readonly isAlive: (pid: number) => boolean;
   /** `started`: the creation time the stop verified, which the process must still have when it is ended */
-  readonly terminateTree: (pid: number, started?: number) => { status: number | null; error: Error | undefined; stderr: string; replaced?: boolean };
+  readonly terminateTree: (pid: number, started?: number) => { status: number | null; error: Error | undefined; stderr: string };
 };
 
 const stopDependencies: StopDependencies = {
@@ -811,7 +815,8 @@ export async function stop(dependencies: StopDependencies = stopDependencies, { 
     settleStateDir();
     if (ifDown) {
       followSavedPort();
-      if (await health()) {
+      // the bridge's own answer, as the full one needs herdr: with herdr down the server still runs, and answers again once herdr is back
+      if (await health() || await appOnPort()) {
         process.stdout.write(`Ovis already running at ${origin}\n`);
         return 0;
       }
@@ -829,11 +834,13 @@ function pidReused(pid: number): number {
   return 0;
 }
 
-function recordedWindowsBirth(pid: number): number | null {
+/** The owner record start wrote for `pid` on Windows: its creation time, or that it has none, and when it was written. */
+function recordedWindowsOwner(pid: number): { birth: number | null; birthless: boolean; recordedAt: number } | null {
   try {
-    const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown };
+    const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown; birth_unknown?: unknown };
+    if (owner.pid !== pid) return null;
     const birth = parseBirth(owner.birth);
-    return owner.pid === pid && birth?.platform === "win32" ? Number(birth.value) : null;
+    return { birth: birth?.platform === "win32" ? Number(birth.value) : null, birthless: owner.birth_unknown === true, recordedAt: statSync(OWNER_FILE).mtimeMs };
   } catch { return null; }
 }
 
@@ -852,12 +859,17 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
     const owner = processes.find(row => row.pid === pid);
     // The identity start recorded (the pid and the creation time Windows gives it) decides, whichever installation
     // folder runs this stop: herdr plugin update builds the new version in a new one while the old server runs on.
-    const birth = recordedWindowsBirth(pid);
+    const record = recordedWindowsOwner(pid);
+    const birth = record?.birth ?? null;
     const identified = owner?.started !== undefined && (birth !== null
       ? owner.started === birth
       : owner.started <= recordedAt && startedByThisPlugin(owner.path ?? "", windowsArgv(owner.commandLine ?? "")));
-    // proved only by a creation time recorded and read that differ: an unread table or a record without one proves nothing
-    if (owner?.started !== undefined && birth !== null && owner.started !== birth) return pidReused(pid);
+    // what recordedServer calls replaced, where the start goes on: a creation time recorded and read that differ, or a
+    // record without one that is from before this boot or older than the process that holds the pid. An unread table proves nothing
+    const reused = birth !== null
+      ? owner?.started !== undefined && owner.started !== birth
+      : record?.birthless === true && birthlessReplaced(record.recordedAt, owner?.started !== undefined && owner.started > record.recordedAt);
+    if (reused) return pidReused(pid);
     if (!owner || !identified
       || !existsSync(PID_FILE) || statSync(PID_FILE).mtimeMs !== recordedAt
       || Number(readFileSync(PID_FILE, "utf8").trim()) !== pid) {
@@ -869,9 +881,9 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
       return member ? [member] : [];
     })];
     // Windows has no Unix process groups or graceful SIGTERM: include the supervisor and bridge.
+    // a handle whose creation time is not the table's ends nothing and fails the stop, keeping the record: the table's time
+    // (CIM, through local time) can be an hour off the handle's around the end of daylight saving time
     const killed = dependencies.terminateTree(pid, owner.started);
-    // the server exited after the table was read, and its number went to another process, which was left alone
-    if (killed.replaced === true) return pidReused(pid);
     if (killed.status !== 0 && recordedPid() !== null) {
       process.stderr.write(`could not stop Ovis: ${killed.error?.message ?? killed.stderr.trim()}\n`);
       return 1;

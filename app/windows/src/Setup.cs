@@ -265,6 +265,17 @@ namespace Ovis
             return (output ?? "").Split('\n').Select(line => line.Trim()).Any(line => line.StartsWith("stopped ", StringComparison.Ordinal) && line.Contains("(pid "));
         }
 
+        /// <summary>
+        /// A `plugin.ts stop` that failed, which Start reports. A plugin from before `stop --if-down` (`older`) also says
+        /// "could not verify the recorded Ovis process" for a pid another program reused, which the start then passes
+        /// over: for one, as before, that line is no failure. A newer plugin says a reused pid is another process's and
+        /// exits 0, and keeps that line for a pid it could not tell.
+        /// </summary>
+        public static bool StopFailed(int status, string output, bool older)
+        {
+            return status != 0 && !(older && (output ?? "").IndexOf("could not verify the recorded Ovis process", StringComparison.Ordinal) >= 0);
+        }
+
         public static bool BridgeHealth(string json)
         {
             try

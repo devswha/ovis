@@ -272,10 +272,9 @@ namespace Ovis
         /// A recorded process that lives but does not answer gets the plugin's verified stop first, whether herdr runs or
         /// not: with herdr down, the start herdr's startup hook runs would refuse it. One that answers its bridge while
         /// herdr is down is left to answer again once herdr is back. The stop is told --if-down: a start may be bringing
-        /// its server up meanwhile, and the stop leaves it running once it answers. Every stop that exits nonzero failed: one
-        /// that finds the recorded pid is another program's now (its creation time differs) says so and exits 0, and
-        /// "could not verify the recorded Ovis process" means it could not tell, when the start would refuse that process
-        /// too (scripts/plugin-stop-identity.test.ts).
+        /// its server up meanwhile, and the stop leaves it running once it answers. A stop that finds the recorded pid is
+        /// another program's now says so and exits 0; one that exits nonzero failed (Setup.StopFailed), also when it could
+        /// not tell whose the pid is (scripts/plugin-stop-identity.test.ts).
         /// </summary>
         public async Task Start()
         {
@@ -288,8 +287,9 @@ namespace Ovis
             {
                 var stop = await PluginCommand(plugin, "stop", Append, true, 120, "--if-down");
                 // a plugin from before --if-down refuses the flag as a usage error, and runs nothing
-                if (stop.Status == 2) stop = await PluginCommand(plugin, "stop", Append);
-                if (stop.Status != 0)
+                var older = stop.Status == 2;
+                if (older) stop = await PluginCommand(plugin, "stop", Append);
+                if (Setup.StopFailed(stop.Status, stop.Output, older))
                 {
                     Fail(Lang.L("Could not stop the Ovis server.", "Ovis 서버를 멈추지 못했습니다."));
                     return;

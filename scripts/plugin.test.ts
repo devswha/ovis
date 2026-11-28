@@ -586,6 +586,22 @@ describe("starts at the same moment", () => {
     }
   }, 30_000);
 
+  it("stop --if-down leaves alone a recorded server whose bridge answers while herdr is away (#4006)", async () => {
+    // with herdr down the full health check fails; the bridge's own answer (scope=bridge) still says the app runs
+    const ours = serveOffRealPorts({ hostname: "127.0.0.1", port: 0, fetch: (request) => new URL(request.url).searchParams.get("scope") === "bridge" ? Response.json(BRIDGE_HEALTH) : Response.json({ ok: false, error: { message: "herdr is not running" } }, { status: 503 }) });
+    const { server } = recordedSleeper((pid) => { const reading = readProcessBirth(pid); return reading.state === "identified" ? reading.birth : null; });
+    const alive = () => { try { process.kill(server.pid!, 0); return true; } catch { return false; } };
+    try {
+      const stopped = await run("stop", { PORT: String(ours.port) }, { args: ["--if-down"] });
+      expect(stopped.exitCode, stopped.err).toBe(0);
+      expect(alive(), "regression: a server that answers without herdr was ended").toBe(true);
+      expect(readFileSync(join(scratch, "state", "server.pid"), "utf8")).toBe(`${server.pid}\n`);
+    } finally {
+      try { process.kill(-server.pid!, "SIGKILL"); } catch {}
+      await ours.stop(true);
+    }
+  }, 30_000);
+
   it("stop the server they spawned when its record cannot be written, so none runs unrecorded", async () => {
     mkdirSync(join(scratch, "state", "server.owner"), { recursive: true });
     const root = join(scratch, "root");

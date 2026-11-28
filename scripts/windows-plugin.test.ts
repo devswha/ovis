@@ -276,7 +276,8 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
       expect(() => process.kill(unrelated.pid, 0)).not.toThrow();
       await run("stop");
       // Simulate PID reuse after the process table was read: the table names the server, but the live process that holds
-      // the number now started at another time. The real CLI checks that on the process's handle and ends nothing (#4006).
+      // the number now started at another time. The real CLI checks that on the process's handle, ends nothing and fails
+      // keeping the record: the table's time and the handle's can also differ by the DST hour for the server itself (#4006).
       const preload = join(scratch, "stop-boundaries.ts");
       {
         writeFileSync(join(state, "server.pid"), String(unrelated.pid));
@@ -297,10 +298,11 @@ it.skipIf(process.platform !== "win32")("starts after its launcher exits, stops 
           { cwd: root, windowsHide: true, env, stdout: "pipe", stderr: "pipe" });
         const [out, err, code] = await Promise.all([new Response(stop.stdout).text(), new Response(stop.stderr).text(), stop.exited]);
         expect(out, "regression (fails on main): taskkill was sent to a number another process holds now").not.toContain("simulated tree termination");
-        expect(code, out + err).toBe(0);
-        expect(out).toContain(`Ovis is not running (pid ${unrelated.pid} now belongs to another process)`);
+        expect(code, out + err).toBe(1);
+        expect(err).toContain("could not stop Ovis: pid");
+        expect(out, "a mismatch on the handle is never reported as a reused pid").not.toContain("belongs to another process");
         expect(() => process.kill(unrelated.pid, 0)).not.toThrow();
-        expect(existsSync(join(state, "server.pid")), "the record of a server that is gone is forgotten").toBe(false);
+        expect(existsSync(join(state, "server.pid")), "the record is kept").toBe(true);
       }
     } finally {
       unrelated.kill(); await unrelated.exited;

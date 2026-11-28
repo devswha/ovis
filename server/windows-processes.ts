@@ -95,9 +95,9 @@ const FILETIME_EPOCH_MS = 11_644_473_600_000n;
  * `taskkill /t /f` on `pid`. Given `started` (the creation time in ms a process table read gave, which the caller
  * verified), only through a handle to the process held until taskkill returns, whose own creation time must be that one:
  * Windows never hands a number on while a handle to its process is open, so a process that exited after the table was
- * read, its number since given to another, is never the one ended: `replaced` then, and nothing is ended.
+ * read, its number since given to another, is never the one ended. A time that differs ends nothing and fails.
  */
-export function terminateWindowsTree(pid: number, started?: number): { status: number | null; error: Error | undefined; stderr: string; replaced?: boolean } {
+export function terminateWindowsTree(pid: number, started?: number): { status: number | null; error: Error | undefined; stderr: string } {
   let release = (): void => {};
   if (started !== undefined) {
     const kernel = dlopen(join(process.env["SystemRoot"] || process.env["windir"] || "C:\\Windows", "System32", "kernel32.dll"), {
@@ -120,7 +120,7 @@ export function terminateWindowsTree(pid: number, started?: number): { status: n
     }
     if (Number(times.readBigUInt64LE(0) / 10_000n - FILETIME_EPOCH_MS) !== started) {
       release();
-      return { status: 1, error: undefined, stderr: `pid ${pid} is no longer the process that was checked, so nothing was ended`, replaced: true };
+      return { status: 1, error: undefined, stderr: `pid ${pid} is no longer the process that was checked, so nothing was ended` };
     }
   }
   try {

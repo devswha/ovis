@@ -72,6 +72,22 @@ it("leaves alone a process that only holds the recorded pid, even one whose comm
   }
 }, 60_000);
 
+// the cases scripts/plugin.ts recordedServer calls replaced, where the start goes on: Ovis for Windows' Start must not
+// stop at the stop before it, also with herdr down
+it("says a record without a creation time names another process now, when that process started after the record or the record is from before this boot (#4006)", async () => {
+  for (const [shape, rowStarted, aged] of [["started after the record", Date.now() + 60_000, false], ["record from before this boot", 1, true]] as const) {
+    const scratch = scratchWithRecord(process.pid);
+    try {
+      if (aged) utimesSync(join(scratch, "state", "server.owner"), new Date(0), new Date(0));
+      const { code, out, err } = await runStop(scratch, windowsCase(rowStarted, oldFolderServer));
+      expect(code, err).toBe(0);
+      expect(JSON.parse(out.trim().split("\n").at(-1)!), `${shape}\n${err}`).toEqual({ result: 0, stopped: false });
+      expect(out, shape).toMatch(new RegExp(`^Ovis is not running \\(pid ${process.pid} now belongs to another process\\)$`, "m"));
+      expect(existsSync(join(scratch, "state", "server.pid")), shape).toBe(false);
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
+  }
+}, 60_000);
+
 it("fails, keeping the record, when it cannot read who holds the recorded pid: never says the pid is another process's (#4006)", async () => {
   const scratch = scratchWithRecord(process.pid, { platform: "win32", value: "1700000000000" });
   try {
@@ -94,7 +110,7 @@ it.skipIf(process.platform !== "win32")("ends a process only through a handle wh
     const started = Number(birth.birth.value);
     const other = terminateWindowsTree(server.pid!, started + 1);
     expect(other.status).not.toBe(0);
-    expect(other.replaced).toBe(true);
+    expect(other.stderr).toContain("no longer the process that was checked");
     expect(() => process.kill(server.pid!, 0), "a process whose creation time differs is not ended").not.toThrow();
     const ended = terminateWindowsTree(server.pid!, started);
     expect(ended.status, `the handle's creation time is the process table's, to the ms: ${ended.stderr}`).toBe(0);
