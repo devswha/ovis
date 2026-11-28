@@ -160,7 +160,11 @@ await withDemoBrowser({ tempPrefix: "herdr-deep-link-demo-", afterTransport: DEM
     await page.locator(".sidebar-footer-settings").click();
     await settings.waitFor();
     await page.waitForFunction(() => new URLSearchParams(window.location.search).has("settings"));
-    const steppedOff = page.evaluate(() => new Promise<void>((landed) => window.addEventListener("popstate", () => landed(), { once: true })));
+    const steppedOff = page.evaluate(() => new Promise<void>((landed, failed) => {
+      const stepped = (): void => { clearTimeout(deadline); landed(); };
+      const deadline = setTimeout(() => { window.removeEventListener("popstate", stepped); failed(new Error("Settings never stepped off its history entry")); }, 10_000);
+      window.addEventListener("popstate", stepped, { once: true });
+    }));
     await page.evaluate((pane) => {
       navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "select-pane", machine_id: "local", pane_id: pane, view: "chat" } }));
     }, DOCS);
