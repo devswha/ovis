@@ -186,13 +186,15 @@ public class OvisPushPlugin: CAPPlugin, CAPBridgedPlugin, NotificationHandlerPro
         }
     }
 
-    /// A ring tapped since the shell last asked (HerdrBridgeViewController.openRing), taken once: in memory only.
+    /// A ring tapped and not answered yet (HerdrBridgeViewController.openRing), in memory only: the shell's page looks at
+    /// it (`keep`), and takes it once its answer is decided (src/lib/account/doorbell.ts).
     static var ringTapped = false
 
     @objc func takeRing(_ call: CAPPluginCall) {
+        let keep = call.getBool("keep") ?? false
         Task { @MainActor in
             let ring = Self.ringTapped
-            Self.ringTapped = false
+            if !keep { Self.ringTapped = false }
             call.resolve(["ring": ring])
         }
     }

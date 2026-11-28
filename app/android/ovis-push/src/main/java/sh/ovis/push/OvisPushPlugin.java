@@ -124,11 +124,11 @@ public class OvisPushPlugin extends Plugin {
         call.resolve();
     }
 
-    /** { ring }: whether a ring of the doorbell was tapped since the last ask (AccountRing), taken once. */
+    /** { ring }: whether a ring of the doorbell waits (AccountRing), taken unless `keep` only looks. */
     @PluginMethod
     public void takeRing(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("ring", AccountRing.take());
+        result.put("ring", Boolean.TRUE.equals(call.getBoolean("keep", false)) ? AccountRing.waiting() : AccountRing.take());
         call.resolve(result);
     }
 

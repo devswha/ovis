@@ -706,11 +706,13 @@ one more browser's and is unchanged.
   service, then the app forgets it (`unsubscribeAccount()`). Its endpoint is kept apart from every PC's
   (`ovis.push.account` on iOS, `account_endpoint` in the push preferences on Android), so no PC's alert names it.
   The ring is the service's one line with no pane (tag `ovis-account`, `Alert.accountRing` on iOS, the decrypted tag
-  on Android). Its tap marks a ring in memory, which the shell's page takes once (`takeRing()`): a page of the shell
-  on screen is told at once (the window event `ovis-account-ring`); any other screen (a PC at its own address, the
-  app's own page) gives way to the shell's first screen, the current PC kept to go back to; a tap that launched the
-  app opens the current PC as before when it is the shell's, which takes the ring as it starts. The page then opens
-  the PC where a join waits (account.md). A page with the bridge that calls these gains nothing: an endpoint pinned
+  on Android). Its tap marks a ring in memory: a page of the shell on screen is told at once (the window event
+  `ovis-account-ring`); any other screen (a PC at its own address, the app's own page), and a tap that launched the
+  app, gives way to the shell's first screen, the current PC kept to go back to. The shell's page looks at the ring
+  (`takeRing({ keep: true })`), opens nothing by itself while it answers it (the launch's open of the last PC
+  included), and takes it (`takeRing()`) once the answer is decided, so a page that goes first leaves it to the next.
+  It opens the PC where a join waits (account.md). A tap while a sheet is over the page changes nothing and keeps no
+  ring. A page with the bridge that calls these gains nothing: an endpoint pinned
   to a key it names, for the phone's one key pair, which `subscribe` gives too. An app without `subscribeAccount`
   is left alone.
 - The plugin is `app/ios/App/App/OvisPushPlugin.swift` on iOS and

@@ -10,8 +10,9 @@ import { ACCOUNT_SESSION_EVENT } from "./store.ts";
  * ordinary admission) or a PC joins its directory. Only the phone apps can take a ring: the service accepts endpoints
  * of the Ovis push relay alone. So the app, signed in and with notifications already allowed (never asked for here),
  * subscribes at the relay for the service's own key, in a slot of its own apart from every PC's, and puts it with the
- * sign-in; its sign-out removes it (service.ts signOut). A tapped ring (OvisPush `takeRing`, or this event while a page
- * of the shell is up) opens the PC this device can open where a join waits, whose page shows its approval card.
+ * sign-in; every end of that sign-in removes it (service.ts holdsDoorbell). A tapped ring (OvisPush `takeRing`, or this
+ * event while a page of the shell is up) opens the PC this device can open where a join waits, whose page shows its
+ * approval card.
  */
 export const ACCOUNT_RING_EVENT = "ovis-account-ring";
 
@@ -53,25 +54,43 @@ export interface RingAnswer {
   /** the PC whose page this is, or null on the front page */
   readonly here: () => string | null;
   readonly open: (serverId: string) => void;
+  /** a tapped ring is being answered on this page: whatever the page would open by itself (its launch) stays */
+  readonly ringing?: () => void;
   readonly now?: () => number;
 }
 
+let answering: Promise<void> = Promise.resolve();
+
 /**
  * A ring tapped on this phone: the newest join of the account still waiting at a PC this device can open (asked for
- * within PAIR_APPROVAL_MS) has that PC open, unless its page is this one. Nothing waiting, nothing opens.
+ * within PAIR_APPROVAL_MS) has that PC open, unless its page is this one. Nothing waiting, nothing opens. One at a time.
  */
-export async function answerAccountRing({ service, devices, here, open, now = Date.now }: RingAnswer): Promise<void> {
+export function answerAccountRing(answer: RingAnswer): Promise<void> {
+  const run = answering.catch(() => undefined).then(() => answerOnce(answer));
+  answering = run;
+  return run;
+}
+
+async function answerOnce({ service, devices, here, open, ringing, now = Date.now }: RingAnswer): Promise<void> {
   if (!hasNativeMethod(PUSH_PLUGIN, "takeRing")) return;
-  const { ring } = await callNative<{ ring?: boolean }>(PUSH_PLUGIN, "takeRing");
+  // looked at, not taken: a page that goes before its answer (a launch that opened a PC first, a reload) leaves the
+  // ring to the next page of the shell, and the app takes it below only once the answer is decided
+  const { ring } = await callNative<{ ring?: boolean }>(PUSH_PLUGIN, "takeRing", { keep: true });
   if (ring !== true) return;
-  const session = await service.session();
-  if (session === undefined) return;
-  const [admissions, paired] = await Promise.all([service.forSignIn(session).recentAdmissions(), devices()]);
-  const openable = new Set(paired.map((device) => device.server_id));
-  const waiting = admissions
-    .filter((admission) => openable.has(admission.server_id) && now() - Date.parse(admission.at) < PAIR_APPROVAL_MS)
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-  if (waiting !== undefined && waiting.server_id !== here()) open(waiting.server_id);
+  ringing?.();
+  let waiting: string | undefined;
+  try {
+    const session = await service.session();
+    if (session === undefined) return;
+    const [admissions, paired] = await Promise.all([service.forSignIn(session).recentAdmissions(), devices()]);
+    const openable = new Set(paired.map((device) => device.server_id));
+    waiting = admissions
+      .filter((admission) => openable.has(admission.server_id) && now() - Date.parse(admission.at) < PAIR_APPROVAL_MS)
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]?.server_id;
+  } finally {
+    await callNative(PUSH_PLUGIN, "takeRing");
+  }
+  if (waiting !== undefined && waiting !== here()) open(waiting);
 }
 
 /** For the shell's page in the app: the doorbell kept with the sign-in and the permission, and every tapped ring answered. */

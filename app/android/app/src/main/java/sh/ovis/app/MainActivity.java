@@ -1289,14 +1289,14 @@ public class MainActivity extends BridgeActivity {
      * account service, never from the ring. A page of the shell on screen is told at once; any other
      * screen gives way to the shell's first screen, the current PC kept to go back to (true: reopen).
      * The shell's page also takes the ring as it starts (OvisPush takeRing), so before the bridge is
-     * made (a tap that launched the app) only a current PC that is not the shell's gives way.
+     * made (a tap that launched the app) the app starts at that first screen too, never at the current
+     * PC's page, which would open the PC it opened last by itself.
      */
     private boolean openRing(Intent intent, boolean fresh) {
         if (!ownTap(intent, OvisMessagingService.ACTION_OPEN_RING, fresh)) return false;
         AccountRing.tap();
         if (bridge == null) {
-            String current = PCStore.current(this);
-            if (current != null && !PCStore.sameOrigin(current, BuildConfig.APP_ORIGIN)) PCStore.homeAttempt(this, "#pcs");
+            PCStore.homeAttempt(this, "#pcs");
             return false;
         }
         WebView view = bridge.getWebView();

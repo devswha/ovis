@@ -15,7 +15,7 @@ import { GLOBAL_APP } from "../../../shared/relay-regions.ts";
 import { identityAnswer, type AccountIdentityList } from "./identityAnswers.ts";
 import { attemptOf, claimsOf, genesisBody, hintOf, nowOf, pageOf, postsOf, wrapsOf, type ListAttempt, type ListClaim, type ListPost, type PlacedWrap, type ListHint, type ListPage, type ListWrap } from "./listAnswers.ts";
 import type { PcProofFields } from "./pcProof.ts";
-import type { AccountKey, AccountLock, AccountProvider, AccountSession, AccountStore, LinkSignIn } from "./store.ts";
+import type { AccountKey, AccountLock, AccountProvider, AccountSession, AccountStore, Doorbell, LinkSignIn } from "./store.ts";
 import { ACCOUNT_PROVIDERS, accountLock, indexedAccountStore } from "./store.ts";
 
 export type { AccountIdentity, AccountIdentityChange, AccountIdentityList } from "./identityAnswers.ts";
@@ -369,6 +369,26 @@ export function sameSignIn(a: AccountSession, b: AccountSession): boolean {
   return a.refresh_token === b.refresh_token || (a.sign_in_id !== undefined && a.sign_in_id === b.sign_in_id);
 }
 
+/**
+ * Whether `doorbell` is what this device put, or is putting, for `session`'s sign-in (account/doorbell.ts). Every write
+ * that ends or replaces a stored sign-in takes it in the same write and removes it at the service with that sign-in's
+ * token: the service keeps a subscription after its sign-in ends, and would ring the phone for it.
+ */
+function holdsDoorbell(doorbell: Doorbell | undefined, session: AccountSession): boolean {
+  return doorbell !== undefined && doorbell.sign_in_id === (session.sign_in_id ?? legacySignInId(session.refresh_token));
+}
+
+/**
+ * The doorbell's PUT this page has under way (putDoorbell), settled either way: a removal waits for it, outside the
+ * refresh lock (the PUT may want it), so that it never reaches the service before what it removes.
+ */
+let doorbellPut: Promise<void> = Promise.resolve();
+
+/** DELETE /v1/push with `session`'s token: best effort, as its failure does not keep a sign-in. */
+async function deleteDoorbell(session: AccountSession, send: Fetch): Promise<void> {
+  await send(new URL("/v1/push", session.service), { method: "DELETE", headers: { authorization: `Bearer ${session.access_token}` }, redirect: "error" }).catch(() => undefined);
+}
+
 /** `POST /v1/token`: a code, a refresh token or a native Apple token for a session; `bearer` redeems a linking sign-in. */
 export async function requestToken(service: string, grant: Record<string, string>, options: { fetch?: Fetch; now?: () => number; bearer?: string } = {}): Promise<AccountSession> {
   const now = options.now ?? Date.now;
@@ -434,15 +454,27 @@ export class AccountService {
   static async storeSignIn(store: AccountStore, session: AccountSession, options: {
     readonly wanted?: (current: AccountSession | undefined) => boolean;
     readonly connectEpoch?: string | null;
+    /** the stored sign-in this one takes the place of, which is not ended: its doorbell is removed (holdsDoorbell) */
+    readonly replacing?: AccountSession;
+    readonly fetch?: Fetch;
   } = {}): Promise<boolean> {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
-    await store.updateMany(["session", "generation", "connect_epoch"], (current) => {
+    let replaced: AccountSession | undefined;
+    await store.updateMany(["session", "generation", "connect_epoch", "doorbell"], (current) => {
       kept = current.generation === session.sign_in_generation
         && (options.connectEpoch === undefined || (current.session === undefined && current.connect_epoch === options.connectEpoch))
         && (options.wanted?.(current.session) ?? true);
-      return kept ? { ...current, session } : current;
+      if (!kept) return current;
+      const { replacing } = options;
+      replaced = replacing !== undefined && current.session !== undefined && sameSignIn(current.session, replacing) && holdsDoorbell(current.doorbell, current.session) ? current.session : undefined;
+      return replaced === undefined ? { ...current, session } : { ...current, session, doorbell: undefined };
     });
+    const ended = replaced;
+    if (ended !== undefined) {
+      await doorbellPut;
+      await deleteDoorbell(ended, options.fetch ?? fetch);
+    }
     return kept;
   }
 
@@ -454,9 +486,8 @@ export class AccountService {
   static async revokeSession(session: AccountSession, options: { readonly fetch?: Fetch; readonly now?: () => number; readonly doorbell?: boolean } = {}): Promise<void> {
     const send = options.fetch ?? fetch;
     const signOut = async (live: AccountSession) => {
-      const authorization = `Bearer ${live.access_token}`;
-      if (options.doorbell === true) await send(new URL("/v1/push", live.service), { method: "DELETE", headers: { authorization }, redirect: "error" }).catch(() => undefined);
-      return send(new URL("/v1/signout", live.service), { method: "POST", headers: { authorization }, redirect: "error" });
+      if (options.doorbell === true) await deleteDoorbell(live, send);
+      return send(new URL("/v1/signout", live.service), { method: "POST", headers: { authorization: `Bearer ${live.access_token}` }, redirect: "error" });
     };
     if (session.expires_at - REFRESH_EARLY_MS > (options.now ?? Date.now)()) {
       const response = await signOut(session);
@@ -793,17 +824,24 @@ export class AccountService {
 
   /**
    * This sign-in's doorbell (PUT /v1/push): the one subscription the account service rings for it, a new one replacing
-   * it. Put only when it differs from the one this device put for the sign-in, which is kept for its sign-out to remove.
+   * it. Put only when it differs from the one this device put for the sign-in, or that put was never confirmed. It is
+   * recorded before it goes, unconfirmed, and only over its sign-in: a sign-out from then on takes it with the sign-in
+   * and removes what may have landed, once this PUT settled (doorbellPut).
    */
   async putDoorbell(subscription: { readonly endpoint: string; readonly keys: { readonly p256dh: string; readonly auth: string } }): Promise<void> {
     const started = await this.snapshot();
-    const signInId = started.session.sign_in_id ?? legacySignInId(started.session.refresh_token);
-    const doorbell = { sign_in_id: signInId, endpoint: subscription.endpoint, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth };
-    const put = await this.options.store.get("doorbell");
-    if (put !== undefined && Object.entries(doorbell).every(([name, value]) => put[name as keyof typeof put] === value)) return;
-    await this.forSnapshot(started).call("PUT", "/v1/push", { endpoint: doorbell.endpoint, keys: { p256dh: doorbell.p256dh, auth: doorbell.auth } });
-    // kept only over the sign-in it was put for: one that ended meanwhile has nothing for a later sign-out to remove
-    await this.options.store.updateMany(["session", "doorbell"], (current) => current.session !== undefined && sameSignIn(current.session, started.session) ? { ...current, doorbell } : current);
+    const wanted = { sign_in_id: started.session.sign_in_id ?? legacySignInId(started.session.refresh_token), endpoint: subscription.endpoint, p256dh: subscription.keys.p256dh, auth: subscription.keys.auth };
+    const same = (put: Doorbell | undefined): put is Doorbell => put !== undefined && put.sign_in_id === wanted.sign_in_id && put.endpoint === wanted.endpoint && put.p256dh === wanted.p256dh && put.auth === wanted.auth;
+    let recorded = false;
+    await this.options.store.updateMany(["session", "doorbell"], (current) => {
+      recorded = current.session !== undefined && sameSignIn(current.session, started.session) && !(same(current.doorbell) && current.doorbell.confirmed);
+      return recorded ? { ...current, doorbell: { ...wanted, confirmed: false } } : current;
+    });
+    if (!recorded) return;
+    const put = this.forSnapshot(started).call("PUT", "/v1/push", { endpoint: wanted.endpoint, keys: { p256dh: wanted.p256dh, auth: wanted.auth } });
+    doorbellPut = put.then(() => undefined, () => undefined);
+    await put;
+    await this.options.store.update("doorbell", (current) => same(current) ? { ...current, confirmed: true } : current);
   }
 
   /**
@@ -870,18 +908,22 @@ export class AccountService {
   /** Keeps the redeemed session only in place of the sign-in that asked for the link, even if its tokens rotated. */
   async installMethodLink(started: SignInSnapshot, after: AccountSession): Promise<AccountSession> {
     const before = started.session;
-    const end = (session: AccountSession) => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now });
+    const end = (session: AccountSession, doorbell = false) => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now, doorbell });
     if (after.account !== before.account) {
       await end(after);
       throw new AccountServiceError(502, "invalid_answer", "The account service answered for another account");
     }
+    // the doorbell of the sign-in replaced, taken in the same write: it is removed as that sign-in ends, and the next
+    // sync puts one for this sign-in
+    let doorbell = false;
     // under the lock sign-out and refresh take: the answer replaces only the sign-in that asked for it
     const replaced = await this.lock(async () => {
       let previous: AccountSession | undefined;
-      await this.options.store.updateMany(["session", "generation"], (current) => {
+      await this.options.store.updateMany(["session", "generation", "doorbell"], (current) => {
         if (current.generation !== started.generation || current.session === undefined || current.session.account !== before.account || current.session.sign_in_id !== before.sign_in_id) return current;
         previous = current.session;
-        return { ...current, session: after };
+        doorbell = holdsDoorbell(current.doorbell, current.session);
+        return doorbell ? { ...current, session: after, doorbell: undefined } : { ...current, session: after };
       });
       return previous;
     });
@@ -891,7 +933,8 @@ export class AccountService {
       throw new SignedOutError();
     }
     try {
-      await end(replaced);
+      if (doorbell) await doorbellPut;
+      await end(replaced, doorbell);
     } catch {
       console.warn("Ovis: the sign-in method was added, but the unused session could not be revoked");
     }
@@ -942,6 +985,17 @@ export class AccountService {
    */
   async signOutEverywhere(): Promise<void> {
     const started = await this.snapshot();
+    // this device's doorbell goes first, while its sign-in can still remove it: a refusal below leaves the sign-in, and
+    // the next sync puts the doorbell again
+    let doorbell = false;
+    await this.options.store.update("doorbell", (current) => {
+      doorbell = holdsDoorbell(current, started.session);
+      return doorbell ? undefined : current;
+    });
+    if (doorbell) {
+      await doorbellPut;
+      await this.forSnapshot(started).call("DELETE", "/v1/push", undefined, undefined, undefined, 204).catch(() => undefined);
+    }
     // only the documented 204 ended them: any other success leaves this sign-in as it was
     await this.forSnapshot(started).call("POST", "/v1/signout/all", {}, undefined, undefined, 204);
     let cleared = false;
@@ -1214,14 +1268,16 @@ export class AccountService {
       if (from !== undefined && (current.session === undefined || !sameSignIn(current.session, from))) ended = from;
       else if (current.session !== undefined) { ended = current.session; cleared = true; }
       if (ended === undefined) return current;
-      doorbell = current.doorbell?.sign_in_id === (ended.sign_in_id ?? legacySignInId(ended.refresh_token));
+      doorbell = holdsDoorbell(current.doorbell, ended);
       const rest = doorbell ? { ...current, doorbell: undefined } : current;
       return cleared ? { generation: crypto.randomUUID(), doorbell: undefined } : rest;
     });
     if (cleared && this.options.store === indexedAccountStore) globalThis.window?.dispatchEvent(new Event(ACCOUNT_SIGN_OUT_EVENT));
     locallyEnded?.();
     const session = ended;
-    if (session !== undefined) await this.lock(() => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now, doorbell }));
+    if (session === undefined) return;
+    if (doorbell) await doorbellPut;
+    await this.lock(() => AccountService.revokeSession(session, { fetch: this.fetch, now: this.now, doorbell }));
   }
 
   /** Forgets the refused token only while it and its generation are still current. */

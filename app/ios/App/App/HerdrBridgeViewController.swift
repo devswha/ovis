@@ -1375,15 +1375,17 @@ class HerdrBridgeViewController: CAPBridgeViewController {
     /// by opening the PC where a join waits, read from the account service, never from the ring. A page of the shell on
     /// screen is told at once; any other screen (a PC at its own address, the app's own page) gives way to the shell's
     /// first screen, the current PC kept to go back to. The shell's page also takes the ring as it starts (OvisPush
-    /// takeRing), so before the app's first screen is made (a tap that launched the app) only a current PC that is not
-    /// the shell's gives way. While a sheet is over the page nothing changes on screen.
+    /// takeRing), so before the app's first screen is made (a tap that launched the app) the app starts at that first
+    /// screen too, never at the current PC's page, which would open the PC it opened last by itself. While a sheet is
+    /// over the page nothing changes on screen, and the ring is not kept for a later page.
     static func openRing() {
-        OvisPushPlugin.ringTapped = true
         guard let root = window?.rootViewController else {
-            if let current = PCStore.current, !Home.sameOrigin(URL(string: current), PCStore.shellOrigin) { PCStore.homeAttempt("#pcs") }
+            OvisPushPlugin.ringTapped = true
+            PCStore.homeAttempt("#pcs")
             return
         }
         if root.presentedViewController != nil { return }
+        OvisPushPlugin.ringTapped = true
         if let shown = root as? HerdrBridgeViewController, !shown.replaced, let webView = shown.webView,
            Home.sameOrigin(webView.url, PCStore.shellOrigin) {
             webView.evaluateJavaScript(ringScript)
