@@ -6,12 +6,14 @@ export const SOLO_PANE_QUERY = "(max-width: 768px)";
 export const CRAMPED_QUERY = "(max-width: 768px) and (max-height: 700px)";
 export const tabRowHidden = (cramped: boolean, tabCount: number, inHeader: boolean): boolean => inHeader || (cramped && tabCount === 1);
 
-const TAB_TWINS: Readonly<Record<string, string>> = { rename: "rename-tab", "clear-name": "rename-tab", close: "close-tab" };
+// Close pane closes a one-pane tab as Close tab does; Clear pane name is Rename pane saved empty. Rename pane stays:
+// the pane's label (the sidebar's, the alerts') is not the tab's.
+const TWINS: Readonly<Record<string, string>> = { close: "close-tab", "clear-name": "rename" };
 
-/** In a tab of one pane the pane's Rename, Clear name and Close do what the tab's own Rename tab and Close tab do: only the tab's stay. */
-export function withoutTabTwins<T extends { id: string }>(paneItems: readonly T[], tabItems: readonly { id: string }[], onePane: boolean): T[] {
+/** In a tab of one pane, the items another usable item of the menu already does: only that other one stays. */
+export function withoutTabTwins<T extends { id: string }>(paneItems: readonly T[], menuItems: readonly { id: string; disabled?: boolean }[], onePane: boolean): T[] {
   if (!onePane) return [...paneItems];
-  return paneItems.filter((item) => !tabItems.some((tab) => tab.id === TAB_TWINS[item.id]));
+  return paneItems.filter((item) => !menuItems.some((other) => other.id === TWINS[item.id] && !other.disabled));
 }
 
 /**

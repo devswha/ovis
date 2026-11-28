@@ -829,8 +829,9 @@ export function App() {
   usePhoneSheetBack(() => setDrawerOpen(false), drawerModal, true);
   const { tabsInHeader, sheet: tabSheet, toggle: toggleTabSheet, close: closeTabSheet } = useTabSheet(selectedPane !== null && !guideShown && !inbox.shown && !inMode ? JSON.stringify([selectedMachineId, selectedPane.workspace_id]) : null);
   const cramped = useMediaQuery(CRAMPED_QUERY);
+  const classicStripInHeader = (wideScreen ? !splitOn && !tabsInHeader : tabsInHeader) && !guideShown && snapshot !== null && selectedPane !== null && selectedWorkspace !== null;
   // from 769px a lone pane's tab strip sits in the header beside More: More lists the pane's actions and the pane draws no ⋯ of its own
-  const paneHeadInMore = wideScreen && !splitOn && !tabsInHeader && !inMode && !guideShown && selectedPane !== null && selectedWorkspace !== null
+  const paneHeadInMore = wideScreen && classicStripInHeader && !inMode && selectedPane !== null
     && rosterPanes(snapshot?.panes.filter((item) => item.tab_id === selectedPane.tab_id) ?? []).length === 1;
   const paneMenuInMore = selectedPane !== null
     && (paneHeadInMore || tabRowHidden(cramped, snapshot?.tabs.filter((tab) => tab.workspace_id === selectedPane.workspace_id).length ?? 0, tabsInHeader || inMode));
@@ -908,7 +909,6 @@ export function App() {
   // then the lens switch, Files and More (styles.css .header-tabs, THIRD_PARTY_NOTICES.md).
   const phoneTabRow = tabsInHeader && !inbox.shown && !inMode;
   const workspaceTabCount = selectedPane ? snapshot?.tabs.filter((tab) => tab.workspace_id === selectedPane.workspace_id).length ?? 0 : 0;
-  const classicStripInHeader = (wideScreen ? !splitOn && !tabsInHeader : tabsInHeader) && !guideShown && snapshot !== null && selectedPane !== null && selectedWorkspace !== null;
   const stripInHeader = classicStripInHeader && !inMode;
   // from 769px with a mouse the pane column ends in the Herdr app's status bar: where the pane is, its branch,
   // the connection.

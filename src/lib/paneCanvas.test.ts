@@ -74,12 +74,12 @@ describe("withoutTabTwins", () => {
   const pane = [{ id: "search-conversation" }, { id: "rename" }, { id: "clear-name" }, { id: "split-right" }, { id: "close" }];
   const ids = (items: { id: string }[]) => items.map((item) => item.id);
 
-  it("leaves a one-pane tab's rename and close to the tab's own items", () => {
-    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }, { id: "close-tab" }], true))).toEqual(["search-conversation", "split-right"]);
+  it("leaves a one-pane tab's close to Close tab and its name clearing to Rename pane", () => {
+    expect(ids(withoutTabTwins(pane, [...pane, { id: "rename-tab" }, { id: "close-tab" }], true))).toEqual(["search-conversation", "rename", "split-right"]);
   });
 
-  it("keeps a pane's item the tab does not offer, and every item of a split tab", () => {
-    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }], true))).toEqual(["search-conversation", "split-right", "close"]);
-    expect(ids(withoutTabTwins(pane, [{ id: "rename-tab" }, { id: "close-tab" }], false))).toEqual(ids(pane));
+  it("keeps an item whose twin is missing or disabled, and every item of a split tab", () => {
+    expect(ids(withoutTabTwins(pane, [{ id: "close-tab", disabled: true }], true))).toEqual(ids(pane));
+    expect(ids(withoutTabTwins(pane, [...pane, { id: "close-tab" }], false))).toEqual(ids(pane));
   });
 });
