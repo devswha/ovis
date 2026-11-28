@@ -12,6 +12,7 @@ import { commandInvocations, commandOutcome, CommandReservations, dialogSettling
 import { codexTranscriptPath, paneCodexHomePlaced, unansweredCodexQuestions } from "./codex.ts";
 import { HerdrError, paneGet, paneProcessInfo, paneRead, paneScrollInfo, paneSendKeys, paneSendText, type ProcessInfo } from "./herdr/client.ts";
 import { isKiroChatProcess, kiroRecordStillOpenInFile } from "./kiro.ts";
+import { plainPosixShell } from "./shell-agent.ts";
 import { kiroRecord } from "./dialogs/kiro-record.ts";
 import { isPiProcess, piTranscriptPath } from "./pi.ts";
 import { heldOmoProcess } from "./omo.ts";
@@ -916,13 +917,16 @@ async function kiroOwnsInput(paneId: string): Promise<boolean> {
 }
 
 /**
- * Whether the pane's shell holds its input (its process group is in front): Antigravity exited or was suspended, and
- * its last question can stay above a shell row shaped like its model footer, where a key answered would go to the
- * shell. herdr names no process group on Windows, and an unknown answer keeps the card.
+ * Whether an idle shell holds the pane's input: Antigravity exited or was suspended, and its last question can stay
+ * above a shell row shaped like its model footer, where a key answered would go to the shell. The test of an idle
+ * shell in front that a typed command makes (shell-agent.ts): an agy the terminal started as its first program is its
+ * own group's leader too, so the group alone does not tell. An unknown answer (Windows, a failed read) keeps the card.
  */
-async function shellHoldsInput(paneId: string): Promise<boolean> {
+async function idleShellHoldsInput(paneId: string): Promise<boolean> {
   const info = await paneProcessInfo(paneId).catch(() => null);
-  return typeof info?.shell_pid === "number" && info.foreground_process_group_id === info.shell_pid;
+  const processes = info?.foreground_processes ?? [];
+  return typeof info?.shell_pid === "number" && info.foreground_process_group_id === info.shell_pid
+    && processes.length === 1 && processes[0]!.pid === info.shell_pid && plainPosixShell(processes[0]!.argv ?? []);
 }
 
 /**
@@ -1352,8 +1356,8 @@ async function readKnownPrompt(
   if (agent === "kiro" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "kiro-approval" && !(await kiroOwnsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
-  // Antigravity's question answers by keys too: not offered while the pane's shell holds the input
-  if (agent === "agy" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "agy-question" && (await shellHoldsInput(paneId))) {
+  // Antigravity's question answers by keys too: not offered while an idle shell holds the input
+  if (agent === "agy" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "agy-question" && (await idleShellHoldsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
   // Kiro V3's tool approval, with the verbatim command its session record holds when the dialog shows it whole (record-cards.ts)
