@@ -1173,8 +1173,8 @@ PCs in Settings marks the new PC **New PC**; neither the sidebar nor the top of 
 a notice for it. The overview page lists the PC as any other, with no quick **Open** while it is new
 unless this device paired with it by hand (then **Open** is the person's own tap). A PC added under
 the first-PC exception (`admitted_before_you` on its directory entry) never opens by itself on the
-devices that join the account after it, except where an older build's notice for it was answered
-**Yes** there. For 24 hours (`new_until` on its directory entry) the
+devices that join the account after it, except where an older build's notice for it was closed
+(**Yes**) there. For 24 hours (`new_until` on its directory entry) the
 PC is marked new on them: it is never selected or opened by itself and no device signs in to it on
 its own. A load or a reload of its own page (where a tap on its row in My PCs leads) only puts up
 its join sheet. So does a launch that picks it, asking it nothing, when this device may sign in to

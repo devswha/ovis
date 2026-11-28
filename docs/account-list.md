@@ -1537,7 +1537,7 @@ holds a saved copy is in it on every page until a read of that copy ends there: 
 loaded, or its read failed. A store that cannot even be asked counts as holding a copy. In that
 state every row is the directory's and marked, nothing opens or asks by itself (My PCs, the
 sidebar, the notices), and **Remove** waits for the read; where none
-ends it refuses (**This device cannot change your account's list right now.**) and never take the
+ends it refuses (**This device cannot change your account's list right now.**) and never takes the
 directory's removal. The start screen says **This device has not read your account's list yet. It
 keeps trying.**, and the read is tried again at every refresh. A round is not lost for a store
 that takes no write: the small records beside the copy (the round's times, the epoch keys it

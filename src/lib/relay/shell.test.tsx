@@ -1803,7 +1803,7 @@ describe("the hosted shell's front page", () => {
       expect([asked, went.includes(bare)]).toEqual([[], false]);
     });
 
-    it("C3: a launch never opens an account-only PC added before this device joined while that notice is open here, and does once it is closed", async () => {
+    it("C3: a launch never opens an account-only PC added before this device joined unless an older build's notice for it was closed here, and does once it is", async () => {
       const admitted_at = new Date(Date.now() - 3 * 864e5).toISOString();
       const row = accountRow({ admitted_at, admitted_before_you: true });
       const open = await accountOnlyLaunch(row);

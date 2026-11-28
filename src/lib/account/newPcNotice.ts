@@ -2,7 +2,7 @@ import type { DirectoryPc } from "./service.ts";
 
 /**
  * Where an older build kept that this device closed the notice of one PC new in the account, per admission: a PC added
- * before this device joined that was answered Yes there still opens by itself (pcPick.ts).
+ * before this device joined whose notice was closed there (Yes) still opens by itself (pcPick.ts).
  */
 export const newPcNoticeKey = (account: string, pc: Pick<DirectoryPc, "server_id" | "admitted_at" | "new_until">): string =>
   `ovis:new-pc:${JSON.stringify([account, pc.server_id, pc.admitted_at ?? pc.new_until])}`;
