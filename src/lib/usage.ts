@@ -135,7 +135,7 @@ export function agedReport(held: HeldReport, since: number): UsageReport {
 }
 
 export function recordedNote(usage: ShownUsage, now: number): readonly string[] | null {
-  const readOn = usage.readOn === undefined ? [] : [t("Read on {pc}, {when}", { pc: usage.readOn, when: lastSeen(usage.checked_at, now) })];
+  const readOn = usage.readOn === undefined ? [] : [t("Read on {pc}, {when}", { pc: usage.readOn.pc, when: lastSeen(new Date(usage.readOn.at).toISOString(), now) })];
   if (!usage.recorded) return readOn.length > 0 ? readOn : null;
   const by = t("Recorded by {tool}, {when}", { tool: recorderName(usage.recorded.by), when: lastSeen(usage.checked_at, now) });
   return [...readOn, by, ...(usage.recorded.stale ? [t("It may have changed since.")] : [])];
@@ -224,9 +224,9 @@ export function moveInOrder(shown: readonly string[], saved: readonly string[], 
 /**
  * An account's numbers as this device last saw them from any PC (#usage-sync): the same account signed in on several PCs
  * is read by each on its own schedule and path, so each PC's page would show its own numbers. `readOn` names the PC a
- * reading shown on another PC's page was made on.
+ * reading shown on another PC's page was made on, and when on this device's clock (`checked_at` is on the PC's, for aging).
  */
-export type ShownUsage = ProviderUsage & { readonly readOn?: string };
+export type ShownUsage = ProviderUsage & { readonly readOn?: { readonly pc: string; readonly at: number } };
 
 /** The PC this page is, as its health names it: its relay ID and name. Null until known, or where the PC has no relay ID. */
 export interface UsagePc { readonly id: string; readonly name: string }
@@ -313,7 +313,7 @@ export function sharedReport(report: UsageReport, held: HeldReport, pc: UsagePc)
     return {
       ...own, plan: other.usage.plan ?? usage.plan, windows: other.usage.windows, checked_at: new Date(checkedAt).toISOString(),
       ...(other.usage.resets ? { resets: other.usage.resets } : {}), ...(other.usage.credits ? { credits: other.usage.credits } : {}),
-      ...(borrowedRecord(usage, other.usage) ?? {}), readOn: other.name,
+      ...(borrowedRecord(usage, other.usage) ?? {}), readOn: { pc: other.name, at: other.at },
     };
   });
   return providers.some((usage, index) => usage !== report.providers[index]) ? { ...report, providers } : report;

@@ -183,7 +183,7 @@ describe("an account signed in on two PCs", () => {
     await page.render(createElement(Probe, { key: ++opened }));
     await act(async () => { await heard; });
   }
-  const shown = () => { const usage = hook?.report?.providers[0] as ShownUsage | undefined; return [usage?.windows[0]?.used_percent, usage?.readOn]; };
+  const shown = () => { const usage = hook?.report?.providers[0] as ShownUsage | undefined; return [usage?.windows[0]?.used_percent, usage?.readOn?.pc]; };
 
   it("shows the newer reading another PC made, named by that PC, and its own once it is newer", async () => {
     const now = Date.now();
@@ -194,6 +194,8 @@ describe("an account signed in on two PCs", () => {
     answer = { percent: 10, readAt: now + 60 * MINUTE - 20 * MINUTE, serverTime: now + 60 * MINUTE };
     await openOn({ id: "pc-b", name: "Laptop" });
     expect(shown()).toEqual([40, "Desk"]);
+    // named by when it was read on this device's clock, not the second PC's
+    expect(Math.abs(((hook?.report?.providers[0] as ShownUsage | undefined)?.readOn?.at ?? 0) - (now - 1 * MINUTE))).toBeLessThan(1000);
     answer = { percent: 55, readAt: now + 60 * MINUTE, serverTime: now + 60 * MINUTE };
     await openOn({ id: "pc-b", name: "Laptop" });
     expect(shown()).toEqual([55, undefined]);
