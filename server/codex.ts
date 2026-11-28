@@ -3453,7 +3453,12 @@ async function stillAsWeighed(paneId: string, processes: string, screen: string,
 
 /** How far back from a rollout's end withCutPrompt looks for the prompt its tail read cut off. */
 const CUT_PROMPT_BYTES = 16 * 1024 * 1024;
-const cutPrompts = new Map<string, string>();
+/**
+ * Per rollout file (path and inode): the turn looked for, how far it was read (`next`, past its last whole line), whether
+ * that turn's start was read, and the turn's prompt records read since, each with its offset.
+ */
+const cutPrompts = new Map<string, CutRead>();
+type CutRead = { turn: string; next: number; begun: boolean; asked: { at: number; line: Buffer }[] };
 
 /**
  * The candidate with the records of its last finished turn's prompt put back where its tail read began below them:
@@ -3468,25 +3473,42 @@ function withCutPrompt(candidate: Candidate): Candidate {
   try {
     const file = statSync(candidate.path);
     if (file.size <= 1024 * 1024 || Object.keys(record(rolloutHeader(candidate.path)?.history_base)).length > 0) return candidate;
-    const key = `${candidate.path}\0${file.ino}:${file.size}:${file.mtimeMs}\0${last.turn}`;
-    let found = cutPrompts.get(key);
-    if (found === undefined) {
-      const start = Math.max(0, file.size - CUT_PROMPT_BYTES);
-      let begun = start === 0;
-      const asked: string[] = [];
-      for (const line of readRange(candidate.path, start, file.size).split("\n")) {
-        if (!line.includes(last.turn)) continue;
+    const key = `${candidate.path}\0${file.ino}`;
+    // refused where a read bound the path to another file (openBound), as readRange is
+    const fd = openBound(candidate.path);
+    const kept = cutPrompts.get(key);
+    let read: CutRead;
+    try {
+      const bytes = (start: number, end: number): Buffer => { const buffer = Buffer.alloc(end - start); return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, start)); };
+      // A rollout only grows: while its last finished turn is the one looked for and what was read of it stands, only what
+      // was appended since is read, not the whole look-back again on each lookup while another turn of it runs
+      read = kept !== undefined && kept.turn === last.turn && kept.next <= file.size && file.size - kept.next <= CUT_PROMPT_BYTES
+        && (kept.next === 0 || bytes(kept.next - 1, kept.next)[0] === 0x0a) && kept.asked.every(({ at, line }) => bytes(at, at + line.length).equals(line))
+        ? kept : { turn: last.turn, next: Math.max(0, file.size - CUT_PROMPT_BYTES), begun: file.size <= CUT_PROMPT_BYTES, asked: [] };
+      const from = read.next;
+      const appended = bytes(from, file.size);
+      const whole = appended.lastIndexOf(0x0a) + 1;
+      const id = Buffer.from(last.turn);
+      // a look-back that starts inside a line reads from the next one
+      let end = read === kept || from === 0 ? 0 : appended.indexOf(0x0a) + 1;
+      for (let hit = appended.indexOf(id, end); hit >= 0 && hit < whole; hit = appended.indexOf(id, end)) {
+        const begin = appended.lastIndexOf(0x0a, hit) + 1;
+        end = appended.indexOf(0x0a, hit) + 1;
         try {
-          const payload = (JSON.parse(line) as { payload?: Record<string, unknown> }).payload ?? {};
+          const payload = (JSON.parse(appended.toString("utf8", begin, end - 1)) as { payload?: Record<string, unknown> }).payload ?? {};
           if (payload["turn_id"] !== last.turn) continue;
-          if (payload["type"] === "task_started") { begun = true; asked.length = 0; }
-          else if (payload["type"] === "item_completed" && (payload["item"] as { type?: unknown } | undefined)?.type === "UserMessage") asked.push(line);
+          if (payload["type"] === "task_started") { read.begun = true; read.asked = []; }
+          else if (payload["type"] === "item_completed" && (payload["item"] as { type?: unknown } | undefined)?.type === "UserMessage") {
+            read.asked.push({ at: from + begin, line: Buffer.from(appended.subarray(begin, end - 1)) });
+          }
         } catch {}
       }
-      found = begun ? asked.join("\n") : "";
-      cutPrompts.set(key, found);
-      if (cutPrompts.size > 64) cutPrompts.delete(cutPrompts.keys().next().value!);
-    }
+      read.next = from + whole;
+    } finally { closeSync(fd); }
+    cutPrompts.delete(key);
+    cutPrompts.set(key, read);
+    if (cutPrompts.size > 64) cutPrompts.delete(cutPrompts.keys().next().value!);
+    const found = read.begun ? read.asked.map(({ line }) => line.toString("utf8")).join("\n") : "";
     return found === "" ? candidate : { path: candidate.path, text: `${found}\n${candidate.text}` };
   } catch (error) {
     if (error instanceof ConversationReadPending) throw error;
@@ -3495,8 +3517,11 @@ function withCutPrompt(candidate: Candidate): Candidate {
 }
 
 /**
- * `loadedOnly`: the folder holds more threads than its candidates (the 32 newest). One left out may be the one shown,
- * unless the thread found is loaded: a TUI shows only a thread Codex holds (loadedRollouts), and every loaded one was weighed.
+ * `loadedOnly`: the folder holds more threads than its candidates (the 32 newest), so one left out may be the one shown,
+ * and the thread found must be loaded. This proves nothing by itself: it trusts that a TUI shows only a thread some Codex
+ * holds loaded (loadedRollouts), as the reads of other folders' threads beside do, and every loaded one was weighed. Were
+ * that broken, a pane showing its own unloaded thread outside the 32 could be tied to a loaded one among them that ended
+ * on the same turn; the check only leaves the terminal where nothing the pane could show is loaded.
  */
 async function lastTurnConversation(paneId: string, processes: string, screen: string, candidates: { path: string; text: string }[], resumed: string | null, owners: ReadonlySet<string>, home: string,
   loadedOnly = false): Promise<{ found: string; known: ReadonlySet<string> } | null> {
