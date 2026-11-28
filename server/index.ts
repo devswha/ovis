@@ -440,7 +440,6 @@ export function createServer(
     ...(siblingLegacyCredential ? { siblingLegacyCredential } : {}),
     ...(merge?.devicesBlocked === null && screenApprovedTwins.length > 0 ? { twinScreenOrigin: (row: StoredDevice) => screenApprovedTwins.find(twin =>
       twin.id === row.id && twin.relay_public_key === row.relay_public_key && twin.token_hash === row.token_hash)?.origin } : {}),
-    sibling: merge !== null && merge.devicesBlocked === null ? sibling : null,
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (server/join-notices.ts)

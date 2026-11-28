@@ -5,7 +5,7 @@
  * answer must both be it, and nothing is bound otherwise.
  */
 import { afterEach, expect, jest, spyOn, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -1372,7 +1372,7 @@ test.skipIf(process.platform !== "linux").each(["herdr-web-ui", "ovis"])("siblin
   } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
 });
 
-test.skipIf(process.platform !== "linux")("sibling unlisting: re-added to the same account in that session, a restart gives the kept pairing no old membership", async () => {
+test.skipIf(process.platform !== "linux" || process.getuid?.() === 0).each(["writable", "read-only"])("sibling unlisting: re-added to the same account in that session, a restart gives the kept pairing no old membership (sibling %s at the unlisting)", async siblingAtUnlisting => {
   const screen = new TransformStream<Uint8Array, Uint8Array>();
   const writer = screen.writable.getWriter();
   const f = await pc({ server: { desktopOwner: { input: screen.readable, write() {} } } });
@@ -1403,9 +1403,12 @@ test.skipIf(process.platform !== "linux")("sibling unlisting: re-added to the sa
     expect(membership(sibling)).toBe("acct_1");
     const session = start();
     try {
+      // a sibling folder that cannot be written as the PC leaves its account owes the strip until a start makes it
+      if (siblingAtUnlisting === "read-only") chmodSync(sibling, 0o500);
       expect((await f.account.fetch(new Request(`https://account.test/v1/pcs/${serverId}`, { method: "DELETE",
         headers: { authorization: `Bearer ${f.account.issueToken("acct_1")}` } }))).status).toBe(204);
       await session.context.services.accountMailbox.readSnapshot();
+      chmodSync(sibling, 0o700);
       expect(session.context.services.devices.account()).toBeNull();
       // the owner adds this PC to the same account again before any restart
       await admitAt(f, "acct_1");
@@ -1414,7 +1417,9 @@ test.skipIf(process.platform !== "linux")("sibling unlisting: re-added to the sa
     } finally { await session.stop(); }
     const restarted = start();
     try {
-      expect({ bound: restarted.context.services.devices.account(), active: membership(active), sibling: membership(sibling) }).toEqual({ bound: "acct_1", active: null, sibling: null });
+      // the strip the unlisting owed is made, and nothing is left owed to take away a later link
+      expect({ bound: restarted.context.services.devices.account(), active: membership(active), sibling: membership(sibling), owed: existsSync(join(active, "account-sibling-strips.json")) })
+        .toEqual({ bound: "acct_1", active: null, sibling: null, owed: false });
     } finally { await restarted.stop(); }
   } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
 });
