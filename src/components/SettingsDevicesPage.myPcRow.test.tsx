@@ -90,3 +90,16 @@ it("draws no menu for a PC this device may not remove", async () => {
   await act(async () => { row.dispatchEvent(new page.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }) as unknown as Event); });
   expect(items()).toHaveLength(0);
 });
+
+it("gives the focus back to the row's menu button when the menu it opened with Shift+F10 closes", async () => {
+  const row = await draw();
+  const button = row.querySelector<HTMLButtonElement>(".devices-row-menu")!;
+  button.focus();
+  await act(async () => { button.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }) as unknown as Event); });
+  expect(items()).toHaveLength(1);
+  // a browser moves the focus into the menu on its next frame, which this page does not run
+  items()[0]!.focus();
+  await act(async () => { document.activeElement!.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event); });
+  expect(items()).toHaveLength(0);
+  expect(document.activeElement).toBe(button);
+});

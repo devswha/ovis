@@ -401,6 +401,7 @@ export function MyPcRow({ machine, removable, outside, onRemove }: { machine: Ma
   const way = pcWay(machine);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; point: { x: number; y: number } | undefined } | null>(null);
   const pressMenu = usePressMenu((anchor, point) => setMenu({ anchor, point }));
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [why, setWhy] = useState(false);
   return (
     <>
@@ -413,12 +414,12 @@ export function MyPcRow({ machine, removable, outside, onRemove }: { machine: Ma
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>
       {removable && <div className="devices-actions">
-        <button type="button" className="btn btn-ghost devices-row-menu" aria-haspopup="menu" aria-expanded={menu !== null}
+        <button ref={menuButton} type="button" className="btn btn-ghost devices-row-menu" aria-haspopup="menu" aria-expanded={menu !== null}
           onClick={(event) => setMenu({ anchor: event.currentTarget, point: undefined })}>{t("Manage {name}", { name: machine.name })}</button>
       </div>}
     </li>
     {/* beside the row, not in it: a press held on the menu (portaled, but a React child) would reach the row's own */}
-    {menu && <RowMenu anchor={menu.anchor} point={menu.point} title={machine.name} onClose={() => setMenu(null)}
+    {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menuButton.current?.isConnected ? menuButton.current : null} title={machine.name} onClose={() => setMenu(null)}
       items={[{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: onRemove }]} />}
     </>
   );
