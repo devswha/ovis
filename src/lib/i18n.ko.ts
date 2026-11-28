@@ -360,7 +360,6 @@ const BASE: Record<string, string> = {
   "Adding a Windows PC to your account over SSH is not supported yet. Add it with the number on its Ovis page.": "Windows PC는 아직 SSH로 계정에 추가할 수 없습니다. 그 PC의 Ovis 페이지에 표시된 번호로 추가하세요.",
   "Adding a PC to your account over SSH from Windows needs OpenSSH 9.4 or newer on this PC. Update Git for Windows (or OpenSSH), then try again.": "Windows에서 SSH로 PC를 계정에 추가하려면 이 PC에 OpenSSH 9.4 이상이 필요합니다. Git for Windows(또는 OpenSSH)를 업데이트한 뒤 다시 시도하세요.",
   "That PC's Ovis is too old to be added over SSH. Update it there, then try again.": "그 PC의 Ovis가 오래되어 SSH로 추가할 수 없습니다. 그 PC에서 업데이트한 뒤 다시 시도하세요.",
-  "New PC": "새 PC",
   "Rename failed: {reason}": "이름 바꾸기 실패: {reason}",
 
   "Filter workspaces and agents": "워크스페이스와 에이전트 필터",
