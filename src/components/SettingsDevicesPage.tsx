@@ -31,6 +31,10 @@ import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NoAccountPcHint } from "./AccountPcs.tsx";
 import { removablePc, STATE_WORD } from "./MachineSidebar.tsx";
+import { usePcWayWord } from "./MachineHeader.tsx";
+import { RowMenu } from "./RowMenu.tsx";
+import { pcWay } from "../lib/pcWay.ts";
+import { usePressMenu } from "../lib/usePressMenu.ts";
 import { AccountPcError, pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
 import { accountServiceHere } from "../lib/account/ownWindow.ts";
 import { sshAddListed } from "../lib/account/sshAdd.ts";
@@ -374,23 +378,40 @@ function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, w
     {children}
     <ul className="devices-list my-pcs">
       {others.map((machine) => (
-        <li key={machine.id} className={machine.state === "connected" ? "devices-row" : "devices-row is-away"}>
-          <div className="devices-name">
-            <span className="settings-label">{machine.name}<span className="devices-kind">PC</span></span>
-            <span className="settings-description">{t(STATE_WORD[machine.state])}</span>
-          </div>
-          {!watching && removablePc(machine) && (
-            <div className="devices-actions">
-              <button type="button" className="icon-button" aria-label={t("Remove PC {name}", { name: machine.name })} title={t("Remove PC {name}", { name: machine.name })} onClick={() => setRemoving(machine)}><Trash2 aria-hidden="true" /></button>
-            </div>
-          )}
-        </li>
+        <MyPcRow key={machine.id} machine={machine} removable={!watching && removablePc(machine)} onRemove={() => setRemoving(machine)}
+          outside={machine.kind === "ssh" && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.server_id === machine.server_id)} />
       ))}
       {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
     </ul>
     {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
       onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
     </>
+  );
+}
+
+/**
+ * A PC this one reaches, with the way it reaches it beside its name. `outside`: an SSH PC the signed-in account does not
+ * list, which a press on its tag says how to bring in. Removing it is in its menu (right click, a held press, Shift+F10).
+ */
+function MyPcRow({ machine, removable, outside, onRemove }: { machine: Machine; removable: boolean; outside: boolean; onRemove: () => void }) {
+  const t = useT();
+  const wayWord = usePcWayWord();
+  const way = pcWay(machine);
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; point: { x: number; y: number } | undefined } | null>(null);
+  const pressMenu = usePressMenu((anchor, point) => setMenu({ anchor, point }));
+  const [why, setWhy] = useState(false);
+  return (
+    <li className={machine.state === "connected" ? "devices-row" : "devices-row is-away"} data-way={way ?? undefined}
+      {...(removable ? { ...pressMenu, tabIndex: 0, "aria-haspopup": "menu" as const, "aria-keyshortcuts": "Shift+F10", title: t("Right-click or press and hold for its menu") } : {})}>
+      <div className="devices-name">
+        <span className="settings-label">{machine.name}<span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
+          {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>
+        <span className="settings-description">{t(STATE_WORD[machine.state])}</span>
+        {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
+      </div>
+      {menu && <RowMenu anchor={menu.anchor} point={menu.point} title={machine.name} onClose={() => setMenu(null)}
+        items={[{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: onRemove }]} />}
+    </li>
   );
 }
 

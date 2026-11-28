@@ -205,6 +205,17 @@
   vertical-align: middle;
 }
 
+button.devices-kind {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.devices-kind.is-outside {
+  background: var(--status-blocked-tint);
+  color: var(--status-blocked);
+}
+
 .devices-kind.is-self {
   background: var(--accent-tint);
   color: var(--accent);
