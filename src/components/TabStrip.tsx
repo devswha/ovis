@@ -164,7 +164,8 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
   const panes = rosterPanes(snapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id), selectedPane.pane_id);
   // The snapshot order is authoritative; number identifies a tab and does not change on a move.
   const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
-  const tabIds = tabs.map((tab) => tab.tab_id).join("\n");
+  // every tab still open on this PC: a tab moved to another workspace keeps its unfinished name
+  const tabIds = snapshot.tabs.map((tab) => tab.tab_id).join("\n");
   // herdr numbers a new tab after the highest one left, so a closed tab's id comes back: its unfinished name must not come back with it
   useEffect(() => {
     const open = new Set(tabIds.split("\n"));
