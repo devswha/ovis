@@ -283,6 +283,10 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       task.mark = task.mark !== count ? -1 : count === 0 ? 0 : 1;
       task.enterMark = task.enterMark !== count ? -1 : count === 0 ? 0 : 1;
     }
+    if (w.dialog) {
+      const count = inst.events.get(w.dialog.lane) ?? 0;
+      w.dialog.mark = w.dialog.mark !== count ? -1 : count === 0 ? 0 : 1;
+    }
     for (const pane of [...inst.events.keys()].sort()) if ((inst.events.get(pane) ?? 0) > 0) events.push([pane, 1]);
     // readings and commits keep their order, not their numbers
     const times = [...new Set([...w.q.map((event) => event.at), ...(w.base ? [w.base.at] : []), ...w.waits.flatMap((wait) => [wait.since, wait.last]), ...w.tasks.flatMap((task) => [task.at, task.overAt])])]
