@@ -24,7 +24,7 @@ import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, 
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
 import { readOmpHeldFilesSetting } from "./omp.ts";
-import { readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { AgentToolHub } from "./agent-tools/hub.ts";
 import { useAgentToolHub } from "./agent-tools/launch.ts";
@@ -634,6 +634,10 @@ export function createServer(
     const { state, executable } = await agentDetector.probe(entry, catalogPlatformHere);
     return { version: state.version, executable };
   }, codexServers);
+  readAgentAliases(async (kind) => {
+    const binary = AGENT_CATALOG.find((candidate) => candidate.id === kind)?.detect.binaries[0];
+    return binary === undefined ? null : agentDetector.aliasTarget(binary);
+  });
   const installFolder = (binary: string): { path: string; mark: string } | null => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.detect.binaries.includes(binary));
     const dirs = entry !== undefined && catalogPlatformHere !== null ? entry.detect.install_dirs?.[catalogPlatformHere] ?? [] : [];
@@ -1132,7 +1136,6 @@ export async function serve(): Promise<void> {
     } else {
       choice = await chooseRuntime({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), env: startEnv });
       setRuntime(choice.runtime);
-      console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
       try {
         herdrCore = await startRuntime(stateDir);
       } catch (err) {
@@ -1150,6 +1153,16 @@ export async function serve(): Promise<void> {
     console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
     process.exit(1);
   }
+  // a profile may have marked the folder while the runtime started: looked for again before this server says what it
+  // serves or writes its first file there (telemetry.json); createServer looks once more
+  const markedSince = profile ? null : profileFolderRefusal(stateDir);
+  if (markedSince !== null) {
+    console.error(markedSince);
+    herdrCore?.stop();
+    process.exit(1);
+  }
+  // named after any fallback above, so the line says what this server serves
+  if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater();
   const telemetry = new Telemetry({ stateDir, version, env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
@@ -1178,6 +1191,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
+      herdrCore?.stop();
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
