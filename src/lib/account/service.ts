@@ -448,10 +448,9 @@ export class AccountService {
     if (await store.get("generation") !== generation) throw new SignedOutError();
   }
 
-  /** A Connect also needs the same empty slot, even if the sign-in that took it has since been cleared. */
+  /** Only the generation that started a sign-in may install it, including a held re-authentication session. */
   static async storeSignIn(store: AccountStore, session: AccountSession, options: {
     readonly wanted?: (current: AccountSession | undefined) => boolean;
-    readonly connectEpoch?: string | null;
     /** the stored sign-in this one takes the place of, which is not ended: its doorbell is removed (holdsDoorbell) */
     readonly replacing?: AccountSession;
     readonly fetch?: Fetch;
@@ -459,9 +458,8 @@ export class AccountService {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
     let replaced: AccountSession | undefined;
-    await store.updateMany(["session", "generation", "connect_epoch", "doorbell"], (current) => {
+    await store.updateMany(["session", "generation", "doorbell"], (current) => {
       kept = current.generation === session.sign_in_generation
-        && (options.connectEpoch === undefined || (current.session === undefined && current.connect_epoch === options.connectEpoch))
         && (options.wanted?.(current.session) ?? true);
       if (!kept) return current;
       const { replacing } = options;
