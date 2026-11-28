@@ -8,6 +8,7 @@ import { CLIProxyService } from "./cliproxy.ts";
 import { startFakeCLIProxy } from "./cliproxy.fake.ts";
 import { CLIProxyRoutes } from "./cliproxy-routes.ts";
 import { createServer } from "./index.ts";
+import { guardLibrary } from "./owner-guard.ts";
 import { FRESH_MS, MIN_REFRESH_MS, UsageService, type UsageContext } from "./usage.ts";
 
 const KEY = "test-management-secret-not-in-responses";
@@ -965,6 +966,20 @@ describe("CLIProxyAPI v8", () => {
       expect(reads()).toEqual(["a", "b", "b"]);
     });
 
+    it("counts the hidden list saved once its guard was not let go cleanly after writing it (#3426)", async () => {
+      await configure();
+      const hidden = new Set<string>();
+      service.skipAccounts(() => hidden);
+      await service.report();
+      hidden.add("claude:cliproxy:claude-a.json");
+      if (process.platform === "win32") guardLibrary.windows = (calls) => ({ ...calls, UnlockFileEx: (...args: Parameters<typeof calls.UnlockFileEx>) => (calls.UnlockFileEx(...args), 0) });
+      else guardLibrary.posix = (calls) => ({ ...calls, flock: (fd, operation) => operation === 8 ? -1 : calls.flock(fd, operation) });
+      try { expect(() => service.hiddenChanged()).toThrow(); } finally { delete guardLibrary.posix; delete guardLibrary.windows; }
+      expect(service.hiddenUnsaved()).toBe(true);
+      service.hiddenChanged();
+      expect(service.hiddenUnsaved()).toBe(false);
+    });
+
     it("never sends a read queued behind another once its account is hidden meanwhile (#3426)", async () => {
       await configure();
       const hidden = new Set<string>();
@@ -979,6 +994,24 @@ describe("CLIProxyAPI v8", () => {
       const rows = await report;
       expect(reads()).toEqual(sent);
       expect(rows.find((row) => hidden.has(row.key))).toMatchObject({ problem: null, windows: [], checked_at: null });
+    });
+
+    it("lists a Codex row unread when its reset credits read is withdrawn because it was hidden meanwhile (#3426)", async () => {
+      fake.files.splice(0, 1);
+      fake.answers.set("b", { status_code: 200, body: JSON.stringify({ plan_type: "pro", rate_limit_reset_credits: { available_count: 1 },
+        rate_limit: { primary_window: { used_percent: 32, limit_window_seconds: 18000, reset_at: 1792238400 } } }) });
+      await configure();
+      const hidden = new Set<string>();
+      service.skipAccounts(() => hidden);
+      const held = fake.holdRead();
+      const report = service.report();
+      await held.arrived;
+      hidden.add("codex:cliproxy:codex-b.json");
+      service.hiddenChanged();
+      held.release();
+      const rows = await report;
+      expect(reads()).toEqual(["b"]);
+      expect(rows.find((row) => row.key === "codex:cliproxy:codex-b.json")).toMatchObject({ problem: null, windows: [], checked_at: null });
     });
 
     it("never sends a read queued behind another to a Hub saved meanwhile (#3426)", async () => {

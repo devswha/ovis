@@ -309,7 +309,8 @@ export class CLIProxyService {
   }
 
   private saveHidden(): boolean {
-    if (this.hiddenDocument() === this.savedHidden) return true;
+    // what is on disk already: also after a guard that was not let go cleanly once its list was written
+    if (this.hiddenDocument() === this.savedHidden) { this.hiddenSaveFailed = false; return true; }
     try {
       // under the guard other servers on this state directory take too, with what one of them saved since: a server that
       // knows less of a hidden account never writes over what another learned of it (#3426)
@@ -672,6 +673,8 @@ export class CLIProxyService {
                 throw new UsageFailed("hub", error instanceof Error ? error.message : String(error));
               }
             } }, { token: "$TOKEN$", expiresAt: null, chatgptAccount: workspace });
+            // a provider may swallow a later call's failure (Codex's reset credits): a withdrawn call still leaves the row unread
+            if (withdrawn) return { ...entry, problem: null };
             return reading ? { ...entry, plan: reading.plan, windows: reading.windows, problem: null, checked_at: new Date().toISOString() } : entry;
           } catch (error) {
             if (withdrawn) return { ...entry, problem: null };
