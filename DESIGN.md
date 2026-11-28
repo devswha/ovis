@@ -1139,11 +1139,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - From `769px` with a fine pointer (a touch screen keeps the room for its key bar) the pane column ends in a 28px status bar (`.status-bar`, after the Herdr app's
   workspace status line) on `--bg-panel` under a `--divider` rule: the PC › workspace (› folder)
   and the branch at its start, the session's worked time; at its end View only on a watching
-  device, a tinted "N waiting for you" button that opens the next session waiting, and the
-  connection (Connected, or the word while it is not live). The header draws no session counts
-  and no connection route; More's first item still jumps to the next waiting session, with a
-  waiting dot on its button on a phone. More's header keeps the session's lines and the route, and
-  the place and path where no status bar shows them.
+  device, a tinted "N waiting for you" button that opens the next session waiting (not drawn while
+  the sidebar's foot shows its Inbox count), and the connection (Connected, or the word while it
+  is not live). The header draws no session counts and no connection route; More's first item
+  still jumps to the next waiting session, with a waiting dot on its button on a phone. More's
+  header keeps only the path where no status bar shows it, and an omo goal's line.
   `--divider` (each theme's `--border-strong`) draws the lines between the shell's regions: the
   sidebar's seam, the status bar's rule, the tabs' rules; `--border` stays for lines inside a
   region.
@@ -3641,7 +3641,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   is not said once another is shown, and a pane's first connection is not a reconnect. A stalled
   output, which retries nothing, gets no line: the chip says disconnected. The return sends nothing: a draft stays a draft.
 - The header draws no session counts: the sidebar and each tab's mark say every session's state, and
-  one place per screen says how many wait: the sidebar foot's Inbox badge while the sidebar shows,
+  one place per screen says how many wait: the sidebar foot's Inbox badge while the sidebar (or a phone's drawer) shows,
   else the status bar (from `769px` with a fine pointer) or More's dot. The folded Agents section
   adds no "N need you" of its own. The status bar's "N waiting for you" button
   (`lib/headerSessions.ts` `nextWaitingTarget`) opens the next waiting session after the selected one in
@@ -3649,7 +3649,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   to open it stays a button, `aria-disabled`, so a keyboard's focus is not dropped. It follows
   Slack's "next unread". More carries the same jump: **Open the next session waiting for you** is
   its first item, and where neither the sidebar foot nor the status bar shows the count its button wears a `--status-blocked` dot
-  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name.
+  (`.header-more-dot.is-waiting`, in place of the alerts-off dot) and says the count in its name;
+  elsewhere its name is plain More.
   The dot says the count itself: with `data-count` its `::after` widens it into a `--status-blocked`
   pill from the dot's own corner, the numeral in `--fs-meta` `--fw-semibold` `--status-ink`, its
   line box `--lh-tight` so it scales with the type, so a phone reads how many wait without opening
