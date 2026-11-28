@@ -7,7 +7,12 @@ export interface MethodsChange {
   readonly account: string;
   readonly provider: AccountProvider;
   readonly error: string | null;
+  readonly fromHint?: true;
+  /** for `method_settling`: when this sign-in's own way in has settled, and may change the others (ISO) */
+  readonly until?: string;
 }
+
+type Asked = Omit<MethodsChange, "error">;
 
 export function accountMethods(account: AccountService, options: Pick<FinishOptions, "store" | "fetch"> & {
   readonly service: string | null;
@@ -17,18 +22,18 @@ export function accountMethods(account: AccountService, options: Pick<FinishOpti
   readonly register: (session: AccountSession) => Promise<unknown>;
 }) {
   let last: MethodsChange | undefined;
-  const record = async (asked: Pick<MethodsChange, "account" | "provider">, error: string | null): Promise<MethodsChange> => {
-    const result = { ...asked, error };
+  const record = async (asked: Asked, error: string | null, until: string | null = null): Promise<MethodsChange> => {
+    const result = { ...asked, error, ...(until === null ? {} : { until }) };
     last = result;
     await options.changed();
     return result;
   };
-  const refused = async (asked: Pick<MethodsChange, "account" | "provider">, error: Error): Promise<MethodsChange> => {
+  const refused = async (asked: Asked, error: Error): Promise<MethodsChange> => {
     if (error instanceof SignedOutError) await options.refresh();
     const code = error instanceof SignInError || error instanceof AccountServiceError || error instanceof SignedOutError ? error.code : "failed";
-    return record(asked, code);
+    return record(asked, code, error instanceof AccountServiceError ? error.until : null);
   };
-  const change = async (asked: Pick<MethodsChange, "account" | "provider">, work: () => Promise<void>): Promise<MethodsChange> => {
+  const change = async (asked: Asked, work: () => Promise<void>): Promise<MethodsChange> => {
     try { await work(); } catch (error) {
       if (error instanceof Error) return refused(asked, error);
       throw error;
@@ -39,7 +44,7 @@ export function accountMethods(account: AccountService, options: Pick<FinishOpti
     const current = await options.store.get("session");
     if (current?.account !== shown.account || !sameSignIn(current, shown)) throw new SignedOutError();
   };
-  const leaveFor = async (provider: AccountProvider, shown: AccountSession, pending: Pick<Parameters<typeof beginSignIn>[1], "linkToken" | "link" | "pc" | "resumeAdd"> & { readonly generation: string }): Promise<void> => {
+  const leaveFor = async (provider: AccountProvider, shown: AccountSession, pending: Pick<Parameters<typeof beginSignIn>[1], "linkToken" | "link" | "pc" | "resumeAdd" | "pairing"> & { readonly generation: string }): Promise<void> => {
     const { store } = options;
     const url = await beginSignIn(provider, { store, service: shown.service, redirectUri: `${window.location.origin}/`, ...pending });
     try {
@@ -55,10 +60,11 @@ export function accountMethods(account: AccountService, options: Pick<FinishOpti
     get last() { return last; },
     methods: (shown: AccountSession) => account.forSignIn(shown).identities(),
     /** True only when the web page is leaving for the provider. */
-    async addMethod(provider: AccountProvider, shown: AccountSession, pc?: string): Promise<boolean> {
+    async addMethod(provider: AccountProvider, shown: AccountSession, continuation?: Pick<PendingSignIn, "pc" | "pairing"> & { readonly fromHint?: true }): Promise<boolean> {
       const { service, store, fetch } = options;
       if (service === null) return false;
-      const asked = { account: shown.account, provider };
+      const { fromHint, ...destination } = continuation ?? {};
+      const asked: Asked = { account: shown.account, provider, ...(fromHint ? { fromHint } : {}) };
       const bound = account.forSignIn(shown);
       try {
         const started = await bound.startMethodLink(provider);
@@ -72,7 +78,7 @@ export function accountMethods(account: AccountService, options: Pick<FinishOpti
           await options.refresh();
           return false;
         }
-        await leaveFor(provider, session, { linkToken, link, generation, ...(pc === undefined ? {} : { pc }) });
+        await leaveFor(provider, session, { linkToken, link: { ...link, ...(fromHint ? { fromHint } : {}) }, generation, ...destination });
         return true;
       } catch (error) {
         if (error instanceof Error) await refused(asked, error);
@@ -101,9 +107,21 @@ export function accountMethods(account: AccountService, options: Pick<FinishOpti
       const result = await change({ account: shown.account, provider }, () => account.forSignIn(shown).removeIdentity(provider));
       if (result.error === null) await options.refresh();
     },
+    /** Not me on a way in the service added by its email; once its 24 hours are over (409 `settled`), the ordinary removal. */
+    async notMe(provider: AccountProvider, shown: AccountSession): Promise<void> {
+      if (options.service === null) return;
+      const bound = account.forSignIn(shown);
+      const result = await change({ account: shown.account, provider }, async () => {
+        try { await bound.notMe(provider); } catch (error) {
+          if (!(error instanceof AccountServiceError && error.status === 409 && error.code === "settled")) throw error;
+          await bound.removeIdentity(provider);
+        }
+      });
+      if (result.error === null) await options.refresh();
+    },
     finish(pending: PendingSignIn & { readonly link: LinkSignIn }, returned: SignInReturn): Promise<MethodsChange> {
       const { store, fetch } = options;
-      return change({ account: pending.link.account, provider: pending.provider }, async () => {
+      return change({ account: pending.link.account, provider: pending.provider, ...(pending.link.fromHint ? { fromHint: pending.link.fromHint } : {}) }, async () => {
         await options.register(await redeemSignIn(pending, returned, {
           store, ...(fetch === undefined ? {} : { fetch }), linkService: account,
         }));

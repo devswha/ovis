@@ -12,7 +12,6 @@ import { signInLink } from "./ConnectPhoneDialog.tsx";
 import { keyIdGroups } from "./KeyId.tsx";
 import * as AccountJoinRequestsModule from "./AccountJoinRequests.tsx";
 import { ADD_PC_FROM_KEY } from "./MachineSidebar.tsx";
-import * as NewPcNoticesModule from "./NewPcNotices.tsx";
 import { leaveAddEntry, RelayShell, type RelayShellProps } from "./RelayShell.tsx";
 import * as UnconfirmedPcNoticesModule from "./UnconfirmedPcNotices.tsx";
 
@@ -185,14 +184,14 @@ describe("the front page's account part", () => {
     const pcStatus = new Map([
       ["a".repeat(32), { kind: "answered", route: "lan", rttMs: 9 }],
       ["b".repeat(32), { kind: "answered", route: "relay", relay: "wss://relay-ap.ovis.sh", rttMs: 148 }],
-      ["c".repeat(32), { kind: "offline", reason: "pc" }],
+      ["c".repeat(32), { kind: "offline", reason: "pc", at: Date.now() }],
     ] as const);
     const html = render({ ...props({ kind: "list", devices: [device("a".repeat(32), "home"), device("b".repeat(32), "office"), device("c".repeat(32), "laptop")] }), scoped: false, pcStatus, onCheckPcs: none });
     const text = html.replace(/<[^>]+>/g, "");
     expect(text).toContain("homeAnswers · Same Wi-Fi, direct · 9 ms");
     expect(text).toContain("officeAnswers · Seoul relay · 148 ms");
     expect(html).toContain('<span class="connection-slow">148 ms</span>');
-    expect(text).toContain("laptopMachine offlineIts Ovis relay or power is off, it has no network, or Ovis is not running on it.");
+    expect(text).toContain("laptopMachine offlineThe relay answered, but the PC did not. Checked just now.");
     expect(html.indexOf("Check now")).toBeLessThan(html.indexOf("home"));
     expect(text).not.toContain("Connected");
   });
@@ -636,22 +635,19 @@ describe("the hosted front page", () => {
       expect(view()).toBe("my-pcs");
     });
 
-    it("tells of the account's news on My PCs (a new PC with its one-tap removal, a join request, a PC to confirm), and not on Add PC's tabs", async () => {
+    it("tells of the account's news on My PCs (a join request, a PC to confirm), and not on Add PC's tabs", async () => {
       // These components can mount without any current notice to draw. Mark their real output for this test.
-      const { NewPcNotices } = NewPcNoticesModule;
       const { AccountJoinRequests } = AccountJoinRequestsModule;
       const { UnconfirmedPcNotices } = UnconfirmedPcNoticesModule;
-      await mock.module("./NewPcNotices.tsx", () => ({ NewPcNotices: () => <><span data-notice-probe="new-pc" /><NewPcNotices /></> }));
       await mock.module("./AccountJoinRequests.tsx", () => ({ AccountJoinRequests: () => <><span data-notice-probe="join-requests" /><AccountJoinRequests /></> }));
       await mock.module("./UnconfirmedPcNotices.tsx", () => ({ UnconfirmedPcNotices: (props: Parameters<typeof UnconfirmedPcNotices>[0]) => <><span data-notice-probe="unconfirmed-pc" /><UnconfirmedPcNotices {...props} /></> }));
       try {
         await mount(signedIn(four()));
-        const notices = () => ["new-pc", "join-requests", "unconfirmed-pc"].map((name) => all(`[data-notice-probe="${name}"]`).filter(shown).length);
-        expect(notices()).toEqual([1, 1, 1]);
+        const notices = () => ["join-requests", "unconfirmed-pc"].map((name) => all(`[data-notice-probe="${name}"]`).filter(shown).length);
+        expect(notices()).toEqual([1, 1]);
         await openAdd();
-        expect(notices()).toEqual([0, 0, 0]);
+        expect(notices()).toEqual([0, 0]);
       } finally {
-        await mock.module("./NewPcNotices.tsx", () => ({ NewPcNotices }));
         await mock.module("./AccountJoinRequests.tsx", () => ({ AccountJoinRequests }));
         await mock.module("./UnconfirmedPcNotices.tsx", () => ({ UnconfirmedPcNotices }));
       }

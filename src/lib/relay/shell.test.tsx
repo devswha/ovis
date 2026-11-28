@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import { createElement, type ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactElement } from "react";
 
 import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
 import { encodeOffer } from "../../../shared/relay-offer.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
-import { NewPcRowTag } from "../../components/NewPcRowTag.tsx";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
-import { SettingsProvider } from "../settings.ts";
 import { beginSignIn } from "../account/signin.ts";
 import { memoryAccountStore, newKey, type AccountStore } from "../account/store.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
@@ -16,6 +13,7 @@ import { ACCOUNT_READ_WAIT_MS, ACCOUNT_STEPS_WAIT_MS, mountRelayShell, type Rela
 import { pcHeld, setPcNewness } from "./newPcHere.ts";
 import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
 import { RelayAdmissionTimeoutError, RelayPcOfflineError } from "./channel.ts";
+import type { offerFromCode } from "./pairCode.ts";
 import { MuxProtocolError, RELAY_PROTOCOL } from "../../../shared/relay-mux.ts";
 
 const AP = "wss://relay-ap.ovis.sh";
@@ -267,7 +265,7 @@ describe("the hosted shell's front page", () => {
     } finally { setPcNewness(null); }
   });
 
-  it("#29: a PC added before this device joined opens held but with no New PC row in the sidebar, as read and as kept for the next load", async () => {
+  it("#29: a PC added before this device joined opens held, as read and as kept for the next load (an older build's kept mark included)", async () => {
     const { server_id, server_public_key } = keyFor();
     const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
     const saved: RelayDevice = { server_id, server_public_key, relay: AP, device_id: "paired", private_key: key.privateKey, public_spki: "fixture", label: "Phone" };
@@ -275,7 +273,6 @@ describe("the hosted shell's front page", () => {
       override get server() { return { version: "1.0.0", relayProtocol: RELAY_PROTOCOL }; }
     }
     let apps = 0;
-    const row = () => renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(NewPcRowTag, { serverId: server_id }) }));
     const app = { open: async (offer: Parameters<NonNullable<RelayShellMount["open"]>>[0]) => new Admitted(offer), renderApp: () => { apps++; return { render() {}, unmount() {} }; }, pendingPush: { get: async () => undefined, clear: async () => {} } };
     setPcNewness(null);
     localStorage.removeItem(`ovis-new-pc:${server_id}`);
@@ -290,13 +287,15 @@ describe("the hosted shell's front page", () => {
       await until(() => apps === 1, "the app");
       // the account's PCs were read once the window is kept here
       for (let round = 0; round < 50 && localStorage.getItem(`ovis-new-pc:${server_id}`) === null; round++) await settleSigned();
-      expect(localStorage.getItem(`ovis-new-pc:${server_id}`)).not.toBeNull();
-      expect([pcHeld(), row()]).toEqual([true, ""]);
-      // the next load opens it from the window kept in this browser, before any read
+      const kept = localStorage.getItem(`ovis-new-pc:${server_id}`);
+      expect(kept).toMatch(/^\d+$/);
+      expect(pcHeld()).toBe(true);
+      // the next load opens it from the window kept in this browser, before any read, also as an older build kept it
+      localStorage.setItem(`ovis-new-pc:${server_id}`, `${kept}:before-you`);
       setPcNewness(null);
       await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([saved]), shellVersion: "1.0.0", ...app }));
       await until(() => apps === 2, "the app again");
-      expect([pcHeld(), row()]).toEqual([true, ""]);
+      expect(pcHeld()).toBe(true);
     } finally { setPcNewness(null); }
   });
 
@@ -1804,7 +1803,7 @@ describe("the hosted shell's front page", () => {
       expect([asked, went.includes(bare)]).toEqual([[], false]);
     });
 
-    it("C3: a launch never opens an account-only PC added before this device joined while that notice is open here, and does once it is closed", async () => {
+    it("C3: a launch never opens an account-only PC added before this device joined unless an older build's notice for it was closed here, and does once it is", async () => {
       const admitted_at = new Date(Date.now() - 3 * 864e5).toISOString();
       const row = accountRow({ admitted_at, admitted_before_you: true });
       const open = await accountOnlyLaunch(row);
@@ -2079,6 +2078,20 @@ describe("the hosted shell's front page", () => {
     expect(attempts).toBe(1);
     await mountRelayShell({ ...settings, entryUrl: paths[0] ?? "" });
     expect(last().state.kind).toBe("confirm");
+  });
+
+  it("looks a typed code up on the relay its page's ovis-relay meta names, and on Ovis's own without one", async () => {
+    const offer = { v: 1 as const, ...keyFor(), relay: AP, code: "123456" };
+    const asked: (string | undefined)[] = [];
+    const findByCode: typeof offerFromCode = async (_code, options) => { asked.push(options?.relay); return offer; };
+    const page = globalThis.document as unknown as { querySelector: (selector: string) => unknown };
+    for (const codeRelay of ["wss://relay.example.test", undefined]) {
+      page.querySelector = (selector) => codeRelay !== undefined && selector === 'meta[name="ovis-relay"]' ? { getAttribute: (name: string) => name === "content" ? codeRelay : null } : null;
+      await mountRelayShell(mountFor({ store: deviceStore([]), navigate() {}, findByCode }));
+      last().onCodeStart(); last().onCodeSubmit("ABCDE-FGHJK");
+      await until(() => last().state.kind === "code-compare", "code comparison");
+    }
+    expect(asked).toEqual(["wss://relay.example.test", undefined]);
   });
 
   it("returns from code entry in place without discarding the caller's view", async () => {

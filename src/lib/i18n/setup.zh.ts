@@ -4,6 +4,7 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
+  "Using a Gemini API key": "正在使用 Gemini API 密钥",
   "Agents you can install": "可安装的代理",
   "No other agents to install here.": "这里没有其他可安装的代理。",
   "An agent your shell's startup file (.zshrc) puts on PATH may be missing here: Ovis could not read that PATH. Check again reads it once more.": "由 shell 启动文件（.zshrc）加入 PATH 的智能体可能未在此显示：Ovis 无法读取该 PATH。点“重新检查”会再读一次。",
@@ -45,7 +46,6 @@ export const SETUP_ZH: Record<string, string> = {
   "No accounts yet.": "尚无账号。",
   "No accounts signed in": "没有已登录的账号",
   "Turn on plan limits to see accounts.": "开启用量显示后会列出账号。",
-  "Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.": "在设置旁显示用量。登录信息只发送至各服务的用量 API，此处不刷新。",
   "Accounts": "账户",
   "Used": "已用",
   "Remaining": "剩余",
@@ -74,5 +74,6 @@ export const SETUP_ZH: Record<string, string> = {
   "Let agents call other agents": "允许 Agent 调用其他 Agent",
   "On this PC only. Only you can approve requests.": "仅限此电脑。只有你能批准权限请求。",
   "Agents they may call": "可调用的 Agent",
+  "{agents} runs code and commands without asking.": "{agents} 会不经询问直接运行代码和命令。",
   "Not saved: this PC did not answer. Try again.": "未保存：此 PC 没有响应。请重试。",
 };

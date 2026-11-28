@@ -20,11 +20,11 @@ import { dirname, join } from "node:path";
 import type { PendingMessage, SessionSnapshot } from "../shared/protocol.ts";
 import { DEFAULT_PORT } from "../shared/protocol.ts";
 import { isLoopbackBind, lanExposed } from "./access.ts";
-import { DeviceStore, folderTombstones, mergeAccountTombstones, readDeviceRegistry, type StoredDevice } from "./devices.ts";
+import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, readDeviceRegistry, type StoredDevice } from "./devices.ts";
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
 import { readOmpHeldFilesSetting } from "./omp.ts";
-import { readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { AgentToolHub } from "./agent-tools/hub.ts";
 import { useAgentToolHub } from "./agent-tools/launch.ts";
@@ -84,6 +84,7 @@ import { AccountCatchUp } from "./account/account-catch-up.ts";
 import { RemovalEvidence } from "./account/removal-evidence.ts";
 import { DeviceJournal } from "./account/device-journal.ts";
 import { mergeAccountState } from "./account/account-merge.ts";
+import { AccountMove } from "./account/account-move.ts";
 import { AccountHolds } from "./account/holds.ts";
 import { AccountIntroductions } from "./account/introductions.ts";
 import { RecoveryReleases } from "./account/recovery.ts";
@@ -114,6 +115,7 @@ import { closeCodexDaemonSources } from "./codex-daemon.ts";
 import { holdOpenCodeNative } from "./opencode-native.ts";
 import { holdCommandHistory } from "./claude-command-history.ts";
 import { holdFilePool } from "./file-pool.ts";
+import type { MachineHc } from "./herdr-core/machine-files.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./dispatch.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer, type LanHttpsConfig } from "./lan-https.ts";
 
@@ -245,6 +247,8 @@ export function createServer(
     bridgeOnly?: boolean;
     /** false: the panes' files are on another machine (server/herdr-core/machine-entry.ts), so no route reads or makes files on this disk for them */
     localFiles?: boolean;
+    /** with `localFiles: false`, the core that reads that machine's files there (herdr-core/machine-files.ts); without it they are all refused */
+    machineFiles?: () => MachineHc;
     herdrProfiles?: () => Promise<HerdrMachineProfile[]>;
     herdrConfigPath?: string;
     registerBridge?: boolean;
@@ -378,7 +382,13 @@ export function createServer(
   // Before the first migration, the legacy rows themselves establish the PC's account. A recorded clear is never fresh.
   const bindingRule = pcAccount && pcAccount.strict === null && (!pcAccount.migrating || pcAccount.clears().length > 0)
     ? { boundAccount: pcAccount.account() } : {};
-  const merge = sibling && !untouched ? mergeSiblingState(stateDir, sibling, undefined, opensAll ? { ...bindingRule, holdImports: closure, dropConflictingKeys: true, sharedLegacyIdentity, onDropped: (device) => conflicts.push(device) } : {}) : null;
+  const moved = (pcAccount?.clears() ?? []).flatMap(({ moved }) =>
+    moved && moved.from !== bindingRule.boundAccount ? [{ account: moved.from, at: moved.at }] : []);
+  // the twins, in the sibling folder, of this folder's closed copies that were approved on this PC's screen (#4418)
+  const screenApprovedTwins: StoredDevice[] = [];
+  const merge = sibling && !untouched ? mergeSiblingState(stateDir, sibling, undefined, opensAll ? { ...bindingRule, holdImports: closure,
+    dropConflictingKeys: true, sharedLegacyIdentity, onDropped: (device) => conflicts.push(device), onScreenApprovedTwin: (twin) => screenApprovedTwins.push(twin),
+    ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   // With no merge this start (a sibling now of another identity, or none given), only credentials an earlier merge
   // witnessed stay Step 1 credentials; a merge that ran decides alone, so its deletions still veto.
   const siblingLegacyCredential = merge ? merge.legacyCredential : opensAll && !untouched ? recordedLegacyCredential(stateDir) : undefined;
@@ -428,6 +438,8 @@ export function createServer(
     safety: safetyLog, pc: pcAccount, removals, journal, carried, joinedRows: rowsForDevices, held: (key) => accountMailbox.gates().held(key),
     restampProblem: restamp.problem, restampRetry: restamp.retry === true, reconcileRestamp: restamp.reconcile === true,
     ...(siblingLegacyCredential ? { siblingLegacyCredential } : {}),
+    ...(merge?.devicesBlocked === null && screenApprovedTwins.length > 0 ? { twinScreenOrigin: (row: StoredDevice) => screenApprovedTwins.find(twin =>
+      twin.id === row.id && twin.relay_public_key === row.relay_public_key && twin.token_hash === row.token_hash)?.origin } : {}),
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (server/join-notices.ts)
@@ -519,6 +531,8 @@ export function createServer(
     devices, identity: () => ovisRelay.currentIdentity(), ...(accountList ? { list: accountList } : {}),
     service: (() => { try { return accountServiceUrl(options.accountService?.url); } catch (error) { return error instanceof Error ? error : new Error(String(error)); } })(), ...(options.accountService?.fetch ? { fetch: options.accountService.fetch } : {}),
   });
+  const accountMove = pcAccount === null ? null : AccountMove.open({ stateDir, sibling: sibling ?? null, devices, relay: ovisRelay,
+    mailbox: accountMailbox, holds: accountHolds, safety: safetyLog });
   // a row dropped because its copies held different keys is gone from both folders; the journal says so (T27, T48)
   if (merge?.devicesBlocked === null) for (const device of conflicts) devices.journalEvent({ kind: "drop", how: "merge_conflict", key: device.relay_public_key ?? null, no: null, row: device.id, label: device.label, by: null, account: device.account ?? null });
   // Device migration creates the journal's companions. Recover interrupted notices before their whole records fold.
@@ -535,6 +549,7 @@ export function createServer(
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), APPROVAL_ADAPTERS, {
+    chatConnected: (paneId): boolean => core.chatConnected(paneId),
     onTurn: (paneId, kind, turn) => core.hookTurn(paneId, kind, turn),
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
@@ -616,11 +631,17 @@ export function createServer(
   // the agent's version as the catalog reads it (its version flag, kept per executable): none read is none supported
   readHeldApprovals(approvals);
   readToldModes((paneId) => approvals.toldMode(paneId));
-  readToldSessions((paneId) => approvals.toldSession(paneId));
+  readToldSessions((paneId, kind) => approvals.toldSession(paneId, kind));
   useApprovalHub(approvals, async (kind) => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.id === kind);
-    return entry === undefined ? null : (await agentDetector.state(entry, catalogPlatformHere)).version;
+    if (!entry) return null;
+    const { state, executable } = await agentDetector.probe(entry, catalogPlatformHere);
+    return { version: state.version, executable };
   }, codexServers);
+  readAgentAliases(async (kind) => {
+    const binary = AGENT_CATALOG.find((candidate) => candidate.id === kind)?.detect.binaries[0];
+    return binary === undefined ? null : agentDetector.aliasTarget(binary);
+  });
   const installFolder = (binary: string): { path: string; mark: string } | null => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.detect.binaries.includes(binary));
     const dirs = entry !== undefined && catalogPlatformHere !== null ? entry.detect.install_dirs?.[catalogPlatformHere] ?? [] : [];
@@ -628,13 +649,13 @@ export function createServer(
     if (path === null) return null;
     try { return { path, mark: String(statSync(path).mtimeMs) }; } catch { return null; }
   };
-  const herdrKinds = new InstalledLookup({ onPath: (binary) => agentDetector.onPath(binary), inInstallFolder: installFolder, refresh: (interactive) => agentDetector.refreshPath(interactive) });
-  const shellKinds = new InstalledLookup({ onPath: (kind) => shellAgents.executable(kind), inInstallFolder: installFolder, refresh: (interactive) => shellAgents.refresh(interactive) });
-  const agentOffered = async (kind: string): Promise<boolean> => {
+  const herdrKinds = new InstalledLookup({ onPath: (binary, checkProfile) => agentDetector.onPath(binary, checkProfile), inInstallFolder: installFolder, refresh: (interactive) => agentDetector.refreshPath(interactive) });
+  const shellKinds = new InstalledLookup({ onPath: (kind, checkProfile) => shellAgents.executable(kind, checkProfile), inInstallFolder: installFolder, refresh: (interactive) => shellAgents.refresh(interactive) });
+  const agentOffered = async (kind: string, checkProfile = true): Promise<boolean> => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.id === kind);
-    for (const needed of entry?.detect.needs ?? []) if (!(await herdrKinds.has(needed))) return false;
-    if (kind in SHELL_AGENTS) return shellKinds.has(kind);
-    return herdrKinds.has(entry?.detect.binaries[0] ?? kind);
+    for (const needed of entry?.detect.needs ?? []) if (!(await herdrKinds.has(needed, checkProfile))) return false;
+    if (kind in SHELL_AGENTS) return shellKinds.has(kind, checkProfile);
+    return herdrKinds.has(entry?.detect.binaries[0] ?? kind, checkProfile);
   };
   const agentInstaller = new AgentInstaller(agentDetector);
   const openCodeState = new OpenCodePromptState();
@@ -648,6 +669,7 @@ export function createServer(
   let agentTools: AgentToolHub | null = null;
   const core = createCore({ options: { ...options, acp, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
+    chatLeft: () => approvals.releaseUnwatched(),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); agentTools?.runs.forgetTerminal(paneId); },
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
@@ -818,6 +840,7 @@ export function createServer(
     for (const entry of pendingRedemptions?.list() ?? []) pendingRedemptions?.decline(entry.id);
     syncConfirmListener();
   });
+  const stopRelayAccountWatch = pcAccount?.onBindingChange(() => ovisRelay.accountChanged());
   // `ovis recover` (server/account/recovery.ts): this PC's user, at its terminal or over SSH, on a socket no route reaches.
   // Each release and undo is journalled per row before it takes effect; whether the log can be read is asked live
   const recoveryReleases = opensAll && journal ? new RecoveryReleases({
@@ -839,7 +862,7 @@ export function createServer(
   const lockHandler = localConfirms && safetyLog && pcAccount ? lockRoutes({ confirms: localConfirms, store: {
     bound: () => pcAccount.binding() !== null,
     state: () => ({ lock: safetyLog.state().locks.at(-1)?.record.id ?? null, strict: devices.failsClosed }),
-    preview: () => ({ rows: devices.list(null).filter((row) => devices.originOf(row.id)?.from !== "pc").map((row) => ({ id: row.id, label: row.label, origin: devices.originOf(row.id), file: "devices" as const })), grants: ["token", "portal", "tailscale", "open_lan", "loopback"] }),
+    preview: () => ({ rows: devices.list(null).filter((row) => devices.lockOrigin(row.id)?.from !== "pc").map((row) => ({ id: row.id, label: row.label, origin: devices.originOf(row.id), file: "devices" as const })), grants: ["token", "portal", "tailscale", "open_lan", "loopback"] }),
     lock: () => {
       if (safetyLog.appendLock(pcAccount.binding()).outcome !== "applied") return;
       // a code started before the lock pairs nobody after it: it ends in the same turn (T46)
@@ -888,6 +911,7 @@ export function createServer(
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
     options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountList, accountWitness, pinWatch, listAdd, accountIntroductions: new AccountIntroductions(Date.now, join(stateDir, "account-introductions.json")), accountHolds, safetyLog, catchUp, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), voice, memory, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup, recoveryReleases, lockSignal,
+    accountMove,
     get localConfirms() { return devices.screenApprovalActive() ? localConfirms : undefined; },
     get pendingRedemptions() { return devices.screenApprovalActive() ? pendingRedemptions : undefined; },
     get keyProofPairings() { return devices.screenApprovalActive() ? keyProofPairings : undefined; },
@@ -905,6 +929,7 @@ export function createServer(
     accountList?.start();
     accountWitness?.start();
   }
+  accountMove?.resume();
   accountMailbox.start();
 
   // one listener per address on one port, all or none: a half-bound set would answer where nobody asked it to
@@ -998,6 +1023,7 @@ export function createServer(
     },
     stop() {
       services.runtimeMove?.stop();
+      accountMove?.stop();
       accountMailbox.stop();
       accountList?.stop();
       listAdd?.stop();
@@ -1030,6 +1056,7 @@ export function createServer(
       ipv6?.stop(true);
       ownerListener?.stop(true);
       stopBindingWatch?.();
+      stopRelayAccountWatch?.();
       stopPinWatch?.();
       if (pinTimer !== null) clearInterval(pinTimer);
       confirmListener?.stop();
@@ -1113,7 +1140,6 @@ export async function serve(): Promise<void> {
     } else {
       choice = await chooseRuntime({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), env: startEnv });
       setRuntime(choice.runtime);
-      console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
       try {
         herdrCore = await startRuntime(stateDir);
       } catch (err) {
@@ -1131,6 +1157,16 @@ export async function serve(): Promise<void> {
     console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
     process.exit(1);
   }
+  // a profile may have marked the folder while the runtime started: looked for again before this server says what it
+  // serves or writes its first file there (telemetry.json); createServer looks once more
+  const markedSince = profile ? null : profileFolderRefusal(stateDir);
+  if (markedSince !== null) {
+    console.error(markedSince);
+    herdrCore?.stop();
+    process.exit(1);
+  }
+  // named after any fallback above, so the line says what this server serves
+  if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater();
   const telemetry = new Telemetry({ stateDir, version, env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
@@ -1159,6 +1195,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
+      herdrCore?.stop();
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };

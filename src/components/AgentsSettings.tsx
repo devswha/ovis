@@ -233,10 +233,12 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
   </>;
 }
 
-function stateLine(entry: AgentsPageRow, read: boolean, t: Translate): { text: string; tone: "ok" | "warn" | "none" | "dim" } {
+/** None for an agent whose sign-in is not read: the list holds installed agents only, so Installed would say nothing. */
+function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolean, t: Translate): { text: string; tone: "ok" | "warn" | "none" | "dim" } | null {
+  if (usesGeminiApiKey) return { text: t("Using a Gemini API key"), tone: "dim" };
   const state = signInState(entry.provider, entry.accounts, read, entry.missing);
   switch (state.kind) {
-    case "unknown": return { text: t("Installed"), tone: "dim" };
+    case "unknown": return null;
     case "none": return { text: t("Not signed in"), tone: "none" };
     case "unreadable": return { text: t("Sign-in unreadable: {command} is not installed", { command: state.command }), tone: "warn" };
     case "signed-in": return { text: state.count > 1 ? t("Signed in · {count} accounts", { count: state.count }) : state.account ? t("Signed in · {account}", { account: state.account }) : t("Signed in"), tone: "ok" };
@@ -262,12 +264,13 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
 }) {
   const t = useT();
   const { agent, provider, accounts } = entry;
-  const line = stateLine(entry, read, t);
+  const usesGeminiApiKey = agent.state.auth_mode === "gemini-api-key";
+  const line = stateLine(entry, read, usesGeminiApiKey, t);
   const again = read && !watching ? accounts.filter(canSignInAgain) : [];
   // an account another tool recorded is listed here, but the agent itself is still to be signed in
   const signedIn = accounts.filter(isSignIn);
   const detailsId = `agents-details-${agent.id}`;
-  const action = open || watching || !read || provider === null || (entry.missing !== null && signedIn.length === 0) ? null
+  const action = usesGeminiApiKey || open || watching || !read || provider === null || (entry.missing !== null && signedIn.length === 0) ? null
     : again.length === 1 ? <UsageSignInAgain usage={again[0]!} onStarted={onLocalLogin} onFollow={onFollow} />
       : signedIn.length === 0 ? <button type="button" className="btn agents-row-action" aria-label={t("Sign in to {agent}", { agent: agent.name })} onClick={() => provider === "claude" || provider === "codex" ? onFollow({ provider, default: true }) : onAddAccount(provider)}><KeyRound aria-hidden="true" /><span className="agents-row-action-label">{t("Sign in")}</span></button>
         : null;
@@ -282,7 +285,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
           <AgentMark agent={agent.id} size={22} />
           <span className="agents-summary-text">
             <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
-            <span className={`agents-state is-${line.tone}`}>{line.text}</span>
+            {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
           </span>
           {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
           <ChevronDown className="agents-chevron" aria-hidden="true" />
@@ -291,7 +294,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
       </div>
       {open && <div className="agents-details" id={detailsId}>
         {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
-        {provider !== null && (read ? <>
+        {!usesGeminiApiKey && provider !== null && (read ? <>
           {entry.missing !== null && <p className="agents-detail-note settings-condition" role="status">{t("Ovis reads {agent}'s sign-in from the desktop keyring with {command}, which this PC does not have. Install it (the libsecret-tools package on Debian and Ubuntu, libsecret on Fedora and Arch), then open this page again.", { agent: agent.name, command: entry.missing })}</p>}
           <div className="agents-detail-head">
             <span>{t("Accounts")} <span className="usage-account-count">{accounts.length}</span></span>
@@ -299,7 +302,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
           </div>
           {(entry.missing === null || accounts.length > 0) && <ProviderAccounts id={provider} providers={allProviders} removed={removed} onLocalLogin={watching ? undefined : onLocalLogin} onFollow={onFollow} />}
         </> : <p className="agents-detail-note" role="status">{limitsOn ? t("Loading…") : t("Turn on plan limits to see accounts.")}</p>)}
-        {provider === null && signIn !== null && (local && signIn.provider === null
+        {!usesGeminiApiKey && provider === null && signIn !== null && (local && signIn.provider === null
           ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
           : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
         {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
@@ -319,7 +322,7 @@ function PlanLimits({ watching }: { watching: boolean }) {
   return (
     <SettingsGroup section="plan-limits" className="agents-limits">
       <SettingsRow icon={Gauge} label={t("Plan limits")} description={t("Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.")}
-        condition={<span className="settings-condition">{t("Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.")}</span>} keywords={`${t("Plan limits")} ${t("Show plan limits")} ${t("Meters show")} ${t("Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.")}`} wide reset={settings.showUsage ? ["showUsage", "usageCount"] : ["showUsage"]}>
+        keywords={`${t("Plan limits")} ${t("Show plan limits")} ${t("Meters show")}`} wide reset={settings.showUsage ? ["showUsage", "usageCount"] : ["showUsage"]}>
         <Segmented label={t("Plan limits")} value={settings.showUsage ? settings.usageCount : "off"} onChange={(shown) => update(shown === "off" ? { showUsage: false } : { showUsage: true, usageCount: shown })} options={[{ value: "off", label: t("Off") }, { value: "used", label: t("Used") }, { value: "left", label: t("Remaining") }] as const} />
       </SettingsRow>
       {settings.showUsage && <>
@@ -468,7 +471,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
       <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
         <SettingsGroup>
           <SettingsRow icon={Users} label={t("Other accounts")} description={t("Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.")}
-            condition={!settings.showUsage ? <span className="settings-condition">{t("Turn on plan limits to see accounts.")}</span> : !local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
+            condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
             {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
         </SettingsGroup>

@@ -47,8 +47,8 @@ describe("Settings > Agents > Let agents call other agents", () => {
     await act(async () => { openCode.click(); });
     await act(async () => { toggle().click(); });
     expect(saved).toEqual([
-      { level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro"] },
-      { level: "view", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro"] },
+      { level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro", "kimi", "qwen"] },
+      { level: "view", depth: 1, harnesses: ["claude", "codex", "copilot", "agy", "gjc", "gemini", "kiro", "kimi", "qwen"] },
     ]);
     expect(chips()).toHaveLength(0);
   });
@@ -65,7 +65,7 @@ describe("Settings > Agents > Let agents call other agents", () => {
     expect(gjc.getAttribute("aria-pressed")).toBe("true");
     await act(async () => { gjc.click(); });
     expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["GJC", "false"]]);
-    expect(saved).toEqual([{ level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "opencode", "agy", "gemini", "kiro"] }]);
+    expect(saved).toEqual([{ level: "start", depth: 1, harnesses: ["claude", "codex", "copilot", "opencode", "agy", "gemini", "kiro", "kimi", "qwen"] }]);
   });
 
   it("offers Codex and Copilot but not installed agents without an ACP launch", async () => {
@@ -76,6 +76,17 @@ describe("Settings > Agents > Let agents call other agents", () => {
   it("offers installed agy and GJC with the other ACP harnesses", async () => {
     await mount(false, [agent("agy", "agy", true, "1.5.16"), agent("gjc", "GJC", true, "0.18.12")]);
     expect(chips().map((chip) => chip.textContent)).toEqual(["agy", "GJC"]);
+  });
+
+  it("names Prime Agent as running code unasked and leaves it unselected", async () => {
+    await mount(false, [agent("claude", "Claude Code", true), agent("prime-agent", "Prime Agent", true, "0.10.5")]);
+    expect(chips().map((chip) => [chip.textContent, chip.getAttribute("aria-pressed")])).toEqual([["Claude Code", "true"], ["Prime Agent", "false"]]);
+    expect(page.container.querySelector(".settings-condition")?.textContent).toContain("Prime Agent");
+  });
+
+  it("names no agent when none of those offered runs unasked", async () => {
+    await mount();
+    expect(page.container.querySelector(".settings-condition")).toBeNull();
   });
 
   it("cannot be changed from a watching device", async () => {

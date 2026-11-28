@@ -56,6 +56,7 @@ import { ompBlobStore, ompHeldOpen, ompPaneRoute, ompRouteOwns, ompRouteStore, o
 import { forgetOpencodeRead, forgetOpencodeState, OPENCODE_IMAGE_REF, opencodeConversation, opencodeDatabasePath, opencodeFreshSession, opencodeImage, opencodeReadKey, opencodeSessionId, opencodeToolOutput } from "./opencode.ts";
 import { PI_NPM_ENTRY, piTranscriptPath, unwrittenSession } from "./pi.ts";
 import { cmdModelCatalogPath, cmdTranscriptPath } from "./cmd.ts";
+import { primeTranscriptPath } from "./prime.ts";
 import { defaultDevinDbPath, DevinHistoryUnavailable, devinConversation, forgetDevinState } from "./devin.ts";
 import { forgetGrokState, GROK_IMAGE_REF, grokImage, grokProjection, grokToolOutput, parseGrokTranscript, GrokUnavailable } from "./grok.ts";
 import { resolveGrokStore } from "./grok-store.ts";
@@ -139,8 +140,8 @@ export function readToldModes(read: ((paneId: string) => ToldMode | null) | null
 }
 
 /** The session the hook of a Copilot Ovis started in a pane last told it runs, with the process that told it (the approval hub's). */
-let toldSession: (paneId: string) => ToldSession | null = () => null;
-export function readToldSessions(read: ((paneId: string) => ToldSession | null) | null): void {
+let toldSession: (paneId: string, kind: string) => ToldSession | null = () => null;
+export function readToldSessions(read: ((paneId: string, kind: string) => ToldSession | null) | null): void {
   toldSession = read ?? (() => null);
 }
 
@@ -1675,7 +1676,7 @@ function reachesOwnCore(client: number): boolean {
  * Claude below it in the job (a launcher's child), or, in a tab running `hc attach <t>`, the Claude of the
  * terminal it shows (#3009). `viewed`: the terminal such a tab shows, which is followed no further.
  */
-async function claudeProcesses(paneId: string, known?: KnownProcesses, viewed = false): Promise<{ pid: number; name?: string; argv0?: string; argv?: string[] }[]> {
+export async function claudeProcesses(paneId: string, known?: KnownProcesses, viewed = false): Promise<{ pid: number; name?: string; argv0?: string; argv?: string[] }[]> {
   let info: KnownProcesses;
   if (known !== undefined) info = known;
   else {
@@ -1860,7 +1861,7 @@ export async function ompTranscriptPath(paneId: string, cwd: string, known?: Kno
  * still runs (the same start), or null.
  */
 function hookCopilotSession(paneId: string, pid: number): string | null {
-  const told = toldSession(paneId);
+  const told = toldSession(paneId, "copilot");
   if (told === null || told.pid !== pid || told.birth === null) return null;
   const now = readProcessBirth(pid);
   return now.state === "identified" && now.birth.value === told.birth ? told.session : null;
@@ -2152,10 +2153,16 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
       return { source: "pi-transcript", path: found.path, piAgentDir: found.agentDir, piFile: found.identity };
     }
     if (agent === "cmd") {
-      const found = await cmdTranscriptPath(paneId);
+      const found = await cmdTranscriptPath(paneId, { told: toldSession(paneId, "cmd"), processes: known?.foreground_processes });
       if (found === null) throw new ConversationUnavailable("no_session_path");
       if ("unwritten" in found) throw new ConversationNotStarted(found.unwritten.id, "cmd-transcript", found.unwritten.path);
       return { source: "cmd-transcript", path: found.path };
+    }
+    if (agent === "prime-agent") {
+      const found = await primeTranscriptPath(paneId, known === undefined ? {} : { processes: known?.foreground_processes ?? [] });
+      if (found === null) throw new ConversationUnavailable("no_session_path");
+      // Prime Agent writes pi's session format
+      return { source: "pi-transcript", path: found.path, piAgentDir: found.agentDir, piFile: found.identity };
     }
     if (agent === "opencode") {
       const session = opencodeSessionId(pane);

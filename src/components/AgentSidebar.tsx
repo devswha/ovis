@@ -19,6 +19,8 @@ import { currentPaneMutes, paneMuteKey, prunePaneMutes, setPaneMutes, subscribeP
 import { lockedPinKeys, locksAfterPinToggle, toggleAgentLock } from "../lib/paneLocks.ts";
 import { agentContext, agentTabName, paneMark, titleOnlyNamesAgent } from "../lib/sidebarAgents.ts";
 import { agentName } from "../lib/runtimeMove.ts";
+import { folderName } from "../lib/paneName.ts";
+import { attachmentTabLabel, tabLabelKey } from "../lib/tabLabels.ts";
 import { customTabLabel } from "../lib/tabName.ts";
 import { useSettings } from "../lib/settings.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
@@ -162,6 +164,23 @@ export function agentRowTitle(row: AgentRow, oneLine: boolean): { own: string; t
   return { own, title, replaced, drawn: worktree && named === workspace.label ? compactWorktreeName(named) : named };
 }
 
+/**
+ * What an inbox row is about, drawn between its name and its last words: the tab's auto-title or rename
+ * (herdr-auto-title writes "N · title"), else the first line Ovis learned for the tab, without the place
+ * number. null when it only repeats the row's name, its folder or a bare command ("agy", "projects").
+ */
+export function inboxRowTopic(row: AgentRow, autoLabels?: Readonly<Record<string, string>> | null): string | null {
+  const { pane, tab, workspace } = row.entry;
+  if (!tab) return null;
+  const place = workspaceTabs(row).findIndex((candidate) => candidate.tab_id === tab.tab_id) + 1 || tab.number;
+  const learned = autoLabels?.[tabLabelKey(row.machine.id, pane)];
+  const named = customTabLabel(tab, place) ?? (learned && !attachmentTabLabel(learned) ? learned : null);
+  const topic = named?.replace(/^\d+\s*·\s*/u, "").trim();
+  if (!topic || /^[a-z0-9._-]+$/.test(topic)) return null;
+  const plain = [agentRowTitle(row, false).title, workspace.label, pane.cwd ? folderName(pane.cwd) : ""].map((name) => name.toLowerCase());
+  return plain.includes(topic.toLowerCase()) ? null : topic;
+}
+
 function groupLabel(group: AgentGroup, t: (key: string) => string): string {
   switch (group) {
     case "blocked": return t("Needs you");
@@ -255,7 +274,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   // which `$name` tokens herdr's own sidebar draws, from this server's herdr config (server/herdr-sidebar.ts)
   const rowTokens = useSyncExternalStore(subscribeAgentRowTokens, currentAgentRowTokens, currentAgentRowTokens);
   const activity = useSidebarActivity();
-  // Settings → Agents order: herdr's order, or Activity within each PC (each herdr counts its own changes);
+  // Settings → Agents order: herdr's order, or Activity across PCs using the hub's change times;
   // the pinned rows stand first, in the order they were pinned (lib/agentRoster.ts)
   const byActivity = settings.agentOrder === "activity" && !settings.agentGroups;
   const roster = useMemo(() => agentRoster(machines, { byActivity, seqs: activity.seqs, pinned }), [machines, byActivity, activity, pinned]);
@@ -685,7 +704,6 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     togglePin(state.key);
   };
   const oneLine = settings.sidebarRows === "one";
-  const waiting = allRows.filter((row) => rowStatus(row) === "blocked").length;
   return <section ref={sectionRef} onPointerEnter={() => setPointerIn(true)} onPointerLeave={() => setPointerIn(false)} onTouchEnd={holdAfterTouch} onTouchCancel={holdAfterTouch} onFocus={(event) => { setFocusIn(true); heldFocus.current = event.target; }} onBlur={(event) => { forgetFocus(event.target); if (!(typeof Node === "function" && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocusIn(false); }} className={`agents-sidebar${folded ? " is-collapsed" : ""}${rows.length === 0 ? " is-empty" : ""}${oneLine ? " is-one-line is-compact" : ""}`} aria-label={t("Agents")}>
     <button type="button" className="agent-section-toggle sidebar-section-label" aria-expanded={!folded} aria-controls={listId} onClick={() => {
       if (filter.active) { setFilterFold(!folded); return; }
@@ -694,7 +712,6 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     }}>
       {folded ? <ChevronRight className="agent-section-caret" aria-hidden="true" /> : <ChevronDown className="agent-section-caret" aria-hidden="true" />}
       <span>{t("Agents")}</span>
-      {folded && waiting > 0 && <span className="agent-section-waiting">{t("{count} need you", { count: waiting })}</span>}
       {allRows.length > 0 && !compact && <span className="agent-section-count">{allRows.length}</span>}
     </button>
     <div ref={listRef} className="agent-list-contents" id={listId} hidden={folded}>

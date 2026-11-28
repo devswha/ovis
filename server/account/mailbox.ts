@@ -13,6 +13,7 @@ import { isListHash } from "../../shared/account-list-entry.ts";
 import type { ListPlace } from "../../shared/account-list-signers.ts";
 import { ACCOUNT_RECORDS_MAX, isAccountKeyEncoding, isIsoTime } from "../../shared/account-records.ts";
 import { importPublicKey, importSecretKey } from "../../shared/relay-e2ee.ts";
+import { parseRelayPass } from "../../shared/relay-pass.ts";
 import { answerServerChallenge } from "../../shared/relay-server-proof.ts";
 import type { DeviceStore } from "../devices.ts";
 import type { RelayIdentity } from "../relay/identity.ts";
@@ -25,25 +26,29 @@ import { applyAccountRecords, stageMailboxAdds, type AddGates, type RecordOutcom
 
 /** The account service refused a PC route: its status and error code, when it named one. */
 export class AccountServiceRefusal extends Error {
-  /** `retryAfter`: the seconds the service asks to wait (its `retry-after`), or null when it names none. */
-  constructor(readonly status: number, readonly code: string | null, readonly path: string, readonly retryAfter: number | null = null) {
+  /**
+   * `retryAfter`: the seconds the service asks to wait (its `retry-after`), or null when it names none. `accountGone`: the
+   * account named no longer exists (deleted, or folded into another), which a `not_listed` says apart from a removal.
+   */
+  constructor(readonly status: number, readonly code: string | null, readonly path: string, readonly retryAfter: number | null = null, readonly accountGone = false) {
     super(`The account service answered ${status} to ${path}`);
     this.name = "AccountServiceRefusal";
   }
 }
 
-/** The service's JSON problem envelope, including a listed PC's `step2_off` refusal. */
-async function refusalCode(response: Response): Promise<string | null> {
+/** A refusal of `path` from the service's JSON problem envelope, including a listed PC's `step2_off` refusal. */
+async function refusalOf(response: Response, path: string): Promise<AccountServiceRefusal> {
+  const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
   let body: unknown;
   try {
     body = await response.json();
   } catch (error) {
-    if (error instanceof Error) return null;
+    if (error instanceof Error) return new AccountServiceRefusal(response.status, null, path, retryAfter);
     throw error;
   }
-  if (typeof body !== "object" || body === null || !("error" in body)) return null;
-  const problem = body.error;
-  return typeof problem === "object" && problem !== null && "code" in problem && typeof problem.code === "string" ? problem.code : null;
+  const problem = typeof body === "object" && body !== null && "error" in body && typeof body.error === "object" && body.error !== null ? body.error : null;
+  const code = problem !== null && "code" in problem && typeof problem.code === "string" ? problem.code : null;
+  return new AccountServiceRefusal(response.status, code, path, retryAfter, problem !== null && "account_gone" in problem && problem.account_gone === true);
 }
 
 export const MAILBOX_PULL_MS = 5 * 60_000;
@@ -379,6 +384,11 @@ export class AccountMailbox {
 
   /** When the last pull that read the mailbox and the account's rows without an error began (Date.now()); null before one. */
   private readBegan: number | null = null;
+  /** The account the last snapshot read was told no longer exists (`account_gone`), until a read of it commits. */
+  private goneAccount: string | null = null;
+
+  /** Whether this PC's account no longer exists, as the service said on the last read of it: /api/account/status says so. */
+  accountGone(): boolean { return this.goneAccount !== null && this.goneAccount === this.options.devices.account(); }
   /** When each id this PC holds no row for first asked to sign in here (unreadKey): at most UNREAD_KEYS, in the order they asked. */
   private readonly firstAsked = new Map<string, number>();
 
@@ -639,8 +649,10 @@ export class AccountMailbox {
 
   /** `answer`: what this read's own mailbox call named as the PC's listing (a pull's drain, or askListingNamed). */
   /** `whole`: the account's rows were read whole, or there were none to read, or the service reads none (step2_off): what unreadKey may rest on. */
-  private async readSnapshotNow(readmission?: Readmission, answer?: NamedListing): Promise<{ outcome: ReadOutcome | null; adds: number; whole: boolean }> {
+  /** `switching`: the read right before a move's switch, where a source that no longer exists has nothing left to apply. */
+  private async readSnapshotNow(readmission?: Readmission, answer?: NamedListing, switching = false): Promise<{ outcome: ReadOutcome | null; adds: number; whole: boolean }> {
     const empty = { outcome: null, adds: 0, whole: true };
+    if (this.options.devices.accountRowsMoving()) return { ...empty, whole: false };
     const snapshot = this.options.snapshot;
     if (!snapshot || this.stopped) return empty;
     const account = snapshot.account();
@@ -664,6 +676,7 @@ export class AccountMailbox {
       return empty;
     }
     let unlisted = false;
+    let gone = false;
     let step2Off = false;
     try {
       let staged: Awaited<ReturnType<typeof stageMailboxAdds>> = [];
@@ -673,6 +686,7 @@ export class AccountMailbox {
           if (error instanceof AccountServiceRefusal && error.path === "/v1/pc/snapshot") {
             // A hidden 404 is ambiguous. Only the named refusal can excuse legacy catch-up.
             unlisted = error.status === 403 && error.code === "not_listed";
+            gone = unlisted && error.accountGone;
             if (unlisted) logAccess({ event: "account.snapshot.refused", status: 403, reason: "not_listed" });
             step2Off = error.status === 404 && error.code === "step2_off";
           }
@@ -707,9 +721,13 @@ export class AccountMailbox {
       const devices = this.options.devices;
       // A PC stands in its account on the account's listing of it: once the account stops listing it, it leaves. One a
       // device's link just bound is listed by that device after its link: until then, for a bounded time, it is not yet listed
-      if (unlisted && ((binding !== null && devices.serviceBinding() === binding) || (linked !== null && devices.linkBinding() === linked && !devices.awaitsFirstListing()))) devices.clearAccountBinding("unlisted", "account");
+      // An account that no longer exists removed nobody: the PC stays bound to it, rows and all, until its own window,
+      // signed in to an account, moves it there (src/lib/useOwnWindowPrompts.ts); only a removal makes it leave
+      if (gone) this.goneAccount = account;
+      else if (outcome.committed) this.goneAccount = null;
+      if (unlisted && !gone && ((binding !== null && devices.serviceBinding() === binding) || (linked !== null && devices.linkBinding() === linked && !devices.awaitsFirstListing()))) devices.clearAccountBinding("unlisted", "account");
       else if (outcome.committed && linked !== null && devices.linkBinding() === linked && typeof named === "string") devices.pinServiceListing(linked, named);
-      return { outcome, adds, whole: outcome.committed || step2Off };
+      return { outcome, adds, whole: outcome.committed || step2Off || (switching && gone) };
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
       return empty;
@@ -720,8 +738,7 @@ export class AccountMailbox {
    * One press (docs/account.md): the account service's word that `account`, the one this PC's owner named, admitted
    * this PC within the last ten minutes. The admission is spent by this read. Null when there is none (404).
    */
-  async admission(account: string): Promise<{ readonly account: string; readonly new_until: string; readonly listing_id?: string } | null> {
-    const identity = this.options.identity();
+  async admission(account: string, identity = this.options.identity()): Promise<{ readonly account: string; readonly new_until: string; readonly listing_id?: string } | null> {
     if (!identity) throw new Error("This PC has no relay identity");
     try {
       // the listing it was admitted in: the completion receipt after the bind names it (an older service names none)
@@ -733,6 +750,44 @@ export class AccountMailbox {
       if (error instanceof AccountServiceRefusal && error.status === 404) return null;
       throw error;
     }
+  }
+
+  /** Read evidence of this PC's taken admission without applying the target's records to the source binding. */
+  async moveListing(identity: RelayIdentity, account: string): Promise<{ listing: string | null; admitted: boolean }> {
+    const answer = await this.proved(identity, "/v1/pc/mailbox", { account, with_listing_id: true });
+    const listing = answer === null ? undefined : namedListing(answer);
+    const admitted = answer === null ? undefined : listingAdmitted(answer);
+    if (listing === undefined || admitted === undefined) throw new Error("The account service did not name the PC's listing and admission");
+    return { listing, admitted };
+  }
+
+  /** Apply the source's waiting removals before its rows become local pairings. No source read can straddle the switch. */
+  commitMove<T>(binding: string, work: () => T): Promise<T | undefined> {
+    return this.exclusively(async () => {
+      if (this.stopped || this.options.devices.standingAccountBinding()?.bind_id !== binding) return undefined;
+      this.drainedAt = null;
+      await this.drain();
+      if (this.drainedAt === null || this.error !== null) return undefined;
+      const read = await this.readSnapshotNow(undefined, this.drainedListing, true);
+      if (!read.whole || this.error !== null || this.stopped) return undefined;
+      try { return work(); }
+      finally {
+        if (this.options.devices.standingAccountBinding()?.bind_id !== binding) this.readBegan = null;
+      }
+    });
+  }
+
+  /** A relay pass under the destination before the switch: `relay_limit` there gives the move up; the answer is the pass kept after it. */
+  async moveRelayPass(identity: RelayIdentity, account: string): Promise<Record<string, unknown>> {
+    const answer = await this.proved(identity, "/v1/pc/relay-pass", { account, pass_versions: [1, 2] });
+    if (answer === null || parseRelayPass(answer.pass)?.payload.sid !== identity.server_id) throw new Error("The account service did not issue this PC a relay pass");
+    return answer;
+  }
+
+  async leaveMovedAccount(identity: RelayIdentity, account: string): Promise<void> {
+    const path = `/v1/pcs/${identity.server_id}/leave`;
+    const response = await this.post(path, { server_id: identity.server_id, ...await this.prove(identity), account });
+    if (response.status !== 204) throw await refusalOf(response, path);
   }
 
   /**
@@ -1203,13 +1258,17 @@ export class AccountMailbox {
     early.splice(0, over);
   }
 
+  private post(path: string, body: unknown): Promise<Response> {
+    return (this.options.fetch ?? fetch)(new Request(String(this.options.service) + path, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000), redirect: "error",
+    }));
+  }
+
   /** One POST to the account service; `gone` answers 410 with null instead of throwing. */
   private async call(path: string, body: unknown, gone = false): Promise<Record<string, unknown> | null> {
-    const response = await (this.options.fetch ?? fetch)(new Request(String(this.options.service) + path, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
-    }));
+    const response = await this.post(path, body);
     if (gone && response.status === 410) return null;
-    if (!response.ok) throw new AccountServiceRefusal(response.status, await refusalCode(response), path, retryAfterSeconds(response.headers.get("retry-after")));
+    if (!response.ok) throw await refusalOf(response, path);
     return await response.json() as Record<string, unknown>;
   }
 

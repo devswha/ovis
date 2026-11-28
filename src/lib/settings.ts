@@ -41,11 +41,20 @@ export const VOICE_ENGINES: readonly VoiceEngineChoice[] = ["auto", "browser", "
  * route takes the first subtag).
  */
 export const DICTATION_LANGUAGES = [
-  "ar-SA", "cs-CZ", "da-DK", "de-DE", "el-GR", "en-GB", "en-US", "es-ES", "fi-FI", "fr-FR", "he-IL", "hi-IN",
+  "ar-SA", "cs-CZ", "da-DK", "de-DE", "el-GR", "en-GB", "en-US", "es-419", "es-ES", "fi-FI", "fr-FR", "he-IL", "hi-IN",
   "hu-HU", "id-ID", "it-IT", "ja-JP", "ko-KR", "nb-NO", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU",
   "sk-SK", "sv-SE", "th-TH", "tr-TR", "uk-UA", "vi-VN", "zh-CN", "zh-TW",
 ] as const;
 export type DictationLanguage = "auto" | (typeof DICTATION_LANGUAGES)[number];
+function isDictationLanguage(value: unknown): value is DictationLanguage {
+  return value === "auto" || DICTATION_LANGUAGES.some((tag) => tag === value);
+}
+
+// Older app bundles, PCs and the deployed telemetry collector do not accept es-419.
+function legacyDictationLanguage(language: DictationLanguage): TelemetrySettings["voiceLanguage"] {
+  return language === "es-419" ? "auto" : language;
+}
+
 export type DefaultView = "auto" | "chat" | "terminal";
 export interface FileFontBase { size: number; chat: number; ui: number }
 import { sanitizeShortcutOverrides, type ShortcutOverrides } from "./shortcutBindings.ts";
@@ -112,6 +121,10 @@ export interface Settings {
   terminalAttachButton: boolean;
   terminalKeyboardOnRequest: boolean;
   terminalFoldKeyBar: boolean;
+  /** a terminal's password prompt is answered in a masked field of its own (SecretInput) instead of the grid; null, not
+   *  chosen: on a touch screen, where the keyboard would learn and complete what is typed, and off with a mouse, where
+   *  the grid takes it as any terminal does (secretFieldOn). The chat lens has no grid and always shows the field. */
+  terminalSecretField: boolean | null;
   /** a pane whose grid this device does not size and is wider than this screen (a mirrored pane: a Windows
    *  PC, no terminal attach; an attached pane it only watches, or holds under the keyboard, at the grid
    *  another device gave the pty) is drawn folded to the screen's width (lib/terminalFold.ts); false draws
@@ -124,6 +137,8 @@ export interface Settings {
   /** a plain drag in a Codex pane is Codex's, which selects and scrolls its own history (lib/useTerminalMount.ts);
    *  off: Ovis's selection, which stops at the screen's edge but copies on every device */
   codexDrag: boolean;
+  /** Settings lists the Memory page, whose notes agents do not get yet (an Experimental switch until they do) */
+  memoryNotes: boolean;
   /** this device opens the pane herdr's own focus moves to (a `pane-focused` frame from the selected PC), as
    *  herdr's window does after `herdr tab focus` or a click there; off: only this device's own picks move it */
   followHerdrFocus: boolean;
@@ -217,9 +232,9 @@ type TelemetrySourceSettings = Omit<Settings,
   | "quickReplies" | "agentLocks" | "lockedAgents" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "builtInBrowser" | "browserBlockedSites" | "claudeLaunchMode" | "codexLaunchMode"
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort" | "agentBrowserTools"
   | "agentHarnessTool"
-  | "followHerdrFocus" | "sidebarPeek" | "phoneInbox" | "sidebarBackgroundWorkspaces" | "codexDrag" | "composerArtifacts" | "composerPasteSend" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "foldHelpers" | "pcLoad"
+  | "followHerdrFocus" | "sidebarPeek" | "phoneInbox" | "sidebarBackgroundWorkspaces" | "codexDrag" | "memoryNotes" | "composerArtifacts" | "composerPasteSend" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "foldHelpers" | "pcLoad"
   | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "terminalImages" | "terminalAttachButton"
-  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs">;
+  | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs">;
 
 function differsFromDefault(value: unknown, defaultValue: unknown): boolean {
   return JSON.stringify(value) !== JSON.stringify(defaultValue);
@@ -264,7 +279,7 @@ export function telemetrySettingsSnapshot(settings: Settings): TelemetrySettings
     usageGlance: settings.usageGlance,
     defaultView: settings.defaultView,
     voiceInput: settings.voiceInput,
-    voiceLanguage: settings.voiceLanguage,
+    voiceLanguage: legacyDictationLanguage(settings.voiceLanguage),
     voicePolishChat: settings.voicePolishChat,
     voicePolishTerminal: settings.voicePolishTerminal,
     wrapCode: settings.wrapCode,
@@ -296,10 +311,12 @@ export const SETTING_SCOPE = {
   terminalAttachButton: "device",
   terminalKeyboardOnRequest: "device",
   terminalFoldKeyBar: "device",
+  terminalSecretField: "device",
   terminalMirrorWrap: "device",
   // a desk that follows herdr's focus must not move a phone open on another pane
   followHerdrFocus: "device",
   codexDrag: "device",
+  memoryNotes: "device",
   sidebarPeek: "device",
   phoneInbox: "device",
   sidebarBackgroundWorkspaces: "device",
@@ -373,10 +390,12 @@ export const DEFAULT_SETTINGS: Settings = {
   terminalAttachButton: false,
   terminalKeyboardOnRequest: false,
   terminalFoldKeyBar: false,
+  terminalSecretField: null,
   terminalMirrorWrap: null,
   releasePaneAway: false,
   followHerdrFocus: false,
   codexDrag: false,
+  memoryNotes: false,
   sidebarPeek: false,
   phoneInbox: null,
   sidebarBackgroundWorkspaces: false,
@@ -596,10 +615,12 @@ export function sanitizeSettings(raw: unknown): Settings {
     terminalAttachButton: record["terminalAttachButton"] === true,
     terminalKeyboardOnRequest: record["terminalKeyboardOnRequest"] === true,
     terminalFoldKeyBar: record["terminalFoldKeyBar"] === true,
+    terminalSecretField: typeof record["terminalSecretField"] === "boolean" ? record["terminalSecretField"] : null,
     terminalMirrorWrap: typeof record["terminalMirrorWrap"] === "boolean" ? record["terminalMirrorWrap"] : null,
     releasePaneAway: typeof record["releasePaneAway"] === "boolean" ? record["releasePaneAway"] : DEFAULT_SETTINGS.releasePaneAway,
     followHerdrFocus: typeof record["followHerdrFocus"] === "boolean" ? record["followHerdrFocus"] : DEFAULT_SETTINGS.followHerdrFocus,
     codexDrag: record["codexDrag"] === true,
+    memoryNotes: record["memoryNotes"] === true,
     sidebarPeek: record["sidebarPeek"] === true,
     phoneInbox: typeof record["phoneInbox"] === "boolean" ? record["phoneInbox"] : null,
     sidebarBackgroundWorkspaces: record["sidebarBackgroundWorkspaces"] === true,
@@ -632,7 +653,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     usageOrder: usageKeys(record["usageOrder"]),
     usageHidden: usageKeys(record["usageHidden"]),
     voiceInput: voiceButton(record["voiceInput"]),
-    voiceLanguage: DICTATION_LANGUAGES.includes(record["voiceLanguage"] as (typeof DICTATION_LANGUAGES)[number]) ? record["voiceLanguage"] as DictationLanguage : DEFAULT_SETTINGS.voiceLanguage,
+    voiceLanguage: isDictationLanguage(record["voiceLanguage"]) ? record["voiceLanguage"] : DEFAULT_SETTINGS.voiceLanguage,
     voiceEngine: VOICE_ENGINES.includes(record["voiceEngine"] as VoiceEngineChoice) ? record["voiceEngine"] as VoiceEngineChoice : DEFAULT_SETTINGS.voiceEngine,
     voicePolishChat: typeof record["voicePolishChat"] === "boolean" ? record["voicePolishChat"] : DEFAULT_SETTINGS.voicePolishChat,
     voicePolishTerminal: typeof record["voicePolishTerminal"] === "boolean" ? record["voicePolishTerminal"] : DEFAULT_SETTINGS.voicePolishTerminal,
@@ -676,6 +697,8 @@ export const AGENT_GROUP_SORT_STORAGE_KEY = "ovis:agent-group-sort";
 export const PHONE_TABS_STORAGE_KEY = "ovis:phone-tabs";
 /** Settings → Voice input → Speech recognition, in a key of its own: an older tab's whole-record save would put it back on Auto. */
 export const VOICE_ENGINE_STORAGE_KEY = "ovis:voice-engine";
+/** An old tab can mirror a supported choice, but cannot erase the locale this version picked. */
+export const VOICE_LANGUAGE_STORAGE_KEY = "ovis:voice-language";
 export const FILE_FONT_SIZE_STORAGE_KEY = "ovis:file-font-size";
 export const FILE_FONT_BASE_STORAGE_KEY = "ovis:file-font-base";
 export const COMPOSER_ARTIFACTS_STORAGE_KEY = "ovis:composer-artifacts";
@@ -688,6 +711,7 @@ const LEGACY_TERMINAL_IMAGES_STORAGE_KEY = "ovis:terminal-images";
 export const TERMINAL_ATTACH_BUTTON_STORAGE_KEY = "ovis:terminal-attach-button";
 export const TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY = "ovis:terminal-keyboard-on-request";
 export const TERMINAL_FOLD_KEY_BAR_STORAGE_KEY = "ovis:terminal-fold-key-bar";
+export const TERMINAL_SECRET_FIELD_STORAGE_KEY = "ovis:terminal-password-field";
 export const REUSE_EXTERNAL_LINK_TAB_STORAGE_KEY = "ovis:reuse-external-link-tab";
 export const FILES_PANEL_STORAGE_KEY = "ovis:files-panel";
 export const COMPOSER_PASTE_SEND_STORAGE_KEY = "ovis:composer-paste-send";
@@ -768,6 +792,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["terminalAttachButton", TERMINAL_ATTACH_BUTTON_STORAGE_KEY],
   ["terminalKeyboardOnRequest", TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY],
   ["terminalFoldKeyBar", TERMINAL_FOLD_KEY_BAR_STORAGE_KEY],
+  ["terminalSecretField", TERMINAL_SECRET_FIELD_STORAGE_KEY],
 ];
 
 function coarsePointer(): boolean {
@@ -786,10 +811,15 @@ export function enterSendsOn(settings: Pick<Settings, "enterSends">, touch: bool
   return settings.enterSends ?? !touch;
 }
 
+export function secretFieldOn(settings: Pick<Settings, "terminalSecretField">, touch: boolean): boolean {
+  return settings.terminalSecretField ?? touch;
+}
+
 export function loadSettings(): Settings {
   const stored = readStoredAppearance(() => window.localStorage);
   const settings = stored.main === null ? { ...DEFAULT_SETTINGS, theme: defaultThemeSetting() } : sanitizeSettings(stored.main.value);
   const merged = stored.themes === null ? settings : sanitizeSettings({ ...settings, ...stored.themes });
+  const voiceLanguage = readStorageJson(VOICE_LANGUAGE_STORAGE_KEY);
   const { agentGroups, agentGroupSort, phoneTabs, voiceEngine } = sanitizeSettings({
     agentGroups: readStorageJson(AGENT_GROUPS_STORAGE_KEY),
     agentGroupSort: readStorageJson(AGENT_GROUP_SORT_STORAGE_KEY),
@@ -805,6 +835,7 @@ export function loadSettings(): Settings {
     pcLoad: readChosen(PC_LOAD_STORAGE_KEY),
     phoneTabs,
     voiceEngine,
+    voiceLanguage: isDictationLanguage(voiceLanguage) ? voiceLanguage : merged.voiceLanguage,
     agentGroups,
     agentGroupSort,
     ...readFileFont(),
@@ -823,6 +854,7 @@ export function loadSettings(): Settings {
     terminalAttachButton: readBool(TERMINAL_ATTACH_BUTTON_STORAGE_KEY, DEFAULT_SETTINGS.terminalAttachButton),
     terminalKeyboardOnRequest: readBool(TERMINAL_KEYBOARD_ON_REQUEST_STORAGE_KEY, DEFAULT_SETTINGS.terminalKeyboardOnRequest),
     terminalFoldKeyBar: readBool(TERMINAL_FOLD_KEY_BAR_STORAGE_KEY, DEFAULT_SETTINGS.terminalFoldKeyBar),
+    terminalSecretField: readChosen(TERMINAL_SECRET_FIELD_STORAGE_KEY),
     customThemes: sanitizeCustomThemes(readStorageJson(CUSTOM_THEMES_STORAGE_KEY)),
     markdownStyle: savedMarkdownStyle(() => window.localStorage),
   };
@@ -836,7 +868,8 @@ export function saveSettings(settings: Settings): boolean {
       darkTheme: mirrored.darkTheme, lightTheme: mirrored.lightTheme,
       mirror: { palette: mirrored.palette, paletteDark: mirrored.paletteDark, paletteLight: mirrored.paletteLight },
     }));
-    const main: Record<string, unknown> = { ...mirrored, enterSends: mirrored.enterSends ?? true };
+    const main: Record<string, unknown> = { ...mirrored, enterSends: mirrored.enterSends ?? true, voiceLanguage: legacyDictationLanguage(mirrored.voiceLanguage) };
+    window.localStorage.setItem(VOICE_LANGUAGE_STORAGE_KEY, JSON.stringify(mirrored.voiceLanguage));
     for (const [field, key] of SEPARATE_STORAGE_KEYS) {
       window.localStorage.setItem(key, JSON.stringify(mirrored[field]));
       delete main[field];
@@ -936,12 +969,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== null)) return;
+      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== null)) return;
       // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
-      // placement is the device's, so a tab still open moves its row with the one that changed it
-      const { shortcutOverrides, enterSends, voiceEngine, phoneTabs } = loadSettings();
-      stored.current = { ...stored.current, shortcutOverrides, enterSends, voiceEngine, phoneTabs };
-      advance({ ...held.current, shortcutOverrides, enterSends, voiceEngine, phoneTabs });
+      // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
+      // password is typed
+      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField } = loadSettings();
+      stored.current = { ...stored.current, shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField };
+      advance({ ...held.current, shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField });
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

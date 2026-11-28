@@ -12,7 +12,7 @@ import { PAGES, SETTINGS, closeSettings, dialogOf, historyHolds, openSettings } 
 import { KO } from "../src/lib/i18n.ko.ts";
 import { JA } from "../src/lib/i18n.ja.ts";
 import { ZH } from "../src/lib/i18n.zh.ts";
-import { terminalTheme } from "../src/lib/settings.ts";
+import { terminalTheme, VOICE_LANGUAGE_STORAGE_KEY } from "../src/lib/settings.ts";
 import { rowFor, THEME_IDS, type ThemeId } from "../src/lib/themes.ts";
 import baseline from "../src/lib/themes.legacy-baseline.json";
 import { comboKey, LEGACY_COMBOS } from "./theme-baseline.ts";
@@ -202,7 +202,8 @@ try {
           assert.equal(await terminal.getAttribute("role"), null, "chat exposes no empty terminal landmark");
           assert.equal(await terminal.getAttribute("aria-label"), null);
           await openSettings(page);
-          for (const name of PAGES) {
+          // a touch phone lists no Shortcuts page
+          for (const name of PAGES.filter((name) => name !== "Shortcuts")) {
             await openSettingsPage(page, label(name), label("Back to settings"));
             await page.waitForFunction((loading) => ![...document.querySelectorAll(".settings-body [role='status']")].some((node) => loading.includes(node.textContent?.trim() ?? "")),
               [label("Loading…")]);
@@ -213,9 +214,9 @@ try {
               await openSettingsFolds(page);
               await page.locator(".voice-key").waitFor();
               const dictation = page.getByLabel(label("Dictation language"), { exact: true });
-              await dictation.selectOption("hu-HU");
-              await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:settings")!).voiceLanguage === "hu-HU");
-              assert.equal(await dictation.inputValue(), "hu-HU");
+              await dictation.selectOption("es-419");
+              await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key) ?? "null") === "es-419", VOICE_LANGUAGE_STORAGE_KEY);
+              assert.equal(await dictation.inputValue(), "es-419");
               assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).language), language,
                 "dictation selection does not change the display language");
               await dictation.selectOption("auto");

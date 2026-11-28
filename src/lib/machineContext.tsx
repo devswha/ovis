@@ -1,10 +1,11 @@
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useMemo, type RefObject } from "react";
 import * as api from "./api.ts";
-import type { HerdrIdentity } from "../../shared/machines.ts";
+import type { HerdrIdentity, Machine } from "../../shared/machines.ts";
 import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection } from "../../shared/protocol.ts";
 import type { ZoomMode } from "./layoutMap.ts";
 import { ReorderCoordinator } from "./workspaceOrder.ts";
 export const MachineContext = createContext("local");
+export const MachineRosterContext = createContext<RefObject<readonly Machine[]> | null>(null);
 export const useMachineId = () => useContext(MachineContext);
 /**
  * Which layout calls a PC's herdr answers, so the components offer only those, as VS Code's `when`
@@ -68,6 +69,7 @@ export function useMachineApi() {
     zoomPane: (pane: string, mode: ZoomMode) => api.zoomPane(pane, mode, id),
     swapPane: (pane: string, direction: PaneDirection) => api.swapPane(pane, direction, id),
     swapPaneWith: (pane: string, target: string) => api.swapPaneWith(pane, target, id),
+    movePaneBeside: (pane: string, target: string, side: PaneDirection) => api.movePaneBeside(pane, target, side, id),
     setSplitRatio: (tab: string, path: boolean[], ratio: number) => api.setSplitRatio(tab, path, ratio, id),
     resizePane: (pane: string, direction: PaneDirection) => api.resizePane(pane, direction, id),
     clearPane: (pane: string) => api.clearPane(pane, id),

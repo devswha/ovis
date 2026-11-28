@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { UsageReport } from "../shared/protocol.ts";
 import { FRESH_MS, handleStatuslineRequest, handleUsageRequest, MAX_READ_BYTES, MIN_REFRESH_MS, RETRY_MS, runCommand, USAGE_PROVIDERS, UsageHttpError, UsageService, type KeychainRead, type UsageContext, type UsageProvider } from "./usage.ts";
 import { installStatusline } from "./statusline-install.ts";
+import { STALE_MS } from "./statusline.ts";
+import { UsageLoginService } from "./usage-login.ts";
 
 const NOW = Date.parse("2026-09-29T12:00:00Z");
 const HOUR = 3600_000;
@@ -232,7 +234,7 @@ describe("providers", () => {
     }
   });
 
-  it("reads Claude's windows from the status line Claude's own payload keeps, without a request", async () => {
+  it("reads Claude's windows from the status line Claude's own payload keeps, asking an endpoint that refuses only once", async () => {
     keychain.set("Claude Code-credentials|me", { status: "found", value: JSON.stringify({ claudeAiOauth: { accessToken: "k", expiresAt: NOW + HOUR, subscriptionType: "max" } }) });
     write(join(home, ".claude.json"), { oauthAccount: { accountUuid: "uuid-1" } });
     const path = join(home, ".herdr", "statusline-last.json");
@@ -241,9 +243,14 @@ describe("providers", () => {
       seven_day: { used_percentage: 64, resets_at: (NOW + 48 * HOUR) / 1000 },
     } });
     utimesSync(path, new Date(NOW), new Date(NOW));
-    const [usage] = (await new UsageService(context("darwin"), only("claude")).report()).providers;
-    // the endpoint answers 403 from some networks; nothing is asked of it when the line has the numbers
-    expect(requests).toEqual([]);
+    // the endpoint answers 403 from some networks: the line's numbers stand, and it is not asked again for STALE_MS
+    replies.set(CLAUDE_USAGE, { status: 403, body: { error: { message: "Request not allowed" } } });
+    const service = new UsageService(context("darwin"), only("claude"));
+    const [usage] = (await service.report()).providers;
+    expect(requests).toHaveLength(1);
+    now += FRESH_MS;
+    expect((await service.report()).providers[0]).toMatchObject({ problem: null, windows: [{ used_percent: 17 }, { used_percent: 64 }] });
+    expect(requests).toHaveLength(1);
     expect(usage!.problem).toBeNull();
     expect(usage!.plan).toBe("max");
     expect(usage!.windows).toEqual([
@@ -263,7 +270,8 @@ describe("providers", () => {
     replies.set(CLAUDE_USAGE, { body: { five_hour: { utilization: 42 } } });
     const report = await new UsageService(context(), only("claude")).report();
     expect(report.providers.map((usage) => [usage.key, usage.windows[0]?.used_percent])).toEqual([["claude:personal", 42], ["claude:work", 17]]);
-    expect(requests.map((request) => (request.init.headers as Record<string, string>)["authorization"])).toEqual(["Bearer personal"]);
+    // the work account is asked too, for what its line is not handed, and its line's numbers win
+    expect(requests.map((request) => (request.init.headers as Record<string, string>)["authorization"])).toEqual(["Bearer personal", "Bearer work"]);
     requests.length = 0;
     write(path, { rate_limits: { five_hour: { used_percentage: 99 } } });
     utimesSync(path, new Date(NOW), new Date(NOW));
@@ -292,10 +300,10 @@ describe("providers", () => {
     replies.set(CLAUDE_USAGE, { body: { five_hour: { utilization: 1 } } });
     const service = new UsageService(context(), only("claude"));
     expect((await service.report()).providers[0]?.windows[0]?.used_percent).toBe(99);
-    expect(requests).toHaveLength(0);
+    expect(requests).toHaveLength(1);
     now += 60_000;
     expect((await service.report()).providers[0]?.windows[0]?.used_percent).toBe(1);
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
   });
 
   it("accepts matched local Claude limits with an expired token but never sends that token", async () => {
@@ -327,23 +335,24 @@ describe("providers", () => {
     capture(NOW + HOUR);
     replies.set(CLAUDE_USAGE, { body: { five_hour: { utilization: 42 } } });
     const [standing] = (await new UsageService(context(), only("claude")).report()).providers;
+    // the endpoint is asked beside it, for what the line is not handed, and the line's numbers win
     expect(standing).toMatchObject({ problem: null, checked_at: new Date(taken).toISOString(), windows: [{ used_percent: 17 }, { used_percent: 30 }] });
-    expect(requests).toEqual([]);
+    expect(requests).toHaveLength(1);
     // its five hours have started over: the endpoint is asked, and refused, the week the capture still holds stands in
     capture(NOW - 60_000);
     const [answered] = (await new UsageService(context(), only("claude")).report()).providers;
     expect(answered).toMatchObject({ problem: null, checked_at: new Date(NOW).toISOString(), windows: [{ used_percent: 42 }] });
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     replies.set(CLAUDE_USAGE, { status: 403, body: { error: { message: "Request not allowed" } } });
     const [refused] = (await new UsageService(context(), only("claude")).report()).providers;
     expect(refused).toMatchObject({ problem: null, checked_at: new Date(taken).toISOString(), windows: [{ used_percent: 30 }] });
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
     // even a capture a minute old is not taken once a window it named has started over
     replies.set(CLAUDE_USAGE, { body: { five_hour: { utilization: 42 } } });
     write(path, { _herdr: { account: { id: "a" } }, rate_limits: { five_hour: { used_percentage: 17, resets_at: (NOW - 1000) / 1000 }, seven_day: { used_percentage: 30, resets_at: (NOW + 48 * HOUR) / 1000 } } });
     utimesSync(path, new Date(NOW - 60_000), new Date(NOW - 60_000));
     expect((await new UsageService(context(), only("claude")).report()).providers[0]?.windows[0]?.used_percent).toBe(42);
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
   });
 
   it("shows a status-line reading that comes during a 429's backoff, without asking the endpoint, and keeps the offer meanwhile", async () => {
@@ -393,6 +402,54 @@ describe("providers", () => {
     now += 61_000;
     expect((await service.report()).providers[0]!.windows[0]!.used_percent).toBe(20);
     expect(requests).toHaveLength(2);
+  });
+
+  it("asks the endpoint beside a fresh status line for a model's own week, once and again once STALE_MS has passed (#4908)", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "k", expiresAt: NOW + 24 * HOUR } });
+    write(join(home, ".claude.json"), { oauthAccount: { accountUuid: "a" } });
+    const path = join(home, ".herdr", "statusline-last.json");
+    // a session Ovis started keeps the status line fresh, from the server's start on
+    const capture = (fiveHour: number) => {
+      write(path, { _herdr: { account: { id: "a" } }, rate_limits: {
+        five_hour: { used_percentage: fiveHour, resets_at: (now + HOUR) / 1000 }, seven_day: { used_percentage: 64, resets_at: (NOW + 96 * HOUR) / 1000 },
+      } });
+      utimesSync(path, new Date(now), new Date(now));
+    };
+    const fable = (percent: number): Reply => ({ body: { five_hour: { utilization: 99 }, seven_day: { utilization: 99 },
+      limits: [{ kind: "weekly_scoped", percent, resets_at: new Date(NOW + 96 * HOUR).toISOString(), scope: { model: { display_name: "Fable" } } }] } });
+    replies.set(CLAUDE_USAGE, fable(79));
+    capture(17);
+    const service = new UsageService(context(), only("claude"));
+    const windows = async () => (await service.report()).providers[0]!.windows.map((window) => [window.scope, window.used_percent]);
+    // the line's numbers win for the five hours and the week; the endpoint gives the model's own week
+    expect(await windows()).toEqual([[null, 17], [null, 64], ["Fable", 79]]);
+    expect(requests).toHaveLength(1);
+    now += FRESH_MS;
+    capture(18);
+    expect(await windows()).toEqual([[null, 18], [null, 64], ["Fable", 79]]);
+    expect(requests).toHaveLength(1);
+    now = NOW + STALE_MS;
+    capture(19);
+    replies.set(CLAUDE_USAGE, fable(81));
+    expect(await windows()).toEqual([[null, 19], [null, 64], ["Fable", 81]]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("drops a model's own week the endpoint gave beside a fresh status line once that week starts over", async () => {
+    write(join(home, ".claude", ".credentials.json"), { claudeAiOauth: { accessToken: "k", expiresAt: NOW + 24 * HOUR } });
+    write(join(home, ".claude.json"), { oauthAccount: { accountUuid: "a" } });
+    const path = join(home, ".herdr", "statusline-last.json");
+    write(path, { _herdr: { account: { id: "a" } }, rate_limits: {
+      five_hour: { used_percentage: 17, resets_at: (NOW + HOUR) / 1000 }, seven_day: { used_percentage: 64, resets_at: (NOW + 96 * HOUR) / 1000 },
+    } });
+    utimesSync(path, new Date(NOW), new Date(NOW));
+    replies.set(CLAUDE_USAGE, { body: { limits: [{ kind: "weekly_scoped", percent: 99, resets_at: new Date(NOW + 60_000).toISOString(), scope: { model: { display_name: "Fable" } } }] } });
+    const service = new UsageService(context(), only("claude"));
+    const scopes = async () => (await service.report()).providers[0]!.windows.map((window) => window.scope);
+    expect(await scopes()).toEqual([null, null, "Fable"]);
+    now += 60_000;
+    expect(await scopes()).toEqual([null, null]);
+    expect(requests).toHaveLength(1);
   });
 
   it("names what a failed Claude read ran into, and offers the status line for it and for a 429", async () => {
@@ -811,7 +868,7 @@ describe("providers", () => {
     expect(requests).toHaveLength(1);
   });
 
-  it.each([401, 403, 429])("preserves HTTP %s handling without starting the CLI", async (status) => {
+  it.each([401, 429])("preserves HTTP %s handling without starting the CLI", async (status) => {
     write(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), {
       token: { access_token: "ya29-file", expiry: new Date(NOW + HOUR).toISOString() },
     });
@@ -822,6 +879,94 @@ describe("providers", () => {
     expect(usage!.problem).toBe(status === 429 ? "rate_limited" : "expired");
     expect(calls).toBe(0);
     expect(requests).toHaveLength(1);
+  });
+
+  it.each([
+    { daily: 403, standard: 200, hasQuota: true },
+    { daily: 503, standard: 403, hasQuota: true },
+    { daily: 403, standard: 200, hasQuota: false },
+  ])("checks Antigravity Starter quota on a 403 ($daily/$standard, quota: $hasQuota)", async ({ daily, standard, hasQuota }) => {
+    write(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), {
+      token: { access_token: "ya29-starter", expiry: new Date(NOW + HOUR).toISOString() },
+    });
+    replies.set("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", { status: daily });
+    replies.set("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", { status: standard });
+    const argv = ["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"];
+    if (hasQuota) commands.set(argv.join(" "), JSON.stringify({ status: "SUCCESS", command: { data: {
+      groups: [{ buckets: [{ id: "gemini-weekly", remaining_fraction: 0.75 }] }],
+    } } }));
+
+    const [usage] = (await new UsageService(context("win32"), only("antigravity")).report()).providers;
+    expect(usage).toMatchObject(hasQuota
+      ? { id: "antigravity", problem: null, windows: [{ kind: "week", scope: null, used_percent: 25 }] }
+      : { id: "antigravity", problem: "expired", windows: [] });
+    expect(commandCalls).toEqual([argv]);
+    expect(requests).toHaveLength(daily === 403 ? 1 : 2);
+  });
+
+  it.each(["before CLI", "while CLI runs"])("drops Antigravity quota when auth changes %s", async (when) => {
+    const dir = join(home, ".gemini", "antigravity-cli");
+    write(join(dir, "antigravity-oauth-token"), {
+      token: { access_token: "ya29-old", expiry: new Date(NOW + HOUR).toISOString() },
+    });
+    const switchMode = () => write(join(dir, "settings.json"), { modelProvider: "gemini" });
+    const calls: string[][] = [];
+    const ctx: UsageContext = { ...context("win32"), async fetch() {
+      if (when === "before CLI") switchMode();
+      return new Response(null, { status: 403 });
+    }, async run(argv) {
+      calls.push(argv);
+      switchMode();
+      return JSON.stringify({ status: "SUCCESS", command: { data: { groups: [{ buckets: [{ id: "gemini-weekly", remaining_fraction: 0.5 }] }] } } });
+    } };
+    expect((await new UsageService(ctx, only("antigravity")).report()).providers).toEqual([]);
+    expect(calls).toHaveLength(when === "before CLI" ? 0 : 1);
+  });
+
+  it("does not ask Antigravity CLI for quota when its OAuth stores disagree", async () => {
+    const credential = (name: string) => ({
+      token: { access_token: `token-${name}`, expiry: new Date(NOW + HOUR).toISOString() },
+      id_token: jwt({ sub: name, email: `${name}@example.test` }),
+    });
+    write(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), credential("file"));
+    keychain.set("gemini|antigravity", { status: "found", value: JSON.stringify(credential("keyring")) });
+    replies.set("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", { status: 403 });
+
+    const report = await new UsageService(context("darwin"), only("antigravity")).report();
+    expect(report.providers).toMatchObject([{ account: "keyring@example.test", problem: "expired", windows: [] }]);
+    expect(commandCalls).toEqual([]);
+  });
+
+  it.each([false, true])("does not reuse cached Antigravity quota after switching to API-key mode (hidden: %s)", async (hidden) => {
+    const dir = join(home, ".gemini", "antigravity-cli");
+    write(join(dir, "antigravity-oauth-token"), {
+      token: { access_token: "ya29-old", expiry: new Date(NOW + HOUR).toISOString() },
+    });
+    replies.set("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", {
+      body: { groups: [{ buckets: [{ bucketId: "gemini-weekly", remainingFraction: 0.75 }] }] },
+    });
+    const service = new UsageService(context("win32"), only("antigravity"));
+    const initial = (await service.report()).providers;
+    expect(initial).toMatchObject([{ windows: [{ used_percent: 25 }] }]);
+    if (hidden) service.skipAccounts(() => new Set(initial.map(({ key }) => key)));
+    write(join(dir, "settings.json"), { modelProvider: "gemini" });
+
+    expect((await service.report(true)).providers).toEqual([]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not read Antigravity usage for an old OAuth sign-in in API-key mode", async () => {
+    const dir = join(home, ".gemini", "antigravity-cli");
+    write(join(dir, "settings.json"), { modelProvider: "gemini" });
+    write(join(dir, "antigravity-oauth-token"), {
+      token: { access_token: "ya29-old", expiry: new Date(NOW + HOUR).toISOString() },
+    });
+
+    const report = await new UsageService(context("linux"), only("antigravity")).report();
+    expect(report.providers).toEqual([]);
+    expect(report.missing_commands).toBeUndefined();
+    expect(requests).toEqual([]);
+    expect(commandCalls).toEqual([]);
   });
 
   it("uses the official CLI only after HTTP omits Gemini quotas", async () => {
@@ -977,6 +1122,22 @@ describe("providers", () => {
     const report = await new UsageService(context("linux"), only("antigravity")).report();
     expect(report.missing_commands).toBeUndefined();
     expect(report.providers).toHaveLength(1);
+  });
+
+  it("reads Antigravity Starter usage from a Linux file-backed sign-in without secret-tool", async () => {
+    absent.add("secret-tool");
+    write(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), {
+      token: { access_token: "ya29-file", expiry: new Date(NOW + HOUR).toISOString() },
+    });
+    replies.set("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", { status: 403 });
+    commands.set("agy --print /usage --output-format json --print-timeout 20s", JSON.stringify({
+      status: "SUCCESS",
+      command: { data: { groups: [{ buckets: [{ bucketId: "gemini-weekly", remainingFraction: 0.75 }] }] } },
+    }));
+
+    const report = await new UsageService(context("linux"), only("antigravity")).report();
+    expect(report.missing_commands).toBeUndefined();
+    expect(report.providers).toMatchObject([{ id: "antigravity", problem: null, windows: [{ used_percent: 25 }] }]);
   });
 
   it("never names secret-tool off Linux", async () => {
@@ -1304,6 +1465,225 @@ describe("providers", () => {
     expect(requests).toHaveLength(1);
     expect(report.providers).toEqual([]);
   });
+
+  // Devin CLI keeps one sign-in in credentials.toml, with a Windsurf-family key the
+  // seat-management endpoint takes inside the request's metadata envelope.
+  const DEVIN_STATUS = "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus";
+
+  function signInDevin(extra = "", dir = join(home, ".local", "share", "devin")) {
+    write(join(dir, "credentials.toml"), `windsurf_api_key = "devin-session-token$test"\n${extra}`);
+  }
+
+  function devinReply(planStatus: Record<string, unknown>, user: Record<string, unknown> = {}): Reply {
+    return { body: { userStatus: { email: "me@example.com", userId: "user-1", name: "Me", planStatus, ...user } } };
+  }
+
+  it("reads Devin's daily and weekly windows, its plan, account and extra-usage balance", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({
+      planInfo: { planName: "Pro" },
+      dailyQuotaRemainingPercent: 68, dailyQuotaResetAtUnix: "1795766400",
+      weeklyQuotaRemainingPercent: "11", weeklyQuotaResetAtUnix: "1795939200",
+      overageBalanceMicros: "-318375",
+    }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage).toEqual({
+      id: "devin", key: "devin:user-1", account: "me@example.com", plan: "Pro", problem: null,
+      windows: [
+        { kind: "day", scope: null, used_percent: 32, resets_at: "2026-11-27T08:00:00.000Z", starts_at: "2026-11-26T08:00:00.000Z" },
+        { kind: "week", scope: null, used_percent: 89, resets_at: "2026-11-29T08:00:00.000Z", starts_at: "2026-11-22T08:00:00.000Z" },
+      ],
+      credits: { kind: "balance", balance: -0.318375, unlimited: false, currency: "USD" },
+      checked_at: new Date(NOW).toISOString(),
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe(DEVIN_STATUS);
+    expect(requests[0]!.init.method).toBe("POST");
+    expect(new Headers(requests[0]!.init.headers).get("connect-protocol-version")).toBe("1");
+    expect(JSON.parse(String(requests[0]!.init.body))).toEqual({ metadata: {
+      apiKey: "devin-session-token$test", ideName: "devin", ideVersion: "1.108.2",
+      extensionName: "devin", extensionVersion: "1.108.2", locale: "en",
+    } });
+    // the key is a bearer secret: the report must never carry it
+    expect(JSON.stringify((await new UsageService(context("linux"), only("devin")).report()))).not.toMatch(/devin-session-token/);
+  });
+
+  it("keeps the configured Devin seat endpoint's tenant path, without the query or hash", async () => {
+    signInDevin('api_server_url = "https://seat.example.com/tenant/api/?query=value#fragment"');
+    replies.set("https://seat.example.com/tenant/api/exa.seat_management_pb.SeatManagementService/GetUserStatus", devinReply({ weeklyQuotaRemainingPercent: 50 }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", windows: [{ kind: "week", used_percent: 50 }] });
+  });
+
+  it.each(['"http://seat.example.com"', '"garbage"', '""', '"https://"', '"https:///tenant"', "123"])("never sends the Devin key with an unusable configured endpoint: %s", async (endpoint) => {
+    signInDevin(`api_server_url = ${endpoint}`);
+    replies.set(DEVIN_STATUS, devinReply({ weeklyQuotaRemainingPercent: 50 }));
+    const report = await new UsageService(context("linux"), only("devin")).report();
+    expect(requests.map(({ url }) => url)).toEqual([]);
+    expect(report.providers).toEqual([]);
+  });
+
+  it("refuses redirects on the Devin seat-status POST", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, { status: 307 });
+    await new UsageService(context("linux"), only("devin")).report();
+    expect(requests.map(({ init }) => init.redirect)).toEqual(["error"]);
+  });
+
+  it.each([
+    ["", false], ["?providers=codex,devin,future", true], ["?providers=codex,future", false], ["?providers=", false],
+  ] as const)("lists Devin in usage and sign-in discovery only when the client knows it (%s)", async (query, known) => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({ overageBalanceMicros: 1_000_000 }));
+    const ctx = context("linux");
+    const service = new UsageService(ctx, only("devin"));
+    const login = new UsageLoginService(home, { PATH: "" }, ctx);
+    const url = new URL(`http://localhost/api/usage${query}`);
+    const report: UsageReport = await (await handleUsageRequest(new Request(url), url, service)).json();
+    const discovery: { providers: { id: string }[] } = await (await login.handle(new Request(`http://localhost/api/usage/login${query}`))).json();
+    expect({ usage: report.providers.map(({ id }) => id), discovery: discovery.providers.some(({ id }) => id === "devin") })
+      .toEqual({ usage: known ? ["devin"] : [], discovery: known });
+  });
+
+  it("shows Devin's daily share as the weekly one on a plan that hides it, without its own reset", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({
+      planInfo: { planName: "Max", hideDailyQuota: true },
+      dailyQuotaRemainingPercent: 40, dailyQuotaResetAtUnix: "1795766400", weeklyQuotaResetAtUnix: "1795939200",
+    }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    // the weekly window reports only a reset (proto3 drops a zero share): it wins over the daily one
+    expect(usage!.windows).toEqual([
+      { kind: "week", scope: null, used_percent: 100, resets_at: "2026-11-29T08:00:00.000Z", starts_at: "2026-11-22T08:00:00.000Z" },
+    ]);
+
+    replies.set(DEVIN_STATUS, devinReply({
+      planInfo: { planName: "Max", hideDailyQuota: true },
+      dailyQuotaRemainingPercent: 40, dailyQuotaResetAtUnix: "1795766400",
+    }));
+    const service = new UsageService(context("linux"), only("devin"));
+    now += MIN_REFRESH_MS;
+    const [again] = (await service.report(true)).providers;
+    expect(again!.windows).toEqual([{ kind: "week", scope: null, used_percent: 60, resets_at: null, starts_at: null }]);
+  });
+
+  it("reads a Devin window whose share is absent but reset is present as exhausted", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({ dailyQuotaResetAtUnix: "1795766400" }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage!.windows).toEqual([
+      { kind: "day", scope: null, used_percent: 100, resets_at: "2026-11-27T08:00:00.000Z", starts_at: "2026-11-26T08:00:00.000Z" },
+    ]);
+  });
+
+  it("drops a Devin quota window with an unreadable share even when its reset is valid", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({
+      dailyQuotaRemainingPercent: "unavailable", dailyQuotaResetAtUnix: "1795766400",
+      weeklyQuotaRemainingPercent: 40,
+    }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage?.windows.map(({ kind, used_percent }) => ({ kind, used_percent }))).toEqual([{ kind: "week", used_percent: 60 }]);
+  });
+
+  it.each([false, true])("keeps hidden Devin weekly quota out of the report (daily hidden: %s)", async (hideDailyQuota) => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({
+      planInfo: { hideWeeklyQuota: true, hideDailyQuota },
+      dailyQuotaRemainingPercent: 40, weeklyQuotaRemainingPercent: 50,
+    }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage?.windows.map(({ kind }) => kind)).toEqual(hideDailyQuota ? [] : ["day"]);
+  });
+
+  it.each([{}, { userStatus: null }, { userStatus: [] }])("reports bad_response for a Devin answer without a userStatus object (%j)", async (body) => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, { body });
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", problem: "failed", failure: "bad_response", windows: [] });
+  });
+
+  it("lists a signed-in Devin account whose plan reports no quota", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, devinReply({ planInfo: { planName: "Pro" } }));
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", key: "devin:user-1", account: "me@example.com", plan: "Pro", windows: [], problem: null });
+  });
+
+  it("lists no Devin account without a key, whatever else the credentials file says", async () => {
+    write(join(home, ".local", "share", "devin", "credentials.toml"), 'api_server_url = "https://server.codeium.com"');
+    write(join(home, ".local", "share", "devin", "credentials.toml.bak"), 'windsurf_api_key = "devin-session-token$old"');
+    expect((await new UsageService(context("linux"), only("devin")).report()).providers).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  it("reads Devin's credentials.toml under XDG_DATA_HOME on Linux", async () => {
+    signInDevin("", join(home, "xdg", "devin"));
+    replies.set(DEVIN_STATUS, devinReply({ weeklyQuotaRemainingPercent: 25 }));
+    const [usage] = (await new UsageService({ ...context("linux"), env: { XDG_DATA_HOME: join(home, "xdg") } }, only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", problem: null });
+  });
+
+  it.each([true, false])("reads Devin's Windows credentials from Roaming AppData (APPDATA set: %s)", async (configured) => {
+    const appData = join(home, "custom-roaming");
+    const env = { APPDATA: configured ? appData : undefined, XDG_DATA_HOME: join(home, "xdg") };
+    signInDevin("", join(configured ? appData : join(home, "AppData", "Roaming"), "devin"));
+    replies.set(DEVIN_STATUS, devinReply({ weeklyQuotaRemainingPercent: 25 }));
+    const [usage] = (await new UsageService({ ...context("win32"), env }, only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", problem: null });
+  });
+
+  it("says the Devin sign-in expired when the seat endpoint refuses its key", async () => {
+    signInDevin();
+    replies.set(DEVIN_STATUS, { status: 401 });
+    const [usage] = (await new UsageService(context("linux"), only("devin")).report()).providers;
+    expect(usage).toMatchObject({ id: "devin", problem: "expired", windows: [] });
+  });
+});
+
+it.skipIf(process.platform === "win32")("runs Antigravity usage from an absolute PATH and stops its command at the deadline", async () => {
+  const relativeBin = join(home, "relative-bin");
+  const absoluteBin = join(home, "absolute-bin");
+  const stub = (dir: string, script: string) => {
+    const file = join(dir, "agy");
+    write(file, `#!/bin/sh\n${script}\n`);
+    chmodSync(file, 0o700);
+  };
+  stub(relativeBin, "echo relative");
+  stub(absoluteBin, `if [ "$1" != "--print" ]; then exit 1; fi
+if [ "$2" = "/usage" ]; then echo absolute; exit 0; fi
+trap '' TERM
+/bin/sleep 0.4
+echo past-deadline`);
+  const child = Bun.spawn([process.execPath, "-e", `
+    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    const ctx = systemUsageContext();
+    const answer = await ctx.run(["agy", "--print", "/usage"]);
+    const late = await ctx.run(["agy", "--print", "/usage-test-timeout"], 100);
+    console.log(JSON.stringify({ answer, late }));
+  `], {
+    cwd: home, env: { PATH: ["relative-bin", absoluteBin].join(delimiter), HOME: home, ANTIGRAVITY_APP_DATA_DIR: home },
+    stdin: "ignore", stdout: "pipe", stderr: "inherit",
+  });
+  const output = await new Response(child.stdout).json();
+  expect(await child.exited).toBe(0);
+  expect(output).toEqual({ answer: "absolute", late: null });
+});
+
+it.skipIf(process.platform === "win32")("runs Antigravity usage from the catalog's install folder when it is off PATH", async () => {
+  const executable = join(home, ".local", "bin", "agy");
+  write(executable, '#!/bin/sh\n[ "$1" = "--print" ] && [ "$2" = "/usage" ] && echo "installed outside PATH"\n');
+  chmodSync(executable, 0o700);
+  const child = Bun.spawn([process.execPath, "-e", `
+    import { systemUsageContext } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
+    console.log(JSON.stringify(await systemUsageContext().run(["agy", "--print", "/usage"])));
+  `], {
+    cwd: home, env: { PATH: join(home, "empty-path"), HOME: home, SHELL: "/bin/false" },
+    stdin: "ignore", stdout: "pipe", stderr: "inherit",
+  });
+  const output = await new Response(child.stdout).json();
+  expect(await child.exited).toBe(0);
+  expect(output).toBe("installed outside PATH");
 });
 
 describe("the service", () => {

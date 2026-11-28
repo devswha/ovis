@@ -208,6 +208,61 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
       }));
       assert.equal(await terminal.evaluate((node) => node.closest("[inert]") !== null), false, "the terminal is interactive again after closing the drawer");
       await assertNoTouchScroll(0, shortMove, "below-half-step vertical move");
+      if (kind === "native") {
+        // A quick swipe with its own timestamps, so its lift always lands in time to glide.
+        const glide = (direction: 1 | -1) => terminal.evaluate((node, { x, y, direction }) => {
+          const origin = document.elementFromPoint(x, y);
+          if (!origin || !node.contains(origin)) throw new Error("no touch origin on the mirror");
+          let at = performance.now();
+          const emit = (type: string, dy: number) => {
+            const touch = new Touch({ identifier: 2, target: origin, clientX: x, clientY: y + dy });
+            const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [touch], changedTouches: [touch] });
+            Object.defineProperty(event, "timeStamp", { value: at });
+            origin.dispatchEvent(event);
+          };
+          emit("touchstart", 0);
+          for (let n = 1; n <= 10; n++) { at += 8; emit("touchmove", direction * n * 25); }
+          at += 4;
+          emit("touchend", direction * 250);
+          return node.hasAttribute("data-touch-fling");
+        }, { x, y: direction > 0 ? y : y + 250, direction });
+        const clicks = () => terminal.evaluate((node) => Number(node.dataset["testClicks"] ?? 0));
+        await terminal.evaluate((node) => {
+          node.addEventListener("click", () => { node.dataset["testClicks"] = String(Number(node.dataset["testClicks"] ?? 0) + 1); }, true);
+          (document.activeElement as HTMLElement | null)?.blur();
+        });
+        assert.ok(await glide(1), "a quick swipe on the mirror glides");
+        const focused = await page.evaluate(() => document.activeElement?.className ?? null);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await settled(page);
+        assert.equal(await terminal.evaluate((node) => node.hasAttribute("data-touch-fling")), false, "a tap stops the glide");
+        assert.equal(await clicks(), 0, "the tap that stops a glide is not a click on the terminal");
+        assert.equal(await page.evaluate(() => document.activeElement?.className ?? null), focused, "the tap that stops a glide does not focus the terminal");
+        await waitForStep("stopped glide's writes settle", () => page.waitForFunction(() => !document.querySelector("[data-touch-fling]")));
+
+        // A page put away mid-glide, then shown again, does not glide on.
+        assert.ok(await glide(-1), "a quick swipe back glides");
+        await page.evaluate(() => {
+          Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+        await cdp.send("Page.setWebLifecycleState", { state: "active" });
+        // the writes already sent before the page went away land while it is still hidden
+        for (let n = 0; n < 5; n++) await settled(page);
+        const shownOffsets = await page.evaluate(() => {
+          delete (document as { visibilityState?: unknown }).visibilityState;
+          delete (document as { hidden?: unknown }).hidden;
+          document.dispatchEvent(new Event("visibilitychange"));
+          return (window as FixtureWindow).mirrorFixture.offsets.length;
+        });
+        for (let n = 0; n < 10; n++) await settled(page);
+        assert.equal(await terminal.evaluate((node) => node.hasAttribute("data-touch-fling")), false, "hiding the page ends the glide");
+        assert.equal((await state(page)).offsets.length, shownOffsets, "a glide does not scroll on after the page is shown again");
+        console.log("PASS a tap that stops a mirror glide is not a click, and a page put away mid-glide does not glide on");
+      }
       await cdp.detach();
 
       await page.evaluate((paneId) => (window as FixtureWindow).mirrorFixture.sockets.at(-1)!.push({
@@ -241,6 +296,39 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
       assert.equal(await terminal.evaluate((node) => node.scrollTop), pannedTop, "new output at the last row preserves the locally panned grid");
       assert.deepEqual((await state(page)).inputs, beforePan.inputs, "new mirror output sends no application input");
       assert.deepEqual((await state(page)).offsets, beforePan.offsets, "new mirror output does not request shared history scrolling");
+
+      if (kind === "native") {
+        // Keep a single finger down: history → local pan → history again. The last two history
+        // movements are fast, but together cover less than the 8 CSS px needed for a fling.
+        const result = await terminal.evaluate((node) => {
+          const rect = node.getBoundingClientRect();
+          const x = rect.left + rect.width / 2;
+          const y = rect.top + 40;
+          const origin = document.elementFromPoint(x, y);
+          if (!origin || !node.contains(origin)) throw new Error("no touch origin on the mirror");
+          node.scrollTop = 0;
+          const emit = (type: string, dy: number, timestamp: number) => {
+            const touch = new Touch({ identifier: 1, target: origin, clientX: x, clientY: y + dy });
+            const touches = type === "touchend" ? [] : [touch];
+            const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches: [touch] });
+            Object.defineProperty(event, "timeStamp", { value: timestamp });
+            origin.dispatchEvent(event);
+          };
+          emit("touchstart", 0, 100);
+          emit("touchmove", 60, 115); // at the top, scroll shared history
+          emit("touchmove", 0, 130); // pan down into the fixed grid
+          const panned = node.scrollTop;
+          emit("touchmove", 60, 145); // pan back to the top
+          const edge = node.scrollTop;
+          emit("touchmove", 63, 150);
+          emit("touchmove", 66, 155);
+          emit("touchend", 66, 160);
+          return { panned, edge, gliding: node.hasAttribute("data-touch-fling") };
+        });
+        assert.ok(result.panned > 0 && result.edge === 0, `the stroke panned and reached its edge (${JSON.stringify(result)})`);
+        assert.equal(result.gliding, false, "pre-pan history travel does not turn post-pan jitter into a fling");
+        console.log("PASS a mirror stroke that pans then returns to history earns its own fling");
+      }
 
       // A mirrored observer can pan its grid, but never changes the shared viewport or types.
       await page.evaluate(() => (window as FixtureWindow).mirrorFixture.sockets.at(-1)!.send(JSON.stringify({ type: "role", mode: "observe" })));

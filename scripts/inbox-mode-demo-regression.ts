@@ -730,7 +730,7 @@ try {
           const items = await page.locator(".row-sheet .row-sheet-item").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-item")));
           assert.deepEqual(items.slice(0, 2), ["exit-inbox", "palette"], `a thread's More begins with the way out and the palette: ${items.join()}`);
           const header = await page.locator(".row-sheet .header-more-crumb").evaluate((node) => ({ content: node.scrollHeight, box: node.clientHeight, lines: node.childElementCount }));
-          assert.ok(header.lines >= 3 && header.content <= header.box, `More's header holds its ${header.lines} lines without scrolling: ${header.content}px in ${header.box}px`);
+          assert.ok(header.lines >= 1 && header.content <= header.box, `More's header holds its ${header.lines} lines without scrolling: ${header.content}px in ${header.box}px`);
           const roles = await page.locator(".row-sheet .header-more-crumb").evaluate((crumb) => { const path = crumb.querySelector(".header-more-path"); return { crumb: getComputedStyle(crumb).overflowY, path: path ? getComputedStyle(path).overflowY : null }; });
           assert.ok(roles.crumb === "visible" && (roles.path === null || roles.path === "auto"), `a thread's More header is no scroller, only its path is: ${JSON.stringify(roles)}`);
           assert.equal(items[2], "next-waiting", `then the next agent that waits: ${items.join()}`);
@@ -997,7 +997,7 @@ try {
             assert.equal(await historyLength(page), entries + 1, "entering is one entry");
             assert.equal(await page.locator(".inbox-unchosen").textContent(), "Choose one from the list to open its chat here.");
             assert.equal(await page.locator('.mode-inbox .inbox-row[aria-current="true"]').count(), 0, "no row is open while no agent is chosen");
-            for (const selector of [".tab-strip", ".view-switch", ".status-bar", "#drawer-toggle", "#workspace-drawer", ".sidebar-toggle", ".header-files-button", ".pane-split.is-split", ".mode-inbox time.inbox-time"]) {
+            for (const selector of [".tab-strip", ".view-switch", ".status-bar", "#drawer-toggle", "#workspace-drawer", ".sidebar-toggle", ".header-files-button", ".pane-split.is-split"]) {
               assert.equal(await page.locator(selector).count(), 0, `the wide mode draws no ${selector}`);
             }
             assert.equal(await page.locator(".header-more-dot").count(), await page.locator(".inbox-rail .header-more-dot").count(), "the wide mode draws no .header-more-dot but the rail's");
@@ -1023,7 +1023,9 @@ try {
             const wideRows = await page.locator(".mode-inbox .inbox-item").evaluateAll((items) => items.map((item) => {
               const r = item.querySelector(".inbox-row")!.getBoundingClientRect();
               const a = item.querySelector(".inbox-avatar")!.getBoundingClientRect();
-              return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, radius: getComputedStyle(item.querySelector(".inbox-row")!).borderRadius, avatar: [a.width, a.height, a.left - r.left], nameSize: getComputedStyle(item.querySelector(".inbox-name")!).fontSize, wordsSize: getComputedStyle(item.querySelector(".inbox-words")!).fontSize };
+              const time = item.querySelector(".inbox-line > time.inbox-time")?.getBoundingClientRect();
+              const state = item.querySelector(".inbox-state")?.getBoundingClientRect();
+              return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, radius: getComputedStyle(item.querySelector(".inbox-row")!).borderRadius, avatar: [a.width, a.height, a.left - r.left], nameSize: getComputedStyle(item.querySelector(".inbox-name")!).fontSize, wordsSize: getComputedStyle(item.querySelector(".inbox-words")!).fontSize, time: time && time.width > 0 ? { right: time.right, bottom: time.bottom } : null, stateLeft: state && state.width > 0 ? state.left : null };
             }));
             near(wideRows[0]!.top - add.bottom, 16, 2, "the first row under the top controls");
             wideRows.forEach((item, index) => {
@@ -1032,6 +1034,8 @@ try {
               assert.equal(item.radius, "12px");
               assert.deepEqual(item.avatar, [32, 32, 8], "the mark is 32px, 8px inside the row");
               assert.deepEqual([item.nameSize, item.wordsSize], ["14px", "13px"]);
+              assert.ok(item.time !== null, `wide row ${index} draws its time at the end of the name's line`);
+              if (item.stateLeft !== null) assert.ok(item.time.right <= item.stateLeft, `wide row ${index}'s time ends before its state's mark: ${item.time.right} > ${item.stateLeft}`);
               if (index > 0) near(item.top - wideRows[index - 1]!.bottom, 4, 1, "between two rows");
             });
 

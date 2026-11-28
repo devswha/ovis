@@ -139,7 +139,7 @@ describe("the account's PCs in the sidebar", () => {
     expect(admitted).toEqual([DESK.server_id]);
     expect(text(row("Desk"))).toContain("Connecting…");
     // nothing answered through the relay in time: that is all the check knows, so it never says the PC is switched off
-    expect(text(row("Away"))).toContain("Can't reach the PC: it may be off");
+    expect(text(row("Away"))).toContain("The PC is not answering");
     expect(text(row("Away"))).not.toContain("Switched off");
     expect(page.container.querySelectorAll("button")).toHaveLength(0);
   });
@@ -211,21 +211,6 @@ describe("the account's PCs in the sidebar", () => {
     expect(groups().map(([label, state]) => [label, state])).toEqual([["PC Desk", "ready"]]);
     expect(admitted).toEqual([]);
     expect(requests.filter(({ path }) => path === "/api/machines/relay/account/start")).toEqual([]);
-  });
-
-  it("A3: marks only the sidebar PC whose admission has not expired", async () => {
-    jest.useFakeTimers();
-    const now = Date.now();
-    source.list = async () => ({ account: "acct", pcs: [
-      { ...DESK, new_until: new Date(now + 1_000).toISOString() },
-      { ...OLD, new_until: null },
-      { ...AWAY, new_until: new Date(now - 1).toISOString() },
-    ] });
-    await page.render(tree(() => {}, [local]));
-    const marks = () => sections().filter((group) => [...group.querySelectorAll("span")].some((node) => [...node.childNodes].some((child) => child.nodeName === "#text" && child.textContent === "New PC")));
-    expect(marks()?.map((group) => group.getAttribute("aria-label"))).toEqual(["PC Desk"]);
-    await act(async () => { jest.advanceTimersByTime(1_000); });
-    expect(marks()).toHaveLength(0);
   });
 
   it("adds one PC at a time: the next waits, Connecting…, until the one pairing ends", async () => {

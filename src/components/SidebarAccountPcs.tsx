@@ -198,15 +198,6 @@ function JoinedAccountPcs({ account, reads, machines, onAdded, onListed, openabl
  */
 function AccountPcRow({ pc, hidden, declined, failedWith, opens, pcs: { stateOf, pairing } }: { pc: ListedAccountPc; hidden: boolean; /** a member declined it, in this browser, for this listing */ declined: boolean; /** why its last add failed, until it is tried anew */ failedWith: string | undefined; opens: boolean; pcs: AccountPcs }) {
   const t = useT();
-  const [expiredAt, setExpiredAt] = useState<string>();
-  const newUntil = pc.new_until;
-  useEffect(() => {
-    if (newUntil == null) return;
-    const remaining = Date.parse(newUntil) - Date.now();
-    if (!(remaining > 0)) return;
-    const timer = setTimeout(() => setExpiredAt(newUntil), remaining);
-    return () => clearTimeout(timer);
-  }, [newUntil]);
   const state = stateOf(pc.server_id);
   const adding = pairing?.server_id === pc.server_id;
   const failed = !adding && failedWith !== undefined;
@@ -217,7 +208,7 @@ function AccountPcRow({ pc, hidden, declined, failedWith, opens, pcs: { stateOf,
   const away = state === "offline" || state === "unreachable" || state === "outdated" || failed || refused || outside || awaitingCheckIn;
   // where it is, beside its name only: the words are the dot's tooltip and what a screen reader hears
   const words = failed ? failedWith : refused ? t("Not approved") : pc.unreachable === true || state === "unreachable" ? t("Can't reach the PC") : outside ? t("Not in your account's list yet")
-    : awaitingCheckIn ? t("Waiting to be added") : state === undefined ? t("Checking…") : state === "offline" ? t("Can't reach the PC: it may be off") : state === "outdated" ? t("Update Ovis on that PC") : t("Connecting…");
+    : awaitingCheckIn ? t("Waiting to be added") : state === undefined ? t("Checking…") : state === "offline" ? t("The PC is not answering") : state === "outdated" ? t("Update Ovis on that PC") : t("Connecting…");
   return (
     <section hidden={hidden && !adding} className={`machine-group account-pc-group${away ? " is-offline" : ""}`} aria-label={t("PC {name}", { name: pc.name })} data-pc-state={state ?? "checking"}>
       <header className="machine-header">
@@ -225,7 +216,6 @@ function AccountPcRow({ pc, hidden, declined, failedWith, opens, pcs: { stateOf,
           <span className="sidebar-mark" aria-hidden="true"><Monitor /></span>
           {opens ? <a className="machine-name" title={pc.name} href={serverScopePath(pc.server_id)}>{pc.name}</a>
             : <span className="machine-name" title={pc.name}>{pc.name}</span>}
-          {newUntil !== expiredAt && isNewAccountPc(pc, Date.now()) && <span className="machine-state-word">{t("New PC")}</span>}
           <span className={`machine-dot is-${away ? "disconnected" : "connecting"}`} title={words} aria-hidden="true" />
         </div>
       </header>
