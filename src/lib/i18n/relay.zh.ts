@@ -3,11 +3,6 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const RELAY_ZH: Record<string, string> = {
-  "It looks like you already have an account made with {provider}.": "你似乎已经用 {provider} 创建过账户。",
-  "Sign in with {provider} and it will be connected to the same account.": "用 {provider} 登录即可关联到同一个账户。",
-  "Sign in with {provider} to connect": "用 {provider} 登录并关联",
-  "Create a new account": "创建新账户",
-  "This {provider} account has no Ovis account.": "这个 {provider} 账户没有对应的 Ovis 账户。",
   "Ovis cannot use the camera. Allow it in the phone's Settings, under Apps, Ovis, Permissions.": "Ovis 无法使用相机。请在手机的设置 → 应用 → Ovis → 权限中允许。",
   "Removed|pc state": "已移除",
   "On|pc state": "已开启",
@@ -133,6 +128,7 @@ export const RELAY_ZH: Record<string, string> = {
   "First time? Your account is made right away.": "首次使用会立即创建账户",
   "Turn on Ovis on the PC and sign in with the same account.": "在电脑上打开 Ovis，并用同一个账号登录",
   "Turn on Tailscale to connect": "打开 Tailscale 才能连接",
+  "The phone needs the Tailscale app turned on too.": "手机上也需要打开 Tailscale 应用。",
   "Every device was signed out.": "已在所有设备上退出登录。",
   "You signed in to another account. No device was signed out.": "你登录了另一个账户。没有设备退出登录。",
   "The previous account was deleted. You're now signed in to another account.": "已删除之前的账户。你现在登录的是另一个账户。",

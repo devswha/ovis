@@ -3,11 +3,6 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const RELAY_KO: Record<string, string> = {
-  "It looks like you already have an account made with {provider}.": "이미 {provider}로 만든 계정이 있는 것 같아요.",
-  "Sign in with {provider} and it will be connected to the same account.": "{provider}로 로그인하면 같은 계정에 연결돼요.",
-  "Sign in with {provider} to connect": "{provider}로 로그인해서 연결",
-  "Create a new account": "새 계정 만들기",
-  "This {provider} account has no Ovis account.": "이 {provider} 계정에는 Ovis 계정이 없어요.",
   "Ovis cannot use the camera. Allow it in the phone's Settings, under Apps, Ovis, Permissions.": "Ovis가 카메라를 쓸 수 없어요. 휴대폰 설정의 앱 → Ovis → 권한에서 허용하세요.",
   "Removed|pc state": "빠짐",
   "On|pc state": "켜짐",
@@ -133,6 +128,7 @@ export const RELAY_KO: Record<string, string> = {
   "First time? Your account is made right away.": "처음이면 계정이 바로 만들어져요",
   "Turn on Ovis on the PC and sign in with the same account.": "PC에서 Ovis를 켜고 같은 계정으로 로그인하세요",
   "Turn on Tailscale to connect": "Tailscale을 켜야 연결할 수 있어요",
+  "The phone needs the Tailscale app turned on too.": "폰에도 Tailscale 앱이 켜져 있어야 해요.",
   "Every device was signed out.": "모든 기기에서 로그아웃했습니다.",
   "You signed in to another account. No device was signed out.": "다른 계정으로 로그인했습니다. 로그아웃한 기기는 없습니다.",
   "The previous account was deleted. You're now signed in to another account.": "이전 계정을 삭제했어요. 지금은 다른 계정으로 로그인돼 있어요.",
