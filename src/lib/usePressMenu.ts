@@ -8,13 +8,14 @@ const LIFT_CLICK_MS = 600;
 export type OpenPressMenu = (anchor: HTMLElement, point: { x: number; y: number } | undefined) => void;
 
 /**
- * A row's menu that has no button of its own: a right click (on a Mac also Ctrl+click), a held touch, or the Menu key or
+ * A row's menu that has no button of its own: a right click or Ctrl+click, a held touch, or the Menu key or
  * Shift+F10 on it opens it. A held press keeps the click its lift sends, so the row's own press (fold, open) does
  * not run as well. Spread the answer on the row's element.
  */
 export function usePressMenu(open: OpenPressMenu) {
   const held = useRef<{ timer: number; x: number; y: number; fired: boolean; until: number } | null>(null);
-  // a Mac's Ctrl+click opens the menu with a contextmenu, and some browsers then send its click as well
+  // a Mac's Ctrl+click opens the menu with a contextmenu, and some browsers then send its click as well; elsewhere
+  // Ctrl+click sends only the click, which opens it
   const ctrlMenuAt = useRef(-Infinity);
   const cancel = (): void => {
     if (held.current) window.clearTimeout(held.current.timer);
@@ -66,10 +67,11 @@ export function usePressMenu(open: OpenPressMenu) {
     // the lift of a held press sends no mouse events or click: the focus they move would close the menu it opened
     onTouchEnd(event: TouchEvent<HTMLElement>) { if (held.current?.fired) event.preventDefault(); },
     onClickCapture(event: MouseEvent<HTMLElement>) {
-      if (event.ctrlKey && performance.now() - ctrlMenuAt.current <= LIFT_CLICK_MS) {
-        ctrlMenuAt.current = -Infinity;
+      if (event.ctrlKey && event.button === 0 && !(event.target as HTMLElement).closest("input")) {
         event.preventDefault();
         event.stopPropagation();
+        if (performance.now() - ctrlMenuAt.current > LIFT_CLICK_MS) open(event.currentTarget, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
+        ctrlMenuAt.current = -Infinity;
         return;
       }
       const pressed = held.current;

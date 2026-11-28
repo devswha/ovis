@@ -197,3 +197,13 @@ it("opens a PC's menu from the button a screen reader reads, and leaves a Tailsc
   expect(document.querySelector(".machine-menu-state")?.textContent).toBe("Connected \u00b7 Direct connection");
   expect(header.querySelector(".machine-title")!.getAttribute("aria-haspopup")).toBeNull();
 });
+
+it("opens a PC's menu on Ctrl+click, where no contextmenu comes, without folding the PC", async () => {
+  await mount([local, sshPc({ id: "d", name: "Box", state: "connected", error: null })]);
+  const title = page.one('section[aria-label="PC Box"]').querySelector<HTMLButtonElement>("button.machine-title")!;
+  const folded = title.getAttribute("aria-expanded");
+  laidOut();
+  await act(async () => { title.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, button: 0, clientX: 10, clientY: 10 }) as unknown as Event); });
+  expect(document.querySelector('[data-item="new"]')).not.toBeNull();
+  expect(title.getAttribute("aria-expanded")).toBe(folded);
+});

@@ -380,7 +380,7 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
     <ul className="devices-list my-pcs">
       {others.map((machine) => (
         <MyPcRow key={machine.id} machine={machine} removable={!watching && removablePc(machine)} onRemove={() => setRemoving(machine)}
-          outside={machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.server_id === machine.server_id)} />
+          outside={machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id)} />
       ))}
       {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
     </ul>
