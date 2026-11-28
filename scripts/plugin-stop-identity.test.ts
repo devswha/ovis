@@ -101,6 +101,18 @@ it("fails, keeping the record, when it cannot read who holds the recorded pid: n
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }, 30_000);
 
+it("fails, keeping the record, when a record without a creation time is from before this boot but no process table row names the pid (#4006)", async () => {
+  const scratch = scratchWithRecord(process.pid);
+  try {
+    utimesSync(join(scratch, "state", "server.owner"), new Date(0), new Date(0));
+    const { code, out, err } = await runStop(scratch, windowsCase(1, oldFolderServer).replace("terminated ? [] : rows", "[]"));
+    expect(code, err).toBe(0);
+    expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual({ result: 1, stopped: false });
+    expect(out, "an unread table is no proof the pid is another process's").not.toContain("belongs to another process");
+    expect(existsSync(join(scratch, "state", "server.pid"))).toBe(true);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 30_000);
+
 it.skipIf(process.platform !== "win32")("ends a process only through a handle whose creation time is the one the stop verified (#4006)", async () => {
   const server = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { detached: true, stdio: "ignore", windowsHide: true });
   try {

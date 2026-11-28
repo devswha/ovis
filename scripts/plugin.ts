@@ -868,7 +868,7 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
     // record without one that is from before this boot or older than the process that holds the pid. An unread table proves nothing
     const reused = birth !== null
       ? owner?.started !== undefined && owner.started !== birth
-      : record?.birthless === true && birthlessReplaced(record.recordedAt, owner?.started !== undefined && owner.started > record.recordedAt);
+      : record?.birthless === true && owner?.started !== undefined && birthlessReplaced(record.recordedAt, owner.started > record.recordedAt);
     if (reused) return pidReused(pid);
     if (!owner || !identified
       || !existsSync(PID_FILE) || statSync(PID_FILE).mtimeMs !== recordedAt
