@@ -667,6 +667,8 @@ export class DeviceStore {
   private readonly evidence: RemovalEvidence | null;
   private readonly accountHeld: ((key: string) => boolean) | undefined;
   private readonly siblingLegacyCredential: ((row: StoredDevice) => boolean) | undefined;
+  /** the state folder this start merged with (state-merge.ts): it holds copies of these rows */
+  private readonly siblingDir: string | null;
   /** every tombstone of this folder and its sibling as read before any coalescing merge (T48): each is evidence */
   private readonly carried: readonly AccountTombstone[];
   private readonly journal: DeviceJournal | null;
@@ -683,7 +685,7 @@ export class DeviceStore {
   private waitingForListedRestore = false;
   private futureProblem: string | null = null;
   private readonly restampProblem: string | null;
-  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; restampProblem?: string | undefined; restampRetry?: boolean; reconcileRestamp?: boolean; revokeAllOnly?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean } = {}) {
+  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; restampProblem?: string | undefined; restampRetry?: boolean; reconcileRestamp?: boolean; revokeAllOnly?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean; sibling?: string | null } = {}) {
     this.joinedRows = typeof account.joinedRows === "function" ? account.joinedRows(this) : account.joinedRows ?? null;
     this.safety = account.safety ?? null;
     this.handedLifts = new HandedLifts(stateDir);
@@ -695,6 +697,7 @@ export class DeviceStore {
     this.evidence = account.removals ?? null;
     this.accountHeld = account.held;
     this.siblingLegacyCredential = account.siblingLegacyCredential;
+    this.siblingDir = account.sibling ?? null;
     // removal evidence this PC wrote once and that is gone now is damage, never a fresh start (S19)
     if (this.evidence !== null && this.pc?.evidenceWritten() === true) this.evidence.missingAfterWritten();
     this.carried = account.carried ?? [];
@@ -1777,6 +1780,26 @@ export class DeviceStore {
     const next = this.devices.map(row => row.account !== account && row.member_approved_in !== account ? row : withoutMembership(row));
     this.save(next);
     this.devices = next;
+    this.settleSiblingCopies(account, members.filter(row => !gone.includes(row)));
+  }
+
+  /**
+   * The sibling folder's copies of the rows a settlement kept lose the membership too, for the same key and credential:
+   * otherwise, once this PC is in that account again, the next start's merge gives a kept row its old link back (#4418).
+   */
+  private settleSiblingCopies(account: string, kept: readonly StoredDevice[]): void {
+    if (this.siblingDir === null || !kept.length) return;
+    const path = join(this.siblingDir, "devices.json");
+    const read = readDeviceRegistry(path, this.opensAll());
+    if (read.kind !== "ok") return;
+    const settled = (copy: StoredDevice) => (copy.account === account || copy.member_approved_in === account) && kept.some(row =>
+      row.id === copy.id && row.relay_public_key === copy.relay_public_key && row.token_hash === copy.token_hash);
+    if (!read.devices.some(settled)) return;
+    try {
+      writePrivateState(path, { gate_closed_at: read.gateClosedAt, devices: read.devices.map(copy => settled(copy) ? withoutMembership(copy) : copy) });
+    } catch (error) {
+      console.error(`Cannot settle the account rows of ${path}: ${describe(error)}`);
+    }
   }
 
   /** Save the ordinary pairings before retiring their listed rows; do not close their open sessions. */

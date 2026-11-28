@@ -5,7 +5,7 @@
  * answer must both be it, and nothing is bound otherwise.
  */
 import { afterEach, expect, jest, spyOn, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -1369,6 +1369,53 @@ test.skipIf(process.platform !== "linux").each(["herdr-web-ui", "ovis"])("siblin
       const own = await fetch(`http://127.0.0.1:${offline.port}/api/account/status`);
       expect({ own: own.status, account: (await own.json()).account, statuses }).toEqual({ own: 200, account: null, statuses: [200, 200, 401, 200, 200, 401, 401] });
     } finally { for (const close of closes) close(); await offline.stop(); }
+  } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
+});
+
+test.skipIf(process.platform !== "linux")("sibling unlisting: re-added to the same account in that session, a restart gives the kept pairing no old membership", async () => {
+  const screen = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = screen.writable.getWriter();
+  const f = await pc({ server: { desktopOwner: { input: screen.readable, write() {} } } });
+  await setUpFor(f, "acct_1");
+  await admitAt(f, "acct_1");
+  expect((await press(f, "acct_1")).status).toBe(200);
+  const proof = await provingDevice(f, await f.offerCode());
+  await proof.pending;
+  const approval = f.app.context.services.localConfirms!.pending().find(e => e.action.kind === "approve_key")!;
+  const admitted = Promise.withResolvers<string>();
+  proof.link.onFrame = frame => { if (frame.type === FrameType.AUTH_OK) admitted.resolve(frame.payload.device_id); };
+  await writer.write(new TextEncoder().encode(`${JSON.stringify({ approve: approval.id })}\n`));
+  const id = await bounded(admitted.promise);
+  await vouchFor(f, "acct_1", proof.device);
+  expect((await sendLink(proof.link, await linkRecord(id, "acct_1", proof.device))).status).toBe(200);
+  const serverId = f.app.context.services.relay.currentIdentity()!.server_id;
+  await f.app.stop();
+  const root = mkdtempSync(join(tmpdir(), "unlisting-readd-"));
+  try {
+    const active = join(root, "herdr-web-ui"), sibling = join(root, "ovis");
+    cpSync(f.stateDir, active, { recursive: true });
+    mkdirSync(sibling, { mode: 0o700 });
+    const start = () => createServer({ port: 0, hostname: "127.0.0.1", token: "", tailscaleOwner: null, registerBridge: false, sidecar: false,
+      stateDir: active, siblingStateDir: sibling, accountService: { url: "https://account.test", fetch: f.account.fetch } });
+    const membership = (dir: string) => (JSON.parse(readFileSync(join(dir, "devices.json"), "utf8")) as { devices: { id: string; account?: string }[] }).devices.find(row => row.id === id)?.account ?? null;
+    // the bound start writes the member's copy into the sibling folder
+    await start().stop();
+    expect(membership(sibling)).toBe("acct_1");
+    const session = start();
+    try {
+      expect((await f.account.fetch(new Request(`https://account.test/v1/pcs/${serverId}`, { method: "DELETE",
+        headers: { authorization: `Bearer ${f.account.issueToken("acct_1")}` } }))).status).toBe(204);
+      await session.context.services.accountMailbox.readSnapshot();
+      expect(session.context.services.devices.account()).toBeNull();
+      // the owner adds this PC to the same account again before any restart
+      await admitAt(f, "acct_1");
+      const base = `http://127.0.0.1:${session.port}`;
+      expect((await fetch(`${base}/api/account/one-press`, { method: "POST", headers: { origin: base, "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ account: "acct_1" }) })).status).toBe(200);
+    } finally { await session.stop(); }
+    const restarted = start();
+    try {
+      expect({ bound: restarted.context.services.devices.account(), active: membership(active), sibling: membership(sibling) }).toEqual({ bound: "acct_1", active: null, sibling: null });
+    } finally { await restarted.stop(); }
   } finally { rmSync(root, { recursive: true, force: true }); writer.releaseLock(); }
 });
 
