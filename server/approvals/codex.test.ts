@@ -1291,23 +1291,44 @@ describe("Ovis on the pane's Codex server", () => {
     expect(codex.received.filter((message) => message["method"] === "model/list")).toHaveLength(1);
   });
 
-  it("sets a model for the thread's next turns as /model does, and answers once Codex told the settings that follow", async () => {
-    const { codex } = launched("0.171.0", ["t1"]);
+  it("sets a model for the thread's next turns as /model does, and answers with the settings Codex reads back", async () => {
+    const thread = { id: "t1", parentThreadId: null, ephemeral: false, model: "gpt-6.2-sol", reasoningEffort: "low" };
+    const { codex } = launched("0.171.0", ["t1"], { t1: () => ({ thread }) });
     await running(codex);
     codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-6.2-sol", effort: "low" } } });
     idle(codex);
     await read(codex);
-    let answered = false;
-    const changed = servedModelChange("w1:p1", "t1", { model: "gpt-5.5" }).finally(() => { answered = true; });
+    const changed = servedModelChange("w1:p1", "t1", { model: "gpt-5.5" });
     const update = await request(codex, "thread/settings/update");
     expect(update["params"]).toEqual({ threadId: "t1", model: "gpt-5.5" });
+    // Codex moves to the model's own default effort with it: what it reads back is shown, not what was asked
+    Object.assign(thread, { model: "gpt-5.5", reasoningEffort: "medium" });
     codex.send({ id: update["id"], result: {} });
-    await read(codex);
-    // the request's answer alone is not what the thread runs: Codex's settings snapshot that follows is
-    expect(answered).toBe(false);
-    codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-5.5", effort: "medium" } } });
     expect(await changed).toBe("applied");
     expect(servedStatus("w1:p1")?.settings).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+  });
+
+  it("reads back a change to a thread with no turn yet, which Codex subscribes Ovis to and tells nothing of", async () => {
+    // measured on 0.171.0 with the TUI and Ovis as two clients: before its first turn the thread has no rollout, so
+    // Ovis's thread/resume is refused and thread/settings/updated goes to the TUI alone; thread/read says the settings
+    const thread = { id: "t1", parentThreadId: null, ephemeral: false, status: { type: "idle" }, model: "gpt-6.2-astra", reasoningEffort: "low" };
+    const { codex } = launched("0.171.0", ["t1"], { t1: () => ({ thread }) });
+    await codex.next((message) => message["method"] === "thread/loaded/list");
+    codex.refuseResume("t1");
+    codex.send({ method: "thread/started", params: { thread } });
+    await read(codex);
+    const listed = servedModels("w1:p1");
+    codex.send({ id: (await request(codex, "model/list"))["id"], result: MODELS });
+    expect((await listed)?.current).toEqual({ model: "gpt-6.2-astra", effort: "low" });
+    for (const [change, settings] of [[{ effort: "medium" }, { reasoningEffort: "medium" }], [{ model: "gpt-6.2-sol" }, { model: "gpt-6.2-sol" }]] as const) {
+      const changed = servedModelChange("w1:p1", "t1", change);
+      const update = await codex.next((message) => message["method"] === "thread/settings/update" && JSON.stringify(message["params"]) === JSON.stringify({ threadId: "t1", ...change }));
+      Object.assign(thread, settings);
+      codex.send({ id: update["id"], result: {} });
+      expect(await changed).toBe("applied");
+    }
+    expect((await servedModels("w1:p1"))?.current).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
+    expect(servedStatus("w1:p1")?.settings).toMatchObject({ model: "gpt-6.2-sol", effort: "medium" });
   });
 
   it("sends no change while another thread is loaded, and calls one Codex refused refused", async () => {

@@ -367,8 +367,6 @@ class Connection {
   private runningTurn: string | null = null;
   /** Who waits for a turn of the pane's own thread to end: by that turn's id, or with none where its start was not told. */
   private readonly turnEnds: { id: string | null; over: Promise<boolean>; tell: (told: boolean) => void }[] = [];
-  /** Who waits for the next `thread/settings/updated` of the pane's own thread. */
-  private readonly settingsWaits = new Set<() => void>();
   private modelList: Promise<CodexModel[] | null> | null = null;
   closed = false;
 
@@ -443,12 +441,26 @@ class Connection {
   }
 
   /**
-   * The models the server offers and the ones the pane's own thread runs, as its settings say (null until they do):
+   * The pane's own thread's model and effort as `thread/read` says them now, taken into its settings. A client the
+   * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 a thread with no turn yet has no
+   * rollout and refuses Ovis's thread/resume, so a change made from Ovis or from the TUI's /model reaches Ovis this way
+   * only. Plan mode, which thread/read does not name, stays as last told. Nothing changes where the read fails.
+   */
+  private async readSettings(threadId: string): Promise<void> {
+    const read = await this.within("thread/read", { threadId, includeTurns: false });
+    const thread = read !== "unknown" && isObject(read["result"]) && isObject(read["result"]["thread"]) ? read["result"]["thread"] : null;
+    if (thread === null || thread["id"] !== threadId || this.thread !== threadId) return;
+    const plan = this.settings?.plan ?? null;
+    this.tellSettings({ model: thread["model"], effort: thread["reasoningEffort"], ...(plan === null ? {} : { collaborationMode: { mode: plan ? "plan" : "default" } }) }, "update");
+  }
+
+  /**
+   * The models the server offers and the ones the pane's own thread runs, read from the server now (readSettings):
    * null before the server named the pane's thread or when it did not list its models.
    */
   async modelState(): Promise<PaneModelState | null> {
     if (!this.ready || this.thread === null) return null;
-    const models = await this.models();
+    const [models] = await Promise.all([this.models(), this.readSettings(this.thread)]);
     if (models === null || this.closed || this.thread === null) return null;
     const model = this.settings?.model ?? this.model;
     return {
@@ -460,11 +472,11 @@ class Connection {
 
   /**
    * A model or effort for the next turns of the pane's own thread `threadId`, as the TUI's /model sets it
-   * (`thread/settings/update`, measured on 0.171.0: it answers `{}`, then tells every subscriber the thread's new
-   * settings). It also holds for a turn the TUI starts itself. Only while that thread is the pane's and the only one
-   * loaded besides subagents (a /resume or /new in the TUI loads another without telling Ovis which one it shows).
-   * `applied` once the server took it and told the settings that follow (or COMMAND_MS passed after its answer),
-   * `refused` on its error, `unsent` when nothing went, `unknown` when it went and no answer came.
+   * (`thread/settings/update`, measured on 0.171.0: it answers `{}` and tells its subscribers the new settings). It also
+   * holds for a turn the TUI starts itself. Only while that thread is the pane's and the only one loaded besides
+   * subagents (a /resume or /new in the TUI loads another without telling Ovis which one it shows). `applied` once the
+   * server took it, with the thread's settings read back after its answer (readSettings), `refused` on its error,
+   * `unsent` when nothing went, `unknown` when it went and no answer came.
    */
   async changeSettings(threadId: string, change: { model: string } | { effort: string }): Promise<"applied" | "refused" | "unsent" | "unknown"> {
     const ready = (): boolean => !this.closed && this.sure && this.thread === threadId;
@@ -473,19 +485,11 @@ class Connection {
     const ids = loaded !== "unknown" && isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
     const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
     if (!alone || !ready()) return "unsent";
-    let told!: () => void;
-    const updated = new Promise<void>((resolve) => { told = resolve; this.settingsWaits.add(resolve); });
-    try {
-      const answer = await this.within("thread/settings/update", { threadId, ...change });
-      if (answer === "unknown") return "unknown";
-      if (answer["error"] !== undefined) return "refused";
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([updated, new Promise<void>((resolve) => { timer = setTimeout(resolve, COMMAND_MS); })]);
-      clearTimeout(timer);
-      return "applied";
-    } finally {
-      this.settingsWaits.delete(told);
-    }
+    const answer = await this.within("thread/settings/update", { threadId, ...change });
+    if (answer === "unknown") return "unknown";
+    if (answer["error"] !== undefined) return "refused";
+    await this.readSettings(threadId);
+    return "applied";
   }
 
   /** A call answered within COMMAND_MS, or `unknown` when the connection ended or the time ran out after it went. */
@@ -861,7 +865,6 @@ class Connection {
         // This is a snapshot, not a patch: when it names no effort, the chat uses its rollout or
         // screen again instead of keeping the effort from a previous mode.
         this.tellSettings(settings, "update");
-        for (const told of [...this.settingsWaits]) told();
         break;
       }
       case "thread/tokenUsage/updated": {
