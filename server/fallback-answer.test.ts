@@ -239,6 +239,19 @@ test.each([
   expect(parseFallbackPrompt(agent, after.replace(from, to)).id).not.toBe(parseFallbackPrompt(agent, before).id);
 });
 
+// two tool calls at once draw two tool rows, each with its own spinner frame
+test.each([
+  ["maki", "\u280f bash> List directory contents", "\u280b read> Read notes.txt"],
+  ["kimi", "\u280b Using Shell (ls -la)", "\u2819 Using ReadFile (notes.txt)"],
+])("keeps %s's card while the spinners of two tool rows turn", (agent, row, second) => {
+  const screen = recorded(`lab-${agent}-waiting-a`);
+  const line = screen.split("\n").find((each) => each.trimStart().startsWith(row))!;
+  const twice = screen.replace(line, `${line}\n${line.replace(row, second)}`);
+  const turned = twice.replace(row, `\u2839${row.slice(1)}`).replace(second, `\u283c${second.slice(1)}`);
+  expect(turned).not.toBe(twice);
+  expect(parseFallbackPrompt(agent, turned).id).toBe(parseFallbackPrompt(agent, twice).id);
+});
+
 // a wider pane pads maki's status bar after its mode: " ⠙ [BUILD]      /home/…/maki  anthropic/…"
 test("keeps maki's card while its spinner turns on a status bar padded after its mode", () => {
   const screen = recorded("lab-maki-waiting-a").replace("[BUILD]../scratch", "[BUILD]        /home/me/scratch");
