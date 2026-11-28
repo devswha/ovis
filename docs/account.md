@@ -12,7 +12,7 @@ messages: who gets into a PC is decided by that PC's own device list (`devices.j
 
 In the apps: the iPhone and Android apps open on the account's sign-in, and a first sign-in makes the
 account, or joins the account that already has its verified email
-([Sign-in methods](#sign-in-methods)). A PC joins the account with one press of **Add this PC to my
+([Sign-in methods](#sign-in-methods)). A PC with Step 2 on joins the account with one press of **Add this PC to my
 account** on its own page ([In one press](#adding-a-pc)), and the account's devices then open it.
 On a PC with Step 2 off, a new device joins the account's PCs with one approval on a device already
 in it that drives the PC asked: the new device leads with **Get approved
@@ -31,7 +31,9 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 ## Rules
 
 1. **The PC decides who gets in.** With Step 2 off, `devices.json` is the only authority: the
-   account service and the records it carries never admit a device by themselves. With Step 2 on,
+   account service and the records it carries never admit a device by themselves. While a code made
+   for an account lives, a link also needs the service's admission for its key, on top of that code
+   ([The account's word](#the-accounts-word)), with Step 2 on or off. With Step 2 on,
    the PC also lets in the devices on the account's snapshot ([Turning Step 2 off](#turning-step-2-off)). **Revoke** and **Revoke all** on the PC always work and always win.
 2. **One account key per client.** A client (phone app, browser, the desktop app's view of other
    PCs) holds one ECDSA P-256 key for the account, made by WebCrypto as non-extractable and kept in
@@ -2534,8 +2536,8 @@ service that has no Google client.
 GitHub asks for `read:user user:email` and Google for `openid email`. The service keeps none of
 the provider's tokens, and no email address, name or GitHub login, past the sign-in: only a keyed
 fingerprint of the verified address (GitHub's primary verified one, Google's when `email_verified`),
-an HMAC-SHA256 under a key only the service holds, so a new sign-in with that email joins the
-account that already has it (below). From Google's identity token it reads `sub` (the account's key for that
+an HMAC-SHA256 under a key only the service holds, so a new sign-in with that email can join the
+account that already has it, under the conditions below. From Google's identity token it reads `sub` (the account's key for that
 Google user) and its email, checks `iss`, `aud` and `exp` (and, in the redirect sign-in, the `nonce` it sent; Google's
 device flow carries none), and drops the rest.
 
