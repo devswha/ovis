@@ -113,6 +113,7 @@ export interface PaneTerminalProps {
   onPeek?: (request: PeekRequest) => void;
   onEndPeek?: (peek: TerminalPeek) => void;
   onOpenHistory?: () => void;
+  onSwitchAgent?: (agent: string, firstMessage: string | null) => void;
   findRequest?: number;
   searchRequest?: number;
   controls?: { current: PaneControls | null };
@@ -184,6 +185,7 @@ export function PaneTerminal({
   onPeek,
   onEndPeek,
   onOpenHistory,
+  onSwitchAgent,
   onRoleAck,
   onConnectionChange,
   onServerMessage,
@@ -1316,6 +1318,7 @@ export function PaneTerminal({
           // render. Its lists (background tasks, side conversations) only read, so their rows stay usable
           role={viewOnly ? "observe" : role}
           onOpenHistory={historyOffered ? onOpenHistory : undefined}
+          onSwitchAgent={viewOnly ? undefined : onSwitchAgent}
           greeting={greetingDue ? (
             <div className={`composer-greeting${greeted ? "" : " is-out"}`} ref={greetingRef} aria-hidden={greeted ? undefined : true}>
               <p className="composer-greeting-title">{t("What should {agent} do in {folder}?", { agent: agentDisplayLabel(agent), folder })}</p>

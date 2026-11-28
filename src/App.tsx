@@ -658,6 +658,7 @@ export function App() {
         if (!found) return;
         const { machineId, workspace, cwd } = found;
         setDrawerOpen(false);
+        if (target?.agent !== undefined) setNewPrefill({ cwd: null, name: null, agent: target.agent, ...(target.prompt ? { prompt: target.prompt } : {}) });
         setNewSessionMachineId(machineId);
         setNewTab({ workspaceId: workspace.workspace_id, workspaceLabel: workspace.label, cwd, number: workspace.tab_count + 1 });
         setNewSessionOpen(true);
@@ -1357,6 +1358,7 @@ export function App() {
                         peek={active && item?.pane_id === selectedPaneId ? peekFor(terminalPeek, slot, machineId, item.pane_id) : null}
                         onPeek={active && item && item.pane_id === selectedPaneId && attach ? (request: PeekRequest) => setTerminalPeek({ ...request, slot, machineId, paneId: item.pane_id }) : undefined}
                         onEndPeek={endPeek}
+                        onSwitchAgent={item ? (agent, prompt) => actions.openNewTab({ machineId, workspaceId: item.workspace_id, agent, prompt }) : undefined}
                         onOpenHistory={item && sessionHistoryAgent(item.agent) !== null ? () => actions.openSessionHistory({ machineId, workspaceId: item.workspace_id, agent: item.agent, scope: "pane", paneId: item.pane_id }) : undefined}
                         active={active && itemActive}
                         controls={active && itemActive ? paneControls : undefined}

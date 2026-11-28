@@ -1,0 +1,85 @@
+/* the pill's model and level as a button (ComposerModel.tsx): a box of its own, which display: contents would take
+   away with its hit area and focus ring; the glyph keeps one slot for the chevron, the spinner and the alert, so the
+   button keeps its size in every state */
+.composer-status:not([data-model="out"]) .composer-model-info.composer-model-switch {
+  display: inline-flex;
+}
+
+.composer-model-switch {
+  flex: 0 1 auto;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .composer-model-switch:hover .composer-model,
+  .composer-model-switch:hover .composer-model-switch-glyph {
+    color: var(--text-strong);
+  }
+}
+
+.composer-model-switch[aria-expanded="true"] .composer-model-switch-glyph {
+  color: var(--text-strong);
+}
+
+.composer-model-switch:focus-visible {
+  outline: var(--ring);
+  outline-offset: var(--ring-offset);
+}
+
+.composer-pill:has(.composer-model-switch:focus-visible),
+.composer-status:has(.composer-model-switch:focus-visible),
+.composer-status[data-hint] > .composer-status-meta:has(.composer-model-switch:focus-visible) {
+  overflow: visible;
+}
+
+/* where the row has no room for the model, the button is read but not drawn, until the keyboard reaches it */
+.composer-status[data-model="out"] .composer-model-switch:focus-visible {
+  position: static;
+  display: inline-flex;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+}
+
+.composer-model-switch-glyph {
+  display: inline-flex;
+  flex: none;
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+  color: var(--text-dim);
+}
+
+.composer-model-switch-glyph svg {
+  width: 100%;
+  height: 100%;
+}
+
+.composer-model-switch.is-failed .composer-model-switch-glyph {
+  color: var(--status-blocked);
+}
+
+.composer-model-switch-spinner {
+  animation: composer-model-spin var(--dur-spin) steps(8) infinite;
+}
+
+@keyframes composer-model-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-model-switch-spinner {
+    animation: none;
+  }
+}

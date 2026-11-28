@@ -6,7 +6,7 @@ import type { Server, ServerWebSocket } from "bun";
 
 import { createHash } from "node:crypto";
 import { chmodSync, symlinkSync } from "node:fs";
-import { codexAnswer, codexCard, codexDecision, CodexServers, launcherScript, onServedStatus, privateChain, privateFolder, serverArgs, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servesCommands, serverSocket, shellScript, supportsCodexServer } from "./codex.ts";
+import { codexAnswer, codexCard, codexDecision, CodexServers, launcherScript, onServedStatus, privateChain, privateFolder, serverArgs, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servesCommands, serverSocket, shellScript, supportsCodexServer, servedModels, servedModelChange } from "./codex.ts";
 import * as rollout from "../codex.ts";
 import { ConversationMonitor } from "../conversation-monitor.ts";
 import { paneConversation } from "../conversation.ts";
@@ -1263,6 +1263,65 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ id: (await request(codex, "config/read"))["id"], result: { config: {} } });
     expect(await sent).toBe("unsent");
     expect(codex.received.filter((message) => message["method"] === "thread/settings/update")).toEqual([]);
+  });
+
+  // model/list as Codex 0.171.0 answered it in an isolated CODEX_HOME (two of its models, one hidden one added)
+  const MODELS = { data: [
+    { id: "gpt-6.2-sol", model: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", hidden: false, defaultReasoningEffort: "low",
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"].map((reasoningEffort) => ({ reasoningEffort, description: "" })) },
+    { id: "gpt-5.5", model: "gpt-5.5", displayName: "GPT-5.5", hidden: false, defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map((reasoningEffort) => ({ reasoningEffort, description: "" })) },
+    { id: "codex-auto-review", model: "codex-auto-review", displayName: "Auto review", hidden: true, defaultReasoningEffort: "low", supportedReasoningEfforts: [] },
+  ], nextCursor: null };
+
+  it("lists the models Codex offers, its hidden ones aside, with the efforts of the one the pane's thread runs", async () => {
+    const { codex } = launched("0.171.0", ["t1"]);
+    await running(codex);
+    codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-5.5", effort: "high" } } });
+    await read(codex);
+    const listed = servedModels("w1:p1");
+    codex.send({ id: (await request(codex, "model/list"))["id"], result: MODELS });
+    expect(await listed).toEqual({
+      via: "codex", models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "gpt-5.5", label: "GPT-5.5" }],
+      efforts: ["low", "medium", "high", "xhigh"].map((effort) => ({ id: effort, label: effort })),
+      current: { model: "gpt-5.5", effort: "high" },
+    });
+    // asked once per connection
+    await servedModels("w1:p1");
+    expect(codex.received.filter((message) => message["method"] === "model/list")).toHaveLength(1);
+  });
+
+  it("sets a model for the thread's next turns as /model does, and answers once Codex told the settings that follow", async () => {
+    const { codex } = launched("0.171.0", ["t1"]);
+    await running(codex);
+    codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-6.2-sol", effort: "low" } } });
+    idle(codex);
+    await read(codex);
+    let answered = false;
+    const changed = servedModelChange("w1:p1", "t1", { model: "gpt-5.5" }).finally(() => { answered = true; });
+    const update = await request(codex, "thread/settings/update");
+    expect(update["params"]).toEqual({ threadId: "t1", model: "gpt-5.5" });
+    codex.send({ id: update["id"], result: {} });
+    await read(codex);
+    // the request's answer alone is not what the thread runs: Codex's settings snapshot that follows is
+    expect(answered).toBe(false);
+    codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-5.5", effort: "medium" } } });
+    expect(await changed).toBe("applied");
+    expect(servedStatus("w1:p1")?.settings).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+  });
+
+  it("sends no change while another thread is loaded, and calls one Codex refused refused", async () => {
+    const other = launched("0.171.0", ["t1", "t9"]);
+    await running(other.codex);
+    expect(await servedModelChange("w1:p1", "t1", { effort: "high" })).toBe("unsent");
+    expect(await servedModelChange("w1:p1", "t2", { effort: "high" })).toBe("unsent");
+    expect(other.codex.received.filter((message) => message["method"] === "thread/settings/update")).toEqual([]);
+    other.servers.stop();
+    const { codex } = launched("0.171.0", ["t1"]);
+    await running(codex);
+    const refused = servedModelChange("w1:p1", "t1", { effort: "bogus" });
+    codex.send({ id: (await request(codex, "thread/settings/update"))["id"], error: { code: -32600, message: "unknown variant" } });
+    expect(await refused).toBe("refused");
   });
 
   it("leaves a server of a version not measured to the TUI and the screen", async () => {
