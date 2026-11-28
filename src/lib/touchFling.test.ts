@@ -78,6 +78,14 @@ describe("the finger's speed at the lift", () => {
     expect(tracker.release(t)).toBeGreaterThan(1);
   });
 
+  test("follows a turn back whose move shares the turn's timestamp", () => {
+    const tracker = createVelocityTracker();
+    tracker.add(0, 0);
+    tracker.add(10, 20);
+    tracker.add(10, 10);
+    expect(tracker.release(10)).toBeLessThan(0);
+  });
+
   test("follows a finger that turned back through a move that went nowhere", () => {
     const tracker = createVelocityTracker();
     let t = 0;

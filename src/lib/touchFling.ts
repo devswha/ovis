@@ -43,7 +43,8 @@ export function createVelocityTracker(): VelocityTracker {
       samples.push({ time, position });
       if (pivot && Math.abs(position - pivot.position) >= FLING_SLOP_PX) {
         const turn = pivot;
-        samples = [turn, ...samples.filter((sample) => sample.time > turn.time)];
+        const at = samples.indexOf(turn);
+        samples = at >= 0 ? samples.slice(at) : [turn, ...samples];
         heading = step;
         pivot = undefined;
       }
