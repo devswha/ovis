@@ -17,7 +17,7 @@ import { lastSeen } from "../lib/lastSeen.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
-import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
+import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, isUsageHidden, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, rememberHiddenChoice, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { AgentCallsRows } from "./AgentCallsRows.tsx";
 import { AgentMark } from "./AgentMark.tsx";
@@ -193,7 +193,7 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
   return <>{ordered.length === 0 ? <p className="settings-item settings-hint">{t("No accounts signed in")}</p> : <ol className="agents-accounts" aria-label={PROVIDER_NAME[id]}>
     {ordered.map((usage, index) => {
       const name = usageName(usage);
-      const hidden = settings.usageHidden.includes(usage.key);
+      const hidden = isUsageHidden(settings.usageHidden, usage.key);
       // another tool's record is no sign-in Ovis holds: its row names that tool, and its status says how long ago it
       // read, as an old record once the tool stopped.
       const recordOnly = !isSignIn(usage);
@@ -221,7 +221,11 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
           <button type="button" className="icon-button" aria-label={t("Move {name} up", { name })} title={t("Move {name} up", { name })} disabled={index === 0} onClick={() => move(usage.key, -1)}><ChevronUp aria-hidden="true" /></button>
           <button type="button" className="icon-button" aria-label={t("Move {name} down", { name })} title={t("Move {name} down", { name })} disabled={index === ordered.length - 1} onClick={() => move(usage.key, 1)}><ChevronDown aria-hidden="true" /></button>
           <button type="button" className="icon-button usage-accounts-visibility" role="switch" aria-checked={!hidden} aria-label={t("Show {name}", { name })} title={t("Show {name}", { name })}
-            onClick={() => update({ usageHidden: hidden ? settings.usageHidden.filter((key) => key !== usage.key) : [...settings.usageHidden, usage.key] })}>
+            onClick={() => {
+              const others = settings.usageHidden.filter((key) => key !== usage.key);
+              rememberHiddenChoice(usage.key, !hidden);
+              update({ usageHidden: hidden ? others : [...others, usage.key] });
+            }}>
             {hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
           </button>
           {onLocalLogin && !isHubAccount(usage) && <UsageRemoveAccount usage={usage} />}

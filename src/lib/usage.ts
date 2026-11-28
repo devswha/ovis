@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ProviderUsage, StatuslineState, UsageCredits, UsageProviderId, UsageRecorder, UsageReport, UsageWindow } from "../../shared/protocol.ts";
 import { RECORDED_STALE_AFTER_MS } from "../../shared/usage.ts";
 import { ApiError, fetchStatusline, fetchUsage, setStatusline } from "./api.ts";
@@ -49,7 +49,7 @@ export function planForPane(agent: string | null | undefined, provider: string |
 
 export function composerUsage(providers: readonly ProviderUsage[], agent: string | null, order: readonly string[], hidden: readonly string[], provider?: string | null): ProviderUsage | undefined {
   const providerId = planForPane(agent, provider);
-  return orderProviders(providers, order).find((usage) => usage.id === providerId && !hidden.includes(usage.key));
+  return orderProviders(providers, order).find((usage) => usage.id === providerId && !isUsageHidden(hidden, usage.key));
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
@@ -134,7 +134,8 @@ export function agedReport(held: HeldReport, since: number): UsageReport {
   return providers.some((usage, index) => usage !== held.report.providers[index]) ? { ...held.report, providers } : held.report;
 }
 
-export function recordedNote(usage: ProviderUsage, now: number): readonly string[] | null {
+export function recordedNote(usage: ShownUsage, now: number): readonly string[] | null {
+  if (usage.readOn !== undefined) return [t("Read on {pc}, {when}", { pc: usage.readOn, when: lastSeen(usage.checked_at, now) })];
   if (!usage.recorded) return null;
   const by = t("Recorded by {tool}, {when}", { tool: recorderName(usage.recorded.by), when: lastSeen(usage.checked_at, now) });
   return usage.recorded.stale ? [by, t("It may have changed since.")] : [by];
@@ -220,7 +221,107 @@ export function moveInOrder(shown: readonly string[], saved: readonly string[], 
   return [...next, ...saved.filter((known) => !shown.includes(known))];
 }
 
+/**
+ * An account's numbers as this device last saw them from any PC (#usage-sync): the same account signed in on several PCs
+ * is read by each on its own schedule and path, so each PC's page would show its own numbers. `readOn` names the PC a
+ * reading shown on another PC's page was made on.
+ */
+export type ShownUsage = ProviderUsage & { readonly readOn?: string };
+
+/** The PC this page is, as its health names it: its relay ID and name. Null until known, or where the PC has no relay ID. */
+export interface UsagePc { readonly id: string; readonly name: string }
+
+interface KeptReading { readonly pc: string; readonly name: string; readonly at: number; readonly usage: ProviderUsage }
+
+const READINGS_KEY = "ovis.usage.readings";
+const HIDDEN_KEY = "ovis.usage.hidden";
+const KEPT_READINGS = 50;
+const KEPT_FOR_MS = 7 * 24 * 60 * 60_000;
+
+let usagePc: UsagePc | null = null;
+const pcListeners = new Set<() => void>();
+
+export function setUsagePc(pc: UsagePc | null): void {
+  if (usagePc?.id === pc?.id && usagePc?.name === pc?.name) return;
+  usagePc = pc;
+  for (const listener of pcListeners) listener();
+}
+
+function useUsagePc(): UsagePc | null {
+  return useSyncExternalStore((listener) => { pcListeners.add(listener); return () => pcListeners.delete(listener); }, () => usagePc);
+}
+
+function readStored<T>(key: string): Record<string, T> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, T> : {};
+  } catch { return {}; }
+}
+
+function writeStored(key: string, value: Record<string, unknown>): void {
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* a page without storage shows each PC's own numbers */ }
+}
+
+/** Only an account the PC names by its provider's account ID is the same account on another PC: one keyed by its place (`id@hash`) is not. */
+const sharedKey = (usage: ProviderUsage): boolean => usage.key.startsWith(`${usage.id}:`);
+
+/** When a reading was made, on this device's clock: its age as the PC saw it, back from when the device heard it. */
+function readAtOnDevice(held: HeldReport, checkedAt: string): number {
+  const read = Date.parse(checkedAt);
+  if (held.serverTime === undefined) return read;
+  const age = Date.parse(held.serverTime) - read;
+  return Number.isFinite(age) ? held.heardAt.wall - Math.max(0, age) : read;
+}
+
+/** Keeps this PC's readings of shared accounts that are newer than the ones the device holds. */
+export function rememberReadings(held: HeldReport, pc: UsagePc, now = Date.now()): void {
+  const kept = readStored<KeptReading>(READINGS_KEY);
+  for (const usage of held.report.providers) {
+    if (!sharedKey(usage) || usage.checked_at === null) continue;
+    const at = readAtOnDevice(held, usage.checked_at);
+    const before = kept[usage.key];
+    if (before === undefined || before.pc === pc.id || before.at <= at) kept[usage.key] = { pc: pc.id, name: pc.name, at, usage };
+  }
+  const recent = Object.entries(kept).filter(([, reading]) => now - reading.at <= KEPT_FOR_MS).sort(([, a], [, b]) => b.at - a.at).slice(0, KEPT_READINGS);
+  writeStored(READINGS_KEY, Object.fromEntries(recent));
+}
+
+/**
+ * The report with each shared account's numbers swapped for a newer reading another PC made of the same account, so
+ * every PC's page shows the account's latest numbers. This PC's own problem with its sign-in stays its own.
+ */
+export function sharedReport(report: UsageReport, held: HeldReport, pc: UsagePc): UsageReport {
+  const kept = readStored<KeptReading>(READINGS_KEY);
+  const providers = report.providers.map((usage): ShownUsage => {
+    const other = kept[usage.key];
+    if (!sharedKey(usage) || other === undefined || other.pc === pc.id || other.usage.id !== usage.id) return usage;
+    if (usage.checked_at !== null && readAtOnDevice(held, usage.checked_at) >= other.at) return usage;
+    // on the PC's clock, as every other time in its report
+    const checkedAt = held.serverTime === undefined ? other.at : Date.parse(held.serverTime) - (held.heardAt.wall - other.at);
+    const { resets: _resets, credits: _credits, recorded: _recorded, ...own } = usage;
+    return {
+      ...own, plan: other.usage.plan ?? usage.plan, windows: other.usage.windows, checked_at: new Date(checkedAt).toISOString(),
+      ...(other.usage.resets ? { resets: other.usage.resets } : {}), ...(other.usage.credits ? { credits: other.usage.credits } : {}),
+      ...(other.usage.recorded ? { recorded: other.usage.recorded } : {}), readOn: other.name,
+    };
+  });
+  return providers.some((usage, index) => usage !== report.providers[index]) ? { ...report, providers } : report;
+}
+
+/**
+ * Whether an account is hidden: the last choice made on this device, on any PC, else the PC's own list. The list is
+ * kept by each PC's server (it stops reading a hidden account), so a choice made on one PC holds on the others here.
+ */
+export function isUsageHidden(hidden: readonly string[], key: string): boolean {
+  return readStored<boolean>(HIDDEN_KEY)[key] ?? hidden.includes(key);
+}
+
+export function rememberHiddenChoice(key: string, hidden: boolean): void {
+  writeStored(HIDDEN_KEY, { ...readStored<boolean>(HIDDEN_KEY), [key]: hidden });
+}
+
 export function useUsage(enabled: boolean) {
+  const pc = useUsagePc();
   const [held, setHeld] = useState<HeldReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [silence, setSilence] = useState<{ readonly since: number; readonly at: DeviceTime; readonly from: DeviceTime }>(() => { const opened = deviceTime(); return { since: 0, at: opened, from: opened }; });
@@ -255,7 +356,11 @@ export function useUsage(enabled: boolean) {
   }, [enabled, load]);
 
   const refresh = useCallback(() => { if (enabled) void load(true); }, [enabled, load]);
-  const report = useMemo(() => held === null ? null : agedReport(held, silence.since), [held, silence.since]);
+  useEffect(() => { if (held !== null && pc !== null) rememberReadings(held, pc); }, [held, pc]);
+  const report = useMemo(() => {
+    if (held === null) return null;
+    return agedReport(pc === null ? held : { ...held, report: sharedReport(held.report, held, pc) }, silence.since);
+  }, [held, silence.since, pc]);
   return { report, loading, refresh };
 }
 
