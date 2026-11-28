@@ -1630,8 +1630,9 @@ export function AccountQr({ relay, phone, active, signedIn, accountId = null, pr
           {needsAccount ? <p className="settings-hint">{t("Sign in above first; then this PC can show its QR code.")}</p> : relay.status?.phase !== "off" && relayState}
         </>
       ) : shown ? <RelayRoute relay={relay} readOnly={false} phone={phone} compact qrOnly onInAccount={refusedForAccount} onOffer={listBeside} />
-        // no account named for this PC yet: it makes no QR code, and the sign-in or Add this PC above names one
-        : unnamed ? null : (
+        // no account named for this PC yet: it makes no QR code, and the sign-in or Add this PC above names one;
+        // a touch screen is offered none to scan either, which cannot scan itself (Pair with a code stays)
+        : unnamed || touch ? null : (
         <button ref={showButton} type="button" className="connect-qr-link" disabled={view.kind === "starting"} aria-busy={view.kind === "starting" || undefined} onClick={() => void show()}>{again ? t("Show a new code") : t("Phone QR code")}</button>
       )}
       {note !== null && view.kind === "idle" && <p className="settings-hint" role="status">{note}</p>}

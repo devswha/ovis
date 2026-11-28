@@ -1673,6 +1673,14 @@ describe("the relay tab's QR code behind a press", () => {
     });
   }
 
+  it("on a touch screen with the PC in no account, offers no Phone QR code and asks for no offer", async () => {
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({ matches: query.includes("pointer: coarse"), addEventListener: () => {}, removeEventListener: () => {} }) });
+    await mount({ signedIn: false });
+    expect(buttons()).not.toContain("Phone QR code");
+    expect(qrCodes()).toHaveLength(0);
+    expect(minted()).toEqual([]);
+  });
+
   // a signed-in tab lists this PC in the account it shows, as `ovis add` does. Its QR code is
   // a plain code (no mark), so the listing runs beside the code and never holds it up; the PC's relay key comes
   // from the QR code's own offer, so no pairing window of the PC (another flow may hold it) is opened or closed for it
