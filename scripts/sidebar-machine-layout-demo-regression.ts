@@ -81,7 +81,9 @@ const menuOpen = (group: Locator): Promise<boolean> => group.locator(".machine-h
 // which folds the PC, is where the focus goes back to
 async function openMenu(page: Page, group: Locator, scenario: Scenario): Promise<Locator> {
   const title = group.locator("button.machine-title");
-  assert.equal(await title.getAttribute("aria-haspopup"), scenario.viewport.width <= 640 ? "dialog" : "menu", `${scenario.name} the PC's title says what its menu opens as`);
+  // a press on the title folds the PC: the title claims no popup, and the button a screen reader reads says what the menu opens as
+  assert.equal(await title.getAttribute("aria-haspopup"), null, `${scenario.name} the PC's title, which folds it, claims no popup`);
+  assert.equal(await group.locator(".machine-menu-reader").getAttribute("aria-haspopup"), scenario.viewport.width <= 640 ? "dialog" : "menu", `${scenario.name} the PC's menu button for a screen reader says what its menu opens as`);
   assert.equal(await menuOpen(group), false, `${scenario.name} the header shows no open menu before the press`);
   const folded = await title.getAttribute("aria-expanded");
   await openPcMenu(group.locator(".machine-header"), scenario.touch ? "hold" : "right-click");
@@ -256,7 +258,7 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
 
     const host = machineGroup(page, "workstation");
     await host.waitFor({ state: "attached" });
-    assert.deepEqual(await host.locator(".machine-header").locator("button, [role='button'], [tabindex]").evaluateAll((controls) => controls.map((control) => control.classList[0])), ["machine-title"], `${scenario.name} local host's header has no control but its title`);
+    assert.deepEqual(await host.locator(".machine-header").locator(":is(button, [role='button'], [tabindex]):not(.visually-hidden)").evaluateAll((controls) => controls.map((control) => control.classList[0])), ["machine-title"], `${scenario.name} local host's header has no control but its title`);
     assert.ok((await host.locator(".machine-kind").textContent() ?? "").trim().length > 0, `${scenario.name} local host has a localized kind label`);
     const hostTitle = await openMenu(page, host, scenario);
     assert.deepEqual(await pcMenuItems(surface(page)), ["new"], `${scenario.name} local host's menu holds New workspace alone`);

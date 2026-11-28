@@ -31,9 +31,8 @@ import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NoAccountPcHint } from "./AccountPcs.tsx";
 import { removablePc, STATE_WORD } from "./MachineSidebar.tsx";
-import { usePcWayWord } from "./MachineHeader.tsx";
 import { RowMenu } from "./RowMenu.tsx";
-import { pcWay } from "../lib/pcWay.ts";
+import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { AccountPcError, pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
 import { accountServiceHere } from "../lib/account/ownWindow.ts";
@@ -203,7 +202,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
         <ListReason />
         <OwnJoins />
         <div className="settings-item my-devices">
-          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={auth?.role === "watch"} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} selfAction={setDevicesCheck}>
+          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={auth?.role === "watch"} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} selfAction={setDevicesCheck}>
             <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} checkSlot={devicesCheck} />
           </MyPcRows>
           {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
@@ -343,7 +342,9 @@ function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; clos
   );
 }
 
-function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, watching, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+  /** the account service answered: a list it could not give is no list to find a PC missing from */
+  accountReachable: boolean;
   account: string | null;
   onAccountChanged: () => void;
   /** a watching device: the server refuses it the removal, so it is not offered */
@@ -379,7 +380,7 @@ function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, w
     <ul className="devices-list my-pcs">
       {others.map((machine) => (
         <MyPcRow key={machine.id} machine={machine} removable={!watching && removablePc(machine)} onRemove={() => setRemoving(machine)}
-          outside={machine.kind === "ssh" && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.server_id === machine.server_id)} />
+          outside={machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.server_id === machine.server_id)} />
       ))}
       {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
     </ul>
@@ -391,9 +392,10 @@ function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, w
 
 /**
  * A PC this one reaches, with the way it reaches it beside its name. `outside`: an SSH PC the signed-in account does not
- * list, which a press on its tag says how to bring in. Removing it is in its menu (right click, a held press, Shift+F10).
+ * list, which a press on its tag says how to bring in. Removing it is in its menu: a right click or a held press on the
+ * row, or its menu button, drawn only while the keyboard is on it (a screen reader reads it as any button).
  */
-function MyPcRow({ machine, removable, outside, onRemove }: { machine: Machine; removable: boolean; outside: boolean; onRemove: () => void }) {
+export function MyPcRow({ machine, removable, outside, onRemove }: { machine: Machine; removable: boolean; outside: boolean; onRemove: () => void }) {
   const t = useT();
   const wayWord = usePcWayWord();
   const way = pcWay(machine);
@@ -401,17 +403,24 @@ function MyPcRow({ machine, removable, outside, onRemove }: { machine: Machine; 
   const pressMenu = usePressMenu((anchor, point) => setMenu({ anchor, point }));
   const [why, setWhy] = useState(false);
   return (
-    <li className={machine.state === "connected" ? "devices-row" : "devices-row is-away"} data-way={way ?? undefined}
-      {...(removable ? { ...pressMenu, tabIndex: 0, "aria-haspopup": "menu" as const, "aria-keyshortcuts": "Shift+F10", title: t("Right-click or press and hold for its menu") } : {})}>
+    <>
+    <li className={`devices-row${machine.state === "connected" ? "" : " is-away"}${removable ? " has-press-menu" : ""}`} data-way={way ?? undefined}
+      {...(removable ? { ...pressMenu, title: t("Right-click or press and hold for its menu") } : {})}>
       <div className="devices-name">
         <span className="settings-label">{machine.name}<span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
           {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>
         <span className="settings-description">{t(STATE_WORD[machine.state])}</span>
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>
-      {menu && <RowMenu anchor={menu.anchor} point={menu.point} title={machine.name} onClose={() => setMenu(null)}
-        items={[{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: onRemove }]} />}
+      {removable && <div className="devices-actions">
+        <button type="button" className="btn btn-ghost devices-row-menu" aria-haspopup="menu" aria-expanded={menu !== null}
+          onClick={(event) => setMenu({ anchor: event.currentTarget, point: undefined })}>{t("Manage {name}", { name: machine.name })}</button>
+      </div>}
     </li>
+    {/* beside the row, not in it: a press held on the menu (portaled, but a React child) would reach the row's own */}
+    {menu && <RowMenu anchor={menu.anchor} point={menu.point} title={machine.name} onClose={() => setMenu(null)}
+      items={[{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: onRemove }]} />}
+    </>
   );
 }
 

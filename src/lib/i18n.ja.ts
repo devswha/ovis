@@ -383,6 +383,8 @@ const BASE: Record<string, string> = {
   "Other PCs": "ほかの PC",
   "Unnamed PC": "名前のないPC",
   "Relay": "リレー",
+  "Manage {name}": "{name} を管理",
+  "Direct connection": "直接接続",
   "Same Wi-Fi": "同じ Wi-Fi",
   "Right-click or press and hold for its menu": "右クリックまたは長押しでメニューを開きます",
   "Off|pc state": "オフ",

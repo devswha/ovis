@@ -97,7 +97,7 @@ const pcHeader = (page: Page, pc: string) => page.evaluate((pc) => {
     countTitle: count?.getAttribute("title") ?? null,
     countBox: box(count),
     // every control in the header: only the title is one now, its menu opens on the header itself
-    controls: [...header.querySelectorAll("button, a[href], input, select, [role='button'], [tabindex]")].map((element) => element.classList[0] ?? element.tagName),
+    controls: [...header.querySelectorAll(":is(button, a[href], input, select, [role='button'], [tabindex]):not(.visually-hidden)")].map((element) => element.classList[0] ?? element.tagName),
     contentRight: header.getBoundingClientRect().right - (parseFloat(getComputedStyle(header).paddingRight) || 0),
     name: box(header.querySelector(".machine-name")),
     title: box(title)!,

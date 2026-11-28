@@ -178,11 +178,22 @@ it("names the way each PC is reached beside its name, and opens its menu from th
   await mount(pcs);
   expect(ways(pcs)).toEqual([null, "Relay", "Tailscale", "Same Wi-Fi", "SSH"]);
   const header = page.one('section[aria-label="PC Box"]').querySelector<HTMLElement>(".machine-header")!;
-  expect(header.querySelectorAll("button")).toHaveLength(1);
+  // drawn, the title is its one control; a screen reader also gets the menu as a button the Tab key skips
+  expect([...header.querySelectorAll("button")].map((button) => [button.className, button.tabIndex])).toEqual([["machine-title", 0], ["visually-hidden machine-menu-reader", -1]]);
   const title = header.querySelector<HTMLButtonElement>("button.machine-title")!;
   laidOut();
   await act(async () => { title.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }) as unknown as Event); });
   const items = [...document.querySelectorAll<HTMLElement>("[data-item]")].map((item) => item.dataset["item"]);
   expect(items[0]).toBe("new");
   expect(items).toContain("remove");
+});
+
+it("opens a PC's menu from the button a screen reader reads, and leaves a Tailscale or Same Wi-Fi word unsaid when an older server does not tell", async () => {
+  await mount([local, relayPc({ id: "e", name: "Older", state: "connected", error: null, route: "direct" })]);
+  const header = page.one('section[aria-label="PC Older"]').querySelector<HTMLElement>(".machine-header")!;
+  expect(header.querySelector("[data-way]")).toBeNull();
+  laidOut();
+  await act(async () => { header.querySelector<HTMLButtonElement>(".machine-menu-reader")!.click(); });
+  expect(document.querySelector(".machine-menu-state")?.textContent).toBe("Connected \u00b7 Direct connection");
+  expect(header.querySelector(".machine-title")!.getAttribute("aria-haspopup")).toBeNull();
 });

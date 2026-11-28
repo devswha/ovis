@@ -381,6 +381,8 @@ const BASE: Record<string, string> = {
   "Other PCs": "다른 PC",
   "Unnamed PC": "이름 없는 PC",
   "Relay": "릴레이",
+  "Manage {name}": "{name} 관리",
+  "Direct connection": "직접 연결",
   "Same Wi-Fi": "같은 Wi-Fi",
   "Right-click or press and hold for its menu": "오른쪽 클릭하거나 길게 누르면 메뉴가 열립니다",
   "Off|pc state": "꺼짐",

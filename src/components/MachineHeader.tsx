@@ -3,7 +3,7 @@ import { Monitor } from "lucide-react";
 
 import type { Machine } from "../../shared/machines.ts";
 import { useT } from "../lib/i18n.ts";
-import { pcWay, type PcWay } from "../lib/pcWay.ts";
+import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 
 /**
@@ -36,13 +36,11 @@ export interface MachineHeaderProps {
   /** drawn in place of the name (the sidebar's rename field): the title is then no button */
   name?: ReactNode;
   titleRef?: Ref<HTMLButtonElement>;
-  /** the PC's menu, opened on the header (usePressMenu): it has no button of its own */
-  menu?: { handlers: HTMLAttributes<HTMLElement>; open: boolean; sheet: boolean };
-}
-
-export function usePcWayWord(): (way: PcWay) => string {
-  const t = useT();
-  return (way) => way === "relay" ? t("Relay") : way === "tailscale" ? "Tailscale" : way === "lan" ? t("Same Wi-Fi") : way === "ssh" ? "SSH" : t("Address");
+  /**
+   * the PC's menu, opened on the header (usePressMenu): no button of its own is drawn. A screen reader gets one it can
+   * press (`onOpen`, at the header), which the Tab key skips: the keyboard has Shift+F10 on the title.
+   */
+  menu?: { handlers: HTMLAttributes<HTMLElement>; open: boolean; sheet: boolean; onOpen: (anchor: HTMLElement) => void };
 }
 
 export function MachineHeader({ machine, folded, onToggle, compact, agents, dot, current = false, name, titleRef, menu }: MachineHeaderProps) {
@@ -63,8 +61,10 @@ export function MachineHeader({ machine, folded, onToggle, compact, agents, dot,
     {name !== undefined
       ? <div className="machine-title">{body}</div>
       : <button ref={titleRef} type="button" className={`machine-title${current ? " is-current" : ""}`} aria-expanded={!folded} aria-label={foldLabel} aria-description={menuWords ?? undefined}
-        aria-haspopup={menu ? menu.sheet ? "dialog" : "menu" : undefined} aria-keyshortcuts={menu ? "Shift+F10" : undefined}
+        aria-keyshortcuts={menu ? "Shift+F10" : undefined}
         title={menuWords === null ? machine.name : `${machine.name} \u2014 ${menuWords}`} aria-current={current ? "true" : undefined} onClick={onToggle}>{body}</button>}
+    {menu && <button type="button" className="visually-hidden machine-menu-reader" tabIndex={-1} aria-haspopup={menu.sheet ? "dialog" : "menu"} aria-expanded={menu.open}
+      onClick={(event) => menu.onOpen(event.currentTarget.closest<HTMLElement>(".machine-header")!)}>{t("Manage {name}", { name: machine.name })}</button>}
     {agents !== null && <span className="machine-agent-count"><span aria-hidden="true">{agents.count}</span><span className="visually-hidden">{agents.words}</span></span>}
   </header>;
 }

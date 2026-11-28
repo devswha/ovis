@@ -1738,7 +1738,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   route it is on now (`Machine.route`, `direct_via`), **SSH**, or **Address**; the Host says **Host**, a herdr-core
   machine nothing. The PC's menu (manage, New workspace) opens on the header itself: a right click (or Ctrl+click), a
   held press under a finger, or Shift+F10 / the Menu key (`lib/usePressMenu.ts`); the title's tooltip and its
-  accessible description say so. This follows Finder's sidebar and Zed's project panel, whose rows carry their actions
+  accessible description say so. A screen reader also finds **Manage {name}** as a button the Tab key skips
+  (`.machine-menu-reader`, visually hidden), since a gesture or a key chord is no sure way in there. In Settings a PC's
+  row opens the same kind of menu (Remove PC…), and its **Manage {name}** button is drawn only while the keyboard is
+  on it. This follows Finder's sidebar and Zed's project panel, whose rows carry their actions
   in a context menu rather than in buttons on the row, which kept the header to its name (it used to trade the count
   for a manage button, a caret and a `+` on hover). A connected PC's clipped state line keeps no padding, which would
   lengthen the list's scroll.

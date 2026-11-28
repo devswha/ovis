@@ -385,6 +385,8 @@ const BASE: Record<string, string> = {
   "Other PCs": "其他电脑",
   "Unnamed PC": "未命名的电脑",
   "Relay": "中继",
+  "Manage {name}": "管理 {name}",
+  "Direct connection": "直接连接",
   "Same Wi-Fi": "同一 Wi-Fi",
   "Right-click or press and hold for its menu": "右键单击或长按打开菜单",
   "Off|pc state": "已关闭",
