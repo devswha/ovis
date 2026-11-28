@@ -72,6 +72,28 @@ describe("linking sign-in methods in the hosted shell", () => {
     expect(history).toEqual([{ kind: "add", provider: "google", at: expect.any(String), device_no: null }]);
   });
 
+  it("hands back the pairing a returned link sign-in carried, as an older build stored it", async () => {
+    const { fake, store, before, controller, callback } = await signInSetup();
+    if (before.sign_in_id === undefined) throw new Error("the sign-in has no id");
+    const answer = await fake.fetch(`${SERVICE}/v1/identities/link`, {
+      method: "POST", headers: { authorization: `Bearer ${before.access_token}`, "content-type": "application/json" },
+      body: JSON.stringify({ provider: "google" }),
+    });
+    const { link_token } = await answer.json();
+    const pairing = { offer: { v: 1, server_id: PC, server_public_key: "key", relay: "wss://relay.example", name: "Desk", code: "123456", admission: 1 }, at: Date.now() } as const;
+    const url = await beginSignIn("google", {
+      store, service: SERVICE, redirectUri: WEB_REDIRECT, linkToken: link_token,
+      link: { account: before.account, sign_in_id: before.sign_in_id }, pairing,
+    });
+    const page = controller();
+    const carried: unknown[] = [];
+    let ended: unknown = "not told";
+    await page.load(signInReturn(await callback(url)), (p) => { carried.push(p); }, (outcome) => { ended = outcome; });
+
+    expect(carried).toEqual([pairing]);
+    expect(ended).toEqual({ provider: "google", refused: null });
+  });
+
   it.each(["add", "remove"] as const)("does not %s a method for a replacement sign-in when the sheet showed the old one", async (action) => {
     const { fake, before, signIn, controller } = await setup();
     const opened: string[] = [];
