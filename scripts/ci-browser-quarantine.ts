@@ -18,5 +18,5 @@ export const QUARANTINE: Readonly<Record<string, QuarantineEntry>> = {
   // module preload, which was aborted (#4777); the relay panel's contexts now block the worker. The entry stays for the
   // script's other first-attempt failures on main since 2026-11-22: the relay's "Online." wait after Add this PC
   // (relay-panel-regression.ts, 7 runs) and the relay tab bar check (connect-dialog-scroll-regression.ts:80, 3 runs)
-  "scripts/ui-access-regression.ts": { until: "2026-12-20", issue: 4357 },
+  "scripts/ui-access-regression.ts": { until: "2026-12-20", issue: 4026 },
 };
