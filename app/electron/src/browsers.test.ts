@@ -218,7 +218,7 @@ describe("the built-in browser as the browser for links", () => {
 });
 
 describe("the chosen browser", () => {
-  it("is saved and read back, and anything else reads as the system default", () => {
+  it("is saved and read back, and anything else reads as never chosen", () => {
     const dir = mkdtempSync(join(tmpdir(), "link-browser-"));
     try {
       const path = join(dir, "nested", "link-browser.json");
