@@ -19,7 +19,7 @@
 import type { AcpChildren } from "../acp/children.ts";
 import { servedStatus, type CodexServers } from "../approvals/codex.ts";
 import { codexDisagrees, sendCodexTextAsData } from "../command-data-send.ts";
-import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, ClaudeDialogRefusal, claudeDialogWaiting, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
+import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, ClaudeDialogRefusal, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
@@ -1085,7 +1085,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
         const before = pending.current(paneId);
         pending.observe(paneId, "blocked", mark);
-        if (error instanceof ClaudeDialogRefusal && before !== undefined && pending.current(paneId) === "blocked") waitForClaudeDialog(paneId, before, mark);
+        if (error instanceof ClaudeDialogRefusal && nativeItem && before !== undefined && pending.current(paneId) === "blocked") waitForClaudeDialog(nativeItem, before, mark);
       }
       if (queued && !wrote && error instanceof InputDraftError && error.identity) return { ok: false, ...fault, refusal: { draft: error.draft, box: error.box, identity: error.identity } };
       return { ok: false, ...fault, ...(unannounced ? { unannounced } : {}) };
@@ -1158,26 +1158,36 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     });
   }
   const drainAgain = new Set<string>();
-  const claudeDialogWaits = new Set<string>();
+  /** Per pane, the latest refusal a Claude dialog wait answers: its message, the status before it, its mark, and the wait's end */
+  const claudeDialogWaits = new Map<string, { item: PendingItem; before: AgentStatus; mark: number; deadline: number }>();
   /**
    * A queued message refused for a dialog Claude's PID record names (ClaudeDialogRefusal) left the pane read blocked,
-   * and herdr, which reported Claude at rest throughout, tells no event when the dialog closes. So the record is read
-   * again until it names no dialog: the pane is then read as it was (`before`) and its queue drained. A status event
-   * since (`mark` moved), or the pane's queue emptied, ends the wait: the queue goes on as that event or end says. Past
-   * CLAUDE_DIALOG_WAIT_MS the record is no longer read, and the message waits for the pane's next status event.
+   * and herdr, which reported Claude at rest throughout, tells no event when the dialog closes. So the screen is read
+   * again until the dialog has closed (claudeDialogClosed): the pane is then read as it was (`before`) and its queue
+   * drained. A status event since (`mark` moved), or the message no longer queued (sent, held, discarded, or gone with
+   * its pane), ends the wait: the queue goes on as that event or end says. A refusal again for the dialog while the wait
+   * runs (a status event drained the queue meanwhile) is the one the wait answers from then on, within the first one's
+   * CLAUDE_DIALOG_WAIT_MS; past it the screen is no longer read, and the message waits for the pane's next status event.
+   * A screen that cannot be read says nothing: it is read again.
    */
-  function waitForClaudeDialog(paneId: string, before: AgentStatus, mark: number): void {
-    if (claudeDialogWaits.has(paneId)) return;
-    claudeDialogWaits.add(paneId);
-    const waiting = (): boolean => pending.holds(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked";
-    const deadline = Date.now() + CLAUDE_DIALOG_WAIT_MS;
+  function waitForClaudeDialog(item: PendingItem, before: AgentStatus, mark: number): void {
+    const paneId = item.paneId;
+    const running = claudeDialogWaits.get(paneId);
+    claudeDialogWaits.set(paneId, { item, before, mark, deadline: running?.deadline ?? Date.now() + CLAUDE_DIALOG_WAIT_MS });
+    if (running) return;
+    const waiting = (): boolean => {
+      const wait = claudeDialogWaits.get(paneId)!;
+      return pending.get(wait.item.owner, paneId, wait.item.message.id) === wait.item && wait.item.message.state === "queued"
+        && pending.mark(paneId) === wait.mark && pending.current(paneId) === "blocked";
+    };
     void (async () => {
-      while (Date.now() < deadline) {
+      while (Date.now() < claudeDialogWaits.get(paneId)!.deadline) {
         await Bun.sleep(options.claudeDialogPollMs ?? CLAUDE_DIALOG_POLL_MS);
         if (!waiting()) return;
-        if (await claudeDialogWaiting(paneId) !== null) continue;
+        if (!await claudeDialogClosed(paneId).catch(() => false)) continue;
         if (!waiting()) return;
-        pending.observe(paneId, before, mark);
+        const wait = claudeDialogWaits.get(paneId)!;
+        pending.observe(paneId, wait.before, wait.mark);
         if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);
         return;
       }

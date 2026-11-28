@@ -39,7 +39,6 @@ interface Inst {
   turnOver(paneId: string, wait: object, told: boolean): void;
   resend(paneId: string, id: string, fingerprint: string, task: () => Promise<Reply>, generation?: number): Promise<Reply>;
   waiting(paneId: string): boolean;
-  holds(paneId: string): boolean;
   forget(paneId: string): void;
   hold(owner: string, paneId?: string, fault?: Fault): void;
   holdPane(paneId: string, fault: Fault): void;
@@ -234,7 +233,7 @@ interface World {
    * A queued send refused for a dialog Claude's PID record names (pending.ts waitForClaudeDialog): the pane's id, the
    * mark the refusal read, and the status the queue had before it read the pane blocked. Its record is read again later
    */
-  dialog: null | { lane: string; mark: number; before: St };
+  dialog: null | { id: string; lane: string; mark: number; before: St };
 }
 const NAMES = ["X", "Y", "Z", "W"];
 const IDENTITY = { agent: "agent", terminalId: "t", session: null };
@@ -467,12 +466,12 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
       }]);
     }
 
-    // ---- pending.ts waitForClaudeDialog: Claude's record names no dialog any more. Unless the queue was told a status since the
-    // refusal, or the pane holds no message now, the pane is read as it was before the refusal, then drainPending ----
-    if (w0.dialog !== null) out.push(["Claude's record names no dialog any more: read as before the refusal (observe at its mark)", (w, inst) => {
-      const { lane, mark, before } = w.dialog!;
+    // ---- pending.ts waitForClaudeDialog: the dialog has closed. Unless the queue was told a status since the refusal, or its
+    // message is no longer queued, the pane is read as it was before the refusal, then drainPending ----
+    if (w0.dialog !== null) out.push(["the dialog has closed: read as before the refusal (observe at its mark)", (w, inst) => {
+      const { id, lane, mark, before } = w.dialog!;
       w.dialog = null;
-      if (inst.holds(lane) && inst.mark(lane) === mark && inst.current(lane) === "blocked") inst.observe(lane, before, mark);
+      if (inst.records.get(id)?.message.state === "queued" && inst.mark(lane) === mark && inst.current(lane) === "blocked") inst.observe(lane, before, mark);
     }]);
 
     // ---- Codex's own server tells the awaited turn's end, or can no longer: pending.ts behindCodexTurn, then drainPending ----
@@ -656,7 +655,8 @@ export async function explore(config: Config, limit = 60_000_000): Promise<Resul
           if (config.agent === "claude") add("Claude's record names a dialog: put off (observe blocked), its record read again later", (w, inst, task) => {
             const before = inst.current(task.lane);
             putOff("agent_blocked", "blocked")(w, inst, task);
-            if (w.dialog === null && before !== undefined && inst.current(task.lane) === "blocked") w.dialog = { lane: task.lane, mark: task.mark, before };
+            // a refusal while the wait runs is the one it answers from then on
+            if (before !== undefined && inst.current(task.lane) === "blocked") w.dialog = { id: task.id, lane: task.lane, mark: task.mark, before };
           });
           // dispatchPendingText: Codex's own server is asked before anything is typed (sendCodexTextAsData)
           if (config.served) {
