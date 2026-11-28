@@ -1515,6 +1515,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   pane's tab, and is not offered where the strip is left out (a lone tab on a cramped screen).
   The `⋯` beside the selected tab holds the same tab actions (the strip's `+` opens a shell tab, so
   New tab with agent… stays here) and also carries the open pane's actions, less Split and Zoom where a phone shows one pane at a time.
+  In a tab of one pane it leaves out Close pane, which Close tab does there, and Clear pane name,
+  which is Rename pane saved empty; Rename pane stays, since the pane's label (the sidebar's, the
+  alerts') is not the tab's. The header's More does likewise. The pane's right-click menu, the
+  palette and the Close pane shortcut keep the pane's own items.
   Touch and narrow layouts keep that `⋯` in view; a desktop with a mouse (`hover: hover`,
   `pointer: fine`, wider than 768px) draws it on the selected tab only, in its place at rest but
   hidden (`opacity` 0, `visibility` hidden, so the strip never reflows), and fades it in
@@ -1522,7 +1526,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   itself has keyboard focus, or while its menu is open; it is named "Actions for {tab}" with
   `aria-haspopup="menu"`. Right-click and the context-menu key open the full tab menu as before.
   A lone pane beside such a `⋯` draws no second ellipsis (its actions are in the tab's menu), on a
-  desktop as on touch. The pane's own context menu carries pane actions; it opens at the pointer
+  desktop as on touch. Nor does a lone pane under the header's tab strip (from 769px, one pane in
+  view): the header's More, beside the strip, lists its actions after its own items, splits and zoom
+  included, so two `⋯` buttons never stand one above the other. The pane's own context menu carries pane actions; it opens at the pointer
   without changing which pane is focused. The pane header's ellipsis opens the same menu on touch.
   A phone (at most 640px wide, the sheets' width) draws its tabs as Settings -> Appearance -> Tabs on
   a phone says, a choice of the device's (`phoneTabs`, #3375). Under the header, the default, is the
@@ -3742,8 +3748,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   including one that reached its end without a scroll. This is the return
   behavior requested for the [Codex desktop app](https://github.com/openai/codex/issues/58227),
   applied to Ovis's panes and lenses.
-- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen; with any
-  coarse pointer (a phone, or a touch screen beside a mouse) it is always visible. With a mouse and no touch screen (`(hover: hover) and
+- Meta (time, copy) fades in on hover or focus and takes no click or tap while unseen. Where the
+  primary pointer is coarse (a phone) it waits, visually hidden but still read and shown on focus,
+  for a tap on the message's words, and a second tap hides it again (`useMetaTap`, as the Claude
+  iOS app keeps a message's actions off the transcript until you act on it); a tap on a control, a
+  link, the time or a diagram is not for it. A touch screen beside a mouse always shows it. With a mouse and no touch screen (`(hover: hover) and
   (pointer: fine) and (not (any-pointer: coarse))`): from 481px a user turn's time and copy sit
   beside its bubble, and an answer has one copy glyph (it copies Markdown) with a **Plain text**
   text button in the regular weight beside it. Otherwise the answer keeps two labelled buttons,
@@ -4324,22 +4333,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   sends nothing, and an empty, refused or too-long clipboard is said in the note, never cut to fit.
   The Codex and Claude apps have no such button; it follows the terminal key bar's Paste here.
   The message's text starts `--space-4` in (`--space-3` on a phone, `480px` and below).
-- The strip (`.composer-strip`) tucked under the card, as t3code's composer context strip: the
-  card's own `--bg-elevated` with a `--border` hairline, inset on each side by the card's radius
-  (`--radius-2xl`, never under `--space-5`) so it stays under the card's straight bottom edge,
-  its top `--space-4` under the card, where the card's hairline and `--shadow-card` part the two,
-  and only its bottom corners rounded (`--radius-xl`); `--space-5` top padding (so `--space-1`
-  shows under the card), `--space-3` at the sides, `--space-1` under. It names the pane's
-  working folder at its start (lucide `Folder`, the folder's last name, the whole path in its
-  `title`) and the branch at its end (lucide `GitBranch`), each a glyph the text's size and a
-  name in `--text-dim` at `--fs-xs`, `--chip-h` tall; a name that does not fit is cut short.
-  A linked worktree's folder takes lucide `FolderGit2` and the word Worktree after its name, in
-  a `--border` hairline box with `--radius-sm` corners.
-  Nothing in it is pressed. `composerStrip` (`src/lib/composerStrip.ts`) decides what it draws from
-  the composer's optional `cwd` and `branch`: a blank one is absent, and with neither there is no
-  strip at all. A phone (`640px` and below, or a coarse pointer) draws no strip: the screen is the
-  conversation's. The card stands over it (`z-index: 1`, so its popovers go with it and still rise
-  over the transcript).
 - Empty chat (`.composer-greeting`): one line on the composer's column, directly over it,
   `What should <agent> do in <folder>?` in `--text-strong`, `--fs-display`, `--fw-semibold`, `--tracking-display`, centred,
   and under it `PC · full path` in `--text-dim`, `--fs-sm`. Both wrap anywhere. While dictation's
@@ -6277,13 +6270,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   code**, a quiet ghost button; and last a `--fs-xs` dim line, "The account only lists your PCs.
   Sessions stay end-to-end encrypted." Continuing without an account opens Add a PC with this device's own
   pairings.
-  If a first GitHub or Google sign-in may match an existing account, the provider buttons give way
-  to one compact choice in the same column (also in the desktop account and connection sheets).
-  Like the existing account actions, it leads with the account decision: a heading names the
-  existing provider, one line explains linking, then **Sign in with {provider} to connect** is
-  primary and **Create a new account** is neutral. A wrong provider account puts the reason beside
-  the choices. If the provider is unavailable here, only account creation is offered. No email
-  address, provider picker or account merge is shown.
 - Add-a-PC sheet and Ready checkpoint (AddPcSheet.tsx, RelayShell.tsx, EnrollmentStatus.tsx,
   lib/relay/shell.tsx): a modal sheet `--relay-sheet-w` (520 px) wide with four
   segmented bars and a step list, in the mode the row picked, named in `data-add-pc-mode` and its
