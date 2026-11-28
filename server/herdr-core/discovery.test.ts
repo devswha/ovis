@@ -212,6 +212,34 @@ it.skipIf(process.platform !== "linux" || setfacl === null)("refuses a group-wri
   expect(ownedByUser(bin, (gid) => gid === process.getgid!())).toBe(false);
 });
 
+it.skipIf(process.platform !== "linux" || setfacl === null)("reads the owning group's write from the ACL when the group bits show its mask", () => {
+  const { root, log } = scratch();
+  const bin = fake(join(root, "bin"), "hc", "hc 0.1.17", log);
+  chmodSync(join(root, "bin"), 0o755);
+  const noGroupTrusted = () => false;
+  // naming the user raises the mask, and so the group bits, to rwx; the owning group keeps r-x
+  expect(Bun.spawnSync([setfacl!, "-m", `u:${process.getuid!()}:rwx`, join(root, "bin")]).exitCode).toBe(0);
+  expect(statSync(join(root, "bin")).mode & 0o020).toBe(0o020);
+  expect(ownedByUser(bin, noGroupTrusted)).toBe(true);
+  expect(Bun.spawnSync([setfacl!, "-m", "g::rwx", join(root, "bin")]).exitCode).toBe(0);
+  expect(ownedByUser(bin, noGroupTrusted)).toBe(false);
+});
+
+it.skipIf(process.platform !== "linux" || setfacl === null)("leaves a folder's default ACL, which only shapes what is made later, to what is made", () => {
+  const { root, log } = scratch();
+  const bin = fake(join(root, "bin"), "hc", "hc 0.1.17", log);
+  chmodSync(join(root, "bin"), 0o775);
+  const ownGroup = (gid: number) => gid === process.getgid!();
+  expect(Bun.spawnSync([setfacl!, "-d", "-m", "u::rwx,g::r-x,o::r-x", join(root, "bin")]).exitCode).toBe(0);
+  expect(ownedByUser(bin, ownGroup)).toBe(true);
+  // a file made after it carries the entry in its own ACL, and is refused for it
+  expect(Bun.spawnSync([setfacl!, "-d", "-m", "u:nobody:rwx", join(root, "bin")]).exitCode).toBe(0);
+  expect(ownedByUser(bin, ownGroup)).toBe(true);
+  const later = fake(join(root, "bin"), "herdr-core", "hc 0.1.17", log);
+  chmodSync(later, 0o775);
+  expect(ownedByUser(later, ownGroup)).toBe(false);
+});
+
 it("keeps a macOS ACL read until the path changes, not shorter than a look for hc stands", () => {
   const { root } = scratch();
   const listing = "drwxr-xr-x+ 2 me staff 64 Nov  8 13:57 x\n 0: group:everyone deny delete\n";

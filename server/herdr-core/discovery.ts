@@ -194,7 +194,8 @@ export function trustRefusal(path: string, harmless: (gid: number, path: string)
   const writable = (stats: Stats, at: string): string | null => {
     if ((stats.mode & 0o002) !== 0) return `${at} is writable by everyone`;
     const group = (stats.mode & 0o020) !== 0;
-    if (group && !harmless(stats.gid, at)) {
+    // on Linux a path with an ACL shows its mask in the group bits: the owning group's own write is then the ACL's to say
+    if (group && !harmless(stats.gid, at) && !acl.masks(at)) {
       return `${at} is group-writable by gid ${stats.gid}, not trusted as your own private group (it has other members, or /etc/nsswitch.conf reads accounts from more than files and systemd, as sss does)`;
     }
     // on Linux a named ACL entry can write only through the group bits (they show its mask); a
@@ -321,6 +322,8 @@ export interface AclReader {
   darwin: boolean;
   /** whether an ACL lets anybody else write `path` (a file or folder, never a link) */
   grantsWrite(path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean;
+  /** whether `path`'s group bits show a Linux ACL's mask rather than its owning group's own access */
+  masks(path: string): boolean;
 }
 
 /**
@@ -334,6 +337,7 @@ export interface AclReader {
 export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: string | null } = {}): AclReader {
   const darwin = (options.platform ?? process.platform) === "darwin";
   const cache = new Map<string, boolean>();
+  const listings = new Map<string, string | null>();
   let getfacl = options.getfacl;
   const read = (argv: string[]) => {
     try {
@@ -342,6 +346,13 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
     } catch {
       return null;
     }
+  };
+  /** `getfacl -cpn` of `path`, each read once; null when it cannot be read, undefined without getfacl */
+  const facl = (path: string): string | null | undefined => {
+    if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });
+    if (getfacl === null) return undefined;
+    if (!listings.has(path)) listings.set(path, read([getfacl, "-cpn", "--", path]));
+    return listings.get(path);
   };
   const grants = (path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean => {
     if (darwin) {
@@ -358,13 +369,12 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
       macAcls.set(path, { changed, grants: answer });
       return answer;
     }
-    if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });
-    if (getfacl === null) {
+    const acl = facl(path);
+    if (acl === undefined) {
       // `ls -ld` marks a path that has an ACL with a `+` after its mode
       const listing = read(["/bin/ls", "-ld", "--", path]);
       return listing === null || /^\S{10}\+/.test(listing);
     }
-    const acl = read([getfacl, "-cpn", "--", path]);
     if (acl === null) return true;
     let owningGroup: number;
     try { owningGroup = statSync(path).gid; } catch { return true; }
@@ -377,12 +387,16 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
       if (answer === undefined) cache.set(path, answer = grants(path, uid, harmless));
       return answer;
     },
+    masks: (path) => !darwin && /^mask::/m.test(facl(path) ?? ""),
   };
 }
 
-/** a Linux `getfacl -cpn` listing: whether an entry the mask lets through gives anybody else write */
+/**
+ * a Linux `getfacl -cpn` listing: whether an entry the mask lets through gives anybody else write. A folder's
+ * `default:` entries only shape what is made in it later, which carries them in an ACL of its own, checked there.
+ */
 export function linuxAclGrantsWrite(acl: string, uid: number, harmless: (gid: number) => boolean, owningGroup: number): boolean {
-  const entries = acl.split("\n").map((line) => line.replace(/#.*$/, "").trim()).filter((line) => line !== "").map((line) => line.split(":"));
+  const entries = acl.split("\n").map((line) => line.replace(/#.*$/, "").trim()).filter((line) => line !== "" && !line.startsWith("default:")).map((line) => line.split(":"));
   if (entries.some((fields) => fields.length !== 3)) return true;
   const mask = entries.find(([kind]) => kind === "mask");
   if (mask !== undefined && !mask[2]!.includes("w")) return false;
