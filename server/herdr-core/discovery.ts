@@ -311,9 +311,11 @@ export function privateGroup(user: string, gid: number, groups: string, passwd: 
 
 /** how long reading one ACL may take: one that does not answer counts as granting */
 const ACL_READ_TIMEOUT_MS = 2_000;
-/** how long a macOS ACL read stands: the walk from `/` asks the same folders on every look */
-const MAC_ACL_TTL_MS = 60_000;
-const macAcls = new Map<string, { at: number; grants: boolean }>();
+/**
+ * macOS ACL reads, each kept while the path's inode and ctime stay (a changed ACL changes the ctime): the walk
+ * from `/` asks the same folders on every look, and each read blocks the event loop
+ */
+const macAcls = new Map<string, { changed: string; grants: boolean }>();
 
 export interface AclReader {
   darwin: boolean;
@@ -343,11 +345,17 @@ export function aclReader(options: { platform?: NodeJS.Platform; getfacl?: strin
   };
   const grants = (path: string, uid: number, harmless: (gid: number, path: string) => boolean): boolean => {
     if (darwin) {
+      let changed: string;
+      try {
+        const stats = statSync(path);
+        changed = `${stats.ino}:${stats.ctimeMs}`;
+      } catch { return true; }
       const kept = macAcls.get(path);
-      if (kept !== undefined && Date.now() - kept.at < MAC_ACL_TTL_MS) return kept.grants;
+      if (kept?.changed === changed) return kept.grants;
       const listing = read(["/bin/ls", "-lde", "--", path]);
-      const answer = listing === null || macAclGrantsWrite(listing, userInfo().username);
-      macAcls.set(path, { at: Date.now(), grants: answer });
+      if (listing === null) return true;
+      const answer = macAclGrantsWrite(listing, userInfo().username);
+      macAcls.set(path, { changed, grants: answer });
       return answer;
     }
     if (getfacl === undefined) getfacl = Bun.which("getfacl", { PATH: SYSTEM_PATH.join(delimiter) });

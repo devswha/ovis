@@ -1,4 +1,4 @@
-import { afterEach, expect, it, spyOn } from "bun:test";
+import { afterEach, expect, it, setSystemTime, spyOn } from "bun:test";
 import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -210,6 +210,27 @@ it.skipIf(process.platform !== "linux" || setfacl === null)("refuses a group-wri
   // a named group the check does not trust
   expect(Bun.spawnSync([setfacl!, "-x", "u:nobody", "-m", "g:nogroup:rwx", join(root, "bin")]).exitCode).toBe(0);
   expect(ownedByUser(bin, (gid) => gid === process.getgid!())).toBe(false);
+});
+
+it("keeps a macOS ACL read until the path changes, not shorter than a look for hc stands", () => {
+  const { root } = scratch();
+  const listing = "drwxr-xr-x+ 2 me staff 64 Nov  8 13:57 x\n 0: group:everyone deny delete\n";
+  const reads = spyOn(Bun, "spawnSync").mockImplementation((() => ({ exitCode: 0, stdout: Buffer.from(listing) })) as unknown as typeof Bun.spawnSync);
+  try {
+    const ask = () => aclReader({ platform: "darwin" }).grantsWrite(root, process.getuid!(), () => false);
+    expect(ask()).toBe(false);
+    expect(reads).toHaveBeenCalledTimes(1);
+    setSystemTime(new Date(Date.now() + 2 * 60_000));
+    expect(ask()).toBe(false);
+    expect(reads).toHaveBeenCalledTimes(1);
+    // a changed ACL changes the path's ctime
+    chmodSync(root, 0o755);
+    expect(ask()).toBe(false);
+    expect(reads).toHaveBeenCalledTimes(2);
+  } finally {
+    setSystemTime();
+    reads.mockRestore();
+  }
 });
 
 it.skipIf(!unix)("gives the probe a PATH nothing can be found in when no folder passes the check, not one an account could create", async () => {
