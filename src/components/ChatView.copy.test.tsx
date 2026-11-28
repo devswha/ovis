@@ -115,4 +115,16 @@ describe("an assistant turn's TXT copy derives its words only when copied", () =
     expect(copyTextSpy).toHaveBeenCalledWith(`計畫 Plan\n\n重點 key points:\n\nconst n = 42; // 計算\nconsole.log(n);\n\n\n- 文件 🎉\n- 中文與 emoji 🚀 mixed\n\n${tail}`);
     expect(plainTextSpy).toHaveBeenCalledTimes(1); // derived exactly once, in the click itself (AC-002)
   });
+
+  it("on touch opens the copy row with a tap on the words, never with a tap on a copy button", async () => {
+    await renderTurn(assistantTurn(["An answer."]));
+    Object.defineProperty(page.window, "matchMedia", { configurable: true, value: (query: string) => ({ matches: query === "(pointer: coarse)" }) });
+    const turn = page.one(".chat-turn-agent");
+    await clickCopy("Copy as markdown");
+    expect(turn.hasAttribute("data-meta-open")).toBe(false);
+    await act(async () => { page.one(".chat-turn-agent p").click(); });
+    expect(turn.hasAttribute("data-meta-open")).toBe(true);
+    await act(async () => { page.one(".chat-turn-agent p").click(); });
+    expect(turn.hasAttribute("data-meta-open")).toBe(false);
+  });
 });

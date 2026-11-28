@@ -42,10 +42,12 @@ await withDemoBrowser({ tempPrefix: "ovis-chat-no-rewind-demo-", beforeTransport
       await user.waitFor();
       await reply.waitFor();
       await appFaces(page);
-      if (!phone) await user.hover();
+      if (phone) await user.locator(".chat-bubble").tap();
+      else await user.hover();
       await user.getByRole("button", { name: "Copy message", exact: true }).waitFor();
       if (evidence) await page.screenshot({ path: join(evidence, `chat-no-rewind-${agent}-${width}-user.png`) });
-      if (!phone) await reply.hover();
+      if (phone) await reply.locator(".markdown").first().tap();
+      else await reply.hover();
       await reply.getByRole("button", { name: /^Copy/ }).first().waitFor();
       if (evidence) await page.screenshot({ path: join(evidence, `chat-no-rewind-${agent}-${width}-reply.png`) });
       const rewind = await frame.locator("[role=log]").evaluateAll((nodes) => nodes.flatMap((node) =>

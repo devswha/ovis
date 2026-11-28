@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent } from "react";
 import { BookOpen, Check, ChevronDown, Circle, CircleAlert, CircleCheck, CircleQuestionMark, CircleSlash, CircleX, Copy, Hourglass, Layers, SquareTerminal, Target, type LucideProps } from "lucide-react";
 
 import { Markdown } from "./Markdown.tsx";
@@ -23,6 +23,22 @@ import { currentLocale, useT } from "../lib/i18n.ts";
 import { ImageGallery, turnWork, WorkBlockView } from "./ChatWork.tsx";
 
 export const userText = (turn: ConversationTurn): string => turn.parts.filter((part): part is Extract<ConversationPart, { kind: "text" }> => part.kind === "text").map((part) => part.text).join("\n\n");
+
+/**
+ * On touch a message's time and copy row wait for a tap on the message (ChatView.css): a tap on its
+ * words shows them and a second hides them. A tap on a control or a link, or one that ends a
+ * selection, is not for the row.
+ */
+function useMetaTap() {
+  const [open, setOpen] = useChatRowToggle("meta-open", false);
+  const onClick = (event: MouseEvent<HTMLElement>): void => {
+    if (window.matchMedia?.("(pointer: coarse)").matches !== true) return;
+    if ((event.target as Element).closest("a, button, summary, input, textarea, select, label, [role=button], [contenteditable=true]") !== null) return;
+    if (window.getSelection()?.isCollapsed === false) return;
+    setOpen(!open);
+  };
+  return { "data-meta-open": open || undefined, onClick };
+}
 
 export function CopyButton({ text, getText, label, className = "icon-button chat-copy", children, onResult }: { text?: string; getText?: () => string; label: string; className?: string; children?: React.ReactNode; onResult: (ok: boolean) => void }) {
   const t = useT();
@@ -190,8 +206,9 @@ export function OutcomeChip({ outcome, actions, snapshot }: { outcome: CommandOu
 export function OutcomeRow({ outcome, actions, skills = null }: { outcome: CommandOutcome; actions: OutcomeActions | null; skills?: SkillMatcher | null }) {
   const t = useT();
   const [copyFailed, setCopyFailed] = useChatRowToggle("copy-failed", false);
+  const metaTap = useMetaTap();
   if (terminalOnlyOutcome(outcome, actions)) return <TerminalCommandRow outcome={outcome} actions={actions} />;
-  return <article className="chat-turn chat-turn-user chat-turn-sent" data-outcome-id={outcome.id}>
+  return <article className="chat-turn chat-turn-user chat-turn-sent" data-outcome-id={outcome.id} {...metaTap}>
     <div className="chat-user-row">
       <UserMessage text={outcome.text} skills={skills} />
       <div className="chat-turn-meta"><TurnTime ts={outcome.created_at} /><CopyButton text={outcome.text} label={t("Copy message")} onResult={(ok) => setCopyFailed(!ok)} /></div>
@@ -351,6 +368,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const [copyFailed, setCopyFailed] = useChatRowToggle("copy-failed", false);
   const copyError = copyFailed && <p className="chat-copy-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>;
   const copied = (ok: boolean): void => setCopyFailed(!ok);
+  const metaTap = useMetaTap();
   const time = turn.ts === null ? null : <TurnTime ts={turn.ts} />;
   const wait = turn.parts.find((part): part is GoalWait => part.kind === "goal_wait");
   if (wait !== undefined) return <GoalWaitRow wait={wait} />;
@@ -381,7 +399,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   }
   const shell = turn.parts.find((part): part is Extract<ConversationPart, { kind: "shell" }> => part.kind === "shell");
   if (shell !== undefined) {
-    return <article className="chat-turn chat-turn-user chat-shell">
+    return <article className="chat-turn chat-turn-user chat-shell" {...metaTap}>
       <p className="chat-shell-command"><SquareTerminal aria-hidden="true" /><code>{shell.command}</code></p>
       {shell.stdout && <pre className="chat-tool-io">{shell.stdout}</pre>}
       {shell.stderr && <pre className="chat-tool-io chat-shell-stderr">{shell.stderr}</pre>}
@@ -394,14 +412,14 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
     const text = userText(turn);
     // a teammate's delivery is recorded as a user prompt, but nobody typed it here
     const teammateParts = teammateMessageParts(text);
-    if (teammateParts !== null) return <section className="chat-turn chat-teammate-messages" aria-label={t("Claude teammate messages")}>
+    if (teammateParts !== null) return <section className="chat-turn chat-teammate-messages" aria-label={t("Claude teammate messages")} {...metaTap}>
       {teammateParts.map((part, index) => part.kind === "teammate"
         ? <TeammateMessageRow key={index} message={part} stateKey={String(index)} />
         : <UserMessage key={index} text={part.text} skills={userSkills} />)}
       <div className="chat-turn-meta">{time}<CopyButton text={text} label={t("Copy message")} onResult={copied} /></div>
       {copyError}
     </section>;
-    return <article className="chat-turn chat-turn-user">
+    return <article className="chat-turn chat-turn-user" {...metaTap}>
       <UserImages paneId={paneId} parts={turn.parts} text={text} />
       {/* one row: with a mouse the time and copy sit beside the bubble, on touch under it */}
       <div className="chat-user-row">
@@ -433,7 +451,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
       defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
       showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
   };
-  return <article className="chat-turn chat-turn-agent">
+  return <article className="chat-turn chat-turn-agent" {...metaTap}>
     <SkillActivityList parts={turn.parts} />
     {goal !== null && <GoalActivity goal={goal} />}
     {/* the pending head stands only above no answer: one above words would leave a gap when the turn ends */}
