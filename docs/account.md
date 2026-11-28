@@ -577,7 +577,9 @@ making them members of the destination):
   the service, and answers `200 { "state": "prepare", "pc": { "server_id", "public_key", "relay",
   "name"? } }`: what the window lists in the destination (`PUT /v1/pcs/{server_id}`) before it
   admits it (`POST /v1/pcs/{server_id}/admit`) with its own sign-in. `provider` is how that sign-in
-  was made; the PC names it for its relay pass once it is in the destination.
+  was made; the PC names it for its relay pass once it is in the destination. `from`, sent by the
+  automatic move out of a gone account, is the account it saw gone: a PC no longer in it answers
+  `409 source_changed` and starts nothing.
 - `{ "into" }` takes the destination's admission, asks for a relay pass under it, and switches the
   binding in one write: `200 { "state": "moved", "account" }`. `200 { "state": "sign_in", "account" }`
   when no admission waits yet (the window lists and admits the PC first); `202 { "state": "pending" }`
@@ -593,8 +595,14 @@ the old account (`POST /v1/pcs/{server_id}/leave`) until that answers 204, and o
 journal. A move given up answers `aborted` with its `reason`: `cancelled`, `relay_limit` (the
 destination has no relay slot for another PC), `list_account` (either account keeps a signed list,
 which this move does not support), `listing_changed` (the destination's listing changed before the
-switch) or `binding_changed` (the PC left its account meanwhile). A move given up never removes the
-destination's listing: the window says the PC is still listed there, to remove there if it is not
+switch) or `binding_changed` (the PC left its account meanwhile). An old account that no longer
+exists (`403 not_listed` with `account_gone`: deleted, or folded into the account of its verified
+email) does not stop the switch: there is nothing left to apply from it. Outside a move such a PC stays
+bound to it, rows and all, and `GET /api/account/status` says `account_gone: true`: its own window,
+signed in to another account, moves it there with no question, at once after a sign-in there, else
+within a minute, unless a move there was given up. A removal by an account that still exists never
+says `account_gone`: the PC leaves as before, during a move too (`binding_changed`). A move given up
+never removes the destination's listing: the window says the PC is still listed there, to remove there if it is not
 wanted. `GET` answers `{ "into" }`, the destination of a move under way (else `null`), and while the
 PC stays in its account the last move given up as `aborted`. One press still refuses to move a PC
 that is already in an account.
@@ -1160,15 +1168,13 @@ wait: for the PC the wait listed (the PC's address must still answer for it, and
 again), with exactly the sign-in just made, never one another tab stored meanwhile. A second refusal
 leaves the wait with no offer (it offers it once) and says why that press added nothing.
 
-The account's other devices are told: the service sends them its usual push, and at the top of the
-opened Ovis a notice names the new PC (only on a device that first signed in to the account before the
-PC was added, by that first sign-in's `signed_in_at`, kept on the device: a device that joins later finds it already
-in the account, and a later sign-in, such as Sign in again to remove the PC, keeps it told), with **I didn't add this**, which removes it from the
-account's list at once (`DELETE /v1/pcs/{server_id}`); its close button only hides it. The overview
-page shows neither: it lists the PC as any other, with no quick **Open** while it is new unless this
-device paired with it by hand (then **Open** is the person's own tap). A PC added under the first-PC
-exception is told, once, to the first devices that join the account after it (`admitted_before_you`
-on its directory entry), however much later. For 24 hours (`new_until` on its directory entry) the
+The account's other devices are told: the service sends them its usual push, and the account's list of
+PCs in Settings marks the new PC **New PC**; neither the sidebar nor the top of the opened Ovis shows
+a notice for it. The overview page lists the PC as any other, with no quick **Open** while it is new
+unless this device paired with it by hand (then **Open** is the person's own tap). A PC added under
+the first-PC exception (`admitted_before_you` on its directory entry) never opens by itself on the
+devices that join the account after it, except where an older build's notice for it was closed
+(**Yes**) there. For 24 hours (`new_until` on its directory entry) the
 PC is marked new on them: it is never selected or opened by itself and no device signs in to it on
 its own. A load or a reload of its own page (where a tap on its row in My PCs leads) only puts up
 its join sheet. So does a launch that picks it, asking it nothing, when this device may sign in to
@@ -2684,6 +2690,18 @@ The service rings the account's other subscribed devices when a PC joins the dir
 `POST /v1/admissions`. Every ring is the same payload,
 `{ "pane_id": null, "title": "Ovis", "body": "Your Ovis account has news", "tag": "ovis-account" }`,
 with nothing about which device or PC: the app asks its PCs.
+
+The phone apps put one ([native-app.md](native-app.md#push-in-the-app), `src/lib/account/doorbell.ts`): signed in,
+with notifications already allowed (it never asks for them; turning a PC's alerts on, which does, puts it too), the
+app subscribes at the push relay for this key in a slot of its own apart from every PC's, and puts it with the
+sign-in, again when the endpoint or keys change; it records what it puts before the PUT goes. Every end of that
+sign-in on the device sends `DELETE /v1/push` with the sign-in's own token first, once a PUT under way has landed: a
+sign-out (before `POST /v1/signout`), Sign out every device (before `POST /v1/signout/all`), and a sign-in that takes
+its place (adding a way in, signing in again in place). The service keeps a subscription after its sign-in ends. A browser puts none, as the
+service takes only the relay's endpoints. A tapped ring opens the app, which reads `GET /v1/admissions` and opens
+the newest join of the last 90 seconds (`PAIR_APPROVAL_MS`) waiting at a PC this device is paired with: that PC's
+page shows its approval card (`remote-pairings`, "Who may admit a device"), and the number pick is unchanged. With
+none waiting, the app only opens.
 
 Limits: an account lists at most 100 PCs (409 `directory_full`), rings for admissions 10 times
 and makes 600 requests in 10 minutes (429 `too_many_admissions`, 429 `rate_limited`), and holds at

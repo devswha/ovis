@@ -4,11 +4,12 @@ import { ArrowLeft, Bell, Bot, NotebookPen, ChevronRight, FlaskConical, Info, Ke
 import "./SettingsDialog.css";
 
 import type { AppActions } from "../lib/actions.ts";
-import { useT, type Translate } from "../lib/i18n.ts";
+import { useT } from "../lib/i18n.ts";
 import { focusInOtherModal, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { KeyBarSettings } from "./KeyBarSettings.tsx";
 import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
-import { SettingsQuery, settingsQueryWords } from "./SettingsControls.tsx";
+import { SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsControls.tsx";
+import { useSettings } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
 import { type HerdrCoreFacts, type HerdrRuntimeFacts, type Machine, type MachineSettings } from "../../shared/machines.ts";
@@ -84,7 +85,7 @@ function openFolds(group: HTMLElement): void {
   for (let fold = group.closest("details"); fold !== null; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
 }
 
-export const PAGES: readonly { id: SettingsPage; icon: LucideIcon }[] = [
+const PAGES: readonly { id: SettingsPage; icon: LucideIcon }[] = [
   { id: "appearance", icon: Palette },
   { id: "chat", icon: MessageSquare },
   { id: "terminal", icon: SquareTerminal },
@@ -97,19 +98,11 @@ export const PAGES: readonly { id: SettingsPage; icon: LucideIcon }[] = [
   { id: "about", icon: Info },
 ];
 
-/** Literal `t()` calls, so the dictionaries' checks find each key. */
-function pageNote(t: Translate, page: SettingsPage): string | null {
-  switch (page) {
-    case "appearance": return t("Theme and language apply on every device; fonts, sizes and density on this device.");
-    case "chat": return t("How conversations look and what the message box offers.");
-    case "terminal": return t("How terminal panes look and take input.");
-    case "alerts": return t("When this device alerts you, and where else alerts go.");
-    case "agents": return t("Coding agents on this PC, their accounts and plan limits.");
-    case "memory": return t("Notes kept for your agents. Agents do not get them yet; later they get only notes you confirmed.");
-    case "shortcuts": return t("Keyboard shortcuts, and herdr's prefix keys.");
-    case "experimental": return t("Features still being shaped; they may change.");
-    default: return null;
-  }
+/** The pages this device lists: Memory once its Experimental switch is on, and no Shortcuts on a phone. */
+export function useSettingsPages(): readonly { id: SettingsPage; icon: LucideIcon }[] {
+  const { settings } = useSettings();
+  const phone = useTouchPhone();
+  return useMemo(() => PAGES.filter(({ id }) => (id !== "memory" || settings.memoryNotes) && (id !== "shortcuts" || !phone)), [settings.memoryNotes, phone]);
 }
 
 const NARROW_QUERY = "(max-width: 640px)";
@@ -185,7 +178,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const [asked] = useState(requestedSettingsPage);
   useEffect(() => requestSettingsPage(null), []);
   const [chosen, setChosen] = useState<SettingsPage | null>(section === "updates" ? "about" : asked?.page ?? (restored ? restored.page : linked));
-  const page = chosen ?? (narrow ? null : PAGES[0]!.id);
+  const pages = useSettingsPages();
+  const page = chosen !== null && pages.some(({ id }) => id === chosen) ? chosen : narrow ? null : pages[0]!.id;
   const [keyBarOpen, setKeyBarOpen] = useState(section === "updates" ? false : restored?.keyBar ?? false);
   useEffect(() => { recordSettings(settingsLevels(narrow, page, keyBarOpen)); }, [narrow, page, keyBarOpen]);
   useEffect(() => { onPage?.(page); }, [onPage, page]);
@@ -320,7 +314,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
     try { const view = await fetchMemory(projectFolder); if (read === memoryReads.current) setMemory({ view, error: null }); }
     catch (error) { if (read === memoryReads.current) setMemory((now) => ({ view: now.view, error: error instanceof Error ? error.message : String(error) })); }
   }, [projectFolder]);
-  useEffect(() => { void loadMemory(); }, [loadMemory]);
+  const memoryShown = pages.some(({ id }) => id === "memory");
+  useEffect(() => { if (memoryShown) void loadMemory(); }, [loadMemory, memoryShown]);
   const memoryWaiting = waitingNotes(memory.view).length;
   const [pcSettings, setPcSettings] = useState<MachineSettings | null>(null);
   const [pcSettingsError, setPcSettingsError] = useState<string | null>(null);
@@ -353,10 +348,10 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   }, [onClose, keyBarOpen, overPreview, query]);
 
   const onTabKey = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
-    const to = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? PAGES.length - 1 : null;
+    const to = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? pages.length - 1 : null;
     if (to === null) return;
     event.preventDefault();
-    const next = PAGES[(to + PAGES.length) % PAGES.length]!.id;
+    const next = pages[(to + pages.length) % pages.length]!.id;
     tab(next)?.focus();
     if (!narrow) openFromSearch(next);
   };
@@ -379,7 +374,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
     }
   };
   const listShown = !narrow || (page === null && !keyBarOpen);
-  const focusable = page ?? PAGES[0]!.id;
+  const focusable = page ?? pages[0]!.id;
 
   return (
     <div className={overPreview ? "modal-scrim settings-over-preview" : "modal-scrim"} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -409,7 +404,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
               />
             </div>
             <div ref={tabsRef} className="settings-tabs" role="tablist" aria-orientation="vertical" hidden={searching && narrow}>
-              {PAGES.map(({ id, icon: Icon }, index) => (
+              {pages.map(({ id, icon: Icon }, index) => (
                 <button key={id} type="button" role="tab" className="settings-tab" data-settings-page={id} aria-selected={!searching && page === id} aria-controls={!searching && page === id ? "settings-panel" : undefined} tabIndex={focusable === id ? 0 : -1} onClick={() => openFromSearch(id)} onKeyDown={(event) => onTabKey(event, index)}>
                   <Icon aria-hidden="true" />
                   <span>{label(id)}</span>
@@ -425,7 +420,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
             {saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}
             <p className="settings-search-empty" role="status">{t("No settings match.")}</p>
             <SettingsQuery.Provider value={words}>
-              {PAGES.map(({ id }) => (
+              {pages.map(({ id }) => (
                 <section key={id} className="settings-search-page" aria-label={label(id)}>
                   <button type="button" className="settings-search-page-title" aria-label={t("Open {page}", { page: label(id) })} title={t("Open {page}", { page: label(id) })}
                   onClick={(event) => openFromSearch(id, matchedGroups(event.currentTarget.closest(".settings-search-page"), words))}>
@@ -437,7 +432,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
               ))}
             </SettingsQuery.Provider>
           </div>
-        ) : page !== null && <div key={page} ref={settingsBodyRef} id="settings-panel" className="modal-body settings-body" role="tabpanel" aria-label={label(page)} hidden={keyBarOpen}>{saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}{pageNote(t, page) !== null && <p className="settings-page-note">{pageNote(t, page)}</p>}{body(page)}</div>}
+        ) : page !== null && <div key={page} ref={settingsBodyRef} id="settings-panel" className="modal-body settings-body" role="tabpanel" aria-label={label(page)} hidden={keyBarOpen}>{saveError !== null && <SaveFailure error={saveError} paused={savePaused} retrying={saveRetrying} onRetry={onRetrySave} />}{body(page)}</div>}
         {keyBarOpen && <div className="modal-body settings-key-bar-body"><KeyBarSettings /></div>}
       </section>
     </div>
