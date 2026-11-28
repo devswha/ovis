@@ -300,6 +300,16 @@ it("refuses an ordinary server whose folder a profile marked while its herdr-cor
   expect(readdirSync(dir)).toEqual(["machine-profile.json"]);
 });
 
+it("names the runtime it serves after a herdr-core chosen in Settings falls back to herdr", async () => {
+  const dir = state();
+  writeFileSync(join(dir, "runtime-0.json"), JSON.stringify({ runtime: "herdr-core", previous: "herdr" }));
+  // no hc at all, and nothing in the environment choosing a runtime: the saved choice falls back
+  const server = launch(dir, { ...fakeCore(), OVIS_RUNTIME: "", OVIS_HC_BIN: join(scratch(), "hc-absent") });
+  await bounded(server.ready, 20_000);
+  expect(server.output()).toContain("serving herdr.");
+  expect(server.output()).toMatch(/^Runtime: herdr \(/m);
+});
+
 it("turns createServer's refusal of a folder marked after serve() looked into one sentence and exit 1, and stops the herdr-core it started", async () => {
   const dir = state();
   // the mark comes as serve() names its runtime, after its own looks: only createServer's look sees it

@@ -1120,7 +1120,6 @@ export async function serve(): Promise<void> {
   let choice: RuntimeChoice;
   let fallback: "no_herdr_core" | "no_alt_runtime" | undefined;
   let machineRefusal: () => string | null | Promise<string | null> = () => null;
-  let runtimeLine: string | null = null;
   try {
     if (profile) {
       const engine = machineEngine(stateDir, Number(startEnv["PORT"] ?? 0));
@@ -1133,7 +1132,6 @@ export async function serve(): Promise<void> {
     } else {
       choice = await chooseRuntime({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), env: startEnv });
       setRuntime(choice.runtime);
-      runtimeLine = `Runtime: ${choice.runtime} (${choice.reason})`;
       try {
         herdrCore = await startRuntime(stateDir);
       } catch (err) {
@@ -1159,7 +1157,8 @@ export async function serve(): Promise<void> {
     herdrCore?.stop();
     process.exit(1);
   }
-  if (runtimeLine !== null) console.log(runtimeLine);
+  // named after any fallback above, so the line says what this server serves
+  if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater();
   const telemetry = new Telemetry({ stateDir, version, env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
