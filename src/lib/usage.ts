@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ProviderUsage, StatuslineState, UsageCredits, UsageProviderId, UsageRecorder, UsageReport, UsageWindow } from "../../shared/protocol.ts";
+import type { ProviderUsage, StatuslineState, UsageCredits, UsageProviderId, UsageRecorded, UsageRecorder, UsageReport, UsageWindow } from "../../shared/protocol.ts";
 import { RECORDED_STALE_AFTER_MS } from "../../shared/usage.ts";
 import { ApiError, fetchStatusline, fetchUsage, setStatusline } from "./api.ts";
 import type { UsageCount, UsageGlance } from "./settings.ts";
@@ -288,6 +288,16 @@ export function rememberReadings(held: HeldReport, pc: UsagePc, now = Date.now()
 }
 
 /**
+ * The record note a borrowed reading shows: the other PC's tool and age, but whether this PC holds a sign-in of the
+ * account stays this PC's own (isSignIn, the remove dialog). A record-only row here stays record-only.
+ */
+function borrowedRecord(own: ProviderUsage, other: KeptUsage): { recorded: UsageRecorded } | null {
+  const signedIn = own.recorded?.signed_in ?? true;
+  if (other.recorded) return { recorded: { ...other.recorded, signed_in: signedIn } };
+  return own.recorded ? { recorded: { ...own.recorded, stale: false } } : null;
+}
+
+/**
  * The report with each shared account's numbers swapped for a newer reading another PC made of the same account, so
  * every PC's page shows the account's latest numbers. This PC's own problem with its sign-in stays its own.
  */
@@ -303,7 +313,7 @@ export function sharedReport(report: UsageReport, held: HeldReport, pc: UsagePc)
     return {
       ...own, plan: other.usage.plan ?? usage.plan, windows: other.usage.windows, checked_at: new Date(checkedAt).toISOString(),
       ...(other.usage.resets ? { resets: other.usage.resets } : {}), ...(other.usage.credits ? { credits: other.usage.credits } : {}),
-      ...(other.usage.recorded ? { recorded: other.usage.recorded } : {}), readOn: other.name,
+      ...(borrowedRecord(usage, other.usage) ?? {}), readOn: other.name,
     };
   });
   return providers.some((usage, index) => usage !== report.providers[index]) ? { ...report, providers } : report;

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { act, createElement } from "react";
-import type { UsageReport } from "../../shared/protocol.ts";
+import type { UsageRecorded, UsageReport } from "../../shared/protocol.ts";
 import { openPage, type Page } from "./page.fixture.ts";
-import { setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
+import { isSignIn, setUsagePc, type ShownUsage, useUsage } from "./usage.ts";
 
 const START = Date.parse("2026-09-29T12:00:00Z");
 const MINUTE = 60_000;
@@ -152,7 +152,7 @@ describe("the report the usage hook hands on", () => {
 describe("an account signed in on two PCs", () => {
   let page: Page;
   let hook: ReturnType<typeof useUsage> | null;
-  let answer: { percent: number; readAt: number; serverTime: number };
+  let answer: { percent: number; readAt: number; serverTime: number; recorded?: UsageRecorded };
   let answered: Set<() => void>;
 
   beforeEach(() => {
@@ -163,7 +163,7 @@ describe("an account signed in on two PCs", () => {
     answered = new Set();
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => { try { return Response.json({
       server_time: new Date(answer.serverTime).toISOString(),
-      providers: [{ id: "claude", key: "claude:acct-1", account: "me@example.com", plan: "max", problem: null, checked_at: new Date(answer.readAt).toISOString(),
+      providers: [{ id: "claude", key: "claude:acct-1", account: "me@example.com", plan: "max", problem: null, checked_at: new Date(answer.readAt).toISOString(), ...(answer.recorded ? { recorded: answer.recorded } : {}),
         windows: [{ kind: "session", scope: null, used_percent: answer.percent, resets_at: null, starts_at: null }] }],
     } satisfies UsageReport); } finally { for (const listener of [...answered]) listener(); } }, { preconnect: globalThis.fetch.preconnect }));
   });
@@ -197,5 +197,15 @@ describe("an account signed in on two PCs", () => {
     answer = { percent: 55, readAt: now + 60 * MINUTE, serverTime: now + 60 * MINUTE };
     await openOn({ id: "pc-b", name: "Laptop" });
     expect(shown()).toEqual([55, undefined]);
+  });
+
+  it("keeps this PC's sign-in its own when the newer reading is another PC's record of the account", async () => {
+    const now = Date.now();
+    answer = { percent: 70, readAt: now - 1 * MINUTE, serverTime: now, recorded: { by: "omp", stale: false, signed_in: false } };
+    await openOn({ id: "pc-a", name: "Desk" });
+    answer = { percent: 10, readAt: now - 20 * MINUTE, serverTime: now };
+    await openOn({ id: "pc-b", name: "Laptop" });
+    const usage = hook?.report?.providers[0];
+    expect([usage?.windows[0]?.used_percent, usage?.recorded?.by, usage && isSignIn(usage)]).toEqual([70, "omp", true]);
   });
 });
