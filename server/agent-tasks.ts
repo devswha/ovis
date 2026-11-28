@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import type { HerdrPane } from "../shared/protocol.ts";
+import type { HerdrPane, OmoTask } from "../shared/protocol.ts";
+import { piRunLive, piSubagentTasks, readPiRuns, sessionRuns, type PiRun } from "./pi-subagents.ts";
 
 /**
  * The background tasks an agy or grok session runs, for the pane's count and its turn's hold
@@ -18,6 +19,10 @@ import type { HerdrPane } from "../shared/protocol.ts";
  * - grok (`updates.jsonl`): each `background_tasks` update lists every task with its status, so the
  *   newest one is the truth; a `user_message_chunk` that is no `<system-reminder>` notice is the
  *   person's prompt.
+ * - pi with the `pi-subagents` extension: its background runs, each a `status.json` of its own
+ *   (server/pi-subagents.ts) that the session's whole folder is read again for on each poll. A
+ *   run's completion wakes the parent as agy's and grok's do; no prompt is read, so every run of
+ *   the session is the turn's.
  *
  * What the turn started is what started since the prompt. A task started before the pane's process
  * is a gone process's (START_SLACK_MS as in claude-subagents.ts). A Grok restarted on the same
@@ -40,8 +45,8 @@ const READ_CHUNK = 1024 * 1024;
 /** O_NONBLOCK: a FIFO put there is opened without waiting for a writer, and refused as no plain file */
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 
-export type TaskAgent = "agy" | "grok";
-export const isTaskAgent = (agent: string | null | undefined): agent is TaskAgent => agent === "agy" || agent === "grok";
+export type TaskAgent = "agy" | "grok" | "pi";
+export const isTaskAgent = (agent: string | null | undefined): agent is TaskAgent => agent === "agy" || agent === "grok" || agent === "pi";
 
 interface Task { at: number; due: number | null }
 type GrokReminder =
@@ -91,7 +96,7 @@ function grokNoticeChunk(state: SessionTasks, index: number | null, text: string
   else state.grokReminder = { kind: "notice", index, tail: (tail + text.slice(-keep)).slice(-keep) };
 }
 
-export function readTaskLine(agent: TaskAgent, state: SessionTasks, line: string): void {
+export function readTaskLine(agent: Exclude<TaskAgent, "pi">, state: SessionTasks, line: string): void {
   if (agent === "agy" ? !/USER_INPUT|SYSTEM_MESSAGE|\/task-\d/.test(line)
     : !/"(?:background_tasks|user_message_chunk|rewind_marker)"/.test(line)
       && (!state.grokReminder || !/"(?:agent_message_chunk|agent_thought_chunk|tool_call|turn_completed)"/.test(line))) return;
@@ -167,9 +172,19 @@ export function taskCount(state: SessionTasks, started: number | null, now: numb
 interface Tracked extends SessionTasks {
   pane: HerdrPane & { agent: TaskAgent }; agent: TaskAgent; path: string; started: number | null; owner: string | null; resolvedAt: number;
   ino: number; offset: number; decoder: StringDecoder; partial: string; told: string | null; running: number;
+  /** pi: the folder its runs are kept in, what was read of it, and the session's runs as last read */
+  runs?: string; runCache?: Map<string, { stamp: string; run: PiRun | null }>; piRuns?: PiRun[];
 }
 
-function readOn(tracked: Tracked): void {
+function readPi(tracked: Tracked, now: number): void {
+  tracked.runCache ??= new Map();
+  tracked.piRuns = tracked.runs === undefined ? [] : sessionRuns(readPiRuns(tracked.runs, tracked.runCache), tracked.path);
+  tracked.tasks = new Map(tracked.piRuns.filter((run) => piRunLive(run, now)).map((run) => [run.id, { at: run.startedAt ?? now, due: null }]));
+}
+
+function readOn(tracked: Tracked, now: number): void {
+  if (tracked.agent === "pi") return readPi(tracked, now);
+  const agent = tracked.agent;
   let fd: number;
   try { fd = openSync(tracked.path, READ_FLAGS); } catch { return; }
   try {
@@ -187,13 +202,13 @@ function readOn(tracked: Tracked): void {
       tracked.offset += read;
       const lines = (tracked.partial + tracked.decoder.write(buffer.subarray(0, read))).split("\n");
       tracked.partial = lines.pop()!;
-      for (const line of lines) readTaskLine(tracked.agent, tracked, line);
+      for (const line of lines) readTaskLine(agent, tracked, line);
     }
   } catch {} finally { closeSync(fd); }
 }
 
 export interface AgentTaskDeps {
-  resolve: (pane: HerdrPane & { agent: TaskAgent }) => Promise<{ path: string; started: number | null; owner: string | null } | null>;
+  resolve: (pane: HerdrPane & { agent: TaskAgent }) => Promise<{ path: string; started: number | null; owner: string | null; runs?: string } | null>;
   onChange: (paneId: string, count: TaskCount) => void;
   onReset: (paneId: string) => void;
   now?: () => number;
@@ -203,7 +218,7 @@ export interface AgentTaskDeps {
  * A grok session is found by the id herdr reports, so another id is another session's file; an agy
  * one is found by the pane's process, whatever the pane says of a session.
  */
-const sessionOf = (pane: HerdrPane): string | null => pane.agent === "grok" ? pane.agent_session?.value ?? null : null;
+const sessionOf = (pane: HerdrPane): string | null => pane.agent === "grok" || pane.agent === "pi" ? pane.agent_session?.value ?? null : null;
 /** `reported` runs another agent or session than the one looked up; a grok pane herdr names no session for names no other one */
 const outran = (reported: HerdrPane, agent: TaskAgent, session: string | null): boolean =>
   reported.agent !== agent || (sessionOf(reported) !== session && !(agent === "grok" && reported.agent_session == null));
@@ -232,6 +247,14 @@ export class AgentTaskStatus {
 
   countOf(paneId: string): number {
     return this.panes.get(paneId)?.running ?? 0;
+  }
+
+  /** A pi pane's subagent runs for its task list, read now; null for a pane not known to run pi. */
+  piTasksOf(paneId: string): OmoTask[] | null {
+    const tracked = this.panes.get(paneId);
+    if (tracked?.agent !== "pi") return null;
+    readPi(tracked, this.now());
+    return piSubagentTasks(tracked.piRuns ?? [], this.now());
   }
 
   stale(paneId: string): boolean {
@@ -274,7 +297,7 @@ export class AgentTaskStatus {
     }
     this.resolving.set(pane.pane_id, { agent, session });
     const lifetime = this.lifetimes.get(pane.pane_id);
-    let found: { path: string; started: number | null; owner: string | null } | null;
+    let found: { path: string; started: number | null; owner: string | null; runs?: string } | null;
     try { found = await this.deps.resolve({ ...pane, agent }); } catch { found = null; } finally { this.resolving.delete(pane.pane_id); }
     const asked = this.asked.get(pane.pane_id);
     this.asked.delete(pane.pane_id);
@@ -298,7 +321,7 @@ export class AgentTaskStatus {
       return;
     }
     this.failed.delete(pane.pane_id);
-    if (current !== undefined && current.agent === agent && current.path === found.path && current.owner === found.owner) {
+    if (current !== undefined && current.agent === agent && current.path === found.path && current.owner === found.owner && current.runs === found.runs) {
       current.resolvedAt = this.now();
       current.pane = { ...pane, agent };
       current.started = found.started ?? current.started;
@@ -312,7 +335,7 @@ export class AgentTaskStatus {
   poll(only?: string): void {
     for (const [paneId, tracked] of this.panes) {
       if (only !== undefined && paneId !== only) continue;
-      readOn(tracked);
+      readOn(tracked, this.now());
       const count = taskCount(tracked, tracked.started, this.now(), tracked.agent === "grok" ? 0 : START_SLACK_MS);
       // a timer is held past the hold's limit only while its process lasts: no event tells that of a pane at rest.
       // Nor does any bring the lookup after one that failed, which keeps what the pane holds or lets it go
