@@ -24,7 +24,7 @@ import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, 
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
 import { readOmpHeldFilesSetting } from "./omp.ts";
-import { readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { AgentToolHub } from "./agent-tools/hub.ts";
 import { useAgentToolHub } from "./agent-tools/launch.ts";
@@ -384,8 +384,10 @@ export function createServer(
     ? { boundAccount: pcAccount.account() } : {};
   const moved = (pcAccount?.clears() ?? []).flatMap(({ moved }) =>
     moved && moved.from !== bindingRule.boundAccount ? [{ account: moved.from, at: moved.at }] : []);
+  // the twins, in the sibling folder, of this folder's closed copies that were approved on this PC's screen (#4418)
+  const screenApprovedTwins: StoredDevice[] = [];
   const merge = sibling && !untouched ? mergeSiblingState(stateDir, sibling, undefined, opensAll ? { ...bindingRule, holdImports: closure,
-    dropConflictingKeys: true, sharedLegacyIdentity, onDropped: (device) => conflicts.push(device),
+    dropConflictingKeys: true, sharedLegacyIdentity, onDropped: (device) => conflicts.push(device), onScreenApprovedTwin: (twin) => screenApprovedTwins.push(twin),
     ...(moved.length ? { moved: (row: StoredDevice) => moved.reduce(markBeforeMove, row) } : {}) } : {}) : null;
   // With no merge this start (a sibling now of another identity, or none given), only credentials an earlier merge
   // witnessed stay Step 1 credentials; a merge that ran decides alone, so its deletions still veto.
@@ -436,6 +438,8 @@ export function createServer(
     safety: safetyLog, pc: pcAccount, removals, journal, carried, joinedRows: rowsForDevices, held: (key) => accountMailbox.gates().held(key),
     restampProblem: restamp.problem, restampRetry: restamp.retry === true, reconcileRestamp: restamp.reconcile === true,
     ...(siblingLegacyCredential ? { siblingLegacyCredential } : {}),
+    ...(merge?.devicesBlocked === null && screenApprovedTwins.length > 0 ? { twinScreenOrigin: (row: StoredDevice) => screenApprovedTwins.find(twin =>
+      twin.id === row.id && twin.relay_public_key === row.relay_public_key && twin.token_hash === row.token_hash)?.origin } : {}),
   });
   devices.attachTailnetNodes(tailnetNodes);
   // a join is told to every window of this PC that opens until one of them sees it (server/join-notices.ts)
@@ -634,6 +638,10 @@ export function createServer(
     const { state, executable } = await agentDetector.probe(entry, catalogPlatformHere);
     return { version: state.version, executable };
   }, codexServers);
+  readAgentAliases(async (kind) => {
+    const binary = AGENT_CATALOG.find((candidate) => candidate.id === kind)?.detect.binaries[0];
+    return binary === undefined ? null : agentDetector.aliasTarget(binary);
+  });
   const installFolder = (binary: string): { path: string; mark: string } | null => {
     const entry = AGENT_CATALOG.find((candidate) => candidate.detect.binaries.includes(binary));
     const dirs = entry !== undefined && catalogPlatformHere !== null ? entry.detect.install_dirs?.[catalogPlatformHere] ?? [] : [];
@@ -854,7 +862,7 @@ export function createServer(
   const lockHandler = localConfirms && safetyLog && pcAccount ? lockRoutes({ confirms: localConfirms, store: {
     bound: () => pcAccount.binding() !== null,
     state: () => ({ lock: safetyLog.state().locks.at(-1)?.record.id ?? null, strict: devices.failsClosed }),
-    preview: () => ({ rows: devices.list(null).filter((row) => devices.originOf(row.id)?.from !== "pc").map((row) => ({ id: row.id, label: row.label, origin: devices.originOf(row.id), file: "devices" as const })), grants: ["token", "portal", "tailscale", "open_lan", "loopback"] }),
+    preview: () => ({ rows: devices.list(null).filter((row) => devices.lockOrigin(row.id)?.from !== "pc").map((row) => ({ id: row.id, label: row.label, origin: devices.originOf(row.id), file: "devices" as const })), grants: ["token", "portal", "tailscale", "open_lan", "loopback"] }),
     lock: () => {
       if (safetyLog.appendLock(pcAccount.binding()).outcome !== "applied") return;
       // a code started before the lock pairs nobody after it: it ends in the same turn (T46)
@@ -1132,7 +1140,6 @@ export async function serve(): Promise<void> {
     } else {
       choice = await chooseRuntime({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), env: startEnv });
       setRuntime(choice.runtime);
-      console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
       try {
         herdrCore = await startRuntime(stateDir);
       } catch (err) {
@@ -1150,6 +1157,16 @@ export async function serve(): Promise<void> {
     console.error(`Ovis cannot start: ${err instanceof Error ? err.message : String(err)}.`);
     process.exit(1);
   }
+  // a profile may have marked the folder while the runtime started: looked for again before this server says what it
+  // serves or writes its first file there (telemetry.json); createServer looks once more
+  const markedSince = profile ? null : profileFolderRefusal(stateDir);
+  if (markedSince !== null) {
+    console.error(markedSince);
+    herdrCore?.stop();
+    process.exit(1);
+  }
+  // named after any fallback above, so the line says what this server serves
+  if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
   const updates = connectUpdater();
   const telemetry = new Telemetry({ stateDir, version, env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
@@ -1178,6 +1195,7 @@ export async function serve(): Promise<void> {
   } catch (err) {
     if (err instanceof ProfileFolderError) {
       console.error(err.message);
+      herdrCore?.stop();
       process.exit(1);
     }
     const { code, syscall } = err as { code?: string; syscall?: string };
