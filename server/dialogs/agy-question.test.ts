@@ -41,6 +41,12 @@ test("reads Antigravity 1.5.19's write-in field, which marks no row", () => {
   expect(agyCustomEditorMatches(long, question, new Set(), answer)).toBe(true);
   expect(agyCustomEditorMatches(long, question, new Set(), "another answer")).toBe(false);
   expect(agyWriteInWaits(`${long.trimEnd()}\nuser@host:~$ echo pending\n`)).toBe(false);
+  // an answer that starts with `>` is drawn as 1.5.6 drew its mark
+  const quoted = long.replace(/  a long answer[^\n]*\n  continuation[^\n]*\n/, "  > quoted answer\n");
+  expect(agyCustomEditorMatches(quoted, question, new Set(), "> quoted answer")).toBe(true);
+  expect(agyCustomEditorMatches(quoted, question, new Set(), "quoted answer")).toBe(true);
+  // rows of mixed indent are no field this reader knows
+  expect(agyWriteInWaits(long.replace("\n  continuation", "\n continuation"))).toBe(false);
 });
 
 test("accepts an aligned Antigravity model footer, not indented output", () => {
