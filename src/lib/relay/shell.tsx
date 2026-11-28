@@ -88,19 +88,17 @@ function launchJoinFor(serverId: string): boolean {
 
 /**
  * A PC's new window (new_until, in ms) as this browser last read it from the account's PCs, by PC: a load that opens the PC
- * before it reads them (a launch reopening it) still holds its sessions from any selection made without a tap (#16, C3),
- * with `:before-you` for one added before this device joined (#29: no New PC row for it in the sidebar).
+ * before it reads them (a launch reopening it) still holds its sessions from any selection made without a tap (#16, C3).
+ * An older build kept `:before-you` after the time, which the read leaves aside.
  */
 const NEW_PC = "ovis-new-pc:";
-const BEFORE_YOU = ":before-you";
-function keepNewPc(serverId: string, known: { readonly until: number; readonly beforeYou?: true } | null): void {
-  try { if (known === null) localStorage.removeItem(NEW_PC + serverId); else localStorage.setItem(NEW_PC + serverId, `${known.until}${known.beforeYou ? BEFORE_YOU : ""}`); } catch { /* the account's next read says it again */ }
+function keepNewPc(serverId: string, known: { readonly until: number } | null): void {
+  try { if (known === null) localStorage.removeItem(NEW_PC + serverId); else localStorage.setItem(NEW_PC + serverId, String(known.until)); } catch { /* the account's next read says it again */ }
 }
-function keptNewPc(serverId: string): { readonly until: number; readonly beforeYou?: true } | null {
+function keptNewPc(serverId: string): { readonly until: number } | null {
   try {
-    const kept = localStorage.getItem(NEW_PC + serverId) ?? "";
-    const until = Number(kept.endsWith(BEFORE_YOU) ? kept.slice(0, -BEFORE_YOU.length) : kept || Number.NaN);
-    return Number.isFinite(until) ? { until, ...(kept.endsWith(BEFORE_YOU) ? { beforeYou: true as const } : {}) } : null;
+    const until = Number.parseInt(localStorage.getItem(NEW_PC + serverId) ?? "", 10);
+    return Number.isFinite(until) ? { until } : null;
   } catch { return null; }
 }
 
@@ -349,13 +347,6 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const read = account.state?.kind !== "signing-in";
     if (read) accountRead = true;
     if (read && (account.state?.kind !== "signed-in" || account.state.pcs !== null)) unanswered = false;
-    const hintMethod = account.hintMethodsChange;
-    if (hintMethod?.fromHint === true && hintMethod.error !== null && account.state?.kind === "signed-in" && (unpaired !== null || signInFor !== null)) {
-      unpaired = signInFor = null;
-      keepFrontChosen(true);
-      await showFront();
-      return;
-    }
     // the sign-in a PC's own page asks for stays its screen; signed in on this page (the phone app's sheet, another tab),
     // the page goes on to join that PC as its load would have, once the account's PCs are read (the join is one of them)
     if (unpaired !== null && unpaired === entries && app === null && (shown?.kind === "empty" || shown?.kind === "connecting")) {
@@ -371,14 +362,6 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       else show({ ...shown, account: withRefusal(account.state) });
       return;
     }
-    if (shown?.kind === "failed" && shown.failure === "sign-in-first") {
-      const view = account.state;
-      if ((view?.kind === "signed-out" && view.hint !== undefined)
-        || (view?.kind === "signing-in" && shown.account?.kind === "signed-out" && shown.account.hint !== undefined)) {
-        show({ ...shown, account: view });
-        return;
-      }
-    }
     if (app !== null && last !== null) setPcNewness(heldOf(last));
     if (app === null && shown?.kind === "confirm") show(confirmOf(shown.offer));
     // a launch waiting on its card for the account's PCs goes on once they are read
@@ -389,7 +372,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
    * The account as the sign-in screen draws it: a refusal a web return brought along shows, with its provider, until the
    * next try, whatever sign-in another tab stored meanwhile.
    */
-  const withRefusal = (view: AccountView | null): AccountView | null => refusal !== null && signInFor === null && view?.kind !== "signing-in" && !(view?.kind === "signed-out" && view.hint !== undefined)
+  const withRefusal = (view: AccountView | null): AccountView | null => refusal !== null && signInFor === null && view?.kind !== "signing-in"
     ? { kind: "signed-out", error: refusal, ...(refusalProvider === null ? {} : { provider: refusalProvider }) } : view;
   /**
    * A marked code scanned longer ago than it is good for: the one check every start of its sign-in or pairing goes
@@ -523,7 +506,6 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       signedIn: account.state?.kind === "signed-in", onAskAgain: askAgain,
       ...(account.enabled ? { onSignIn: signInFirst ? signInToPair : unpaired !== null ? signInForPc : account.signIn,
         onSignInAgain: (provider: AccountProvider) => account.signInAgain(provider, entry.serverId ?? undefined),
-        onHintChoice: account.chooseAccountHint, methodsChange: account.hintMethodsChange,
         accountProviders: offered ?? account.providers, onRefreshAccount: () => account.refreshNow() } : {}),
     })))); account.armRefresh();
   };
@@ -1122,9 +1104,9 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // only a read that answered says how new it is: the rows a failed read keeps carry no window
     if (view?.kind === "signed-in" && view.pcs !== null && view.error === null) {
       const row = view.pcs.find((pc) => pc.server_id === serverId);
-      const known: { readonly until: number; readonly beforeYou?: true } | null = row === undefined || !isNewAccountPc(row, Date.now()) ? null
+      const known: { readonly until: number } | null = row === undefined || !isNewAccountPc(row, Date.now()) ? null
         // a window that does not parse may still be open: held for the longest a window lasts
-        : { until: row.new_until_unreadable === true ? Date.now() + 86_400_000 : Date.parse(row.new_until ?? ""), ...(row.admitted_before_you === true ? { beforeYou: true as const } : {}) };
+        : { until: row.new_until_unreadable === true ? Date.now() + 86_400_000 : Date.parse(row.new_until ?? "") };
       keepNewPc(serverId, known);
       return known;
     }

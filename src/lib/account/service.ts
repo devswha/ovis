@@ -245,8 +245,6 @@ export interface DirectoryPc {
    * its new window are the list's, and only its relay and `last_seen_at` are the directory's.
    */
   readonly by_list?: true;
-  /** On such a row, while it is new: the name of the device whose signature brought the PC in, where this device can read it. */
-  readonly added_by?: string;
   /**
    * Never from the account service: this device is in a list of the account, or cannot read the one it has, and that
    * list does not hold the PC (listPcs.ts). The row is the directory's; nothing opens it by itself.
@@ -430,17 +428,14 @@ export class AccountService {
     if (await store.get("generation") !== generation) throw new SignedOutError();
   }
 
-  /** A Connect also needs the same empty slot, even if the sign-in that took it has since been cleared. */
+  /** Only the generation that started a sign-in may install it, including a held re-authentication session. */
   static async storeSignIn(store: AccountStore, session: AccountSession, options: {
     readonly wanted?: (current: AccountSession | undefined) => boolean;
-    readonly connectEpoch?: string | null;
   } = {}): Promise<boolean> {
     if (session.sign_in_generation === undefined) return false;
     let kept = false;
-    await store.updateMany(["session", "generation", "connect_epoch"], (current) => {
-      kept = current.generation === session.sign_in_generation
-        && (options.connectEpoch === undefined || (current.session === undefined && current.connect_epoch === options.connectEpoch))
-        && (options.wanted?.(current.session) ?? true);
+    await store.updateMany(["session", "generation"], (current) => {
+      kept = current.generation === session.sign_in_generation && (options.wanted?.(current.session) ?? true);
       return kept ? { ...current, session } : current;
     });
     return kept;
@@ -582,13 +577,6 @@ export class AccountService {
       methods: (joined.methods as unknown[]).flatMap((method) => ACCOUNT_PROVIDERS.find((provider) => provider === method) ?? []),
       emailHint: isRecord(body) && typeof body.email_hint === "string" && body.email_hint !== "" ? body.email_hint : null,
     };
-  }
-
-  /** When this sign-in was made (GET /v1/session `signed_in_at`, kept by every refresh), in ms; null when the service does not say. */
-  async signedInAt(signal?: AbortSignal): Promise<number | null> {
-    const body = await this.call("GET", "/v1/session", undefined, signal);
-    const at = isRecord(body) && typeof body.signed_in_at === "string" ? Date.parse(body.signed_in_at) : Number.NaN;
-    return Number.isFinite(at) ? at : null;
   }
 
   /**
