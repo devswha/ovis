@@ -13,8 +13,11 @@ export const SettingsQuery = createContext<readonly string[]>([]);
 
 export const SettingsBare = createContext<boolean | "rows">(false);
 
-/** A touch screen with a phone's short side, in either orientation: no wheel, no keyboard, no large screen. */
-const TOUCH_PHONE_QUERY = "(pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 640px)";
+/**
+ * A touch screen with a phone's short side (500px or less; the smallest tablet's is 744), in either orientation:
+ * no wheel, no keyboard, no large screen.
+ */
+const TOUCH_PHONE_QUERY = "(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)";
 
 /** Settings a phone cannot use are left out there, without a word about why. */
 export const useTouchPhone = (): boolean => useMediaQuery(TOUCH_PHONE_QUERY);
