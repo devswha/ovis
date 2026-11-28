@@ -2781,9 +2781,8 @@ export async function agyTranscriptPage(path: string, page: ConversationPage = {
         ...read,
         metadata,
         activity: projection.activity,
-        version: model !== read.metadata.model || reasoning_effort !== read.metadata.reasoning_effort
-          ? answerVersion(read.version, `${model}\0${reasoning_effort}`)
-          : read.version,
+        // a stopped reply ends the turn in the database alone, the ledger unchanged: the version must still move
+        version: answerVersion(read.version, `${model}\0${reasoning_effort}\0${projection.activity}`),
       };
     }, authorized);
   }

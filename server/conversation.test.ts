@@ -4126,6 +4126,9 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).activity).toBe("idle");
     add(8, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "view_file", args: { AbsolutePath: "/fiction.txt" } }] });
     expect((await page()).activity).toBe("working");
+    // a denied file edit, as Agy 1.5.19 words it
+    add(9, "GENERIC", "Encountered error in step execution", { status: "ERROR", error: "permission check failed for write_file \"/fiction.txt\": user denied permission for write_file(/fiction.txt)" });
+    expect((await page()).activity).toBe("idle");
   });
   it("ends activity at the checkpoint a bare /compact writes, as Agy 1.5.19 answers it with nothing else", async () => {
     const request = (text: string) => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfictional\n</ADDITIONAL_METADATA>`;
@@ -4142,9 +4145,13 @@ describe("Agy native ledger through shared paging", () => {
     add(0, "USER_INPUT", "write a long poem");
     // the reply being written is a database step the ledger does not have yet
     db.exec("INSERT INTO steps(idx, status) VALUES (1, 1)");
-    expect((await page()).activity).toBe("working");
+    const working = await page();
+    expect(working.activity).toBe("working");
     db.exec("UPDATE steps SET status = 6 WHERE idx = 1");
-    expect((await page()).activity).toBe("idle");
+    const stopped = await page();
+    expect(stopped.activity).toBe("idle");
+    // the ledger did not change, yet an open Chat revalidating with the old version must be told
+    expect(stopped.version).not.toBe(working.version);
     forgetTranscriptState();
     expect((await page()).activity).toBe("idle");
     add(2, "USER_INPUT", "try again");

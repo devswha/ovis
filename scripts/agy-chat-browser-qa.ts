@@ -93,6 +93,12 @@ try {
   add("GENERIC", "Encountered error in step execution", { status: "ERROR", error: "permission check failed for unsandboxed \"rm fiction.flag\": user denied permission to run command:\nrm fiction.flag" });
   await live.waitFor({ state: "detached" });
   assert.equal(await activity.count(), 0);
+  // a stopped reply never reaches the ledger: only its database row, last, with status 6, tells the open page
+  add("USER_INPUT", "Write a long fictional poem");
+  db.query("INSERT INTO steps(idx, status) VALUES (?, 1)").run(index);
+  await activity.waitFor();
+  db.query("UPDATE steps SET status = 6 WHERE idx = ?").run(index++);
+  await activity.waitFor({ state: "detached" });
   const rewind = index;
   add("USER_INPUT", "Remove this active prompt");
   const removedPrompt = log.getByText("Remove this active prompt", { exact: true });
@@ -111,7 +117,7 @@ try {
   await log.locator(".chat-unavailable-reason").getByText(/couldn't find or read the file .* keeps this conversation in/u).waitFor();
   assert.equal(await log.getByText("Antigravity chat is unavailable. Open Terminal to see activity and tool calls.", { exact: true }).count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS Agy desktop/mobile native activity, live tools, completion, a denied tool, late results, rewind and unavailable-chat reason");
+  console.log("PASS Agy desktop/mobile native activity, live tools, completion, a denied tool, a stopped reply, late results, rewind and unavailable-chat reason");
 } finally {
   const errors: unknown[] = [];
   try { await browser?.close(); } catch (error) { errors.push(error); }

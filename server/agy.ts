@@ -285,8 +285,8 @@ function agyReduce(index: Index, { indices: catalog, stopped }: { indices: Set<n
   // a failed last step is finished, not unfinished: it stays unrendered, yet the end of the turn it tells stands
   const last = retained.at(-1);
   if (last !== visible.at(-1) && last?.activity !== undefined) activity = last.activity;
-  // a reply stopped after the ledger's last step ends that step's turn
-  if (stopped !== null && stopped > (last?.index ?? -1)) activity = "idle";
+  // the database's last step is a stopped reply: its turn is over
+  if (stopped !== null) activity = "idle";
   return { segments, promptStarts, revision: index.revision, indices, activity, model, reasoning_effort };
 }
 
