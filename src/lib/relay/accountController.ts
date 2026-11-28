@@ -226,8 +226,6 @@ export function createAccountController(mount: RelayShellMount, view: {
   let generation = 0;
   let signingOutLocally: Promise<void> | undefined;
   let leaving = false;
-  /** a read of the page asked for while a leave ran (a sign-in made meanwhile): made once the leave ends */
-  let readAfterLeave = false;
   /**
    * The delete or the sign-out of every device pressed for (deleteAccount, signOutEverywhere), until it ends: a sign-out,
    * a sign-in or a leave ends it, and every step of it after a wait (the sign-in again, the second request, what is
@@ -238,8 +236,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
   const changed = async (): Promise<void> => { await view.changed(); armRefresh(); };
   const refresh = async (initial = false, forced = false, registrationJustTried?: AccountSession | "skip"): Promise<void> => {
-    if (leaving) { if (initial || forced) readAfterLeave = true; return; }
-    if (reading?.epoch === generation || (deletion !== undefined && !initial && !forced) || accountService === null || (!initial && !forced && (!view.active() || accountView?.kind !== "signed-in"))) return;
+    if (reading?.epoch === generation || leaving || (deletion !== undefined && !initial && !forced) || accountService === null || (!initial && !forced && (!view.active() || accountView?.kind !== "signed-in"))) return;
     const epoch = generation;
     let current = accountView;
     const live = (): boolean => epoch === generation;
@@ -785,11 +782,7 @@ export function createAccountController(mount: RelayShellMount, view: {
       }
       if (epoch === generation) await changed();
       return { left: false, message: refused.why === "stopped" ? t("The account service cannot change the list right now. To remove a device, use Revoke on each PC.") : t("This device could not leave the account. Try again.") };
-    }).finally(() => {
-      leaving = false;
-      leavingList = null;
-      if (readAfterLeave) { readAfterLeave = false; void refresh(true); }
-    });
+    }).finally(() => { leaving = false; leavingList = null; });
   };
 
   /**
