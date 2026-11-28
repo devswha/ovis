@@ -787,8 +787,9 @@ export function App() {
 
   useMachineGone({ machines, pendingLink, pendingFile, pendingCreate, selectedMachineRef, linkSince, selectionSince, rosterSeq, setLinkLanded, setHeaderNote, selectTargetRef, rosterTick, linkTick });
   const sidebarMachines = useShownMachines({ machines, selectedMachineRef, selectTargetRef, picks, restored: !linkSelects(initialLink) });
-  // a lost carrier is told beside the PC's own row; with no such row drawn (none read yet, or hidden here) the list says it
-  const listError = error ?? (carrierLost !== null && !sidebarMachines.some((machine) => machine.id === "local") ? t("Can't reach the PC. Check your connection, then try again.") : null);
+  // a lost carrier is told beside the PC's own row; with no such row drawn (none read yet, hidden here, or the inbox
+  // shown in the sidebar's place) the list says it
+  const listError = error ?? (carrierLost !== null && (inMode || !sidebarMachines.some((machine) => machine.id === "local")) ? t("Can't reach the PC. Check your connection, then try again.") : null);
   const waitingRosters = useWaitingRosters(sidebarMachines, machines.find((machine) => machine.id === selectedMachineId), activity.status);
   const sessionTally = sessionCountsAcross(waitingRosters);
   const nextWaiting = nextWaitingTarget(waitingRosters, { machineId: selectedMachineId, paneId: selectedPaneId });
