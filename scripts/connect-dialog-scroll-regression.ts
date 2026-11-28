@@ -13,6 +13,7 @@ import { chromium, type Browser } from "playwright-core";
 import { createServer } from "../server/index.ts";
 import { UsageService } from "../server/usage.ts";
 import type { RemoteAccess } from "../shared/protocol.ts";
+import { appContext } from "./app-context.ts";
 import { chromePath } from "./chrome-path.ts";
 import { openPhoneSettings } from "./relay-panel-regression.ts";
 
@@ -40,7 +41,7 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
     port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, usage: new UsageService(undefined, []), registerBridge: false,
     tailnetPcs: { readStatus: async () => status }, sshCandidates: { sshDir, home: stateDir, readStatus: async () => status },
   });
-  const context = await browser.newContext({ viewport: { width: 1280, height: WINDOW_H }, locale: "en-US" });
+  const context = await appContext(browser, { viewport: { width: 1280, height: WINDOW_H } });
   try {
     await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })));
     await context.route("**/api/access", (route) => route.fulfill({ json: SERVED }));
@@ -60,6 +61,9 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
         await panel.locator(".connect-picks").getByRole("button", { name: "box13", exact: true }).waitFor();
         await panel.getByTestId("portal-row").waitFor();
       }
+      // the sign-in is a disabled placeholder until the account's status comes, then the providers: a taller dialog,
+      // centred again, whose tab bar moves up (#4026)
+      if (name === "relay") await panel.locator(".account-providers").getByRole("button", { name: "Continue with GitHub", exact: true }).waitFor();
       const measure = () => page.evaluate((name) => {
         const dialog = document.querySelector(".connect-phone-dialog")!;
         const body = dialog.querySelector<HTMLElement>(".connect-phone-body")!;
