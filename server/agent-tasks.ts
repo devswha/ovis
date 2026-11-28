@@ -172,18 +172,20 @@ export function taskCount(state: SessionTasks, started: number | null, now: numb
 interface Tracked extends SessionTasks {
   pane: HerdrPane & { agent: TaskAgent }; agent: TaskAgent; path: string; started: number | null; owner: string | null; resolvedAt: number;
   ino: number; offset: number; decoder: StringDecoder; partial: string; told: string | null; running: number;
-  /** pi: the folder its runs are kept in, what was read of it, and the session's runs as last read */
-  runs?: string; runCache?: Map<string, { stamp: string; run: PiRun | null }>; piRuns?: PiRun[];
+  /** pi: the folder its runs are kept in, and what was read of it */
+  runs?: string; runCache?: Map<string, { stamp: string; run: PiRun | null }>;
 }
 
-function readPi(tracked: Tracked, now: number): void {
+/** pi: the session's runs, those marked active only unless `all` (the task list's, which shows ended ones too) */
+function readPi(tracked: Tracked, now: number, all = false): PiRun[] {
   tracked.runCache ??= new Map();
-  tracked.piRuns = tracked.runs === undefined ? [] : sessionRuns(readPiRuns(tracked.runs, tracked.runCache), tracked.path);
-  tracked.tasks = new Map(tracked.piRuns.filter((run) => piRunLive(run, now)).map((run) => [run.id, { at: run.startedAt ?? now, due: null }]));
+  const runs = tracked.runs === undefined ? [] : sessionRuns(readPiRuns(tracked.runs, tracked.runCache, all), tracked.path);
+  tracked.tasks = new Map(runs.filter((run) => piRunLive(run, now)).map((run) => [run.id, { at: run.startedAt ?? now, due: null }]));
+  return runs;
 }
 
 function readOn(tracked: Tracked, now: number): void {
-  if (tracked.agent === "pi") return readPi(tracked, now);
+  if (tracked.agent === "pi") { readPi(tracked, now); return; }
   const agent = tracked.agent;
   let fd: number;
   try { fd = openSync(tracked.path, READ_FLAGS); } catch { return; }
@@ -253,8 +255,7 @@ export class AgentTaskStatus {
   piTasksOf(paneId: string): OmoTask[] | null {
     const tracked = this.panes.get(paneId);
     if (tracked?.agent !== "pi") return null;
-    readPi(tracked, this.now());
-    return piSubagentTasks(tracked.piRuns ?? [], this.now());
+    return piSubagentTasks(readPi(tracked, this.now(), true), this.now());
   }
 
   stale(paneId: string): boolean {

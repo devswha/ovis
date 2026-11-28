@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { HerdrPane, OmoTask } from "../shared/protocol.ts";
 import { paneProcessInfo } from "./herdr/client.ts";
 import { processEnviron } from "./omo.ts";
-import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId } from "./pi.ts";
+import { isPiProcess, piTranscriptPath, piUnwrittenHeaderId, processArgv } from "./pi.ts";
 import { processAlive, processStartLowerBound } from "./process-start.ts";
 
 /**
@@ -13,16 +13,23 @@ import { processAlive, processStartLowerBound } from "./process-start.ts";
  * keeps for them: `<temp root>/async-subagent-runs/<run id>/status.json`, which names the parent
  * session (`sessionId`: its file, or its bare id when it is not saved), the run's state, and the
  * pid of the runner that does the work. Its docs ask a host to judge a run by that pid, never by
- * the file's age, and to match the session in both forms. Only the files are read: nothing is
+ * the file's age, and to match the session in both forms. The folder is shared by every session
+ * and kept for 30 days, so a run that works is found by its marker in `.active-runs/`, which the
+ * extension keeps while it is queued or running. Only the files are read: nothing is
  * installed into pi, nothing is asked of it, and a run is never stopped or steered from here.
  */
 const MAX_RUNS = 256;
+/** how many folder names a full read looks at before it keeps the newest MAX_RUNS */
+const MAX_LISTING = 4096;
+const ACTIVE_MARKERS = ".active-runs";
 const MAX_STATUS_BYTES = 256 * 1024;
 const MAX_LISTED = 50;
 /** a runner started this long after its run began is another process that took the pid */
 const PID_SLACK_MS = 60_000;
 /** a run that names no runner (queued, or older) counts as live this long after its last word */
 const NO_PID_LIVE_MS = 3_600_000;
+/** where neither the runner's start nor the boot can be read (Windows), a live pid counts this long after the run began */
+const UNPROVEN_PID_LIVE_MS = 24 * 3_600_000;
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 
 export interface PiRun {
@@ -60,10 +67,10 @@ function scope(value: (name: string) => string | undefined, uid: number | undefi
  * folder (Node's rule) and the scope. `environ` null: this server's own, for a pi whose
  * environment cannot be read (macOS, Windows), which shares the user's temp folder.
  */
-export function piSubagentRunsDir(environ: readonly string[] | null): string {
+export function piSubagentRunsDir(environ: readonly string[] | null, cwd = ""): string {
   const value = (name: string): string | undefined => (environ === null ? process.env[name] : environ.find((word) => word.startsWith(`${name}=`))?.slice(name.length + 1)) || undefined;
   const configured = value("PI_SUBAGENTS_TEMP_ROOT")?.trim();
-  if (configured) return join(resolve(configured), "async-subagent-runs");
+  if (configured) return join(resolve(cwd, configured), "async-subagent-runs");
   let temp = tmpdir();
   if (environ !== null) {
     temp = process.platform === "win32"
@@ -121,22 +128,31 @@ export function piRun(id: string, status: Row): PiRun {
   };
 }
 
+const listed = (path: string, limit: number): string[] => {
+  try { return readdirSync(path).filter((name) => !name.startsWith(".")).slice(0, limit); } catch { return []; }
+};
+
 /**
- * The runs in `dir`, at most MAX_RUNS folders of them, each read again only when its file
- * changed (`cache`, which drops the folders that went). Nothing at all where the folder is not
- * this user's own.
+ * The runs in `dir`, each read again only when its file changed (`cache`, which drops the
+ * folders no longer read): those marked active, and with `all` the newest of the rest by their
+ * file's change, MAX_RUNS in all. Nothing at all where the folder is not this user's own.
  */
-export function readPiRuns(dir: string, cache = new Map<string, { stamp: string; run: PiRun | null }>()): PiRun[] {
+export function readPiRuns(dir: string, cache = new Map<string, { stamp: string; run: PiRun | null }>(), all = false): PiRun[] {
   if (!ownFolder(dir, process.getuid?.())) { cache.clear(); return []; }
-  let names: string[];
-  try { names = readdirSync(dir).filter((name) => !name.startsWith(".")).slice(0, MAX_RUNS); } catch { return []; }
-  const seen = new Set(names);
-  for (const name of cache.keys()) if (!seen.has(name)) cache.delete(name);
+  const stamps = new Map<string, string>();
+  const stamp = (name: string): { stamp: string; at: number } | null => {
+    try { const stat = lstatSync(join(dir, name, "status.json")); return { stamp: `${stat.ino}:${stat.size}:${stat.mtimeMs}`, at: stat.mtimeMs }; } catch { return null; }
+  };
+  for (const name of listed(join(dir, ACTIVE_MARKERS), MAX_RUNS)) { const found = stamp(name); if (found !== null) stamps.set(name, found.stamp); }
+  if (all) {
+    const newest = listed(dir, MAX_LISTING).flatMap((name) => { const found = stamp(name); return found === null ? [] : [{ name, ...found }]; })
+      .sort((a, b) => b.at - a.at);
+    for (const { name, stamp: value } of newest) { if (stamps.size >= MAX_RUNS) break; stamps.set(name, value); }
+  }
+  for (const name of cache.keys()) if (!stamps.has(name)) cache.delete(name);
   const runs: PiRun[] = [];
-  for (const name of names) {
+  for (const [name, stamp] of stamps) {
     const path = join(dir, name, "status.json");
-    let stamp: string;
-    try { const stat = lstatSync(path); stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { cache.delete(name); continue; }
     let known = cache.get(name);
     if (known?.stamp !== stamp) {
       const status = readStatus(path);
@@ -161,7 +177,7 @@ const systemChecks = (): RunChecks => ({ alive: processAlive, startOf: processSt
 /**
  * Whether a run still works: queued or running, with its runner alive, on this boot, and not a
  * later process that took the pid. A run that names no runner counts for NO_PID_LIVE_MS after
- * its last word.
+ * its last word, and one whose runner's start and boot cannot be read for UNPROVEN_PID_LIVE_MS.
  */
 export function piRunLive(run: PiRun, now: number, checks: RunChecks = systemChecks()): boolean {
   if (run.state !== "queued" && run.state !== "running") return false;
@@ -169,7 +185,8 @@ export function piRunLive(run: PiRun, now: number, checks: RunChecks = systemChe
   if (run.bootId !== null && checks.bootId !== null && run.bootId !== checks.bootId) return false;
   if (!checks.alive(run.pid)) return false;
   const started = checks.startOf(run.pid);
-  return started === null || run.startedAt === null || started <= run.startedAt + PID_SLACK_MS;
+  if (started === null) return checks.bootId !== null || now - (run.startedAt ?? 0) < UNPROVEN_PID_LIVE_MS;
+  return run.startedAt === null || started <= run.startedAt + PID_SLACK_MS;
 }
 
 /** The runs of the session whose file is `path`, which pi-subagents names by that file or, unsaved, by its id. */
@@ -219,7 +236,12 @@ export async function resolvePiRuns(pane: HerdrPane): Promise<{ path: string; st
   const processes = info?.foreground_processes ?? [];
   const found = await piTranscriptPath(pane.pane_id, undefined, { processes });
   if (found === null || !("path" in found)) return null;
-  const pis = processes.filter((entry) => typeof entry.pid === "number" && entry.argv?.length && isPiProcess(entry.argv));
-  const pid = pis.length === 1 ? pis[0]!.pid! : null;
-  return { path: found.path, started: null, owner: pid === null ? null : String(pid), runs: piSubagentRunsDir(pid === null ? null : processEnviron(pid)) };
+  const pis = processes.filter((entry) => {
+    if (typeof entry.pid !== "number") return false;
+    const argv = entry.argv?.length ? entry.argv : processArgv(entry.pid);
+    return argv !== null && argv.length > 0 && isPiProcess(argv);
+  });
+  const pi = pis.length === 1 ? pis[0]! : null;
+  const environ = pi === null ? null : processEnviron(pi.pid!);
+  return { path: found.path, started: null, owner: pi === null ? null : String(pi.pid), runs: piSubagentRunsDir(environ, pi?.cwd ?? "") };
 }

@@ -28,7 +28,8 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
     const server_time = new Date().toISOString();
     // Its transcript is found here if the background lookup has not got to it yet
     // (for a second at most: a slow herdr answers with what is known, and the next ask has the rest)
-    if (omo.sessionOf(paneId) === null && claudeAgents.sessionOf(paneId) === null && opencodeAgents.sessionOf(paneId) === null && (taskAgents?.piTasksOf(paneId) ?? null) === null) {
+    let pi = taskAgents?.piTasksOf(paneId) ?? null;
+    if (omo.sessionOf(paneId) === null && claudeAgents.sessionOf(paneId) === null && opencodeAgents.sessionOf(paneId) === null && pi === null) {
       await within(1000, (async () => {
         const begun = opencodeAgents.beginRead();
         const pane = await paneGet(paneId);
@@ -36,6 +37,7 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
         await claudeAgents.ensure(pane);
         if (pane.agent === "pi") await taskAgents?.track(pane);
       })());
+      pi = taskAgents?.piTasksOf(paneId) ?? null;
     }
     for (let tries = 0; tries < 3; tries++) {
       const session = omo.sessionOf(paneId);
@@ -44,8 +46,8 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
         const running = tasks.filter((task) => task.status === "running");
         return jsonResponse({ tasks: [...running, ...tasks.filter((task) => task.status !== "running")], runs: omoRuns(session.cwd, session.sessionId), server_time });
       }
-      const pi = taskAgents?.piTasksOf(paneId) ?? null;
-      if (pi !== null) return jsonResponse({ tasks: pi, runs: [], server_time });
+      // a pane that runs Claude Code or OpenCode now answers for that, whatever pi ran in it before
+      if (pi !== null && claudeAgents.sessionOf(paneId)?.live !== true && opencodeAgents.sessionOf(paneId)?.live !== true) return jsonResponse({ tasks: pi, runs: [], server_time });
       // an OpenCode pane's subagents are its child sessions; of a pane that ran both, the one it runs now
       const opencode = opencodeAgents.sessionOf(paneId);
       if (opencode === null || (!opencode.live && claudeAgents.sessionOf(paneId)?.live === true)) {

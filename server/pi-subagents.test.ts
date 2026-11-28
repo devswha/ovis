@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -39,6 +39,7 @@ describe("pi-subagents runs", () => {
   const checks = (over: Partial<RunChecks> = {}): RunChecks => ({ alive: () => true, startOf: () => now - 1000, bootId: "boot-a", ...over });
   const live = piRun(RUN, { ...running, sessionId: parent, pid: 4242, bootId: "boot-a", startedAt: now });
   const statusOf = (run: typeof live, over?: Partial<RunChecks>) => piSubagentTasks([run], now, checks(over))[0]!.status;
+  const dayOld = { ...live, startedAt: now - 25 * 3_600_000 };
 
   it("list a running run whose runner is alive as running", () => {
     expect(piSubagentTasks([live], now, checks())).toEqual([{
@@ -51,8 +52,9 @@ describe("pi-subagents runs", () => {
     ["its runner is gone", { alive: () => false }],
     ["it was recorded on another boot", { bootId: "boot-b" }],
     ["a later process took its runner's pid", { startOf: () => now + 120_000 }],
+    ["neither its runner's start nor the boot can be read a day after it began", { startOf: (): number | null => null, bootId: null }],
   ] as const)("count a running run as lost when %s", (_, over) => {
-    expect(statusOf(live, over)).toBe("lost");
+    expect(statusOf(dayOld, over)).toBe("lost");
   });
 
   it("read a finished run's end, turns and tools from its status file", () => {
@@ -87,6 +89,8 @@ describe("a pi pane's background count", () => {
     const write = (status: Record<string, unknown>) => writeFileSync(join(runs, RUN, "status.json"), JSON.stringify(status));
     const { bootId: _boot, ...unbooted } = running;
     write({ ...unbooted, sessionId: path, pid: process.pid, startedAt: Date.now() });
+    mkdirSync(join(runs, ".active-runs"));
+    writeFileSync(join(runs, ".active-runs", RUN), "");
     mkdirSync(join(runs, "other"));
     writeFileSync(join(runs, "other", "status.json"), JSON.stringify({ ...unbooted, runId: "other", sessionId: join(root, "elsewhere.jsonl"), pid: process.pid, startedAt: Date.now() }));
     const told: TaskCount[] = [];
@@ -96,8 +100,31 @@ describe("a pi pane's background count", () => {
     expect(status.piTasksOf("p1")?.map((task) => [task.id, task.status])).toEqual([[RUN, "running"]]);
 
     write({ ...complete, sessionId: path });
+    rmSync(join(runs, ".active-runs", RUN));
     status.poll();
     expect(told.at(-1)).toMatchObject({ running: 0, turnRunning: 0 });
     expect(status.piTasksOf("p1")?.map((task) => [task.id, task.status])).toEqual([[RUN, "completed"]]);
+  });
+
+  it("finds its live run among more ended runs than it reads, by the run's active marker", async () => {
+    const root = folder();
+    const runs = join(root, "async-subagent-runs");
+    const path = join(root, "session.jsonl");
+    writeFileSync(path, "");
+    const { bootId: _boot, ...unbooted } = running;
+    for (let n = 0; n < 300; n++) {
+      mkdirSync(join(runs, `old-${n}`), { recursive: true });
+      writeFileSync(join(runs, `old-${n}`, "status.json"), JSON.stringify({ ...complete, runId: `old-${n}`, sessionId: path }));
+    }
+    mkdirSync(join(runs, RUN));
+    writeFileSync(join(runs, RUN, "status.json"), JSON.stringify({ ...unbooted, sessionId: path, pid: process.pid, startedAt: Date.now() }));
+    utimesSync(join(runs, RUN, "status.json"), new Date(0), new Date(0));
+    mkdirSync(join(runs, ".active-runs"));
+    writeFileSync(join(runs, ".active-runs", RUN), "");
+    const told: TaskCount[] = [];
+    const status = new AgentTaskStatus({ resolve: async () => ({ path, started: null, owner: null, runs }), onChange: (_, count) => told.push(count), onReset: () => undefined });
+    await status.track({ pane_id: "p1", agent: "pi" } as HerdrPane);
+    expect(told.at(-1)).toMatchObject({ running: 1 });
+    expect(status.piTasksOf("p1")?.[0]).toMatchObject({ id: RUN, status: "running" });
   });
 });
