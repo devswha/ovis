@@ -45,6 +45,8 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
   try {
     await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" })));
     await context.route("**/api/access", (route) => route.fulfill({ json: SERVED }));
+    // the relay tab's sign-in asks the account service which providers it offers: a fixture, not account.ovis.sh
+    await context.route("https://account.ovis.sh/v1/providers", (route) => route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { providers: ["github", "google", "apple"], device: ["github"] } }));
     await context.route("**/api/portal", (route) => route.request().method() === "GET" ? route.fulfill({ json: PORTAL }) : route.fulfill({ status: 403, json: { error: { code: "fixture" } } }));
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
@@ -61,8 +63,8 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
         await panel.locator(".connect-picks").getByRole("button", { name: "box13", exact: true }).waitFor();
         await panel.getByTestId("portal-row").waitFor();
       }
-      // the sign-in is a disabled placeholder until the account's status comes, then the providers: a taller dialog,
-      // centred again, whose tab bar moves up (#4026)
+      // the sign-in is a disabled placeholder until the providers come, then their buttons: a taller dialog, centred
+      // again, whose tab bar moves up (#4026)
       if (name === "relay") await panel.locator(".account-providers").getByRole("button", { name: "Continue with GitHub", exact: true }).waitFor();
       const measure = () => page.evaluate((name) => {
         const dialog = document.querySelector(".connect-phone-dialog")!;
