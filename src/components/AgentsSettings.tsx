@@ -233,11 +233,12 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
   </>;
 }
 
-function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolean, t: Translate): { text: string; tone: "ok" | "warn" | "none" | "dim" } {
+/** None for an agent whose sign-in is not read: the list holds installed agents only, so Installed would say nothing. */
+function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolean, t: Translate): { text: string; tone: "ok" | "warn" | "none" | "dim" } | null {
   if (usesGeminiApiKey) return { text: t("Using a Gemini API key"), tone: "dim" };
   const state = signInState(entry.provider, entry.accounts, read, entry.missing);
   switch (state.kind) {
-    case "unknown": return { text: t("Installed"), tone: "dim" };
+    case "unknown": return null;
     case "none": return { text: t("Not signed in"), tone: "none" };
     case "unreadable": return { text: t("Sign-in unreadable: {command} is not installed", { command: state.command }), tone: "warn" };
     case "signed-in": return { text: state.count > 1 ? t("Signed in · {count} accounts", { count: state.count }) : state.account ? t("Signed in · {account}", { account: state.account }) : t("Signed in"), tone: "ok" };
@@ -284,7 +285,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
           <AgentMark agent={agent.id} size={22} />
           <span className="agents-summary-text">
             <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
-            <span className={`agents-state is-${line.tone}`}>{line.text}</span>
+            {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
           </span>
           {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
           <ChevronDown className="agents-chevron" aria-hidden="true" />
@@ -321,7 +322,7 @@ function PlanLimits({ watching }: { watching: boolean }) {
   return (
     <SettingsGroup section="plan-limits" className="agents-limits">
       <SettingsRow icon={Gauge} label={t("Plan limits")} description={t("Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.")}
-        condition={<span className="settings-condition">{t("Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.")}</span>} keywords={`${t("Plan limits")} ${t("Show plan limits")} ${t("Meters show")} ${t("Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.")}`} wide reset={settings.showUsage ? ["showUsage", "usageCount"] : ["showUsage"]}>
+        keywords={`${t("Plan limits")} ${t("Show plan limits")} ${t("Meters show")}`} wide reset={settings.showUsage ? ["showUsage", "usageCount"] : ["showUsage"]}>
         <Segmented label={t("Plan limits")} value={settings.showUsage ? settings.usageCount : "off"} onChange={(shown) => update(shown === "off" ? { showUsage: false } : { showUsage: true, usageCount: shown })} options={[{ value: "off", label: t("Off") }, { value: "used", label: t("Used") }, { value: "left", label: t("Remaining") }] as const} />
       </SettingsRow>
       {settings.showUsage && <>
@@ -467,21 +468,22 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
           </div>)}
       </details>}
 
-      <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
+      {/* the accounts are read for the plan limits only: without them the card is left out */}
+      {settings.showUsage && <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
         <SettingsGroup>
           <SettingsRow icon={Users} label={t("Other accounts")} description={t("Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.")}
-            condition={!settings.showUsage ? <span className="settings-condition">{t("Turn on plan limits to see accounts.")}</span> : !local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
+            condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
             {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
         </SettingsGroup>
-        {settings.showUsage && otherProviders.map((id) => <SettingsGroup key={id} className="usage-accounts usage-provider" section={page === null ? undefined : `accounts-${id}`}>
+        {otherProviders.map((id) => <SettingsGroup key={id} className="usage-accounts usage-provider" section={page === null ? undefined : `accounts-${id}`}>
           <div className="settings-item usage-provider-heading">
             <AgentMark agent={PROVIDER_MARK[id]} size={20} /><span>{PROVIDER_NAME[id]}</span>
             <span className="usage-account-count">{providers.filter((entry) => entry.id === id).length}</span>
           </div>
           <ProviderAccounts id={id} providers={providers} removed={removed} onLocalLogin={watching ? undefined : onLocalLogin} onFollow={setSigningIn} />
         </SettingsGroup>)}
-        {settings.showUsage && providers.length === 0 && <p className="settings-note settings-hint">{usage.loading ? t("Loading…") : t("No accounts yet.")}</p>}
+        {providers.length === 0 && <p className="settings-note settings-hint">{usage.loading ? t("Loading…") : t("No accounts yet.")}</p>}
         {hubError && <p className="settings-hint account-error" role="alert">{hubError}</p>}
         {hub?.configured && <SettingsGroup className="usage-connection-card" section="usage-connection">
           <div className="settings-item usage-connection">
@@ -493,7 +495,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
             </div>}
           </div>
         </SettingsGroup>}
-      </section>
+      </section>}
 
       {!watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more" data-section="install">
         <summary className="agents-more-toggle"><ChevronRight className="agents-more-chevron" aria-hidden="true" />{t("Install another agent ({count})", { count: page.installable.length })}</summary>
