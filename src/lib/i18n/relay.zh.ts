@@ -3,11 +3,6 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const RELAY_ZH: Record<string, string> = {
-  "It looks like you already have an account made with {provider}.": "你似乎已经用 {provider} 创建过账户。",
-  "Sign in with {provider} and it will be connected to the same account.": "用 {provider} 登录即可关联到同一个账户。",
-  "Sign in with {provider} to connect": "用 {provider} 登录并关联",
-  "Create a new account": "创建新账户",
-  "This {provider} account has no Ovis account.": "这个 {provider} 账户没有对应的 Ovis 账户。",
   "Ovis cannot use the camera. Allow it in the phone's Settings, under Apps, Ovis, Permissions.": "Ovis 无法使用相机。请在手机的设置 → 应用 → Ovis → 权限中允许。",
   "Removed|pc state": "已移除",
   "On|pc state": "已开启",
@@ -223,4 +218,5 @@ export const RELAY_ZH: Record<string, string> = {
   "This device's time in your account is over": "此设备在账户中的使用时间已结束",
   "It was added for a limited time. To go on, add it again from a device of your account.": "此设备只被添加了一段时间。要继续使用，请从账户的其他设备重新添加。",
   "Whether the other devices left your account is not known yet, and nobody was signed out. Try again in a moment.": "还不知道其他设备是否已离开你的账户，也没有设备退出登录。请稍后重试。",
+  "New PC": "新电脑",
 };
