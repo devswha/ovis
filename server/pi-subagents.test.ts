@@ -31,6 +31,13 @@ describe("pi-subagents completion records", () => {
     expect(cards[0]!.tasks[0]!.result).toContain("**Total: 2 files**");
     expect(cards[0]!.tasks[0]!.result).not.toContain("Parent action:");
   });
+
+  it("give each run of a grouped notice its own block of the text", () => {
+    const content = "Background tasks completed (2): **scout**, **worker**\n\n1. scout\nfound two files\n\n2. worker\nbuild failed: exit 1\n\nParent action: resume.";
+    const notice = { type: "custom_message", customType: "subagent-notify", display: false, content, details: { runs: [{ agent: "scout", status: "completed", runId: "a" }, { agent: "worker", status: "failed", runId: "b" }] } };
+    const tasks = parseOmpTranscript(JSON.stringify(notice), Infinity).flatMap((turn) => turn.parts).flatMap((part) => part.kind === "task_result" ? part.tasks : []);
+    expect(tasks.map((task) => [task.id, task.status, task.result])).toEqual([["a", "completed", "1. scout\nfound two files"], ["b", "failed", "2. worker\nbuild failed: exit 1"]]);
+  });
 });
 
 describe("pi-subagents runs", () => {
@@ -55,6 +62,10 @@ describe("pi-subagents runs", () => {
     ["neither its runner's start nor the boot can be read a day after it began", { startOf: (): number | null => null, bootId: null }],
   ] as const)("count a running run as lost when %s", (_, over) => {
     expect(statusOf(dayOld, over)).toBe("lost");
+  });
+
+  it("leave out a start the clock cannot hold rather than fail the list", () => {
+    expect(piSubagentTasks([{ ...live, startedAt: 1e20 }], now, checks())[0]).toMatchObject({ started_at: null });
   });
 
   it("read a finished run's end, turns and tools from its status file", () => {

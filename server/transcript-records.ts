@@ -315,20 +315,22 @@ export function omoTaskResults(value: unknown, titles: ReadonlyMap<string, strin
  * `custom_message` (`subagent-notify`, `display: false`) whose `details.runs` has one entry per run
  * that ended, in the order of its text: the record its docs name for rebuilding what ran. Its text
  * is what the parent reads, the runs' output included; the paragraph telling the parent what to do
- * next is the extension's, not the run's. A notice for several runs carries that text on its first.
+ * next is the extension's, not the run's. A notice for several runs gives each its own block, which
+ * starts `<n>. <agent>` in the order of `details.runs`; where one cannot be found, no run is given text.
  */
 export function piSubagentResults(value: unknown, titles: ReadonlyMap<string, string>): OmoTaskResult[] | null {
   const entry = record(value);
   const details = record(entry.details);
   if (entry.type !== "custom_message" || entry.customType !== "subagent-notify" || !Array.isArray(details.runs)) return null;
   const said = typeof entry.content === "string" ? entry.content.split(/\n\nParent action:/)[0]!.trim() : "";
+  const texts = details.runs.length === 1 ? [said] : groupedTexts(said, details.runs.map((run) => label(record(run).agent) ?? ""));
   const tasks = details.runs.flatMap((value, index): OmoTaskResult[] => {
     const run = record(value);
     const agent = label(run.agent);
     const raw = label(run.status);
     const id = label(run.runId) ?? `${index}`;
     if (raw === null) return [];
-    const result = index === 0 ? said : "";
+    const result = texts[index] ?? "";
     return [{
       id,
       title: titles.get(id) ?? agent ?? id,
@@ -344,6 +346,18 @@ export function piSubagentResults(value: unknown, titles: ReadonlyMap<string, st
     }];
   });
   return tasks.length > 0 ? tasks : null;
+}
+
+function groupedTexts(text: string, agents: string[]): string[] {
+  const lines = text.split("\n");
+  const starts: number[] = [];
+  for (const [index, agent] of agents.entries()) {
+    const from = (starts.at(-1) ?? -1) + 1;
+    const at = lines.findIndex((line, n) => n >= from && line.startsWith(`${index + 1}. ${agent}`));
+    if (at < 0 || agent === "") return [];
+    starts.push(at);
+  }
+  return starts.map((start, index) => lines.slice(start, starts[index + 1] ?? lines.length).join("\n").trim());
 }
 
 /**

@@ -199,7 +199,7 @@ export function sessionRuns(runs: readonly PiRun[], path: string): PiRun[] {
   return runs.filter((run) => run.session !== null && (names.has(run.session) || (id !== null && piUnwrittenHeaderId(run.session) === id)));
 }
 
-const iso = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
+const iso = (ms: number | null): string | null => { const at = ms === null ? null : new Date(ms); return at === null || Number.isNaN(at.getTime()) ? null : at.toISOString(); };
 
 /** The session's runs as the task list has them: those that run first, then the newest, MAX_LISTED in all. */
 export function piSubagentTasks(runs: readonly PiRun[], now: number, checks: RunChecks = systemChecks()): OmoTask[] {
