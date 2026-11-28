@@ -316,8 +316,8 @@ export function guardedHost(port: TerminalPort): Host {
         modesOn = true;
         holding();
         send(encoder.encode(ENTER));
-        // a terminal gone at ENTER was told to the end listeners, and one of them may have left already
-        if (state === "entered") port.startReading(take);
+        // a terminal gone at ENTER was told to the end listeners, which give it back now or later: nothing is read from it
+        if (state === "entered" && !gone) port.startReading(take);
       } catch (error) {
         entering = false;
         // the first error is the one enter reports; one the restore meets after it is not

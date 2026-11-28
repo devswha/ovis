@@ -230,6 +230,17 @@ describe("gone after hang-up", () => {
     expect({ ends, reading: host.reading(), hooked: host.hooked(), last: host.log().at(-1) }).toEqual({ ends: [{ kind: "gone", why: "write-failed" }], reading: false, hooked: false, last: "raw off" });
   });
 
+  it("an ENTER that finds the terminal gone reads nothing while an end listener gives the terminal back later", async () => {
+    const host = new HeadlessHost();
+    const given = Promise.withResolvers<void>();
+    host.onEnd(() => { void Promise.resolve().then(() => { host.leave(); given.resolve(); }); });
+    host.failWrites("EIO");
+    expect(host.enter()).toBe(true);
+    expect(host.reading()).toBe(false);
+    await given.promise;
+    expect(host.reading()).toBe(false);
+  });
+
   it("a hang-up after a failed write ends the process without reporting gone a second time", () => {
     const host = new HeadlessHost();
     const ends: unknown[] = [];
