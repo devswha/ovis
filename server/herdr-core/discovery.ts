@@ -106,13 +106,13 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
       if (seen.has(bin)) continue;
       seen.add(bin);
       if (!isFile(bin)) continue;
-      const refused = named ? null : harmless === null ? insideProfile(bin, profile) : trustRefusal(bin, harmless, false, acl);
-      if (refused !== null) {
-        options.onRefused?.(bin, refused);
+      const checked = named ? { bin, refused: null } : harmless === null ? insideProfile(bin, profile) : { bin, refused: trustRefusal(bin, harmless, false, acl) };
+      if (checked.refused !== null) {
+        options.onRefused?.(bin, checked.refused);
         continue;
       }
-      const version = await (options.version ?? hcVersion)(bin, probing(), timeoutMs);
-      if (version !== null) return { bin, version };
+      const version = await (options.version ?? hcVersion)(checked.bin, probing(), timeoutMs);
+      if (version !== null) return { bin: checked.bin, version };
     }
     return null;
   };
@@ -143,20 +143,22 @@ export async function findHc(options: FindHcOptions = {}): Promise<FoundHc | nul
 }
 
 /**
- * Windows: null when `bin` is inside the user's profile, which only they, SYSTEM and administrators
- * may write, both as written (what is stored and run later) and with links and junctions followed;
- * else why not. Elsewhere on a drive, a folder made at its top inherits Modify for every signed-in
- * account, so a junction there could be pointed elsewhere after the check.
+ * Windows: `bin` with its links and junctions followed, when it is inside the user's profile, which
+ * only they, SYSTEM and administrators may write, both as written and followed; else why not.
+ * Elsewhere on a drive, a folder made at its top inherits Modify for every signed-in account, so a
+ * junction there could be pointed elsewhere after the check: what is probed and run is the followed
+ * path, which no link on the way (one through such a folder and back included) can redirect.
  */
-function insideProfile(bin: string, home: string): string | null {
+function insideProfile(bin: string, home: string): { bin: string; refused: string | null } {
   const inside = (from: string, to: string) => {
     const rel = relative(from, to);
     return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
   try {
-    return inside(resolve(home), resolve(bin)) && inside(realpathSync(home), realpathSync(bin)) ? null : `${bin} is outside your profile folder, where another account may have put it`;
+    const real = realpathSync(bin);
+    return inside(resolve(home), resolve(bin)) && inside(realpathSync(home), real) ? { bin: real, refused: null } : { bin, refused: `${bin} is outside your profile folder, where another account may have put it` };
   } catch (error) {
-    return `${bin} could not be checked (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
+    return { bin, refused: `${bin} could not be checked (${(error as NodeJS.ErrnoException).code ?? String(error)})` };
   }
 }
 

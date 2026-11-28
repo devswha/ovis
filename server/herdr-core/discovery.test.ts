@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAbsolute, relative } from "node:path";
@@ -256,6 +256,23 @@ it.skipIf(process.platform !== "linux")("on Windows runs only an hc inside the u
   // a HOME the environment sets is not the profile: with no USERPROFILE the OS's answer is
   expect(await findHc({ env: { PATH: outside, HOME: outside }, platform: "win32", loginShellPath: async () => null, usualDirs: [] })).toBeNull();
   expect(existsSync(marker)).toBe(false);
+});
+
+it.skipIf(process.platform !== "linux")("on Windows keeps the real path it checked, so a link through a folder outside the profile cannot be repointed after the probe", async () => {
+  const { root } = scratch();
+  const home = join(root, "home");
+  planted(join(home, "real"), 0o755, join(root, "ran-home"));
+  const real = join(home, "real", "hc.exe");
+  writeFileSync(real, readFileSync(join(home, "real", "hc")), { mode: 0o755 });
+  // the profile -> a folder another account can write -> back into the profile
+  mkdirSync(join(root, "shared"), { mode: 0o755 });
+  symlinkSync(real, join(root, "shared", "hc.exe"));
+  symlinkSync(join(root, "shared"), join(home, "tools"));
+  chmodSync(join(root, "shared"), 0o777);
+  try {
+    const found = await findHc({ env: { PATH: join(home, "tools") }, home, platform: "win32", loginShellPath: async () => null, usualDirs: [] });
+    expect(found).toEqual({ bin: realpathSync(real), version: "0.1.99" });
+  } finally { chmodSync(join(root, "shared"), 0o755); }
 });
 
 it.skipIf(!unix)("says which entry a refused candidate fails on, and which rule", () => {
