@@ -4350,6 +4350,18 @@ describe("Agy native ledger through shared paging", () => {
     try { expect(await page().catch((error: unknown) => error)).toBeInstanceOf(ConversationUnavailable); }
     finally { spy.mockRestore(); }
   });
+  it("rejects a page that took a stop the ledger gained a line for while its catalog was read", async () => {
+    add(0, "USER_INPUT", "one");
+    add(1, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 99" } }] });
+    // a background command Agy cancels: its RUNNING line lands after the scan, its status 6 before the catalog read
+    const spy = duringCatalog(1, () => {
+      db.query("INSERT INTO steps(idx, status) VALUES (2, 6)").run();
+      appendFileSync(path, row(2, "GENERIC", "Tool is running as a background task", { status: "RUNNING" }));
+    });
+    try { expect(await page().catch((error: unknown) => error)).toBeInstanceOf(ConversationUnavailable); }
+    finally { spy.mockRestore(); }
+    expect((await page()).activity).toBe("working");
+  });
   it("reads a longer in-place Agy ledger rewrite after a WAL checkpoint", async () => {
     db.exec("PRAGMA journal_mode=WAL");
     add(0, "USER_INPUT", "old");

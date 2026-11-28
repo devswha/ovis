@@ -324,7 +324,9 @@ async function agyHistoryRead<T>(path: string, read: (projection: AgyProjection,
     const after = statSync(path), pinned = fstatSync(fd);
     if (before.dev !== after.dev || before.ino !== after.ino || pinned.size < before.size
       || (pinned.size === before.size && (pinned.mtimeMs !== before.mtimeMs || pinned.ctimeMs !== before.ctimeMs))
-      || projection.indices.some((index) => !current.indices.has(index))) throw new AgyUnavailable();
+      || projection.indices.some((index) => !current.indices.has(index))
+      // a stop is taken for ledger-less against the scan: a ledger that grew meanwhile may hold its line
+      || current.stopped !== catalog.stopped || (catalog.stopped !== null && pinned.size !== before.size)) throw new AgyUnavailable();
     return result;
   } finally { closeSync(fd); }
 }
