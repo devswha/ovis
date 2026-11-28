@@ -74,7 +74,8 @@ export function agyWriteInWaits(screen: string): boolean {
 
 /**
  * The open `Write-in...` editor: its `Your answer:` label (the nearest above the hint, however many rows a long answer
- * wraps onto) and its input rows, with the first row's `> ` taken off.
+ * wraps onto) and its input rows, with the first row's `> ` taken off. Antigravity 1.5.19 marks no row: the field is
+ * empty rows, or the answer indented two spaces on every row it wraps onto, and that indent is taken off instead.
  */
 function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; rows: string[] } | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
@@ -87,8 +88,9 @@ function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: numbe
   const rows = lines.slice(answerIndex + 1, hintIndex);
   while (rows.at(-1)?.match(/^ *$/)) rows.pop();
   const first = rows[0];
-  if (first === undefined || !/^\s*>/.test(first)) return null;
-  rows[0] = first.replace(/^\s*> ?/, "");
+  if (first !== undefined && /^\s*>/.test(first)) rows[0] = first.replace(/^\s*> ?/, "");
+  else if (rows.every((row) => /^ {2}\S/.test(row))) rows.forEach((row, at) => { rows[at] = row.slice(2); });
+  else return null;
   // The last row can be padded with spaces. A row that wraps still carries its trailing text.
   const last = rows.at(-1);
   if (last !== undefined) rows[rows.length - 1] = last.replace(/ +$/, "");
