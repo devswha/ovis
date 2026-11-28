@@ -49,6 +49,10 @@ describe("renderedClipboardPayload", () => {
     ])).toBe("<pre><code>HEAD</code></pre><p>Outside</p>");
   });
 
+  test("keeps a hidden break that is there for a copy alone", () => {
+    expect(html([element("P", [text("Chart"), element("BR", [], { hidden: "" }), text("Title")])])).toBe("<p>Chart<br>Title</p>");
+  });
+
   test("keeps a selected file button's text and an image's fallback label", () => {
     expect(html([element("P", [
       element("BUTTON", [element("CODE", [text("main.ts")])], { class: "markdown-file" }),
