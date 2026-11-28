@@ -1,6 +1,6 @@
 /** Native Codex rollouts contain both display events and model context. */
 import { constants as sqliteConstants, Database } from "bun:sqlite";
-import { closeSync, existsSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath, { isAbsolute, join, type PlatformPath } from "node:path";
@@ -735,10 +735,18 @@ function compressedRollout(path: string, codexHome: string): boolean {
   try {
     const plain = withoutVerbatimPrefix(path).replace(/\.zst$/, "");
     if (!plain.endsWith(".jsonl") || existsSync(plain)) return false;
-    const canonical = realpathSync(`${plain}.zst`);
-    return rolloutInsideStore(realpathSync(join(codexHome, "sessions")), canonical) && statSync(canonical).isFile();
+    // the row's own folder inside the store, and there a regular file Codex wrote (no link out of or into it) that
+    // opens as a zstd frame
+    const zst = join(realpathSync(nodePath.dirname(plain)), `${nodePath.basename(plain)}.zst`);
+    if (!rolloutInsideStore(realpathSync(join(codexHome, "sessions")), zst) || !lstatSync(zst).isFile()) return false;
+    const magic = Buffer.alloc(4);
+    const fd = openSync(zst, "r");
+    try { readSync(fd, magic, 0, 4, 0); } finally { closeSync(fd); }
+    // Codex makes it plain again before it appends to it: a `.jsonl` back since the first look is a live rollout
+    return magic.equals(ZSTD_MAGIC) && !existsSync(plain);
   } catch { return false; }
 }
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
 /** File access is constrained by canonical paths, including symlink targets. */
 export function codexRolloutPath(path: string, codexHome: string): string | null {

@@ -3998,6 +3998,29 @@ describe("a Codex pane whose last answer is shorter than 64 letters and digits b
     expect(await resolve()).toBe(path);
   });
 
+  it("takes no short answer beside a row only made to look compressed: outside the store, or not a zstd frame", async () => {
+    foreground = live;
+    writeRollout(path, thread, turn("t1", asked, "ok"));
+    screen = footed([`› ${asked}`], ["• ok"]);
+    const inside = folderThread(otherThread, turn("t9", asked, "ok"));
+    // a `.jsonl` named outside the store whose `.zst` beside it links to a rollout inside
+    const outside = join(root, "elsewhere", "rollout-outside.jsonl");
+    mkdirSync(join(root, "elsewhere"), { recursive: true });
+    writeFileSync(`${inside}.zst`, Bun.zstdCompressSync(fs.readFileSync(inside)));
+    symlinkSync(`${inside}.zst`, `${outside}.zst`);
+    rmSync(inside);
+    const db = new Database(join(home, "state_5.sqlite"));
+    db.query("UPDATE threads SET rollout_path = ? WHERE id = ?").run(outside, otherThread);
+    db.close();
+    expect(await resolve()).toBeNull();
+    // inside the store, a `.zst` that is no zstd frame
+    const reset = new Database(join(home, "state_5.sqlite"));
+    reset.query("UPDATE threads SET rollout_path = ? WHERE id = ?").run(inside, otherThread);
+    reset.close();
+    writeFileSync(`${inside}.zst`, "not a zstd frame");
+    expect(await resolve()).toBeNull();
+  });
+
   it.skipIf(process.getuid?.() === 0)("takes no short answer while a thread's rollout cannot be read (the pane's own)", async () => {
     foreground = live;
     writeRollout(path, thread, turn("t1", asked, "ok"));
