@@ -135,10 +135,10 @@ export function agedReport(held: HeldReport, since: number): UsageReport {
 }
 
 export function recordedNote(usage: ShownUsage, now: number): readonly string[] | null {
-  if (usage.readOn !== undefined) return [t("Read on {pc}, {when}", { pc: usage.readOn, when: lastSeen(usage.checked_at, now) })];
-  if (!usage.recorded) return null;
+  const readOn = usage.readOn === undefined ? [] : [t("Read on {pc}, {when}", { pc: usage.readOn, when: lastSeen(usage.checked_at, now) })];
+  if (!usage.recorded) return readOn.length > 0 ? readOn : null;
   const by = t("Recorded by {tool}, {when}", { tool: recorderName(usage.recorded.by), when: lastSeen(usage.checked_at, now) });
-  return usage.recorded.stale ? [by, t("It may have changed since.")] : [by];
+  return [...readOn, by, ...(usage.recorded.stale ? [t("It may have changed since.")] : [])];
 }
 
 /**
@@ -263,7 +263,7 @@ function writeStored(key: string, value: Record<string, unknown>): void {
 }
 
 /** Only an account the PC names by its provider's account ID is the same account on another PC: one keyed by its place (`id@hash`) is not. */
-const sharedKey = (usage: ProviderUsage): boolean => usage.key.startsWith(`${usage.id}:`);
+const sharedKey = (usage: ProviderUsage): boolean => usage.key.startsWith(`${usage.id}:`) && !isHubAccount(usage);
 
 /** When a reading was made, on this device's clock: its age as the PC saw it, back from when the device heard it. */
 function readAtOnDevice(held: HeldReport, checkedAt: string): number {
@@ -314,6 +314,16 @@ export function sharedReport(report: UsageReport, held: HeldReport, pc: UsagePc)
  */
 export function isUsageHidden(hidden: readonly string[], key: string): boolean {
   return readStored<boolean>(HIDDEN_KEY)[key] ?? hidden.includes(key);
+}
+
+/**
+ * This PC's hidden list with the device's last choices for the accounts it lists, or null when it already agrees: saved,
+ * the PC's server stops reading an account hidden on another PC as well (#3333).
+ */
+export function hiddenOnThisPc(hidden: readonly string[], keys: readonly string[]): string[] | null {
+  const chosen = keys.filter((key) => isUsageHidden(hidden, key) !== hidden.includes(key));
+  if (chosen.length === 0) return null;
+  return [...hidden.filter((key) => !chosen.includes(key)), ...chosen.filter((key) => !hidden.includes(key))];
 }
 
 export function rememberHiddenChoice(key: string, hidden: boolean): void {

@@ -7,7 +7,7 @@ import type { ProviderUsage, UsageCredits, UsageWindow } from "../../shared/prot
 import { useT, type Translate } from "../lib/i18n.ts";
 import { useSettings, type UsageCount, type UsageGlance } from "../lib/settings.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
-import { canSignInAgain, creditsText, formatPercent, formatResetIn, glanceWindow, HIGH_PERCENT, isUsageHidden, meterPercent, meterText, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
+import { canSignInAgain, creditsText, formatPercent, formatResetIn, glanceWindow, hiddenOnThisPc, HIGH_PERCENT, isUsageHidden, meterPercent, meterText, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { UsageSignInAgain } from "./UsageLocalLogin.tsx";
 import { UsageSignInDialog } from "./UsageSignInDialog.tsx";
@@ -134,9 +134,15 @@ function Provider({ usage, now, count, onLocalLogin, onFollow, watching }: { usa
 /** `watching`: a watching device is not offered what it cannot turn on or sign in to */
 export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a sign-in tab; a watching device has none */ readonly onLocalLogin?: (paneId: string) => void; readonly watching?: boolean }) {
   const t = useT();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const { report, loading, refresh } = useUsage(settings.showUsage);
   const [open, setOpen] = useState(false);
+  // an account hidden or shown on another PC from this device is hidden or shown here too, and this PC's server told
+  const listed = report?.providers.map((usage) => usage.key).join("\n") ?? "";
+  useEffect(() => {
+    const next = listed === "" ? null : hiddenOnThisPc(settings.usageHidden, listed.split("\n"));
+    if (next !== null) update({ usageHidden: next });
+  }, [listed, settings.usageHidden, update]);
   const shown = report ? orderProviders(report.providers, settings.usageOrder).filter((usage) => !isUsageHidden(settings.usageHidden, usage.key)) : [];
   const drawn = settings.showUsage && shown.length > 0;
   usePhoneSheetBack(() => setOpen(false), open && drawn);
