@@ -19,12 +19,12 @@
 import type { AcpChildren } from "../acp/children.ts";
 import { servedStatus, type CodexServers } from "../approvals/codex.ts";
 import { codexDisagrees, sendCodexTextAsData } from "../command-data-send.ts";
-import { AGENT_PICKER_MESSAGE, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
+import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, ClaudeDialogRefusal, claudeDialogWaiting, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE } from "./terminal-process.ts";
 import type { AttachmentView, TerminalSighting } from "./terminals.ts";
-import type { ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../shared/protocol.ts";
+import type { AgentStatus, ClientMessage, HerdrPane, PendingMessage, PendingRemoval, SessionSnapshot } from "../../shared/protocol.ts";
 import { typingGuards } from "../input-guard.ts";
 import { claudeForegroundSession, isClaudeProcess } from "../claude-store.ts";
 import { HerdrError, type HerdrFailureView, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, type ProcessInfo } from "../herdr/client.ts";
@@ -141,7 +141,7 @@ const TYPED_WHILE_WAITING = { code: "typed_while_waiting", message: "Something w
 const FIRST_MESSAGE_RECEIPTS = 8;
 
 export function createPendingDelivery({ options, clients, attachments, sight, serialize, lastTyped, typedInto = () => 0, submitText, authorizeSocket, clientSnapshot, omo, queueHeld = () => false, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, TYPED_SETTLE_MS }: {
-  options: { acp?: Pick<AcpChildren, "forPane"> | null; pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string; codexHome?: string;
+  options: { acp?: Pick<AcpChildren, "forPane"> | null; pendingStartTimeoutMs?: number; piReceiptLimit?: number; submitDeadlineMs?: number; submitDelayMs?: number; ompReportPollMs?: number; ompStartupMs?: number; claudeDialogPollMs?: number; openCodeStateDir?: string; codexHome?: string;
     codexServers?: Pick<CodexServers, "steerTarget">; stateDir?: string; herdrFailure?: HerdrFailureView };
   clients: Set<Client>;
   attachments: ReadonlyMap<string, AttachmentView>;
@@ -1082,7 +1082,11 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       const fault = error instanceof HerdrError && error.code === "submit_changed" ? pendingFault(error, options.herdrFailure)
         : wrote ? { code: "submit_changed", message: "Pending-message delivery could not be confirmed. Check the terminal before sending again." } : pendingFault(error, options.herdrFailure);
       const unannounced = !wrote && error instanceof CodexOwnScreenRefusal;
-      if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) pending.observe(paneId, "blocked", mark);
+      if (automatic && !wrote && fault.code === "agent_blocked" && !unannounced) {
+        const before = pending.current(paneId);
+        pending.observe(paneId, "blocked", mark);
+        if (error instanceof ClaudeDialogRefusal && before !== undefined && pending.current(paneId) === "blocked") waitForClaudeDialog(paneId, before, mark);
+      }
       if (queued && !wrote && error instanceof InputDraftError && error.identity) return { ok: false, ...fault, refusal: { draft: error.draft, box: error.box, identity: error.identity } };
       return { ok: false, ...fault, ...(unannounced ? { unannounced } : {}) };
     } finally { piCapacity.release(piReservation); }
@@ -1154,6 +1158,31 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     });
   }
   const drainAgain = new Set<string>();
+  const claudeDialogWaits = new Set<string>();
+  /**
+   * A queued message refused for a dialog Claude's PID record names (ClaudeDialogRefusal) left the pane read blocked,
+   * and herdr, which reported Claude at rest throughout, tells no event when the dialog closes. So the record is read
+   * again until it names no dialog: the pane is then read as it was (`before`) and its queue drained. A status event
+   * since (`mark` moved), or the pane's queue emptied, ends the wait: the queue goes on as that event or end says. Past
+   * CLAUDE_DIALOG_WAIT_MS the record is no longer read, and the message waits for the pane's next status event.
+   */
+  function waitForClaudeDialog(paneId: string, before: AgentStatus, mark: number): void {
+    if (claudeDialogWaits.has(paneId)) return;
+    claudeDialogWaits.add(paneId);
+    const waiting = (): boolean => pending.holds(paneId) && pending.mark(paneId) === mark && pending.current(paneId) === "blocked";
+    const deadline = Date.now() + CLAUDE_DIALOG_WAIT_MS;
+    void (async () => {
+      while (Date.now() < deadline) {
+        await Bun.sleep(options.claudeDialogPollMs ?? CLAUDE_DIALOG_POLL_MS);
+        if (!waiting()) return;
+        if (await claudeDialogWaiting(paneId) !== null) continue;
+        if (!waiting()) return;
+        pending.observe(paneId, before, mark);
+        if (pendingDrains.has(paneId)) drainAgain.add(paneId); else drainPending(paneId);
+        return;
+      }
+    })().finally(() => claudeDialogWaits.delete(paneId));
+  }
   /**
    * A first message whose pane ended while it was on its way (since `since`) goes with the pane after all, once its
    * send has ended. The pane's end could not take it then (holdPendingPane discards what is not on its way), and no

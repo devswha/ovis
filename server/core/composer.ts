@@ -368,9 +368,27 @@ async function refuseClaudeDialog(paneId: string, screen: string): Promise<void>
     while (blank < lines.length && lines[lines.length - 1 - blank]!.trim() === "") blank++;
     if (rows === undefined || (claudeBoxRows(screen) ?? 0) + blank <= rows) return;
   }
-  const waiting = await claudeProcesses(paneId).then((processes) => claudeForegroundWaiting(processes), () => null);
-  if (waiting !== null) throw new HerdrError("agent_blocked", `Claude Code is waiting in the terminal (${waiting}); answer or close it there, then send`);
+  const waiting = await claudeDialogWaiting(paneId);
+  if (waiting !== null) throw new ClaudeDialogRefusal(`Claude Code is waiting in the terminal (${waiting}); answer or close it there, then send`);
 }
+
+/** What the pane's Claude says in its PID record it waits on in its terminal, or null (also when the lookup fails). */
+export function claudeDialogWaiting(paneId: string): Promise<string | null> {
+  return claudeProcesses(paneId).then((processes) => claudeForegroundWaiting(processes), () => null);
+}
+
+/**
+ * `agent_blocked` for a dialog Claude's PID record names (refuseClaudeDialog). herdr reports Claude at rest under it and
+ * says nothing when it closes, so a queued message refused for it is tried again once the record stops naming it.
+ */
+export class ClaudeDialogRefusal extends HerdrError {
+  constructor(message: string) { super("agent_blocked", message); }
+}
+
+/** How often a queued message refused for a Claude dialog reads Claude's PID record again. */
+export const CLAUDE_DIALOG_POLL_MS = 2_000;
+/** How long that message reads the record before it is left to the pane's next status event. */
+export const CLAUDE_DIALOG_WAIT_MS = 10 * 60_000;
 
 /**
  * Claude puts the chat's last message back as typed text when the send right after it is cancelled.
