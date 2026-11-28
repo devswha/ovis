@@ -346,8 +346,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
 
   const settingsActions = useMemo(() => {
     const icons = new Map(settingsPages.map(({ id, icon }) => [id, icon]));
-    // Other accounts is drawn only beside the plan limits
-    const entries = settingsPageEntries(t).filter(({ id, section }) => icons.has(id) && (section !== "other-accounts" || settings.showUsage));
+    const entries = settingsPageEntries(t).filter(({ id }) => icons.has(id));
     const pageLabel = new Map(entries.filter((entry) => entry.section === undefined).map((entry) => [entry.id, entry.label]));
     return entries.map(({ id, section, label, aliases }) => ({ action: {
       id: section === undefined ? `settings-${id}` : `settings-${id}-${section}`,
@@ -356,7 +355,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
       icon: icons.get(id) ?? Settings,
       run: () => { requestSettingsPage({ page: id, section }); actions.openSettings(); },
     } satisfies PaletteAction, aliases }));
-  }, [actions, settingsPages, settings.showUsage, t]);
+  }, [actions, settingsPages, t]);
   const aliasesByAction = useMemo(() => actionAliases(t), [t]);
   const selectedWorkspace = selectedPane?.workspace_id ?? null;
   const moveActions = useMemo<PaletteAction[]>(() => selectedTab === null || selectedWorkspace === null || tabPanes !== 1 || !moveOffered ? [] : moveDestinations(snapshot?.workspaces ?? [], selectedPane, selectedWorkspace)

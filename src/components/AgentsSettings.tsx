@@ -304,7 +304,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
         </> : <p className="agents-detail-note" role="status">{limitsOn ? t("Loading…") : t("Turn on plan limits to see accounts.")}</p>)}
         {!usesGeminiApiKey && provider === null && signIn !== null && (local && signIn.provider === null
           ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
-          : !local && signIn.provider !== null ? <p className="agents-detail-note">{limitsOn ? t("Accounts are read on the PC Ovis runs on: they are under Other accounts.") : t("Turn on plan limits to see accounts.")}</p> : null)}
+          : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
         {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
         {entry.integration !== null
           ? <div className="settings-card agents-detail-card"><IntegrationRow integration={entry.integration} label={t("Session resume")} /></div>
@@ -468,14 +468,13 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
           </div>)}
       </details>}
 
-      {/* the accounts are read for the plan limits only: without them their card is left out, and a hub stays to edit or remove */}
-      {(settings.showUsage || hub?.configured === true || hubError !== null) && <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
-        {settings.showUsage && <SettingsGroup>
+      <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
+        <SettingsGroup>
           <SettingsRow icon={Users} label={t("Other accounts")} description={t("Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.")}
             condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
             {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
-        </SettingsGroup>}
+        </SettingsGroup>
         {settings.showUsage && otherProviders.map((id) => <SettingsGroup key={id} className="usage-accounts usage-provider" section={page === null ? undefined : `accounts-${id}`}>
           <div className="settings-item usage-provider-heading">
             <AgentMark agent={PROVIDER_MARK[id]} size={20} /><span>{PROVIDER_NAME[id]}</span>
@@ -495,7 +494,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
             </div>}
           </div>
         </SettingsGroup>}
-      </section>}
+      </section>
 
       {!watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more" data-section="install">
         <summary className="agents-more-toggle"><ChevronRight className="agents-more-chevron" aria-hidden="true" />{t("Install another agent ({count})", { count: page.installable.length })}</summary>
