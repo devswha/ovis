@@ -210,4 +210,29 @@ describe("a tapped ring", () => {
     expect(opened).toEqual([paired]);
     expect(app.ringing()).toBe(false);
   });
+
+  it("is kept for another try when the read of joins or of this device's PCs fails, and taken by one that read nothing waiting", async () => {
+    const app = phoneApp();
+    const fake = new FakeAccountService();
+    const phone = await signedIn(fake, "phone");
+    const laptop = await signedIn(fake, "laptop");
+    const paired = await listedPc(laptop, "p620");
+    await laptop.postAdmission(paired, "Tablet", (await newKey()).public_spki);
+    const opened: string[] = [];
+    let reachable = false;
+    const answer = () => answerAccountRing({ service: phone, devices: async () => { if (!reachable) throw new Error("the device store did not answer"); return [{ server_id: paired }]; }, here: () => null, open: (serverId) => opened.push(serverId) });
+    app.tap();
+    await expect(answer()).rejects.toThrow("the device store did not answer");
+    expect(app.ringing()).toBe(true);
+    reachable = true;
+    await answer();
+    expect(opened).toEqual([paired]);
+    expect(app.ringing()).toBe(false);
+
+    // read, and nothing this device can open waits: the ring is answered all the same
+    app.tap();
+    await answerAccountRing({ service: phone, devices: async () => [], here: () => null, open: (serverId) => opened.push(serverId) });
+    expect(opened).toEqual([paired]);
+    expect(app.ringing()).toBe(false);
+  });
 });

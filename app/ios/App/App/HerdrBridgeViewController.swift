@@ -1377,7 +1377,8 @@ class HerdrBridgeViewController: CAPBridgeViewController {
     /// first screen, the current PC kept to go back to. The shell's page also takes the ring as it starts (OvisPush
     /// takeRing), so before the app's first screen is made (a tap that launched the app) the app starts at that first
     /// screen too, never at the current PC's page, which would open the PC it opened last by itself. While a sheet is
-    /// over the page nothing changes on screen, and the ring is not kept for a later page.
+    /// over the page nothing changes on screen, and the ring is not kept for a later page. A PC's page gives way once it
+    /// kept what it holds in memory alone (leavingThen), as for an alert.
     static func openRing() {
         guard let root = window?.rootViewController else {
             OvisPushPlugin.ringTapped = true
@@ -1386,13 +1387,23 @@ class HerdrBridgeViewController: CAPBridgeViewController {
         }
         if root.presentedViewController != nil { return }
         OvisPushPlugin.ringTapped = true
-        if let shown = root as? HerdrBridgeViewController, !shown.replaced, let webView = shown.webView,
-           Home.sameOrigin(webView.url, PCStore.shellOrigin) {
+        let shown = root as? HerdrBridgeViewController
+        if let shown, !shown.replaced, let webView = shown.webView, Home.sameOrigin(webView.url, PCStore.shellOrigin) {
             webView.evaluateJavaScript(ringScript)
             return
         }
-        PCStore.homeAttempt("#pcs")
-        reopen()
+        guard let shown, let webView = shown.webView, shown.pcPageUp != nil else {
+            PCStore.homeAttempt("#pcs")
+            reopen()
+            return
+        }
+        // a ring tapped after an alert whose page is still leaving: the shell's first screen, not that alert's PC
+        carrying = nil
+        shown.leavingThen(from: webView) { [weak shown] in
+            guard let shown, !shown.replaced, shown.presentedViewController == nil else { return }
+            PCStore.homeAttempt("#pcs")
+            reopen()
+        }
     }
 
     /// ACCOUNT_RING_EVENT in src/lib/account/doorbell.ts.
@@ -1402,18 +1413,26 @@ class HerdrBridgeViewController: CAPBridgeViewController {
     /// first: a page that does not answer keeps the alert waiting no longer.
     private func carryThenOpen(_ link: Alert.Link, from webView: WKWebView) {
         Self.carrying = link
-        var done = false
-        let open = { [weak self] in
-            guard !done else { return }
-            done = true
+        leavingThen(from: webView) { [weak self] in
             guard let self, !self.replaced, let link = Self.carrying else { return }
             Self.carrying = nil
             guard self.presentedViewController == nil, PCStore.saved.contains(link.pc) else { return }
             PCStore.open(link.pc, start: link.address)
             Self.reopen()
         }
-        webView.evaluateJavaScript(Self.leavingScript) { _, _ in open() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.leavingWait, execute: open)
+    }
+
+    /// Runs `then` once the PC's page in `webView` kept what it holds in memory alone (leavingScript), or a second on,
+    /// whichever comes first, and only once.
+    private func leavingThen(from webView: WKWebView, _ then: @escaping () -> Void) {
+        var done = false
+        let once = {
+            guard !done else { return }
+            done = true
+            then()
+        }
+        webView.evaluateJavaScript(Self.leavingScript) { _, _ in once() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.leavingWait, execute: once)
     }
 
     /// Replaces the app's view controller, so the next page (a PC, or the connect screen) is a

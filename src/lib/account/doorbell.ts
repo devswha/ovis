@@ -74,22 +74,22 @@ export function answerAccountRing(answer: RingAnswer): Promise<void> {
 async function answerOnce({ service, devices, here, open, ringing, now = Date.now }: RingAnswer): Promise<void> {
   if (!hasNativeMethod(PUSH_PLUGIN, "takeRing")) return;
   // looked at, not taken: a page that goes before its answer (a launch that opened a PC first, a reload) leaves the
-  // ring to the next page of the shell, and the app takes it below only once the answer is decided
+  // ring to the next page of the shell, and so does a read that failed, tried again as the app comes to the front.
+  // The app takes it once the answer is decided: signed out, or the joins read, whether one waits or not
   const { ring } = await callNative<{ ring?: boolean }>(PUSH_PLUGIN, "takeRing", { keep: true });
   if (ring !== true) return;
   ringing?.();
-  let waiting: string | undefined;
-  try {
-    const session = await service.session();
-    if (session === undefined) return;
-    const [admissions, paired] = await Promise.all([service.forSignIn(session).recentAdmissions(), devices()]);
-    const openable = new Set(paired.map((device) => device.server_id));
-    waiting = admissions
-      .filter((admission) => openable.has(admission.server_id) && now() - Date.parse(admission.at) < PAIR_APPROVAL_MS)
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]?.server_id;
-  } finally {
+  const session = await service.session();
+  if (session === undefined) {
     await callNative(PUSH_PLUGIN, "takeRing");
+    return;
   }
+  const [admissions, paired] = await Promise.all([service.forSignIn(session).recentAdmissions(), devices()]);
+  await callNative(PUSH_PLUGIN, "takeRing");
+  const openable = new Set(paired.map((device) => device.server_id));
+  const waiting = admissions
+    .filter((admission) => openable.has(admission.server_id) && now() - Date.parse(admission.at) < PAIR_APPROVAL_MS)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]?.server_id;
   if (waiting !== undefined && waiting !== here()) open(waiting);
 }
 
@@ -98,7 +98,8 @@ export function watchAccountDoorbell(answer: RingAnswer): () => void {
   if (!doorbellInApp()) return () => {};
   const sync = (): void => { void syncAccountDoorbell(answer.service).catch((error: unknown) => console.warn("Ovis: the account's doorbell was not set up", error instanceof Error ? error.name : error)); };
   const ring = (): void => { void answerAccountRing(answer).catch((error: unknown) => console.warn("Ovis: the tapped ring found no join", error instanceof Error ? error.name : error)); };
-  const visible = (): void => { if (document.visibilityState === "visible") sync(); };
+  // the app at the front again: a ring whose read failed is answered again
+  const visible = (): void => { if (document.visibilityState === "visible") { sync(); ring(); } };
   sync();
   ring();
   const stopGranted = onNotificationsGranted(sync);
