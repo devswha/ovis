@@ -165,7 +165,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
   // The snapshot order is authoritative; number identifies a tab and does not change on a move.
   const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
   const tabIds = tabs.map((tab) => tab.tab_id).join("\n");
-  // herdr numbers a new tab after the highest one left, so a closed tab's id comes back: its unfinished name must not
+  // herdr numbers a new tab after the highest one left, so a closed tab's id comes back: its unfinished name must not come back with it
   useEffect(() => {
     const open = new Set(tabIds.split("\n"));
     for (const key of renameDraftStore.keys()) {

@@ -53,19 +53,30 @@ describe("a closed tab's rename draft (#3447 item 5)", () => {
     }
   });
 
+  // both workspaces' strips are shown, as in two split slots
   const draw = (shown: SessionSnapshot) => page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
-    createElement(TabStrip, { snapshot: shown, workspace: shown.workspaces[0]!, selectedPane: shown.panes[0]!, onSelectPane: () => {}, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} }))));
+    ...shown.workspaces.map((entry) => createElement(TabStrip, { key: entry.workspace_id, snapshot: shown, workspace: entry, selectedPane: shown.panes.find((candidate) => candidate.workspace_id === entry.workspace_id)!, onSelectPane: () => {}, onNewTab: () => {}, onNewTerminal: async () => {}, onMoveToWorkspace: async () => {} })))));
+
+  const field = () => page.one<HTMLInputElement>(".tab-strip-rename");
+  const rename = async (tabId: string) => { await act(async () => { page.one<HTMLButtonElement>(`[data-tab-id="${tabId}"]`).dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true })); }); };
+  const leave = async () => { await act(async () => { field().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true, cancelable: true })); }); };
 
   it("a closed tab's unfinished rename is not offered to the next tab with its id", async () => {
     await draw(snapshot);
-    await act(async () => { page.one<HTMLButtonElement>('[data-tab-id="w1:t2"]').dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true })); });
-    const field = () => page.one<HTMLInputElement>('[class="input tab-strip-rename"]');
+    // another workspace's unfinished rename is not this strip's to drop
+    await rename("w2:t1");
+    await page.type(field(), "kept");
+    await leave();
+    await rename("w1:t2");
     await page.type(field(), "half typed");
-    await act(async () => { field().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true, cancelable: true })); });
+    await leave();
     const closed: SessionSnapshot = { ...snapshot, workspaces: [workspace("w1", 1), workspace("w2", 1)], tabs: snapshot.tabs.filter((t) => t.tab_id !== "w1:t2"), panes: snapshot.panes.filter((p) => p.tab_id !== "w1:t2") };
     await draw(closed);
     await draw(snapshot);
-    await act(async () => { page.one<HTMLButtonElement>('[data-tab-id="w1:t2"]').dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true })); });
+    await rename("w1:t2");
     expect(field().value).toBe("");
+    await leave();
+    await rename("w2:t1");
+    expect(field().value).toBe("kept");
   });
 });
