@@ -27,7 +27,6 @@ import { FrameGate, inputRowState, readScreen, readScreenLines, readsInputRow, t
 import { frameRows } from "../lib/terminalScreen.ts";
 import { outcomeCommand } from "../lib/outcomeChip.ts";
 import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverComposer, showsGreeting } from "../lib/greeting.ts";
-import { DETACHED, usePaneBranch } from "../lib/paneBranch.ts";
 import { answerHint } from "../lib/promptAnswer.ts";
 import { composerDrafts } from "../lib/composerDraft.ts";
 import { appendQuote, formatTerminalQuote } from "../lib/terminalQuote.ts";
@@ -108,7 +107,6 @@ export interface PaneTerminalProps {
   cwd?: string | null;
   workspaceId?: string | null;
   workspaceLabel?: string | null;
-  worktreeRepo?: string | null;
   machineName?: string;
   view: PaneView;
   onOpenTerminal?: () => void;
@@ -169,7 +167,6 @@ export function PaneTerminal({
   cwd = null,
   workspaceId = null,
   workspaceLabel = null,
-  worktreeRepo = null,
   machineName = "",
   view,
   findRequest = 0,
@@ -204,7 +201,6 @@ export function PaneTerminal({
   const commands = usePaneCommands(paneId, agent);
   const openWebRef = useRef((uri: string, shiftKey: boolean) => openWebPage?.(uri, shiftKey, machineId) ?? false);
   openWebRef.current = (uri, shiftKey) => openWebPage?.(uri, shiftKey, machineId) ?? false;
-  const branchWord = usePaneBranch(machineId, workspaceId);
   const machineSessions = useMachineSessions();
   const sessionRef = useRef<MachineSession | null>(null);
   const submitRetention = useContext(PaneSubmitContext);
@@ -1303,9 +1299,6 @@ export function PaneTerminal({
           key={paneId}
           paneId={paneId}
           inert={peek !== null}
-          cwd={cwd}
-          branch={branchWord === DETACHED ? t("Detached HEAD") : branchWord}
-          worktreeRepo={worktreeRepo}
           autoFocus={active && !autoSelected && !coarse}
           active={active}
           agent={agent}
