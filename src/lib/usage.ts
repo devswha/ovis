@@ -49,7 +49,7 @@ export function planForPane(agent: string | null | undefined, provider: string |
 
 export function composerUsage(providers: readonly ProviderUsage[], agent: string | null, order: readonly string[], hidden: readonly string[], provider?: string | null): ProviderUsage | undefined {
   const providerId = planForPane(agent, provider);
-  return orderProviders(providers, order).find((usage) => usage.id === providerId && !isUsageHidden(hidden, usage.key));
+  return orderProviders(providers, order).find((usage) => usage.id === providerId && !hidden.includes(usage.key));
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
@@ -231,10 +231,11 @@ export type ShownUsage = ProviderUsage & { readonly readOn?: string };
 /** The PC this page is, as its health names it: its relay ID and name. Null until known, or where the PC has no relay ID. */
 export interface UsagePc { readonly id: string; readonly name: string }
 
-interface KeptReading { readonly pc: string; readonly name: string; readonly at: number; readonly usage: ProviderUsage }
+/** Only the numbers: no account name or sign-in state is kept on the device. */
+type KeptUsage = Pick<ProviderUsage, "id" | "plan" | "windows" | "resets" | "credits" | "recorded">;
+interface KeptReading { readonly pc: string; readonly name: string; readonly at: number; readonly usage: KeptUsage }
 
 const READINGS_KEY = "ovis.usage.readings";
-const HIDDEN_KEY = "ovis.usage.hidden";
 const KEPT_READINGS = 50;
 const KEPT_FOR_MS = 7 * 24 * 60 * 60_000;
 
@@ -280,7 +281,7 @@ export function rememberReadings(held: HeldReport, pc: UsagePc, now = Date.now()
     if (!sharedKey(usage) || usage.checked_at === null) continue;
     const at = readAtOnDevice(held, usage.checked_at);
     const before = kept[usage.key];
-    if (before === undefined || before.pc === pc.id || before.at <= at) kept[usage.key] = { pc: pc.id, name: pc.name, at, usage };
+    if (before === undefined || before.pc === pc.id || before.at <= at) kept[usage.key] = { pc: pc.id, name: pc.name, at, usage: { id: usage.id, plan: usage.plan, windows: usage.windows, ...(usage.resets ? { resets: usage.resets } : {}), ...(usage.credits ? { credits: usage.credits } : {}), ...(usage.recorded ? { recorded: usage.recorded } : {}) } };
   }
   const recent = Object.entries(kept).filter(([, reading]) => now - reading.at <= KEPT_FOR_MS).sort(([, a], [, b]) => b.at - a.at).slice(0, KEPT_READINGS);
   writeStored(READINGS_KEY, Object.fromEntries(recent));
@@ -306,28 +307,6 @@ export function sharedReport(report: UsageReport, held: HeldReport, pc: UsagePc)
     };
   });
   return providers.some((usage, index) => usage !== report.providers[index]) ? { ...report, providers } : report;
-}
-
-/**
- * Whether an account is hidden: the last choice made on this device, on any PC, else the PC's own list. The list is
- * kept by each PC's server (it stops reading a hidden account), so a choice made on one PC holds on the others here.
- */
-export function isUsageHidden(hidden: readonly string[], key: string): boolean {
-  return readStored<boolean>(HIDDEN_KEY)[key] ?? hidden.includes(key);
-}
-
-/**
- * This PC's hidden list with the device's last choices for the accounts it lists, or null when it already agrees: saved,
- * the PC's server stops reading an account hidden on another PC as well (#3333).
- */
-export function hiddenOnThisPc(hidden: readonly string[], keys: readonly string[]): string[] | null {
-  const chosen = keys.filter((key) => isUsageHidden(hidden, key) !== hidden.includes(key));
-  if (chosen.length === 0) return null;
-  return [...hidden.filter((key) => !chosen.includes(key)), ...chosen.filter((key) => !hidden.includes(key))];
-}
-
-export function rememberHiddenChoice(key: string, hidden: boolean): void {
-  writeStored(HIDDEN_KEY, { ...readStored<boolean>(HIDDEN_KEY), [key]: hidden });
 }
 
 export function useUsage(enabled: boolean) {
