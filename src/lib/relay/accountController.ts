@@ -1061,8 +1061,9 @@ export function createAccountController(mount: RelayShellMount, view: {
       if (pending?.link !== undefined) {
         if (pending.pc !== undefined) toPc?.(pending.pc);
         const result = await methods.finish({ ...pending, link: pending.link }, returned);
-        ended?.(pending.pc === undefined ? undefined : {
-          provider: pending.provider, refused: result.error === null ? null : signInFailure(result.error),
+        if (pending.pairing !== undefined) carried?.(pending.pairing);
+        ended?.(pending.pc === undefined && pending.pairing === undefined ? undefined : {
+          provider: pending.provider, refused: result.error === null || pending.pairing !== undefined ? null : signInFailure(result.error),
         });
         await refresh(true, false, "skip");
         return;
