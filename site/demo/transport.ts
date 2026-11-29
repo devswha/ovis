@@ -35,7 +35,7 @@ import panesFixture from "./fixtures/panes.json";
 import terminalFixture from "./fixtures/terminal.json";
 
 // the repositories' friends, chosen in Settings → Fork (/api/friends/repos)
-const demoRepoFriends: Record<string, Friend> = { "checkout-api": "hoshi", "cli-tools": "kuma" };
+const demoRepoFriends: Record<string, Friend> = { "checkout-api": "hoshi", "cli-tools": "kuma", "soft-restaurant-custom-integrations": "neko" };
 
 // the client reads this to know it is the demo (src/lib/demo.ts)
 Reflect.set(window, "__ovisDemo", true);

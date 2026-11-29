@@ -35,7 +35,7 @@ export function RepoFriendsRows() {
   return <SettingsRow icon={FolderGit2} label={t("Repository friends")} description={names.length === 0 ? t("A repository gets its friend when one of its agents first shows.") : t("Each repository's agents wear its friend on every PC.")} wide>
     <div className="repo-friends-list">
       {names.map((repo) => <div key={repo} className="repo-friends-line">
-        <span className="repo-friends-name">{repo}</span>
+        <span className="repo-friends-name" title={repo}>{repo}</span>
         <div className="repo-friends" role="radiogroup" aria-label={t("Friend of {repo}", { repo })}>
           {FRIENDS.map((friend) => <button key={friend} type="button" role="radio" className="repo-friend" aria-checked={repos[repo] === friend} aria-label={friend} title={friend} onClick={() => choose(repo, friend)}>
             <AgentFriend friend={friend} />

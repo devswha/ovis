@@ -31,6 +31,8 @@
   width: max(40%, 11px);
   aspect-ratio: 1;
   line-height: 0;
+  /* a 1px outline in the panel's colour: a one-colour glyph (Pi, Codex) stays readable on a friend of its own colour */
+  filter: drop-shadow(0 0 0.5px var(--bg-panel)) drop-shadow(0 0 0.5px var(--bg-panel)) drop-shadow(0 0 0.5px var(--bg-panel));
 }
 /* a transparent badge: no plate, and a mark's own tile or disc is dropped so only its glyph sits on the friend
    (Claude's glyph, cream on its tile, takes the tile's orange) */
