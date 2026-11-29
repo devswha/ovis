@@ -15,10 +15,26 @@ fallback and starts on other machines below describe future work.
 - Revised on the owner's direction (2026-11-23 and 2026-11-24, relayed by Dori): Ovis drives the
   harness an agent asks for as the ACP client, and every approval goes to a person. See
   [the goal](#decisions) and [where ACP stands](#what-ovis-is-in-this-contract).
-- Not in this draft: the M15 result table that H0's exit asks for. M15 is a measurement (does the
-  Ovis path report turn end, the turn's last answer and a pending approval better than `hc wait` and
-  `hc read`?). It has not run. If it fails, the harness tool keeps only the view and safety verbs and
-  leaves send, wait and result to hc (plan, M15).
+- M15, the measurement H0's exit asks for (does the Ovis path report turn end, the turn's last answer
+  and a pending approval better than `hc wait` and `hc read`?), ran on 2026-11-29 for FAP stage 1
+  against the owner's pass bar (FAP open decision 13): over at least 200 turns per agent, no turn
+  reported ended while still running for `strong`, `weak` never early, and the answer equal to the
+  agent's own record in every tied turn. Each turn went through `fap/1` from an hc pane, in an
+  isolated HOME on a private hc 0.1.18, with a cheap model (claude-haiku-4-5) and a mix of one-word,
+  file-reading and two-sentence tasks. Truth was read raw, not through Ovis's readers: Claude Code's
+  transcript JSONL with times, and OpenCode's own message store with each turn's completion time; a
+  turn counts as early when the agent wrote after the report, or hc said `working` at the report or
+  1.5 s after it.
+
+  | Agent, wire | Turns | `strong` | `weak` | Early (`strong` / `weak`) | Answer equal | Ended from |
+  |---|---|---|---|---|---|---|
+  | Claude Code 2.1.330, terminal | 210 | 210 | 0 | 0 / 0 | 210 of 210 | `hook` (with hc at rest) |
+  | OpenCode 2.2.2, ACP | 208 | 208 | 0 | 0 / 0 | 208 of 208 | `acp` |
+
+  Two more OpenCode turns fell in an Ovis server restart and answered `unavailable` instead of a
+  result. Verdict: pass. Not covered: a turn that waits on an approval, a Stop kept going by another
+  Stop hook, a person typing into the child, and other agents. The fallback of the plan (keep only
+  view and safety verbs, leave send, wait and result to hc) is not needed.
 
 ## fap/1
 
