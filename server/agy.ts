@@ -286,8 +286,8 @@ function agyReduce(index: Index, { indices: catalog, stopped }: { indices: Set<n
   const last = retained.at(-1);
   if (last !== visible.at(-1) && last?.activity !== undefined) activity = last.activity;
   // the database's last step is a stopped reply, never exported: its turn is over. A cancelled background command has
-  // the same status but a ledger line (`RUNNING`), and Agy carries on past it.
-  if (stopped !== null && !index.steps.some((step) => step.index === stopped)) activity = "idle";
+  // the same status but a ledger line (`RUNNING`), and Agy carries on past it. A line a rewind dropped is no such line.
+  if (stopped !== null && !retained.some((step) => step.index === stopped)) activity = "idle";
   return { segments, promptStarts, revision: index.revision, indices, activity, model, reasoning_effort };
 }
 

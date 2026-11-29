@@ -4156,6 +4156,13 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).activity).toBe("idle");
     add(2, "USER_INPUT", "try again");
     expect((await page()).activity).toBe("working");
+    // after a rewind, a stopped reply takes the number of a ledger line the rewind dropped
+    db.exec("DELETE FROM steps WHERE idx >= 2");
+    expect((await page()).activity).toBe("idle");
+    db.exec("INSERT INTO steps(idx, status) VALUES (2, 6)");
+    expect((await page()).activity).toBe("idle");
+    db.exec("DELETE FROM steps WHERE idx >= 2");
+    add(2, "USER_INPUT", "try again");
     // a background command Agy cancelled has the same status, but a ledger line, and the turn goes on
     add(3, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 99" } }] });
     add(4, "GENERIC", "Tool is running as a background task", { status: "RUNNING" });
