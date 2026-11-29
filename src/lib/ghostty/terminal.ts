@@ -526,8 +526,7 @@ export class GhosttyTerminal {
       vt.scrollFromBottom(this.fromBottom);
       this.selection?.refresh(top !== null ? Math.max(0, top - vt.history().viewportTop) : 0);
     } else this.selection?.refresh();
-    // the alternate screen keeps no history: a view left part of a row up at the bottom stands on its rows again
-    if (vt?.alternate() && this.subRow > 0) { this.stopGlide(); this.subRow = 0; }
+    if (this.subRow > 0 && !this.pixelsScroll()) { this.stopGlide(); this.subRow = 0; }
     this.viewTop = vt && this.fromBottom > 0 ? vt.history().viewportTop : null;
     this.clearPicturesBetweenSequences();
     this.written = true;
@@ -731,11 +730,23 @@ export class GhosttyTerminal {
     this.markMoving();
   }
 
+  /**
+   * whether the history scrolls by pixels: the alternate screen keeps none, and a program that reads the mouse gets the
+   * wheel, so a glide or a strip under a row left from before stands on whole rows again
+   */
+  private pixelsScroll(): boolean {
+    return this.vt !== null && !this.vt.alternate() && this.modes.mouseTrackingMode === "none";
+  }
+
   /** moves the view `pixels` toward the bottom at once, within the history; false when an end stopped it */
   private stepPixels(pixels: number): boolean {
     const vt = this.vt;
     const cellH = this.dims?.cell.height ?? 0;
-    if (!vt || vt.alternate() || !(cellH > 0)) return false;
+    if (!vt || !(cellH > 0)) return false;
+    if (!this.pixelsScroll()) {
+      if (this.subRow > 0) { this.subRow = 0; this.schedule(); }
+      return false;
+    }
     const max = Math.min(vt.history().scrollback, vt.scrollback) * cellH;
     const wanted = this.fromBottom * cellH + this.subRow - pixels;
     const at = Math.max(0, Math.min(max, wanted));

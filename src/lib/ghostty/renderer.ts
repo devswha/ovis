@@ -98,6 +98,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const edge = document.createElement("div");
   edge.className = "ghostty-edge";
   edge.hidden = true;
+  let edgeRuns: GhosttyRun[] | null = null;
   let edgeHtml = "";
   for (const decoration of [below, above, cursor]) decoration.setAttribute("aria-hidden", "true");
   const announcer = document.createElement("div");
@@ -290,6 +291,10 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     return true;
   };
   let lastSelection: RowSelection = () => null;
+  const paintEdge = (): void => {
+    const html = edgeRuns ? edgeRuns.map((run) => runHtml(run, null)).join("") : "";
+    if (html !== edgeHtml) { edge.innerHTML = html; edgeHtml = html; }
+  };
   const redrawRows = (): void => { rowRuns.forEach((runs, y) => paintRow(y, runs, lastSelection)); };
 
   const picture = (image: GhosttyImage): HTMLCanvasElement | null => {
@@ -354,6 +359,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       if (cellW > 0) measureLetterSpacing();
       rowHtml = [];
       redrawRows();
+      paintEdge();
     },
     draw(selection, atBottom, announceNew) {
       lastSelection = selection;
@@ -389,8 +395,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
     },
     shift(pixels, rowAbove) {
       if (rowAbove !== undefined) {
-        const html = rowAbove ? rowAbove.map((run) => runHtml(run, null)).join("") : "";
-        if (html !== edgeHtml) { edge.innerHTML = html; edgeHtml = html; }
+        edgeRuns = rowAbove;
+        paintEdge();
       }
       edge.hidden = pixels === 0 || edgeHtml === "";
       const transform = pixels > 0 ? `translateY(${pixels}px)` : "";
