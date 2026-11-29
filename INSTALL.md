@@ -469,7 +469,8 @@ Remove-Item "$env:LOCALAPPDATA\ovis\start-herdr.ps1" -ErrorAction SilentlyContin
 ```
 
 On herdr-core (no herdr), stop Ovis with its own settings and state, and remove its sign-in start (only
-the installer's) and its files; `~\.config\ovis` stays. Where `herdr plugin list` still shows
+the installer's) and its files; `~\.config\ovis` stays (on an install from before the rename, where only
+`~\.config\herdr-web-ui` exists, use the `herdr-web-ui` folders below). Where `herdr plugin list` still shows
 `devswha.ovis`, the plugin shares `%LOCALAPPDATA%\ovis`: remove only `start-ovis.ps1` and `runtime`
 there, not the folder.
 

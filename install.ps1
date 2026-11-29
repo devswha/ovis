@@ -175,12 +175,15 @@ function Test-Core([string]$Path) {
     }
     $process.ExitCode -eq 0 -and "$($first.Result)" -match '^hc \d+\.\d+\.\d+'
 }
-# herdr-core where Ovis looks for it (server/herdr-core/discovery.ts): OVIS_HC_BIN, the one an earlier run saved, the
-# Herdr app's folder and Cargo's, then PATH
-function Find-Core {
+# herdr-core where Ovis looks for it (server/herdr-core/discovery.ts): one named (OVIS_HC_BIN, the one an earlier run saved,
+# $Named), then the Herdr app's folder and Cargo's, then PATH. One found, not named, is taken only inside the user's
+# profile, as the server takes it (insideProfile): it is saved as OVIS_HC_BIN, which the server runs unchecked.
+function Find-Core([string[]]$Named = @()) {
     $usual = foreach ($dir in (Join-Path $env:LOCALAPPDATA 'Programs\herdr-core'), (Join-Path $env:USERPROFILE '.cargo\bin')) { Join-Path $dir 'herdr-core.exe'; Join-Path $dir 'hc.exe' }
     $onPath = @(Get-Command herdr-core, hc -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
-    foreach ($candidate in @($env:OVIS_HC_BIN, (Get-Setting $coreSettings 'OVIS_HC_BIN')) + $usual + $onPath) {
+    $userRoot = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') + '\'
+    $found = @($usual + $onPath | Where-Object { $_ -and [IO.Path]::GetFullPath($_).StartsWith($userRoot, [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($candidate in @($env:OVIS_HC_BIN, (Get-Setting $coreSettings 'OVIS_HC_BIN')) + $Named + $found) {
         if ($candidate -and (Test-Core $candidate)) { return $candidate }
     }
 }
@@ -252,7 +255,8 @@ if ($herdrHere -and $runtime -ne 'herdr') {
     $corePlugins = @(@(Find-Plugin $pluginId; Find-Plugin $legacyId) | Where-Object { $_ })
     if (-not $runtime -and $corePlugins) {
         $onCore = @($corePlugins | Where-Object { (Get-PluginRuntime $_.plugin_id) -eq 'herdr-core' })
-        $core = Find-Core
+        # the hc the plugin's own settings name, which it runs on
+        $core = Find-Core @($corePlugins | ForEach-Object { Get-Setting $(try { Run-Tool herdr @('plugin', 'config-dir', $_.plugin_id) } catch { '' }) 'OVIS_HC_BIN', 'HERDR_WEB_HC_BIN' })
         if ($onCore -and $core) { $runtime = 'herdr-core' }
         elseif ($core) { Write-Host 'Ovis: found herdr-core (hc). Ovis runs as a herdr plugin on herdr''s terminals; to run it on the Herdr app''s terminals without herdr, switch in Settings > About > Terminals, then run this again' }
     }
