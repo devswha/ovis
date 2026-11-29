@@ -3,7 +3,8 @@ import type { ClientMessage, ServerMessage } from "../../shared/protocol.ts";
 import { RECEIPT_RESUME_ID } from "../../shared/receipt-resume.ts";
 import { ConversationMonitor } from "../conversation-monitor.ts";
 import { CoreAttachSession } from "../herdr-core/attach-session.ts";
-import { type SightingFacts, sightingFacts } from "../input-guard.ts";
+import { isMouseReport, type SightingFacts, sightingFacts } from "../input-guard.ts";
+import { personTypedInto } from "../agent-tools/launch.ts";
 import { OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_STALL_MS, OutputWindow, ReplayBuffer, wireBytes } from "../output-window.ts";
 import { backlog, type Client, connectionOf, send } from "./connections.ts";
 import { ATTACH_HELD_MESSAGE, ATTACH_READ_RACE_RE, ATTACH_RETRY_MAX_MS, ATTACH_RETRY_MS, createSpawnAttachment, type MirrorAttachment, type PaneAttachment, type PtyAttachment } from "./terminal-process.ts";
@@ -542,8 +543,11 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
       },
       write: (data, automatic) => {
         if (fit && (fit.epoch !== epoch || fit.retiring || fit.slot || fit.blocked.has(client))) return false;
-        if (lease) return fit?.lease === lease && lease.owner === client && lease.session?.write(data) === true;
-        return process instanceof CoreAttachSession ? process.write(data, automatic) : process!.write(data);
+        const written = lease ? fit?.lease === lease && lease.owner === client && lease.session?.write(data) === true
+          : process instanceof CoreAttachSession ? process.write(data, automatic) : process!.write(data);
+        // a person's keys (not the terminal's own replies, nor the mouse) take a FAP terminal child over (G9)
+        if (written && !automatic && !isMouseReport(data)) personTypedInto(paneId);
+        return written;
       },
     };
   }

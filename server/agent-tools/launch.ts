@@ -31,6 +31,8 @@ const extensionSource = (server: { name: string; command: string; args: readonly
 let hub: AgentToolHub | null = null;
 export const OVIS_AGENT_LAUNCH_LABEL = "ovis.agent-launch";
 export function useAgentToolHub(current: AgentToolHub | null): void { hub = current; }
+/** A person typed into `pane` through Ovis: a FAP terminal child there becomes theirs (G9). */
+export function personTypedInto(pane: string): void { hub?.personTyped(pane); }
 export function forgetLocalRun(pane: string, keep?: string): void { if (hcMachine() === null) hub?.runs.forgetTerminal(pane, keep); }
 export async function markLocalAgentLaunch(pane: string, platform: string): Promise<void> {
   if (platform !== "linux" || pane.includes("/") || hcMachine() !== null || capabilities().attach !== "hc") return;

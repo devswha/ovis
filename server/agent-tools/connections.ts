@@ -7,6 +7,14 @@ const refuseIn = (request: unknown, code: string, message: string) => {
   return isRecord(request) && request.contract === LEGACY_CONTRACT ? { ...reply, contract: LEGACY_CONTRACT } : reply;
 };
 
+/**
+ * An answer that is a stream of lines (`events`): its connection stays open past a call's deadline, and no longer holds
+ * one of the active call slots, until the stream ends or the caller leaves (`signal`).
+ */
+export class LineStream {
+  constructor(readonly run: (write: (line: object) => void, signal: AbortSignal) => Promise<void>) {}
+}
+
 /** A connection and an operation have separate lifetimes: an accepted launch may finish
  * after disconnect. It retains its work slot until it actually settles. */
 export class HubConnections {
@@ -35,11 +43,19 @@ export class HubConnections {
       try { request = JSON.parse(buffer.slice(0, at)); } catch { s.end(`${JSON.stringify(refuse("bad_request", "Invalid JSON."))}\n`); return; }
       if (this.active >= 32) { s.end(`${JSON.stringify(refuseIn(request, "rate_limited", "Too many active calls."))}\n`); return; }
       buffer = ""; this.active++;
-      void call(request, controller.signal, s).catch(() => refuseIn(request, "unavailable", "The requested session is unavailable.")).then(reply => {
+      let counted = true;
+      const release = () => { if (counted) { counted = false; this.active--; } };
+      void call(request, controller.signal, s).catch(() => refuseIn(request, "unavailable", "The requested session is unavailable.")).then(async reply => {
         if (controller.signal.aborted) return;
+        if (reply instanceof LineStream) {
+          clearTimeout(deadline); release();
+          await reply.run(line => { if (!s.destroyed) s.write(`${JSON.stringify(line)}\n`); }, controller.signal);
+          s.end();
+          return;
+        }
         const text = JSON.stringify(reply);
         s.end(`${Buffer.byteLength(text) <= 262144 ? text : JSON.stringify(refuseIn(request, "unavailable", "This response is too large."))}\n`);
-      }).finally(() => this.active--);
+      }).finally(release);
     };
     s.on("data", data);
   }

@@ -46,6 +46,7 @@ export interface AuditRecord {
   machine: string;
   parent: string;
   principal: "agent" | "pane" | (string & {});
+  refusal?: RefusalCode;
   run: string;
   stop_reason: string | null;
   turn_id: string | null;
@@ -152,6 +153,25 @@ export interface SendAccepted {
   duplicate: boolean;
   key: string | null;
   turn_id: string;
+}
+
+export interface FapEvent {
+  at: string;
+  end_from?: EndFrom;
+  epoch: string;
+  seq: number;
+  session: string;
+  state?: SessionState;
+  stop_reason?: string;
+  turn_end?: "strong" | "weak" | (string & {});
+  turn_id?: string;
+  type: "session_closed" | "session_opened" | "state" | "turn_ended" | "turn_started" | (string & {});
+}
+
+export interface MissedSession {
+  session: string;
+  state: SessionState;
+  turn_id: string | null;
 }
 
 export type InterruptOutcome = "already_ended" | "exited" | "still_working" | "stopped" | "unknown" | (string & {});

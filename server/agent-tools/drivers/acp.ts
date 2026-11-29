@@ -6,7 +6,11 @@ import { harnessVersionExecutable, resolveHarness, type HarnessCommand } from ".
 import type { Ledger, ToolChild } from "../ledger.ts";
 import { PANE_RUN, type RunStore } from "../runs.ts";
 import { ChildTurns, childRef, childState, delegatedMode } from "../turns.ts";
-import type { Launch, Refusal, SessionDriver } from "./driver.ts";
+import type { FapEvents } from "../events.ts";
+import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
+
+/** how long an interrupt watches the turn end after `session/cancel` */
+const INTERRUPT_MS = 10_000;
 
 interface AcpDriverOptions {
   readonly acp: AcpChildren;
@@ -19,6 +23,7 @@ interface AcpDriverOptions {
   readonly address: string;
   /** harnesses whose last start was refused for want of a sign-in (`signed_in: false` in harnesses) */
   readonly signInNeeded: Set<string>;
+  readonly events?: FapEvents;
 }
 /** The ACP wire: the keeper in an hc terminal holds the agent, Ovis is its only ACP client (docs/harness-contract.md). */
 export class AcpDriver implements SessionDriver {
@@ -26,7 +31,7 @@ export class AcpDriver implements SessionDriver {
   readonly turns: ChildTurns;
   private readonly off: () => void;
   constructor(private readonly options: AcpDriverOptions) {
-    this.turns = new ChildTurns(options.ledger, options.acp, options.now);
+    this.turns = new ChildTurns(options.ledger, options.acp, options.now, options.events);
     this.off = options.acp.onStatus(child => {
       const row = options.ledger.children.get(child.terminal);
       if (row?.id === child.id && (child.client.keeperGone || child.client.agentGone)) {
@@ -61,6 +66,27 @@ export class AcpDriver implements SessionDriver {
   answer(row: ToolChild, body: Record<string, unknown>) { return this.turns.answerQuestion(this.live(row), row, body); }
   wait(row: ToolChild, ms: number, signal: AbortSignal) { return this.turns.wait(this.live(row), row, ms, signal); }
   async result(row: ToolChild, turn: unknown) { return this.turns.result(this.live(row), row, turn); }
+  /**
+   * `session/cancel` through the keeper, then a watch for the turn's end. Never while a request waits on a person: the
+   * keeper cancels pending requests with the turn, which would be an agent answering a person's card.
+   */
+  async interrupt(row: ToolChild, turn: unknown): Promise<Interrupted | Refusal> {
+    const child = this.child(row);
+    if (!child) return refuse("unknown_session", "The child has ended.");
+    const { client } = child;
+    const last = row.turns.at(-1);
+    const turn_id = last ? `${row.id}.${last.n}` : null;
+    if (turn !== undefined && turn !== turn_id) return row.turns.some(t => `${row.id}.${t.n}` === turn) ? { outcome: "already_ended", turn_id: String(turn) } : refuse("unknown_session", "Unknown turn.");
+    if (row.held || client.terminalReady || client.holdGeneration !== null) return refuse("taken_over", "A person holds this child.");
+    if (client.pending().length || client.questions.current) return refuse("waiting_human", "Stopping the turn now would cancel a request a person must answer.");
+    if (!client.turn?.running) return { outcome: "already_ended", turn_id };
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const off = client.onChange(() => { if (!client.turn?.running || client.agentGone) resolve(); });
+    const timer = setTimeout(resolve, INTERRUPT_MS);
+    try { this.options.acp.cancelTurn(row.id); await promise; }
+    finally { off(); clearTimeout(timer); }
+    return { outcome: client.agentGone ? "exited" : client.turn?.running ? "still_working" : "stopped", turn_id };
+  }
   async close(row: ToolChild, signal: AbortSignal): Promise<Refusal | null> {
     const child = this.child(row);
     if (!child) return refuse("unknown_session", "The child has ended.");

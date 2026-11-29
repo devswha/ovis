@@ -2,6 +2,7 @@ import type { AcpChild, AcpChildren } from "../acp/children.ts";
 import { KeeperRequestError, type KeeperClient } from "../acp/client.ts";
 import { NO_MODES, allowsDelegatedMode } from "./harnesses.ts";
 import { receiptOf, type Ledger, type ToolChild } from "./ledger.ts";
+import type { FapEvents } from "./events.ts";
 import { HARNESS_LIMITS, UNASKED_HARNESSES, answer, harnessStopReason, refuse } from "../../shared/harness-tool.ts";
 import type { SessionRef, SessionState, Untrusted } from "../../shared/harness-contract.generated.ts";
 
@@ -40,7 +41,8 @@ export function delegatedMode(harness: string, client: KeeperClient): string | n
 export class ChildTurns {
   private readonly watches = new Map<AcpChild, () => void>();
   private readonly closing = new AbortController();
-  constructor(private readonly ledger: Ledger, private readonly acp: AcpChildren, private readonly now: () => number) {}
+  private readonly told = new Map<string, string>();
+  constructor(private readonly ledger: Ledger, private readonly acp: AcpChildren, private readonly now: () => number, private readonly events?: FapEvents) {}
   close(): void { this.closing.abort(); for (const off of this.watches.values()) off(); this.watches.clear(); }
   forget(child: AcpChild): void { this.watches.get(child)?.(); this.watches.delete(child); }
   watch(child: AcpChild): void {
@@ -53,13 +55,22 @@ export class ChildTurns {
         row.held = client.holdGeneration !== null;
         this.ledger.save();
       }
+      if (row && row.id === child.id) this.tell(row, childState(child, row));
       if (!row || row.id !== child.id || !turn || turn.end !== null || turn.seq === null || turn.seq !== client.turnSequence || !client.connected || !client.turn || client.turn.running) return;
       turn.end = harnessStopReason(client.turn.stopReason ?? (client.agentGone ? "gone" : "unknown"));
       this.ledger.audit(row, "turn", turn.n, turn.end);
       this.ledger.save();
+      this.events?.emit({ session: row.terminal, type: "turn_ended", turn_id: `${row.id}.${turn.n}`, stop_reason: turn.end, end_from: "acp", turn_end: "strong" });
     };
     this.watches.set(child, child.client.onChange(change));
     change();
+  }
+  /** A state event, once per change of the state a parent would read (no question text: events carry facts only). */
+  private tell(row: ToolChild, state: SessionState): void {
+    const word = JSON.stringify({ state: state.state, turn: state.turn, on: state.on });
+    if (this.told.get(row.terminal) === word) return;
+    this.told.set(row.terminal, word);
+    this.events?.emit({ session: row.terminal, type: "state", state: { state: state.state, turn: state.turn, ...(state.on && { on: state.on }) } });
   }
   async send(child: AcpChild, row: ToolChild, args: Record<string, unknown>) {
     const expectedMode = delegatedMode(row.harness, child.client);
@@ -92,6 +103,7 @@ export class ChildTurns {
     turn.seq = child.client.turnSequence;
     this.ledger.save();
     const record = this.ledger.audit(row, "send", n);
+    this.events?.emit({ session: row.terminal, type: "turn_started", turn_id: `${row.id}.${n}` });
     this.forget(child); this.watch(child);
     return accepted(n, false, receiptOf(record, "send", key, false, "confirmed"));
   }

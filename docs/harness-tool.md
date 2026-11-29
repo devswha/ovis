@@ -88,7 +88,7 @@ from an extension Ovis adds to that launch with `-e`; an older version without
 | `agent_open` | Open one child. With `task`, send its first task; with `task` and `wait_s` (1 to 45), also wait for its answer or a request for input. |
 | `agent_send` | Submit one task (supply a `key` when retrying), or answer your child's clarification with `answer: {question_id, choice \| choices \| text}`. With only `question_id` the question passes to the person. Never answers a permission request. |
 | `agent_read` | Read state, transcript, result or screen. For your own child, `wait_s` waits for a question, a human card or the end, and `turn` names the turn whose result you want. Check `stop_reason`, `turn_end` and `error`, not just `done`. |
-| `agent_interrupt` | Stop your child's running turn and keep the session. Not available yet: it answers `unsupported`. |
+| `agent_interrupt` | Stop your child's running turn and keep the session. Answers `interrupted` with an `outcome`: `stopped`, `already_ended` (no turn ran, so nothing was sent or pressed), `still_working`, `exited` or `unknown`. Refused while a person's card or dialog is open (`waiting_human`), and on a terminal child that reports no status (`unsupported`). |
 | `agent_close` | Close a child this run opened. |
 
 These are the `fap/1` calls. The earlier tool names (`agent_start`, `agent_wait`, `agent_result`,
@@ -103,7 +103,7 @@ in a sliding minute. There is no PC-wide cap. Replies use `fap/1`; a request sen
 Every answer that changed something (`open`, `send`, an answer, `close`) carries a `receipt`: the
 id of its row in Ovis's agent-tool audit log (`audit.jsonl`), the turn, the key, and `delivery: "confirmed"` when the
 child's own channel acknowledged it. A repeated key changes nothing and carries none. A call this
-child can never do here (another wire, another place, an interrupt for now) answers
+child can never do here (another wire, another place) answers
 `unsupported`: open the terminal instead. Results say how far to trust them: `turn_end`
 (`strong` or `weak`) and `fidelity` (`exact`, `derived` or `guess`).
 
@@ -116,7 +116,23 @@ ovis agent read t12 --state --wait-s 30 --json
 ovis agent read t12 --result --json
 ovis agent read t12 --transcript --json
 ovis agent close t12 --json
+ovis agent events --json
 ```
+
+`ovis agent events` (not an MCP tool: MCP has one answer per call) prints one line per event about
+your own children until you stop it: `session_opened`, `state`, `turn_started`, `turn_ended`
+(with `stop_reason`, `end_from` and `turn_end`) and `session_closed`. Events carry facts, never a
+session's words: read the session for those. The first line is `missed`, each child's state and last
+turn. Events are numbered (`epoch`, `seq`); reconnect with `--after-epoch` and `--after-seq` from
+the last one you saw to get what you missed, or a new `missed` line when that is no longer kept
+(the last 4096 events, and only since the Ovis server started). A `heartbeat` line comes every 15
+seconds. A run may hold four streams open.
+
+Once a person types into a child's terminal in Ovis, the child is theirs: your `send`, `interrupt`
+and `close` answer `taken_over`. A terminal a person opened in Ovis carries `ovis.owner=user`; an
+agent's `send`, `interrupt` or `close` there answers `not_owner`, says so, and is written to the
+audit log. These rules cover calls made through Ovis's tools. A program that talks to herdr-core
+itself (`hc send`) is outside them.
 
 Use the address the open returned instead of `t12`. When Ovis could read the harness version
 at launch, `open` and the session list include it as `session.version` on the child's
@@ -205,5 +221,5 @@ there; another workspace answers `not_granted`. Its tasks are one line, and its 
 See [the terminal wire](harness-contract.md#capability-flags) for every rule.
 
 Starts elsewhere return `approval_required` and start nothing. Cross-machine approval cards,
-a depth setting in Settings, Windows transport, `interrupt` and the terminal wire for agents other
-than Claude Code are not implemented here.
+a depth setting in Settings, Windows transport and the terminal wire for agents other than Claude
+Code are not implemented here.

@@ -1,16 +1,18 @@
 import { chmodSync, lstatSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
-import { HubConnections } from "./connections.ts";
-import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { HubConnections, LineStream } from "./connections.ts";
+import { FapEvents } from "./events.ts";
+import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { FapEvent } from "../../shared/harness-contract.generated.ts";
 import { projectSafeCommand } from "../entries.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
 import type { HarnessCommand } from "./harnesses.ts";
-import { RunStore, type Run } from "./runs.ts";
+import { PANE_RUN, RunStore, type Run } from "./runs.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
 import { validArgs } from "./guards.ts";
 import { fromLegacy, toLegacy, type FapCall } from "./verbs.ts";
@@ -21,6 +23,12 @@ import { AcpDriver } from "./drivers/acp.ts";
 import { hcFapCore, type FapCore } from "./drivers/core.ts";
 import type { Refusal, SessionDriver } from "./drivers/driver.ts";
 import { FAP_LABEL, TerminalDriver, type TerminalApprovals } from "./drivers/terminal.ts";
+import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
+
+/** event streams one run may hold open at once */
+const STREAMS_PER_RUN = 4;
+/** a line on an open stream that says it is alive, as hc's own stream does */
+const HEARTBEAT_MS = 15_000;
 
 interface Options extends ViewOptions {
   readonly acp: AcpChildren;
@@ -57,6 +65,9 @@ export class AgentToolHub {
   private readonly waits = new Map<string, number>();
   private readonly tails = new Map<string, Promise<unknown>>();
   private closed = false;
+  readonly events = new FapEvents();
+  private readonly streams = new Map<string, number>();
+  private watching: (() => void) | null = null;
   constructor(private readonly options: Options) {
     this.address = join(options.dir, "hub.sock");
     this.runs = new RunStore(options.dir, options.paneRunEpoch);
@@ -64,12 +75,23 @@ export class AgentToolHub {
     this.ledger = new Ledger(options.dir);
     this.view = new HarnessView(options, options.acp, this.ledger);
     this.acp = new AcpDriver({ acp: options.acp, ledger: this.ledger, runs: this.runs, now: this.now, ...(options.resolve && { resolve: options.resolve }),
-      tools: tokenFile => this.command(tokenFile), address: this.address, signInNeeded: this.view.signInNeeded });
+      tools: tokenFile => this.command(tokenFile), address: this.address, signInNeeded: this.view.signInNeeded, events: this.events });
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
-      approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns) });
+      approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events });
     this.settingsChanged();
+    if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
   }
+  /** hc's reports on terminal children feed their state and turn-end events; opened with the first terminal child. */
+  private watchCore(): void {
+    if (this.watching || this.closed) return;
+    this.watching = (this.options.core ?? hcFapCore).events(terminal => {
+      const rows = [...this.ledger.children.values()].filter(row => row.drive === "terminal" && (terminal === null || row.terminal === terminal));
+      for (const row of rows) void this.terminal.observe(row).catch(() => undefined);
+    });
+  }
+  /** A person typed into a pane through Ovis: a terminal child there is theirs from now on (G9). */
+  personTyped(paneId: string): void { this.terminal.personTyped(paneId); }
   get setting() { return this.options.setting(); }
   /** A turn a hook told of, for the terminal child it ran in (the approval hub's onTurn). */
   hookTurn(paneId: string, turn: TurnEvent): void { this.terminal.hookTurn(paneId, turn); }
@@ -122,7 +144,7 @@ export class AgentToolHub {
     try { server.listen(this.address); chmodSync(this.address, 0o600); this.server = server; }
     finally { process.umask(mask); }
   }
-  close(): void { this.closed = true; this.acp.dispose(); this.connections.close(); this.server?.close(); this.server = null; }
+  close(): void { this.closed = true; this.watching?.(); this.acp.dispose(); this.connections.close(); this.server?.close(); this.server = null; }
   command(tokenFile: string) {
     const [command, ...args] = projectSafeCommand("agent-mcp");
     if (!command) throw new Error("Missing relay command.");
@@ -185,9 +207,14 @@ export class AgentToolHub {
     if (!this.runs.takeCall(run.id, this.now())) return refuse("rate_limited", "Too many calls in the past minute.");
     if (verb === "scope") {
       // a parent may still end what it started after its grant shrinks
-      const verbs = this.verbs(run, contract), ends = contract === LEGACY_CONTRACT ? ["stop"] : ["interrupt", "close"];
+      const verbs = this.verbs(run, contract), ends = contract === LEGACY_CONTRACT ? ["stop"] : ["interrupt", "close", "events"];
       const ownsChild = !verbs.includes(ends[0]!) && [...this.ledger.children.values()].some(row => row.starter === run.id);
-      return answer("scope", { verbs: ownsChild ? [...verbs, ...ends] : verbs });
+      return answer("scope", { verbs: ownsChild ? [...verbs, ...ends] : contract === FAP_CONTRACT && verbs.includes("open") ? [...verbs, "events"] : verbs });
+    }
+    if (contract === FAP_CONTRACT && verb === "events") {
+      if (!validArgs(STREAM_SCHEMAS.events, args)) return refuse("bad_request", "Invalid or unexpected argument.");
+      if (!this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id)) return deny();
+      return this.stream(run, auth, args);
     }
     if (!(contract === LEGACY_CONTRACT ? legacyVerb(verb) : harnessVerb(verb))) return refuse("bad_request", "Unknown verb.");
     // a parent may still end what it started after its grant shrinks
@@ -242,7 +269,7 @@ export class AgentToolHub {
     if (this.runs.ancestors(run).includes(session)) return refuse("ancestor_target", "A run cannot target an ancestor.");
     if (!allowed()) return deny();
     const row = this.ledger.children.get(session);
-    if (!row) return refuse("unknown_session", "Unknown session.");
+    if (!row) return this.notAChild(run, session, verb);
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
     const driver = this.driverOf(row);
     if (!(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
@@ -255,7 +282,14 @@ export class AgentToolHub {
       }
       return driver.result(row, args.turn);
     }
-    if (verb === "interrupt") return refuse("unsupported", "Interrupting a child's turn is not available yet: a person can stop it in Ovis.");
+    if (verb === "interrupt") return this.serial(run.id, async () => {
+      if (!allowed()) return deny();
+      const out = await driver.interrupt(row, args.turn);
+      if (isRefusal(out)) return out;
+      const record = this.ledger.audit(row, "interrupt", row.turns.at(-1)?.n ?? null, out.outcome);
+      return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome,
+        receipt: receiptOf(record, "interrupt", null, false, out.outcome === "stopped" || out.outcome === "exited" ? "confirmed" : "typed") });
+    });
     return this.serial(run.id, async () => {
       if (!allowed()) return deny();
       if (this.ledger.children.get(session) !== row || !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
@@ -264,7 +298,70 @@ export class AgentToolHub {
       if (refused) return refused;
       const record = this.ledger.audit(row, "close", null);
       this.ledger.children.delete(session); this.ledger.save(); this.runs.revoke(row.run);
+      this.events.emit({ session, type: "session_closed" });
       return answer("closed", { session, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
+    });
+  }
+  /**
+   * A session that is not one of this run's children. On a terminal a person opened (`ovis.owner=user`, design 5.2 L2)
+   * the refusal says so and is audited, the one refusal a person would want to see; ownership itself always comes from
+   * the ledger, so the label grants nothing.
+   */
+  private async notAChild(run: Run, session: string, verb: string): Promise<Refusal> {
+    const t = verb === "read" || session.includes("/") ? null : await (this.options.core ?? hcFapCore).get(session).catch(() => null);
+    if (t?.labels[OWNER_LABEL] !== "user") return refuse("unknown_session", "Unknown session.");
+    this.ledger.auditRefusal({ run: run.id, self: run.self, principal: run.harness === PANE_RUN ? "pane" : "agent" }, session, t.labels["ovis.agent"] ?? "terminal", verb === "close" ? "close" : verb === "interrupt" ? "interrupt" : "send");
+    return refuse("not_owner", "This terminal belongs to a person: an agent cannot type into it, stop its turn or close it.");
+  }
+  /**
+   * The events stream (FAP design 1.9): this run's own children only, rechecked before every line, as facts with no text.
+   * With `after` from the same epoch and still kept it replays what was missed; otherwise one `missed` line gives each
+   * child's state and last turn, then live events follow, with a heartbeat every 15 s.
+   */
+  private stream(run: Run, auth: () => unknown, args: Record<string, unknown>): object {
+    const open = this.streams.get(run.id) ?? 0;
+    if (open >= STREAMS_PER_RUN) return refuse("rate_limited", "Too many open event streams.");
+    this.streams.set(run.id, open + 1);
+    const only = typeof args.session === "string" ? args.session : null;
+    const mine = (session: string) => this.ledger.children.get(session)?.starter === run.id && (only === null || session === only);
+    const after = isRecord(args.after) ? { epoch: String(args.after.epoch), seq: Number(args.after.seq) } : undefined;
+    return new LineStream(async (write, signal) => {
+      const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+      let sent = after?.seq ?? 0, live = false;
+      const queued: FapEvent[] = [];
+      // a child's row is gone by its session_closed, so the close goes to the streams that knew it as theirs
+      const known = new Set([...this.ledger.children.values()].filter(row => mine(row.terminal)).map(row => row.terminal));
+      const deliver = (event: FapEvent) => {
+        if (!auth()) { end(); return; }
+        if (mine(event.session)) known.add(event.session);
+        if (event.seq > sent && known.has(event.session)) write(answer("event", event));
+        if (event.type === "session_closed") known.delete(event.session);
+        sent = Math.max(sent, event.seq);
+      };
+      const off = this.events.listen(event => { if (live) deliver(event); else queued.push(event); });
+      const beat = setInterval(() => { if (!auth()) end(); else write(answer("heartbeat", { epoch: this.events.epoch, seq: this.events.seq })); }, HEARTBEAT_MS);
+      signal.addEventListener("abort", () => end(), { once: true });
+      try {
+        const missed = this.events.since(after);
+        if (missed) for (const event of missed) deliver(event);
+        else {
+          sent = this.events.seq;
+          const rows = [...this.ledger.children.values()].filter(row => mine(row.terminal));
+          const sessions = await Promise.all(rows.map(async row => {
+            const state = await this.driverOf(row).state(row, false).catch(() => ({ state: "gone", turn: null }));
+            const last = row.turns.at(-1);
+            return { session: row.terminal, state, turn_id: last ? `${row.id}.${last.n}` : null };
+          }));
+          if (auth()) write(answer("missed", { epoch: this.events.epoch, seq: sent, sessions }));
+        }
+        live = true;
+        for (const event of queued.splice(0)) deliver(event);
+        if (signal.aborted || !auth()) end();
+        await ended;
+      } finally {
+        off(); clearInterval(beat);
+        this.streams.set(run.id, (this.streams.get(run.id) ?? 1) - 1);
+      }
     });
   }
   private async wait(run: Run, row: ToolChild, turn: unknown, seconds: number, signal: AbortSignal) {
@@ -320,6 +417,8 @@ export class AgentToolHub {
       return refuse("not_granted", "The grant changed while starting.");
     }
     key.bind({ self: row.terminal, depth: run.depth + 1, root: run.root, harness: kind, started_by: run.id });
+    if (row.drive === "terminal") this.watchCore();
+    this.events.emit({ session: row.terminal, type: "session_opened", state: await driver.state(row, false) });
     const accepted: Record<string, unknown> | null = args.task ? await driver.send(row, args) as Record<string, unknown> : null;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt });
     const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;

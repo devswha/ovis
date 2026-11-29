@@ -53,12 +53,20 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     if (!isRecord(value.session) || typeof value.session.address !== "string") throw new Error(JSON.stringify(value));
     return value.session.address;
   }
+  const fap = async (verb: string, args: object) => {
+    const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 15_000);
+    if (!isRecord(value)) throw new Error("invalid answer");
+    return value as Record<string, any>;
+  };
+  it("fap/1: interrupt cancels a running ACP turn through the keeper and keeps the session", async () => {
+    const opened = await fap("open", { harness: "test", cwd: dir, task: "hold" });
+    const session = opened.session.address;
+    expect(await fap("interrupt", { session })).toMatchObject({ kind: "interrupted", outcome: "stopped", turn_id: opened.sent.turn_id, receipt: { verb: "interrupt", delivery: "confirmed" } });
+    expect(await fap("read", { session, what: "result" })).toMatchObject({ kind: "result", stop_reason: "cancelled", end_from: "acp" });
+    expect(await fap("interrupt", { session })).toMatchObject({ outcome: "already_ended" });
+    expect(await fap("send", { session, task: "echo again" })).toMatchObject({ kind: "accepted" });
+  });
   it("fap/1: open, send, read and close answer with receipts named by their audit rows", async () => {
-    const fap = async (verb: string, args: object) => {
-      const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 8000);
-      if (!isRecord(value)) throw new Error("invalid answer");
-      return value as Record<string, any>;
-    };
     const opened = await fap("open", { harness: "test", cwd: dir, task: "echo A", key: "k1", wait_s: 5 });
     expect(opened).toMatchObject({ contract: "fap/1", kind: "session", session: { drive: "acp", tier: "A", owner: "agent", real_tui: "handoff" },
       receipt: { verb: "open", via: "acp", delivery: "confirmed", key: "k1", duplicate: false },

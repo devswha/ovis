@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { FAP_CONTRACT, LEGACY_CONTRACT, TOOL_SCHEMAS, VIEW_VERBS, harnessVerb, isRecord, legacyVerb, refuse, type Contract } from "../../shared/harness-tool.ts";
@@ -19,11 +20,46 @@ export async function callHarness(door: ToolDoor, verb: string, args: unknown, c
  * Only the owner's own private socket is called, so the task never goes to a socket another account put there.
  */
 export async function callAsPane(socket: string, verb: string, args: unknown, hint: string | undefined, contract: Contract = FAP_CONTRACT) {
+  if (!ownSocket(socket)) return refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off.");
+  return hubCall(socket, paneAuthority(hint), verb, args, contract);
+}
+const paneAuthority = (hint: string | undefined) => ({ principal: "pane", ...(hint && /^[A-Za-z0-9_-]{1,64}$/.test(hint) ? { pane_hint: hint } : {}) });
+function ownSocket(socket: string): boolean {
   const uid = process.getuid?.();
   const look = (path: string) => { try { return lstatSync(path, { throwIfNoEntry: false }); } catch { return undefined; } };
   const dir = look(dirname(socket)), end = look(socket);
-  if (!dir?.isDirectory() || dir.uid !== uid || (dir.mode & 0o077) !== 0 || !end?.isSocket() || end.uid !== uid) return refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off.");
-  return hubCall(socket, { principal: "pane", ...(hint && /^[A-Za-z0-9_-]{1,64}$/.test(hint) ? { pane_hint: hint } : {}) }, verb, args, contract);
+  return !!dir?.isDirectory() && dir.uid === uid && (dir.mode & 0o077) === 0 && !!end?.isSocket() && end.uid === uid;
+}
+
+/**
+ * The events stream (FAP design 1.9), with a launch's token (`door`) or as the hc pane this process runs in: each line
+ * goes to `onLine` as it comes, until the hub or the caller ends the connection. A dropped stream is not reopened here:
+ * the caller reconnects with the last `epoch` and `seq` it saw, and gets what it missed.
+ */
+export async function streamEvents(to: { door: ToolDoor } | { pane: string; hint: string | undefined }, args: object, onLine: (line: Record<string, unknown>) => void): Promise<void> {
+  let authority: object, socket: string;
+  if ("door" in to) {
+    try { authority = { token: readFileSync(to.door.tokenFile, "utf8").trim() }; } catch { onLine(refuse("not_granted", "This run has no current token.")); return; }
+    socket = to.door.socket;
+  } else {
+    if (!ownSocket(to.pane)) { onLine(refuse("unavailable", "Ovis is not running on this PC, or its agent tools are off.")); return; }
+    authority = paneAuthority(to.hint); socket = to.pane;
+  }
+  const { promise, resolve } = Promise.withResolvers<void>();
+  let buffer = "";
+  const s = createConnection(socket);
+  s.setEncoding("utf8");
+  s.on("connect", () => s.write(`${JSON.stringify({ contract: FAP_CONTRACT, id: next++, ...authority, verb: "events", args })}\n`));
+  s.on("data", (chunk: string) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
+      try { const value: unknown = JSON.parse(line); if (isRecord(value)) onLine(value); } catch { /* a broken line carries nothing to show */ }
+    }
+  });
+  s.on("close", () => resolve());
+  s.on("error", () => { onLine(refuse("unavailable", "The Ovis server did not answer.")); resolve(); });
+  await promise;
 }
 
 async function hubCall(socket: string, authority: object, verb: string, args: unknown, contract: Contract) {

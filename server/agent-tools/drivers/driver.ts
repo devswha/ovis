@@ -1,9 +1,10 @@
-import type { SessionRef, SessionState, Wire } from "../../../shared/harness-contract.generated.ts";
+import type { InterruptOutcome, SessionRef, SessionState, Wire } from "../../../shared/harness-contract.generated.ts";
 import type { refuse } from "../../../shared/harness-tool.ts";
 import type { ToolChild } from "../ledger.ts";
 import type { Run, RunStore } from "../runs.ts";
 
 export type Refusal = ReturnType<typeof refuse>;
+export interface Interrupted { readonly outcome: InterruptOutcome; readonly turn_id: string | null }
 /** One open asked of a driver, after the hub checked every rule that does not depend on the wire. */
 export interface Launch {
   readonly run: Run;
@@ -33,6 +34,8 @@ export interface SessionDriver {
   /** waits until the child is not working, needs its parent or a person, or `ms` passed */
   wait(row: ToolChild, ms: number, signal: AbortSignal): Promise<object>;
   result(row: ToolChild, turn: unknown): Promise<object>;
+  /** stops the running turn and keeps the session; presses or sends nothing when no turn is proven to run (FAP design 4.3) */
+  interrupt(row: ToolChild, turn: unknown): Promise<Interrupted | Refusal>;
   /** ends the child, or refuses (a person holds it); the hub then drops its row */
   close(row: ToolChild, signal: AbortSignal): Promise<Refusal | null>;
 }

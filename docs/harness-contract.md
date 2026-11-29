@@ -58,8 +58,23 @@ verbs.
   | `stop` | `close` (the `/0` answer keeps kind `stopped`) |
 
   The MCP tools are `agent_<call>`; the `/0` tool names stay callable for one release.
-- **`interrupt`** stops a running turn and keeps the session. Until it is built it answers
-  `unsupported`.
+- **`interrupt`** stops a running turn and keeps the session (stage 2). ACP: `session/cancel`
+  through the keeper, then a 10 s watch; refused while a request waits on a person, since the keeper
+  cancels pending requests with the turn. Terminal wire: hc's `terminal.interrupt` (Esc for a TUI
+  that reports status) only on a turn that runs; `already_ended` with no key pressed otherwise,
+  `waiting_human` on a dialog, `unsupported` without status reports. A cancelled terminal turn
+  ends `cancelled`, `end_from: terminal`, `weak`.
+- **Events** (stage 2): `{"verb":"events","args":{"session"?,"after"?:{"epoch","seq"}}}` on the hub's
+  socket keeps the connection open: `missed` first (or the events after `after`, while the last 4096
+  of this epoch are kept), then `event` lines (`session_opened`, `state`, `turn_started`,
+  `turn_ended`, `session_closed`) for the caller's own children, rechecked before every line, and a
+  `heartbeat` every 15 s. Facts only, never text. Not offered over MCP; `ovis agent events` prints it.
+- **People win and own** (stage 2): a person's keys in a terminal child through Ovis make it theirs
+  (`taken_over` for send, interrupt and close, G9). Terminals a person opens in Ovis are labelled
+  `ovis.owner=user` (L1); an agent's send, interrupt or close there answers `not_owner` with the
+  reason and writes an audit row with `refusal` (L2). Ownership always comes from the ledger, so the
+  label grants nothing. The terminal wire's send and interrupt checks are named guard lists, and a
+  test takes each out in turn to show its case then fails (G12).
 - **Receipts.** `open`, `send`, an answer and `close` carry `receipt {id, verb, at, session,
   turn_id, key, duplicate, via, delivery}`; `id` is the row the call wrote to `audit.jsonl`, which
   now also records `id`, `principal` (`agent` or `pane`) and `via` (the wire). A repeated key
@@ -415,8 +430,9 @@ takes ACP where it works here and otherwise this wire; a `/0` `start` stays ACP 
   with a second source (hc's OSC 7501 status left `working`, or the transcript holds the answer);
   one source alone is `weak`; hc alone ends it only after the hook had 15 s. A dialog never ends a
   turn. `final_message` is the transcript text after our own entry and before the next one.
-- Not built yet: `interrupt`, answering the child's questions (`unsupported`; a person answers in
-  Ovis), multi-line tasks, and any other agent on this wire.
+- Not built yet: answering the child's questions (`unsupported`; a person answers in Ovis),
+  multi-line tasks, handing a child back after a person took it over, and any other agent on this
+  wire.
 
 ## Three harnesses
 

@@ -4,6 +4,8 @@ import schema from "./harness-contract.schema.json";
 export const TOOL_SCHEMAS = schema.tools;
 /** The `ovis-harness/0` verbs, still answered for children started before fap/1 (server/agent-tools/verbs.ts). */
 export const LEGACY_TOOL_SCHEMAS = schema.legacy_tools;
+/** Calls answered by a stream of lines on the hub's socket, not offered over MCP (one request, one answer there). */
+export const STREAM_SCHEMAS = schema.streams;
 export const FAP_CONTRACT = "fap/1";
 export const LEGACY_CONTRACT = "ovis-harness/0";
 export type Contract = typeof FAP_CONTRACT | typeof LEGACY_CONTRACT;

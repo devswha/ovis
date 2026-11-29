@@ -2,7 +2,7 @@ import { FAP_CONTRACT, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, TOOL_SCHEMAS, harne
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mergeEnvLayers } from "../server/legacy-env.ts";
-import { callAsPane, callHarness } from "../server/agent-tools/mcp.ts";
+import { callAsPane, callHarness, streamEvents } from "../server/agent-tools/mcp.ts";
 import { defaultStateDir } from "../server/update-state.ts";
 import { readPluginSettings } from "./plugin-settings.ts";
 
@@ -19,6 +19,7 @@ export async function runAgent(words: readonly string[]): Promise<number> {
   const verb = word === "list" ? "ls" : word === "cancel" ? "stop" : word;
   const bad = () => { console.log(JSON.stringify(refuse("bad_request", "Invalid command. See ovis agent --help."))); return 2; };
   if (verb === undefined) return bad();
+  if (verb === "events") return events(rest, bad);
   const contract: Contract = verb === "scope" || harnessVerb(verb) ? FAP_CONTRACT : LEGACY_CONTRACT;
   const schema = verb === "scope" ? { properties: {} } : harnessVerb(verb) ? TOOL_SCHEMAS[verb] : legacyVerb(verb) ? LEGACY_TOOL_SCHEMAS[verb] : null;
   if (!schema) return bad();
@@ -60,4 +61,32 @@ export async function runAgent(words: readonly string[]): Promise<number> {
     : await callAsPane(join(defaultStateDir(mergeEnvLayers([process.env, readPluginSettings(process.env, homedir())])), "agent-tools", "hub.sock"), verb, args, process.env["HC_TERMINAL_ID"], contract);
   console.log(JSON.stringify(value));
   return value.kind === "refusal" ? 1 : 0;
+}
+
+/** `ovis agent events [--session s] [--after-epoch e --after-seq n] --json`: one JSON line per event until the stream ends. */
+async function events(words: readonly string[], bad: () => number): Promise<number> {
+  const args: Record<string, unknown> = {};
+  let epoch: string | undefined, seq: number | undefined;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i], value = words[i + 1];
+    if (word === "--json") continue;
+    if (value === undefined) return bad();
+    if (word === "--session") args.session = value;
+    else if (word === "--after-epoch") epoch = value;
+    else if (word === "--after-seq" && /^\d+$/.test(value)) seq = Number(value);
+    else return bad();
+    i++;
+  }
+  if ((epoch === undefined) !== (seq === undefined)) return bad();
+  if (epoch !== undefined) args.after = { epoch, seq };
+  const socket = process.env["OVIS_AGENT_SOCKET"], tokenFile = process.env["OVIS_AGENT_TOKEN_FILE"];
+  let refused = false;
+  const print = (line: Record<string, unknown>) => { if (line.kind === "refusal") refused = true; console.log(JSON.stringify(line)); };
+  if (socket !== undefined || tokenFile !== undefined) {
+    if (!socket || !tokenFile) { print(refuse("not_granted", "This shell has no Ovis agent run.")); return 1; }
+    await streamEvents({ door: { socket, tokenFile } }, args, print);
+  } else {
+    await streamEvents({ pane: join(defaultStateDir(mergeEnvLayers([process.env, readPluginSettings(process.env, homedir())])), "agent-tools", "hub.sock"), hint: process.env["HC_TERMINAL_ID"] }, args, print);
+  }
+  return refused ? 1 : 0;
 }

@@ -93,10 +93,17 @@ export class Ledger {
   finish(run: string): void { if (this.launches.delete(run)) this.saveLaunches(); }
   private saveLaunches(): void { writePrivate(join(this.dir, "launches.json"), JSON.stringify([...this.launches.values()])); }
   audit(row: ToolChild, verb: "open" | "close" | "send" | "answer" | "interrupt" | "turn", turn: number | null, end: string | null = null): AuditRecord {
+    return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
+      run: row.starter, parent: row.parent, child: row.terminal, machine: "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end });
+  }
+  /** The one refusal a person would want to see (FAP design 5.3): an agent acting on a terminal a person owns. */
+  auditRefusal(caller: { run: string; self: string; principal: AuditRecord["principal"] }, terminal: string, harness: string, verb: "send" | "interrupt" | "close"): AuditRecord {
+    return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: caller.principal, via: "terminal", run: caller.run, parent: caller.self,
+      child: terminal, machine: "local", harness, verb, turn_id: null, stop_reason: null, refusal: "not_owner" });
+  }
+  private write(record: AuditRecord): AuditRecord {
     const file = join(this.dir, "audit.jsonl");
     if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) >= 10 * 1024 * 1024) renameSync(file, join(this.dir, "audit.1.jsonl"));
-    const record: AuditRecord = { id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
-      run: row.starter, parent: row.parent, child: row.terminal, machine: "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end };
     appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
     return record;
   }

@@ -7,7 +7,8 @@ import type { SendResult, Terminal, TerminalRunParams } from "../../herdr-core/h
 import { Ledger, type ToolChild } from "../ledger.ts";
 import { RunStore, type Run } from "../runs.ts";
 import type { FapCore } from "./core.ts";
-import { TerminalDriver, type TerminalApprovals } from "./terminal.ts";
+import { FapEvents } from "../events.ts";
+import { INTERRUPT_GUARDS, SEND_GUARDS, TerminalDriver, type Guard, type TerminalApprovals } from "./terminal.ts";
 
 /** An hc core that keeps terminals in memory: the test sets each one's status and turn number as the TUI would report them. */
 class FakeCore implements FapCore {
@@ -40,13 +41,16 @@ class FakeCore implements FapCore {
     if (this.sendAnswer instanceof Error) throw this.sendAnswer;
     return this.sendAnswer;
   }
-  async interrupt() { return { key: "esc", outcome: "stopped" }; }
+  interruptOutcome = "stopped";
+  interrupts: string[] = [];
+  async interrupt(terminal: string) { this.interrupts.push(terminal); return { key: "esc", outcome: this.interruptOutcome }; }
+  events() { return () => {}; }
   async kill(terminal: string) { const t = this.terminals.get(terminal); if (t) this.terminals.set(terminal, { ...t, finished_ms: 1 }); }
 }
 const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
-let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[];
+let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents;
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
   held: () => held,
@@ -57,11 +61,15 @@ const approvals: TerminalApprovals = {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-term-"));
   core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = [];
-  driver = new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
-    approvals, conversation: async () => turns, answerGraceMs: 0 });
+  events = new FapEvents();
+  driver = make();
   run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]) {
+  return new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
+    approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }) });
+}
 const open = async (args: Record<string, unknown> = {}) => {
   const key = runs.reserve(1);
   return driver.open({ run, kind: "claude", cwd: dir, key, args, regranted: () => null });
@@ -242,5 +250,115 @@ describe("a turn's end and answer", () => {
     driver.hookTurn(row.terminal, { turn: "ended", prompt: "p9" });
     core.report(row.terminal, "done", 1);
     expect(await end(row)).toMatchObject({ end_from: "hook", turn_end: "strong" });
+  });
+});
+
+describe("interrupt", () => {
+  const working = async () => {
+    const row = await opened();
+    await driver.send(row, { task: "count to a million" });
+    core.report(row.terminal, "working", 0);
+    return row;
+  };
+  it("presses hc's interrupt only on a turn that runs, and ends it as cancelled", async () => {
+    const row = await working();
+    expect(await driver.interrupt(row, undefined)).toEqual({ outcome: "stopped", turn_id: `${row.id}.1` });
+    expect(core.interrupts).toEqual([row.terminal]);
+    expect(await driver.result(row, undefined)).toMatchObject({ stop_reason: "cancelled", end_from: "terminal", turn_end: "weak" });
+    expect(await driver.interrupt(row, undefined)).toEqual({ outcome: "already_ended", turn_id: `${row.id}.1` });
+    expect(core.interrupts).toHaveLength(1);
+  });
+  it("passes on hc's other outcomes, and an exited program ends the turn as gone", async () => {
+    const row = await working();
+    core.interruptOutcome = "still_working";
+    expect(await driver.interrupt(row, undefined)).toMatchObject({ outcome: "still_working" });
+    await core.kill(row.terminal);
+    expect(await driver.interrupt(row, undefined)).toMatchObject({ outcome: "exited" });
+    expect(row.turns[0]).toMatchObject({ end: "gone" });
+  });
+});
+
+describe("a person takes over (G9)", () => {
+  it("once a person typed into the child, the parent can neither send, interrupt nor close", async () => {
+    const row = await opened();
+    driver.personTyped(row.terminal);
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "taken_over" } });
+    expect(await driver.interrupt(row, undefined)).toMatchObject({ error: { code: "taken_over" } });
+    expect(await driver.close(row)).toMatchObject({ error: { code: "taken_over" } });
+    expect([core.sent, core.interrupts, core.terminals.get(row.terminal)?.finished_ms]).toEqual([[], [], undefined]);
+  });
+});
+
+describe("events", () => {
+  it("tell a turn's start and end, and state changes once each, as facts with no text", async () => {
+    const seen: unknown[] = [];
+    events.listen(event => seen.push(event));
+    const row = await opened();
+    await driver.observe(row);
+    await driver.send(row, { task: "what is 2+2?" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" });
+    core.report(row.terminal, "working", 0);
+    await driver.observe(row); await driver.observe(row);
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
+    core.report(row.terminal, "done", 1);
+    await driver.observe(row);
+    expect(seen.map((event: any) => [event.type, event.state?.state ?? event.stop_reason ?? event.turn_id])).toEqual([
+      ["state", "idle"], ["turn_started", `${row.id}.1`], ["state", "working"], ["turn_ended", "end_turn"], ["state", "done"],
+    ]);
+    expect(JSON.stringify(seen)).not.toContain("2+2");
+  });
+});
+
+/**
+ * G12: removing any one guard turns a test red. Each guard has a case it alone answers; taken out, the same case gets
+ * another answer (a key is typed or pressed, or another guard speaks), so the case is red without it.
+ */
+describe("every guard of the terminal wire is needed (G12)", () => {
+  const sendCases: Record<string, () => Promise<{ row: ToolChild; args: Record<string, unknown> }>> = {
+    taken_over: async () => { const row = await opened(); driver.personTyped(row.terminal); return { row, args: { task: "hi" } }; },
+    command_prefix: async () => ({ row: await opened(), args: { task: "!rm -rf build" } }),
+    one_line: async () => ({ row: await opened(), args: { task: "one\ntwo" } }),
+    ended: async () => { const row = await opened(); await core.kill(row.terminal); return { row, args: { task: "hi" } }; },
+    waiting_human: async () => { const row = await opened(); core.report(row.terminal, "blocked", 0, "permission"); return { row, args: { task: "hi" } }; },
+    key_reused: async () => { const row = await opened(); await driver.send(row, { task: "hi", key: "k" }); return { row, args: { task: "something else", key: "k" } }; },
+    time_limit: async () => { const row = await opened(); now += 61 * 60_000; return { row, args: { task: "hi" } }; },
+    turn_running: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); return { row, args: { task: "next" } }; },
+    not_at_prompt: async () => { const row = await opened(); core.report(row.terminal, "working", 0); return { row, args: { task: "hi" } }; },
+    mode_changed: async () => { const row = await opened(); mode = "acceptEdits"; return { row, args: { task: "hi" } }; },
+    mode_unknown: async () => {
+      const row = await opened();
+      await driver.send(row, { task: "hi" });
+      driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" }); driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
+      core.report(row.terminal, "done", 1);
+      await driver.result(row, undefined);
+      return { row, args: { task: "again" } };
+    },
+  };
+  it("has a case for every send guard", () => expect(Object.keys(sendCases).sort()).toEqual(SEND_GUARDS.map(g => g.id).sort()));
+  it.each(SEND_GUARDS.map(g => [g.id, g] as const))("send guard %s refuses its case, and its case passes it once removed", async (id, guard) => {
+    const { row, args } = await sendCases[id]!();
+    const typed = core.sent.length;
+    const withAll = await driver.send(row, args) as Record<string, any>;
+    expect(withAll.error).toBeDefined();
+    expect(core.sent.length).toBe(typed);
+    driver = make({ send: SEND_GUARDS.filter(g => g !== guard) as Guard<any>[] });
+    const without = await driver.send(row, args) as Record<string, any>;
+    expect(without.error?.message).not.toBe(withAll.error.message);
+  });
+  const interruptCases: Record<string, () => Promise<ToolChild>> = {
+    taken_over: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); core.report(row.terminal, "working", 0); driver.personTyped(row.terminal); return row; },
+    no_turn: async () => { const row = await opened(); core.report(row.terminal, "working", 0); return row; },
+    no_status: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); core.report(row.terminal, null); return row; },
+    waiting_human: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); core.report(row.terminal, "blocked", 0, "permission"); return row; },
+    not_working: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); core.report(row.terminal, "idle", 0); return row; },
+  };
+  it("has a case for every interrupt guard", () => expect(Object.keys(interruptCases).sort()).toEqual(INTERRUPT_GUARDS.map(g => g.id).sort()));
+  it.each(INTERRUPT_GUARDS.map(g => [g.id, g] as const))("interrupt guard %s answers its case with no key pressed, and its case changes once removed", async (id, guard) => {
+    const row = await interruptCases[id]!();
+    const withAll = await driver.interrupt(row, undefined);
+    expect(core.interrupts).toEqual([]);
+    driver = make({ interrupt: INTERRUPT_GUARDS.filter(g => g !== guard) as Guard<any>[] });
+    const without = await driver.interrupt(row, undefined);
+    expect(JSON.stringify(without)).not.toBe(JSON.stringify(withAll));
   });
 });

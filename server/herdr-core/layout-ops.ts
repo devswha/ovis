@@ -193,12 +193,16 @@ export type ShellPlace = ({ kind: "workspace"; space: string; tab: string } | ({
  * terminals is a terminal of its own with only the tab's name.
  */
 export function newShellLabels(place: ShellPlace): Record<string, string> {
+  // a person opened it (FAP design 5.2, L1): agents get not_owner there; a FAP child overrides it with its own owner
+  const owner = { [OWNER_LABEL]: "user" };
   switch (place.kind) {
-    case "workspace": return { [SPACE_LABEL]: place.space, [TAB_LABEL]: place.tab, ...(place.name ? { [WORKSPACE_NAME_LABEL]: place.name } : {}) };
-    case "tab": return { [SPACE_LABEL]: place.space, [TAB_LABEL]: place.tab, [WORKSPACE_NAME_LABEL]: place.workspaceName, ...place.worktree, ...(place.name ? { [TAB_NAME_LABEL]: place.name } : {}) };
-    case "other": return place.name ? { [TAB_NAME_LABEL]: place.name } : {};
+    case "workspace": return { [SPACE_LABEL]: place.space, [TAB_LABEL]: place.tab, ...(place.name ? { [WORKSPACE_NAME_LABEL]: place.name } : {}), ...owner };
+    case "tab": return { [SPACE_LABEL]: place.space, [TAB_LABEL]: place.tab, [WORKSPACE_NAME_LABEL]: place.workspaceName, ...place.worktree, ...(place.name ? { [TAB_NAME_LABEL]: place.name } : {}), ...owner };
+    case "other": return { ...(place.name ? { [TAB_NAME_LABEL]: place.name } : {}), ...owner };
   }
 }
+/** Who opened a terminal: `user` for one a person opened in Ovis, `agent` for a FAP child. */
+export const OWNER_LABEL = "ovis.owner";
 
 /** What a close ends: a pane, a tab's panes, or a workspace's (with the rest of its repository's group when `group`). */
 export type CloseTarget = { pane: string } | { tab: string } | { workspace: string; group: boolean };
