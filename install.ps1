@@ -1149,7 +1149,7 @@ if (-not $fromSource) {
             if ($status) {
                 $ovisRunning = $true
                 Write-Host $status
-                if ($newInstall) { Write-Host "Ovis: open $([regex]::Match($status, '^running (\S+)').Groups[1].Value) in your browser and click Install in the address bar" }
+                if ($newInstall -and $status) { Write-Host "Ovis: open $([regex]::Match($status, '^running (\S+)').Groups[1].Value) in your browser and click Install in the address bar" }
             }
             Write-CoreLines $started $signIn
             Write-Host 'Ovis: for phone access, run: ovis phone'
