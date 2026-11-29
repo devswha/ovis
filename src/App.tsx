@@ -65,7 +65,7 @@ import { usePairedNotices } from "./lib/usePairedNotices.ts";
 import { takeAuthTokenFromUrl } from "./lib/authLink.ts";
 import { rosterPanes } from "./lib/dagPane.ts";
 import { adjacentTabPane, adjacentWorkspacePane, numberedTabPane, drawnWorkspaceRows, sidebarWorkspaceSteps, type ViewedPane } from "./lib/adjacentTarget.ts";
-import { lastViewedPane } from "./lib/lastViewedPane.ts";
+import { lastViewedPane, rememberViewedPane } from "./lib/lastViewedPane.ts";
 import { currentSidebarPins, movedSidebarPins, pinnedWorkspaceIds, sidebarPinKey } from "./lib/sidebarPins.ts";
 import { liveGroupKeys, movedAgentGroup } from "./lib/namedAgentGroups.ts";
 import { ReorderContext } from "./lib/machineContext.tsx";
@@ -480,6 +480,7 @@ export function App() {
   // Nothing is sent: held text waits for its Send or Discard
   const followPaneMove = (machineId: string, from: string, to: string): void => {
     carryMovedPane(machineId, from, to);
+    if (lastViewedPane("pc", machineId, machineId) === from) rememberViewedPane("pc", machineId, machineId, to);
     updateSettings(({ lockedAgents, agentGroupOf }) => ({
       lockedAgents: [...movedSidebarPins(lockedAgents, machineId, from, to)],
       agentGroupOf: { ...movedAgentGroup(agentGroupOf, machineId, from, to) },
@@ -787,7 +788,7 @@ export function App() {
 
   useMachineGone({ machines, pendingLink, pendingFile, pendingCreate, selectedMachineRef, linkSince, selectionSince, rosterSeq, setLinkLanded, setHeaderNote, selectTargetRef, rosterTick, linkTick });
   const sidebarMachines = useShownMachines({ machines, selectedMachineRef, selectTargetRef, picks, restored: !linkSelects(initialLink) });
-  const pcSwitch = (name: string, className: string): ReactNode => <HeaderPcSwitch name={name} className={className} machines={sidebarMachines} selectedMachineId={selectedMachineId} onPick={selectTarget} />;
+  const pcSwitch = (name: string, className: string): ReactNode => <HeaderPcSwitch name={name} className={className} machines={sidebarMachines} selectedMachineId={selectedMachineId} onPick={(machineId, paneId) => { if (paneId !== null) activateSlotOf({ machineId, paneId }); selectTarget(machineId, paneId); }} />;
   // a lost carrier is told beside the PC's own row; with no such row drawn (none read yet, hidden here, or the inbox
   // shown in the sidebar's place) the list says it
   const listError = error ?? (carrierLost !== null && (inMode || !sidebarMachines.some((machine) => machine.id === "local")) ? t("Can't reach the PC. Check your connection, then try again.") : null);
@@ -1092,7 +1093,7 @@ export function App() {
             <div className={`context-sub${headerConnection === null ? "" : ` context-connection is-${headerConnection}`}`}>
               {viewOnly(selectedMachineId) && !statusBarShown && <><span className="context-watch">{t("View only")}</span><span className="context-sep" aria-hidden="true">·</span></>}
               {headerConnection !== null ? <span>{connectionWord(headerConnection, t)}</span> : <>
-                {crumb.showMachine && <>{pcSwitch(crumb.machine, "machine-context-name")}<span className="context-sep" aria-hidden="true">›</span></>}
+                {(crumb.showMachine || addPcTo !== null) && <>{pcSwitch(crumb.machine, "machine-context-name")}<span className="context-sep" aria-hidden="true">›</span></>}
                 <span>{crumb.workspace}</span>
                 {crumb.folder !== null && (
                   <>

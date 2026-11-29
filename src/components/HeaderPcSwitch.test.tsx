@@ -54,8 +54,8 @@ describe("the header's PC name", () => {
     rememberViewedPane("pc", "laptop", "laptop", "w2:p3");
     await draw([WORKSTATION, LAPTOP, OLD_BOX]);
     await press(nameButton());
-    expect([...document.querySelectorAll(".row-sheet-item")].map((row) => [row.getAttribute("data-item"), row.getAttribute("aria-checked")]))
-      .toEqual([["pc:local", "true"], ["pc:laptop", "false"], ["pc:old-box", "false"]]);
+    expect([...document.querySelectorAll(".row-sheet-item")].map((row) => [row.getAttribute("data-item"), row.getAttribute("aria-pressed")]))
+      .toEqual([["pc:local", "true"], ["pc:laptop", null], ["pc:old-box", null]]);
     expect(item("pc:old-box")!.textContent).toContain("Disconnected");
     await press(item("pc:laptop"));
     expect(picks).toEqual([["laptop", "w2:p3"]]);
@@ -77,7 +77,9 @@ describe("the header's PC name", () => {
   it("offers the phone app's own PC list under Other PCs, even with one PC in the sidebar", async () => {
     inPhoneApp();
     await draw([WORKSTATION]);
+    expect(nameButton()!.getAttribute("aria-haspopup")).toBe("dialog");
     await press(nameButton());
+    expect([item("other-pcs")!.getAttribute("role"), item("other-pcs")!.getAttribute("aria-pressed")]).toEqual([null, null]);
     await press(item("other-pcs"));
     expect(nativeCalls).toEqual(["HerdrShell.chooseAnother"]);
     expect(picks).toEqual([]);
