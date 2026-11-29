@@ -677,6 +677,36 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     expect(herdr.targets).toEqual([]);
   });
 
+  it("reads before handing the program a wheel when the program left its screen right after the read", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.enterAlternateScreen();
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return true; });
+    await view.at(100); await view.answerReads();
+    // Given: zero-history metrics, then the program leaves its alternate screen within the busy cadence
+    herdr.set({ alternateScreen: false }); await view.output();
+    // When: a wheel line before any read
+    await view.at(200); await view.wheel(3);
+    await view.answerAll(3000);
+    // Then: the read says there is history again, and herdr scrolls it
+    expect(asked).toEqual([]);
+    expect(herdr.offset).toBe(3);
+  });
+
+  it("keeps handing the program wheel lines while it repaints after each, without a read", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.enterAlternateScreen();
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return true; });
+    await view.answerReads();
+    // Given: the program repaints right after each wheel line it takes
+    // When: the wheel keeps going past the busy cadence, with no read answered
+    for (const ms of [100, 200, 300, 400]) { await view.at(ms); await view.wheel(3); await view.at(ms + 10); await view.output(); }
+    // Then: every line reaches the program as it comes
+    expect(asked).toEqual([3, 3, 3, 3]);
+    expect(herdr.targets).toEqual([]);
+  });
+
   it("scrolls herdr's history without asking the program while there is history", async () => {
     const herdr = fakeHerdr(300);
     const asked: number[] = [];
@@ -697,7 +727,7 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     await view.at(10); await view.wheel(3);
     await view.answerAll(3000);
     expect(asked).toEqual([3]);
-    expect(herdr.offset).toBe(0);
+    expect(herdr.targets).toEqual([0]);
     expect(view.errors).toEqual([]);
   });
 
