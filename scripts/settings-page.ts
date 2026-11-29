@@ -32,6 +32,23 @@ export async function openSettingsPage(page: Page, name: string, backName = "Bac
   await openSettingsFolds(page);
 }
 
+/**
+ * Opens one of Settings → Environments' Other ways to connect (the relay is Connect devices' own card) and returns its
+ * panel. Where only one other way is offered there is no tab bar: that way is shown alone.
+ */
+export async function openOtherWay(page: Page, way: "tailscale" | "ssh"): Promise<Locator> {
+  const others = page.locator('.settings-body:not([hidden]) [data-section="connect-others"]');
+  const fold = others.locator("details.connect-others");
+  await fold.waitFor();
+  if (await fold.getAttribute("open") === null) await fold.locator(":scope > summary").click();
+  const tab = others.locator(`.connect-tabs [data-tab="${way}"]`);
+  const panel = others.locator(`[data-tab-panel="${way}"]:not([hidden])`);
+  await tab.or(panel).first().waitFor();
+  if (await tab.count() > 0) await pressInSettings(tab);
+  await panel.waitFor();
+  return panel;
+}
+
 export async function openSettingsFolds(page: Page): Promise<void> {
   const closed = page.locator(".settings-body:not([hidden]) details.settings-fold:not([open]) > summary");
   while (await closed.count() > 0) await closed.first().click();

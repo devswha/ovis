@@ -646,7 +646,7 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await page.keyboard.press("Control+Shift+Comma");
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "Usage");
     await page.locator(".settings-dialog").getByRole("group", { name: "Plan limits" }).getByRole("button", { name: "Off", exact: true }).click();
     await page.waitForFunction(() => localStorage.getItem("ovis:setup-usage-armed") === null);
     await context.close();

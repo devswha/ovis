@@ -81,7 +81,7 @@ const landing = async (page: Page, label: (name: string) => string): Promise<{ p
   }
   return { page: id, section, visible };
   });
-  const ids: Record<string, string> = { Appearance: "appearance", Chat: "chat", Terminal: "terminal", Alerts: "alerts", Agents: "agents", Shortcuts: "shortcuts", "Devices and PCs": "devices", Experimental: "experimental", About: "about" };
+  const ids: Record<string, string> = { Appearance: "appearance", Chat: "chat", Terminal: "terminal", Alerts: "alerts", Shortcuts: "shortcuts", Agents: "agents", Permissions: "permissions", Models: "models", Usage: "usage", Browser: "browser", Environments: "environments", "Connect devices": "devices", Experimental: "experimental", About: "about" };
   const name = PAGES.find((name) => label(name) === shown.page);
   return { ...shown, page: shown.page === null ? null : name === undefined ? `unknown: ${shown.page}` : ids[name] };
 };

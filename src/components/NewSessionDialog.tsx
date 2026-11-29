@@ -557,14 +557,14 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             </select>
             <span className="field-hint">{t("Where the Agents list shows it")}</span>
           </div>}
-          {(can.model || can.efforts.length > 0 || permissions !== null) && <div className="new-session-launch">
-            {permissions !== null && <div className="field">
-              <label className="field-label" htmlFor="new-session-permission">{t("Permissions")}</label>
-              <select id="new-session-permission" className="select" value={savedPermission(modes, agentKind)} disabled={fieldsDisabled} onChange={(event) => setPermission(event.target.value)}>
-                {permissions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-              <span className="field-hint">{t("This launch only")}</span>
-            </div>}
+          {permissions !== null && <div className="field">
+            <label className="field-label" htmlFor="new-session-permission">{t("Permissions")}</label>
+            <select id="new-session-permission" className="select" value={savedPermission(modes, agentKind)} disabled={fieldsDisabled} onChange={(event) => setPermission(event.target.value)}>
+              {permissions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+            <span className="field-hint">{t("This launch only")}</span>
+          </div>}
+          {(can.model || can.efforts.length > 0) && <div className="new-session-launch">
             {can.model && <div className="field">
               <label className="field-label" htmlFor="new-session-model">{t("Model")}</label>
               <input

@@ -11,7 +11,7 @@ import { createServer, type ServerInstance } from "../server/index.ts";
 import { PortalService } from "../server/portal.ts";
 import { UsageService } from "../server/usage.ts";
 import type { PortalStatus, RemoteAccess } from "../shared/protocol.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openOtherWay, openSettingsPage } from "./settings-page.ts";
 import { checkChromeTmpdir } from "./chrome-path.ts";
 
 const dist = join(import.meta.dir, "..", "dist", "index.html");
@@ -55,25 +55,23 @@ const portalFetchPage = async (context: BrowserContext): Promise<void> => {
 const openPhoneSettings = async (page: Page, portalOffered = true): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
   await page.locator(".settings-dialog").waitFor({ timeout: 10_000 });
-  await openSettingsPage(page, "Devices and PCs");
-  await page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).click();
-  const connect = settingsOf(page);
-  await connect.waitFor({ timeout: 10_000 });
-  // Portal is one row at the foot of the SSH tab, its controls behind Settings; a window with no tab (a visitor) shows them alone
-  const ssh = connect.locator('.connect-tabs [data-tab="ssh"]');
-  if (await ssh.count() > 0) {
-    await ssh.click();
-    await connect.locator('[data-tab-panel="ssh"]').waitFor({ timeout: 10_000 });
+  await openSettingsPage(page, "Connect devices");
+  const connect = page.locator('.settings-dialog [data-section="connect"]');
+  const way = connect.locator(".connect-tab");
+  await way.or(connect.locator(".connect-phone-body > .connect-section, .connect-phone-body > .settings-description")).first().waitFor({ timeout: 10_000 });
+  // Portal is one row at the foot of SSH, in Environments' Other ways to connect, its controls behind Settings; a window
+  // with no way to add a PC (a visitor) shows them alone on Connect devices
+  if (await way.count() > 0) {
+    await openSettingsPage(page, "Environments");
+    const ssh = await openOtherWay(page, "ssh");
     if (!portalOffered) return;
-    const row = connect.getByTestId("portal-row");
+    const row = ssh.getByTestId("portal-row");
     await row.waitFor({ timeout: 10_000 });
     await row.getByRole("button", { name: "Settings", exact: true }).click();
   }
 };
-const settingsOf = (page: Page) => page.getByRole("dialog", { name: "Add a connection", exact: true });
+const settingsOf = (page: Page) => page.locator('.settings-dialog [data-section="connect-others"], .settings-dialog [data-section="connect"]');
 const reopenPhoneSettings = async (page: Page, portalOffered = true): Promise<void> => {
-  await settingsOf(page).getByRole("button", { name: "Close", exact: true }).click();
-  await settingsOf(page).waitFor({ state: "detached", timeout: 10_000 });
   await page.locator(".settings-dialog").getByRole("button", { name: "Close settings", exact: true }).click();
   await page.locator(".settings-dialog").waitFor({ state: "detached", timeout: 10_000 });
   await openPhoneSettings(page, portalOffered);

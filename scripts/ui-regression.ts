@@ -32,7 +32,7 @@ import { checkFollowHerdrFocus } from "./follow-focus-regression.ts";
 import { checkRelayPanel } from "./relay-panel-regression.ts";
 import { checkConnectDialogScroll } from "./connect-dialog-scroll-regression.ts";
 import { systemUsageContext, UsageService } from "../server/usage.ts";
-import { openSettingsFolds, openSettingsPage } from "./settings-page.ts";
+import { openOtherWay, openSettingsFolds, openSettingsPage } from "./settings-page.ts";
 import { assertCspClean, watchCsp } from "./csp-violations.ts";
 import type { CspWatch } from "./csp-violations.ts";
 import { browserEvidencePage, browserEvidenceTracing, startBrowserEvidence } from "./browser-evidence.ts";
@@ -767,17 +767,15 @@ try {
 
     assert.equal(await page.locator(".sidebar").getByRole("button", { name: "Add PC", exact: true }).count(), 0, "the sidebar has no Add PC button");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Devices and PCs");
-    await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Add a connection", exact: true }).click();
-    const connectSheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-    await connectSheet.locator('.connect-tabs [data-tab="ssh"]').click();
+    // the ways to add a PC are Environments' Other ways to connect, folded under its PCs
+    await openSettingsPage(page, "Environments");
+    const connectSheet = await openOtherWay(page, "ssh");
     const sshAdd = connectSheet.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true });
     assert.equal(await sshAdd.isDisabled(), true, "Connect waits for an address");
     await connectSheet.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
     await sshAdd.click();
     await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor();
     assert.equal(await page.getByRole("dialog", { name: "Add PC", exact: true }).getByLabel("SSH alias or user@address", { exact: true }).inputValue(), "qa@pc.invalid", "Add PC opens with the typed address");
-    assert.equal(await connectSheet.count(), 0, "Add PC closes the Add a connection sheet");
     assert.equal(await page.getByRole("dialog", { name: "Settings" }).count(), 0, "Add PC closes Settings");
     await page.getByRole("button", { name: "Close PC setup", exact: true }).click();
     await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor({ state: "hidden" });
@@ -2468,7 +2466,7 @@ try {
     await securedPage.keyboard.press("Escape");
     await securedPage.getByRole("dialog", { name: "Command palette", exact: true }).waitFor({ state: "hidden" });
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "Connect devices");
     await openSettingsFolds(securedPage);
     const settingsSignOut = securedPage.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Sign out of this PC", exact: true });
     const signOutConfirm = securedPage.getByRole("alertdialog", { name: "Sign out of this browser?", exact: true });
@@ -2496,7 +2494,7 @@ try {
     await securedPage.reload();
     await securedPage.locator(".app-header.is-zoned").waitFor();
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "Connect devices");
     await settingsSignOut.click();
     await signOutConfirm.getByRole("button", { name: "Sign out", exact: true }).click();
     await securedPage.getByTestId("token-gate").waitFor();

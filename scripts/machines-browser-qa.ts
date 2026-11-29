@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import { herdrRpc } from "../server/herdr/client.ts";
 import { paneStorageId } from "../shared/machines.ts";
 import { openPcMenu, pcHeaderOf } from "./pc-menu.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openOtherWay, openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
 const fixture = JSON.parse(readFileSync(process.argv[2]!, "utf8")) as { root: string; remoteHome: string; port: number; machineId: string; secondMachineId: string; paneId: string };
 const { machineId: a, secondMachineId: b, paneId } = fixture;
@@ -38,8 +38,8 @@ async function select(name: string) {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
 }
 async function addPcOverSsh() {
-  const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-  await sheet.locator('.connect-tabs [data-tab="ssh"]').click();
+  // the ways to add a PC are Environments' Other ways to connect, folded under its PCs
+  const sheet = await openOtherWay(page, "ssh");
   await sheet.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
   await sheet.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).click();
 }
@@ -141,8 +141,7 @@ try {
   const create = page.getByRole("dialog", { name: "New workspace · QA second PC", exact: true });
   await create.waitFor(); await create.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "Devices and PCs");
-  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Add a connection", exact: true }).click();
+  await openSettingsPage(page, "Environments");
   await addPcOverSsh();
   const dialog = page.getByRole("dialog", { name: "Add PC", exact: true }); await dialog.waitFor();
   await page.screenshot({ path: join(evidence, "desktop-add-pc-dark.png") });
@@ -157,8 +156,7 @@ try {
   await page.waitForFunction(() => Math.abs(document.querySelector(".sidebar.is-open")!.getBoundingClientRect().x) < 1);
   await page.screenshot({ path: join(evidence, "mobile-light.png") });
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "Devices and PCs");
-  await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Add a connection", exact: true }).click();
+  await openSettingsPage(page, "Environments");
   await addPcOverSsh();
   await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, "mobile-add-pc-light.png") });

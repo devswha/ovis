@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { BrowserContext, Locator, Page } from "playwright-core";
 import { withDemoBrowser } from "./demo-browser.ts";
+import { openSettingsPage } from "./settings-page.ts";
 import { KO } from "../src/lib/i18n.ko.ts";
 
 // The demo pairs no real device and holds no credential; `?demo_devices=` picks its states (site/demo/transport.ts).
@@ -231,18 +232,21 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), settingsOf(language, theme));
       const press = async (target: Locator): Promise<void> => { if (phone) await target.tap(); else await target.click(); };
       const startCode = async (page: Page): Promise<void> => {
-        await press(page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: label("Add a connection"), exact: true }));
-        // Pair with a code is under the relay tab, or under SSH where the PC has no relay tab
-        const relayTab = page.locator('.connect-phone-dialog .connect-tabs [data-tab="relay"]');
-        await press((await relayTab.count()) > 0 ? relayTab : page.locator('.connect-phone-dialog .connect-tabs [data-tab="ssh"]'));
-        const pairByCode = page.locator('.connect-phone-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"]');
+        // Pair with a code is in Connect devices' relay card, or under SSH in Environments' Other ways to connect where
+        // the PC has no relay
+        const way = page.locator('.settings-dialog [data-section="connect"] .connect-tab');
+        await way.or(page.locator('.settings-dialog [data-section="connect"] .connect-phone-body > :not([role="status"])')).first().waitFor();
+        if (await page.locator('.settings-dialog [data-section="connect"] [data-tab-panel="relay"]').count() === 0) {
+          await openSettingsPage(page, label("Environments"), label("Back to settings"));
+          await press(page.locator('.settings-dialog [data-section="connect-others"] .connect-tabs [data-tab="ssh"]'));
+        }
+        const pairByCode = page.locator('.settings-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"]');
         const getCode = pairByCode.getByRole("button", { name: label("Get a pairing code"), exact: true });
         await pairByCode.locator(".compact-pair-code").or(getCode).first().waitFor();
         if (await getCode.count() > 0) await press(getCode);
       };
-      const shownCode = (page: Page): Locator => page.locator('.connect-phone-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"] .compact-pair-code');
+      const shownCode = (page: Page): Locator => page.locator('.settings-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"] .compact-pair-code');
       const closeSettings = async (page: Page): Promise<void> => {
-        await page.locator(".connect-phone-dialog").waitFor({ state: "detached", timeout: PAIRS_WITHIN_MS });
         await page.keyboard.press("Escape");
         await page.locator(".settings-dialog").waitFor({ state: "detached" });
         await settled(page);
@@ -570,34 +574,13 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       {
         const { page, errors } = await open(context, server.port, "&demo_devices=relay");
         errorsOf.push(errors);
-        const self = page.locator('.settings-dialog [data-testid="this-pc"]');
+        // Connect devices draws no row for this PC (it is Environments' This PC): Check now heads the devices list
+        const self = page.locator(".settings-dialog .devices-check");
         const check = self.getByRole("button", { name: label("Check now"), exact: true });
         await check.waitFor();
-        assert.equal(await page.locator(".devices-check").count(), 0, "Check now has no line of its own");
-        const placed = async (): Promise<Record<string, boolean>> => await self.evaluate((row) => {
-          const box = row.getBoundingClientRect();
-          const button = row.querySelector(".my-device-check button")!.getBoundingClientRect();
-          const name = row.querySelector(".devices-name")!.getBoundingClientRect();
-          const range = document.createRange();
-          range.selectNodeContents(row.querySelector(".settings-label")!.firstChild!);
-          const words = [...range.getClientRects()];
-          return {
-            atRowEnd: Math.abs(box.right - button.right) <= 0.5,
-            insideRow: button.top >= box.top - 0.5 && button.bottom <= box.bottom + 0.5,
-            besideName: button.left >= name.right - 0.5,
-            noTallerThanName: button.height <= name.height + 0.5,
-            nameBeforeButton: words.length > 0 && words.every((rect) => rect.right <= button.left + 0.5 && rect.left >= box.left - 0.5),
-          };
-        });
-        const where = { atRowEnd: true, insideRow: true, besideName: true, noTallerThanName: true, nameBeforeButton: true };
-        assert.deepEqual(await placed(), where, `Check now sits at the end of this PC's row, beside its name and no taller, at ${width}`);
         await reveal(self);
         await capture(page, `${prefix}-check-now`, about("check-now"));
-        for (const pcName of ["devswha-ThinkStation-P620", "devswhaThinkStationP620WorkstationLab"]) {
-          await self.locator(".settings-label").evaluate((name, text) => { (name.firstChild as Text).data = text; }, pcName);
-          assert.deepEqual(await placed(), where, `with the PC name ${pcName}, Check now keeps its place at ${width}`);
-          assert.deepEqual(await overflow(page), [], `nothing reaches past the edge with the PC name ${pcName} at ${width}`);
-        }
+        assert.deepEqual(await overflow(page), [], `nothing reaches past the edge beside Check now at ${width}`);
         if (phone) {
           // the button keeps the row's size; a finger's 44 px reaches it through its expander, read by hit-testing
           // half-pixel steps out from its edges (the device pixel grid may round the expander's edge by under a pixel)
@@ -754,10 +737,10 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
           const targets = await touchTargets(page, `${NOTICE} button`);
           for (const target of targets) assert.ok(target.width >= 44 - SUBPIXEL && target.height >= 44 - SUBPIXEL, `${target.label}: ${target.width}x${target.height} is a 44 px target`);
         }
-        await press(notice.getByRole("button", { name: label("Devices and PCs"), exact: true }));
+        await press(notice.getByRole("button", { name: label("Connect devices"), exact: true }));
         await page.locator(".settings-dialog").waitFor();
-        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), label("Devices and PCs"));
-        assert.equal(await notice.count(), 0, "opening Devices and PCs dismisses the line");
+        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), label("Connect devices"));
+        assert.equal(await notice.count(), 0, "opening Connect devices dismisses the line");
         await page.locator(ROW).nth(3).waitFor();
         assert.equal(await page.locator(ROW).count(), 4, "the new device is on the list");
         await startCode(page);

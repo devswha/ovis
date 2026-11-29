@@ -101,15 +101,13 @@ await withDemoBrowser({ tempPrefix: "ovis-setup-row-", serve }, async ({ newCont
         await shot("4-checklist");
         assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `the checklist opens no guide ${at}`);
         await checklist.getByRole("menuitemcheckbox", { name: "Connect your phone", exact: true }).click();
-        const connect = page.getByRole("dialog", { name: "Add a connection", exact: true });
+        // the ways to connect are Connect devices' own page now, the relay's card first on it
+        const connect = page.locator('.settings-dialog [data-section="connect"]');
         await connect.waitFor();
-        assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `Connect your phone opens Add a connection, not the guide ${at}`);
-        const relayTab = connect.locator('.connect-tabs [data-tab="relay"]');
-        if (await relayTab.count() > 0) assert.equal(await relayTab.getAttribute("aria-pressed"), "true", `Add a connection opens on Ovis relay ${at}`);
+        assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `Connect your phone opens Connect devices, not the guide ${at}`);
+        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), "Connect devices", `Connect your phone opens Settings on Connect devices ${at}`);
         await settled(page);
         await shot("5-connect-your-phone");
-        await page.keyboard.press("Escape");
-        await connect.waitFor({ state: "detached" });
         await page.keyboard.press("Escape");
         await page.getByRole("dialog", { name: "Settings", exact: true }).waitFor({ state: "detached" });
         await page.getByRole("button", { name: "Hide setup reminder", exact: true }).click();
@@ -131,7 +129,7 @@ await withDemoBrowser({ tempPrefix: "ovis-setup-row-", serve }, async ({ newCont
             await listed.close();
           }
         }
-        console.log(`PASS the hints show one at a time by their anchors and close for good, and Setup: N left counts what is left and opens a checklist whose Connect your phone opens Add a connection (${at})`);
+        console.log(`PASS the hints show one at a time by their anchors and close for good, and Setup: N left counts what is left and opens a checklist whose Connect your phone opens Connect devices (${at})`);
         assert.deepEqual(errors, [], `no page errors ${at}`);
       } finally {
         await context.close();

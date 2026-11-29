@@ -76,7 +76,10 @@ await withDemoBrowser({ tempPrefix: "ovis-agent-entry-" }, async ({ newContext, 
         assert.ok(await body.locator(".settings-agent-tiles .setup-tile-install").count() > 0, `Install another agent has its tiles with Install ${at}`);
         assert.equal(await body.getByRole("button", { name: /^Sign in/ }).count(), 0, `no Sign in ${at}`);
         await press(body.locator(".agents-item[data-agent='codex'] .agents-toggle"));
-        assert.ok(await body.locator(".agents-item[data-agent='codex'] code").count() > 0, `herdr's session resume is in the agent's row ${at}`);
+        // a wide page shows the picked agent's details beside the list, a phone under its row
+        const codexDetails = body.locator(".agents-item[data-agent='codex'] .agents-details, .agents-detail-panel[data-agent='codex']");
+        await codexDetails.waitFor();
+        assert.ok(await codexDetails.locator("code.settings-integration-command").count() > 0, `herdr's session resume is in the agent's details ${at}`);
         await shot("4-settings-agents");
         await page.evaluate(() => {
           const counted = window as unknown as { asked: number };

@@ -1040,11 +1040,12 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   useLayoutEffect(() => {
     const view = signInView.current;
     if (!signedIn || signedInProvider === null || view === null || view.closest("[hidden]") !== null) return;
-    // the add button comes a moment after the sign-in (it reads the PC first): until then the sheet's own title holds the focus
+    // the add button comes a moment after the sign-in (it reads the PC first): until then the sheet's own title holds the
+    // focus, where it takes one; drawn in Settings' page, whose title takes none, the card holds it
     const dialog = view.closest('[role="dialog"]');
-    const next = view.querySelector<HTMLElement>("button:not(:disabled), a[href]")
-      ?? dialog?.querySelector<HTMLElement>("h2") ?? dialog?.querySelector<HTMLElement>(".modal-title");
-    next?.focus();
+    const title = dialog?.querySelector<HTMLElement>("h2") ?? dialog?.querySelector<HTMLElement>(".modal-title");
+    const next = view.querySelector<HTMLElement>("button:not(:disabled), a[href]") ?? (title?.hasAttribute("tabindex") ? title : view);
+    next.focus();
   }, [signedIn, signedInProvider, joinBySignIn]);
   const signInStatus = <p key="sign-in-status" className="visually-hidden" role="status" aria-live="polite">{signedInProvider === null ? null : t("Signed in with {provider}", { provider: PROVIDER_NAMES[signedInProvider] })}</p>;
   const on = relayOn(relay);
@@ -1106,7 +1107,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   // Signed out or choosing the PC's current account, keep the existing sign-in path.
   if (!inThisAccount) return (
     <>
-      <div ref={signInView} className="connect-signin" data-testid="connect-signin">
+      <div ref={signInView} className="connect-signin" data-testid="connect-signin" tabIndex={-1}>
         {signInStatus}
         {otherAccount !== null && accountId !== null && (
           <OtherAccountNotice state={otherAccount} onMove={() => startMove(accountId, false)} onCancel={() => stopMove(accountId)} onSignIn={() => setSwitchSignIn(accountId)} />
@@ -1125,7 +1126,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   );
   return (
     <>
-      <div ref={signInView} className="connect-signin" data-testid="connect-signin" data-bare={bare || undefined}>
+      <div ref={signInView} className="connect-signin" data-testid="connect-signin" data-bare={bare || undefined} tabIndex={-1}>
         {signInStatus}
         {accountAdd}
         {pcIn !== null ? (

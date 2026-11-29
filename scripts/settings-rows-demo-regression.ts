@@ -326,11 +326,12 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("background workspaces");
       await dialog.getByRole("region", { name: "Search results", exact: true }).getByRole("switch", { name: "Background workspaces apart", exact: true }).waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("sandbox");
-      await dialog.getByRole("region", { name: "Search results", exact: true }).getByLabel("Sandbox and approvals", { exact: true }).waitFor();
+      // Codex's sandbox and approvals is its row on Permissions, named by the agent
+      await dialog.getByRole("region", { name: "Search results", exact: true }).locator("#settings-codex-launch-mode").waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("effort");
       const found = dialog.getByRole("region", { name: "Search results", exact: true });
-      await found.locator("[data-section='agent-codex']").waitFor();
-      assert.deepEqual(await found.locator("[data-section='agent-claude'] > h3, [data-section='agent-codex'] > h3").allTextContents(), ["Claude Code", "Codex"], `${width}px: a found agent's rows sit under its name`);
+      await found.locator("[data-section='agent-models'] #settings-codex-launch-model").waitFor();
+      assert.deepEqual(await found.locator("[data-section='agent-models'] .settings-row .settings-label").allTextContents(), ["Claude Code", "Codex"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
       await closeSettings(page);
 
       await page.goto(`${url}?settings=chat&section=chat-more`);
@@ -358,12 +359,13 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${url}?settings=about`);
-      const panel = dialogOf(page).getByRole("tabpanel", { name: "About", exact: true });
+      // this PC's runtime and its switch moved from About to Environments
+      await page.goto(`${url}?settings=environments`);
+      const panel = dialogOf(page).getByRole("tabpanel", { name: "Environments", exact: true });
       const row = panel.locator(".settings-row").filter({ hasText: "In use" });
       await row.getByText("herdr 0.9.0", { exact: true }).waitFor();
       assert.equal(await row.getByRole("group", { name: "In use" }).count(), 0, `${width}px: one runtime installed, no switch`);
-      await page.goto(`${url}?demo_runtime=both&settings=about`);
+      await page.goto(`${url}?demo_runtime=both&settings=environments`);
       const choice = row.getByRole("group", { name: "In use" });
       await choice.getByRole("button", { name: "herdr-core 0.1.17", exact: true }).waitFor();
       assert.equal(await choice.getByRole("button", { name: "herdr 0.9.0", exact: true }).getAttribute("aria-pressed"), "true", `${width}px: the runtime served is the one pressed`);
@@ -378,7 +380,7 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       await context.close();
     }
   }
-  console.log("PASS About names the runtime in use, and offers the switch only with two installed, asking first");
+  console.log("PASS Environments names this PC's runtime in use, and offers the switch only with two installed, asking first");
 }
 
 async function installedNotes(browser: import("playwright-core").Browser, url: string): Promise<void> {
@@ -489,8 +491,8 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         };
       }), service);
       await openSettings(page);
-      await openSettingsPage(page, "Devices and PCs");
-      const list = page.locator("[data-section='devices'] .my-pcs");
+      await openSettingsPage(page, "Environments");
+      const list = page.locator("[data-section='environments'] .my-pcs");
       const accountRows = list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ });
       await accountRows.nth(1).waitFor();
       assert.deepEqual(await accountRows.locator(".devices-kind").allTextContents(), ["PC", "PC"], `each account PC is marked PC (${width}px, ${theme})`);
@@ -514,8 +516,9 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         return { inside, overflow: row.scrollWidth - row.clientWidth, inView: box.right <= document.documentElement.clientWidth + 0.5 };
       }));
       assert.deepEqual(fit, Array.from({ length: 2 }, () => ({ inside: true, overflow: 0, inView: true })), `the account's PC rows fit the list (${width}px, ${theme})`);
+      // Environments lists the PCs first, then the account
       const accountTop = (await page.locator("[data-section='account']").boundingBox())!.y;
-      assert.ok(accountTop < (await page.locator("[data-section='devices']").boundingBox())!.y, `the Account group sits above the device list (${width}px, ${theme})`);
+      assert.ok(accountTop > (await page.locator("[data-section='environments']").boundingBox())!.y, `the Account group follows the PC list (${width}px, ${theme})`);
       if (process.env.UI_EVIDENCE_DIR) {
         await list.scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `account-pcs-${width}-${theme}.png`), animations: "disabled" });
@@ -603,7 +606,7 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             }), service);
           }
           await openSettings(page);
-          await openSettingsPage(page, "Devices and PCs");
+          await openSettingsPage(page, "Environments");
           let account = page.locator("[data-section='account']");
           const shot = async (name: string) => {
             if (!process.env.UI_EVIDENCE_DIR) return;
@@ -611,14 +614,11 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${name}-${width}.png`), animations: "disabled" });
           };
           if (!signedIn) {
-            // signed out, the page draws no account card: Add a connection's relay tab is where this page signs in
-            const add = page.locator("[data-section='devices']").getByRole("button", { name: "Add a connection", exact: true });
-            await add.waitFor();
-            assert.equal(await account.count(), 0, `signed out, Devices and PCs has no account card (${width}px)`);
-            await add.click();
-            const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-            await sheet.locator('.connect-tabs [data-tab="relay"]').click();
-            account = sheet.getByTestId("connect-signin");
+            // signed out, Environments draws no account card: Connect devices' relay card is where this page signs in
+            await page.locator("[data-section='environments']").waitFor();
+            assert.equal(await account.count(), 0, `signed out, Environments has no account card (${width}px)`);
+            await openSettingsPage(page, "Connect devices");
+            account = page.locator(".settings-body:not([hidden]) [data-section='connect']").getByTestId("connect-signin");
             const buttons = account.locator(".account-provider");
             if (offered.length === 2) {
               await buttons.nth(1).waitFor();
@@ -752,7 +752,9 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await page.locator(".theme-cards:has([data-theme-card])").waitFor();
   };
 
-  const desktop = await appContext(browser, { viewport: { width: 1440, height: 900 }, locale: "en" });
+  // Settings is a page of its own beside a phone's width, its rows the content width at 1440: at 900 the page's column
+  // is as narrow as the dialog's was, where a row's sentence can lie on another row's control
+  const desktop = await appContext(browser, { viewport: { width: 900, height: 900 }, locale: "en" });
   try {
     await desktop.addInitScript((settings) => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", settings); }, JSON.stringify(SETTINGS));
     const page = await desktop.newPage();

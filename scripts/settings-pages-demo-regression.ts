@@ -228,20 +228,6 @@ try {
               assert.deepEqual(await body.locator(".agents-item").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-agent"))), ["claude", "codex", "omp", "pi", "hermes"]);
               assert.deepEqual(await body.locator("[data-section='other-accounts'] .usage-provider-heading > span:not(.usage-account-count):not(.agent-mark)").allTextContents(), ["Cursor", "OpenCode"]);
               assert.deepEqual(await body.locator("h3").allTextContents(), []);
-              await body.locator(".agents-item[data-agent='claude'] .agents-toggle").click();
-              await body.locator(".agents-item[data-agent='claude']").getByLabel(label("Permission mode"), { exact: true }).waitFor();
-              const claudeRow = body.locator(".agents-item[data-agent='claude']");
-              const launchDefaults = () => page.evaluate(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"); return [stored.claudeLaunchModel ?? "", stored.claudeLaunchEffort ?? ""]; });
-              await claudeRow.getByLabel(label("Model"), { exact: true }).fill("opus");
-              await claudeRow.getByLabel(label("Effort"), { exact: true }).selectOption("high");
-              await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "opus" && stored.claudeLaunchEffort === "high"; });
-              await claudeRow.getByLabel(label("Model"), { exact: true }).fill("opus --verbose");
-              await claudeRow.locator("[role='alert']").filter({ hasText: label("One model name, without spaces.") }).waitFor();
-              assert.deepEqual(await launchDefaults(), ["opus", "high"], "a name --model would refuse is not kept");
-              await claudeRow.getByLabel(label("Model"), { exact: true }).fill("");
-              await claudeRow.getByLabel(label("Effort"), { exact: true }).selectOption("");
-              await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "" && stored.claudeLaunchEffort === ""; });
-              await body.locator(".agents-item[data-agent='claude'] .agents-toggle").click();
               assert.deepEqual(await body.locator("[data-section='integrations'] .settings-label").allTextContents(), ["opencode"]);
               assert.equal(await body.locator("[data-section='integrations-missing']").count(), 0);
               const install = (target: string): string => `herdr integration install ${target}`;
@@ -249,10 +235,8 @@ try {
               const codex = body.locator(".agents-item[data-agent='codex']");
               await codex.locator(".agents-toggle").tap();
               assert.equal(await codex.locator(".agents-toggle").getAttribute("aria-expanded"), "true");
-              assert.equal(await codex.getByLabel(label("Sandbox and approvals"), { exact: true }).count(), 1, "Codex's row holds the mode New tab starts it in");
-              assert.equal(await codex.getByLabel(label("Effort"), { exact: true }).count(), 1, "and the effort New tab fills in for it");
               assert.equal(await codex.locator(".usage-accounts-row").count(), 2, "Codex's two accounts are in its row");
-              assert.equal(await codex.locator("code").textContent(), install("codex"));
+              assert.equal(await codex.locator("code.settings-integration-command").textContent(), install("codex"));
               const copy = codex.getByRole("button", { name: copyLabel("codex"), exact: true });
               await copy.tap();
               await codex.getByRole("button", { name: copyLabel("codex"), exact: true }).filter({ hasText: label("Copied") }).waitFor();
@@ -279,6 +263,28 @@ try {
               await body.getByRole("button", { name: label("Check again"), exact: true }).tap();
               await body.locator("[data-section='agents-installed'] [role='alert']").waitFor({ state: "detached" });
               await codex.locator(".agents-toggle").tap();
+            }
+            // the launch mode, model and effort rows left the agent's row for Permissions and Models, one row per agent
+            if (name === "Permissions") {
+              const body = page.locator(".settings-body:not([hidden])");
+              await body.locator("#settings-claude-launch-mode").waitFor();
+              assert.equal(await body.locator("#settings-codex-launch-mode").count(), 1, "Codex's row holds the mode New tab starts it in");
+            }
+            if (name === "Models") {
+              const body = page.locator(".settings-body:not([hidden]) [data-section='agent-models']");
+              const model = body.locator("#settings-claude-launch-model");
+              const effort = body.getByLabel(`Claude Code · ${label("Effort")}`, { exact: true });
+              const launchDefaults = () => page.evaluate(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"); return [stored.claudeLaunchModel ?? "", stored.claudeLaunchEffort ?? ""]; });
+              await model.fill("opus");
+              await effort.selectOption("high");
+              await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "opus" && stored.claudeLaunchEffort === "high"; });
+              await model.fill("opus --verbose");
+              await body.locator("[role='alert']").filter({ hasText: label("One model name, without spaces.") }).waitFor();
+              assert.deepEqual(await launchDefaults(), ["opus", "high"], "a name --model would refuse is not kept");
+              await model.fill("");
+              await effort.selectOption("");
+              await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "" && stored.claudeLaunchEffort === ""; });
+              assert.equal(await body.getByLabel(`Codex · ${label("Effort")}`, { exact: true }).count(), 1, "and the effort New tab fills in for Codex");
             }
             if (name === "Appearance" && language === "en") {
               // The build minifies colors (rgba() to #rrggbbaa), so both sides are compared as the browser

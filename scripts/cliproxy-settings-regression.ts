@@ -77,11 +77,14 @@ return (u.pathname==='/api/usage'||u.pathname==='/api/cliproxy'||u.pathname.star
   const modal = page.locator(".usage-account-dialog");
   const before = await page.locator(".usage-accounts-row").count();
 
+  // the meters' own settings (Plan limits, Limit shown, the status line) are Usage's; the accounts stay on Agents
+  await openSettingsPage(page, "Usage");
   const statusline = page.getByRole("switch", { name: "Read Claude's limits from its status line", exact: true });
   await statusline.waitFor();
   await page.getByRole("button", { name: "Session", exact: true }).focus();
   await page.keyboard.press("Tab");
   assert.equal(await statusline.evaluate((toggle) => toggle === document.activeElement), true);
+  await openSettingsPage(page, "Agents");
   await add.focus();
   await page.keyboard.press("Enter");
   await modal.waitFor();
@@ -188,7 +191,9 @@ return (u.pathname==='/api/usage'||u.pathname==='/api/cliproxy'||u.pathname.star
   console.log("PASS: Escape cancels the pending hub state and removes its session");
   const config: { url: string } = await (await page.request.get(`${origin}/api/cliproxy`)).json();
   const connection = page.locator('[data-section="usage-connection"]');
+  await openSettingsPage(page, "Usage");
   await page.locator('.segmented[aria-label="Plan limits"]').getByRole("button", { name: "Off", exact: true }).click();
+  await openSettingsPage(page, "Agents");
   assert.equal(await page.locator(".usage-provider").count(), 0);
   let usageRequests = 0;
   page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/usage") usageRequests++; });
@@ -243,7 +248,9 @@ return (u.pathname==='/api/usage'||u.pathname==='/api/cliproxy'||u.pathname.star
   await modal.getByRole("button", { name: "Done", exact: true }).click();
   assert.equal(usageRequests, 0, "editing or removing a connection with plan limits off never requests usage");
   assert.equal(usageRequests, 0, "all connection actions with meters off avoid /api/usage");
+  await openSettingsPage(page, "Usage");
   await page.locator('.segmented[aria-label="Plan limits"]').getByRole("button", { name: "Used", exact: true }).click();
+  await openSettingsPage(page, "Agents");
   await page.locator(".usage-accounts-row").first().waitFor();
   await connection.getByRole("button", { name: "Edit", exact: true }).click();
   await modal.getByRole("button", { name: "Connect", exact: true }).click();

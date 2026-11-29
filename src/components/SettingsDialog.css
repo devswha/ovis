@@ -13,8 +13,9 @@
 /* beside a phone's width Settings is a page of its own over the app (T3 Code's settings): the menu down the left,
    the page in one column of the content width beside it */
 @media (min-width: 641px) {
+  /* the full window, short of a phone's notch and home indicator in landscape */
   .modal-scrim:has(> .settings-dialog) {
-    padding: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 
   .settings-dialog {

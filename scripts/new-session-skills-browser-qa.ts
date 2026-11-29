@@ -349,14 +349,15 @@ await withDemoBrowser({ tempPrefix: "herdr-new-session-skills-", afterTransport:
     await dialog.locator(".new-session-skill-chip").first().waitFor();
     await dialog.locator(".agent-picker-trigger").focus();
     const order: string[] = [];
-    for (let step = 0; step < 11; step += 1) {
+    for (let step = 0; step < 12; step += 1) {
       await page.keyboard.press("Tab");
       order.push(await page.evaluate(() => {
         const active = document.activeElement as HTMLElement | null;
         return active?.getAttribute("aria-label") || active?.id || active?.textContent?.trim() || "";
       }));
     }
-    assert.deepEqual(order, ["", "new-session-model", "new-session-effort", "Ultracode", "new-session-prompt", "Add /review-pr to the message", "Add /changelog to the message", "Cancel", "Start", "Close dialog", "Claude Code"], `the tab order: ${JSON.stringify(order)}`);
+    // the agent's permission choice, kept from Settings → Permissions, comes before its model
+    assert.deepEqual(order, ["", "new-session-permission", "new-session-model", "new-session-effort", "Ultracode", "new-session-prompt", "Add /review-pr to the message", "Add /changelog to the message", "Cancel", "Start", "Close dialog", "Claude Code"], `the tab order: ${JSON.stringify(order)}`);
     await dialog.getByLabel("Model").fill("opus");
     await pickAgent(page, dialog, "Codex");
     assert.equal(await dialog.getByLabel("Model").inputValue(), "", "a Claude Code model is dropped on a switch to Codex");
