@@ -50,6 +50,10 @@ it("fap/1 send takes a task or an answer, never both, and a key only with a task
 });
 it("fap/1 says unsupported, not unavailable, for a wire or place this child cannot have", async () => {
   start();
+  // what this PC has installed does not decide it: gjc has an ACP launch here, and no agent a terminal program
+  hub.close();
+  hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null });
+  hub.listen();
   expect(await fap("open", { harness: "gjc", wire: "terminal" })).toMatchObject({ error: { code: "unsupported" } });
   expect(await fap("open", { harness: "gjc", place: { workspace: "w1" } })).toMatchObject({ error: { code: "unsupported" } });
   expect(await fap("open", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
