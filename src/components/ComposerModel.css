@@ -27,6 +27,12 @@
   }
 }
 
+/* pressed, the words and the glyph take the strong ink at once, as under a mouse; a busy button takes no press */
+.composer-model-switch:active:not([aria-disabled="true"]) .composer-model,
+.composer-model-switch:active:not([aria-disabled="true"]) .composer-model-switch-glyph {
+  color: var(--text-strong);
+}
+
 .composer-model-switch[aria-expanded="true"] .composer-model-switch-glyph {
   color: var(--text-strong);
 }
@@ -130,7 +136,8 @@
 }
 
 /* why the agent did not take the last change, over both lists in the panel its alerted pill opens: a touch has no
-   tooltip to read it from. It takes the panel's width and never sets it */
+   tooltip to read it from. It takes the panel's width and never sets it, its words can be selected (an error is
+   copied into a report), and its lines are whole pixels tall so the panel's edge stays on one */
 .composer-model-refused {
   display: flex;
   flex: none;
@@ -143,14 +150,24 @@
   border-bottom: var(--hairline) solid var(--border);
   color: var(--status-blocked);
   font-size: var(--fs-md);
-  line-height: var(--lh-tight);
+  line-height: var(--lh-base);
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
+/* the words take the rest of the line, so a drag past their end still selects them */
+.composer-model-refused span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* the glyph stands on the first line's middle */
 .composer-model-refused svg {
   flex: none;
   width: var(--icon-size-md);
   height: var(--icon-size-md);
+  margin-top: calc((1lh - var(--icon-size-md)) / 2);
 }
 
 /* the parts, side by side under what stands over both of them */
@@ -280,8 +297,9 @@
   padding: var(--space-2-5) var(--space-3);
 }
 
+/* the levels' rows end where the rule under their head does, as the models' do under the field's */
 .composer-model-efforts > .composer-model-rows {
-  padding: var(--space-2-5) var(--space-2) var(--space-1-5);
+  padding: var(--space-2-5) var(--space-3) var(--space-1-5);
 }
 
 /* one line of words, tight, so a row keeps its height at the largest interface size and the lists keep their boxes */
@@ -310,9 +328,9 @@
   flex: none;
 }
 
-/* a mark drawn in the text's colour (Codex's) takes the row's ink, not a glyph's dim one */
-.composer-model-menu .composer-model-mark svg {
-  color: var(--text);
+/* a model with no name but its id is drawn as the pill draws one, in the identifier face */
+.composer-model-models .menu-item.is-id .menu-item-main {
+  font-family: var(--font-mono);
 }
 
 .composer-model-menu .composer-model-check {

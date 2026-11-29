@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from "bun:test";
 import { act } from "react";
 
 import type { PaneModelState } from "../../shared/pane-model.ts";
@@ -20,6 +20,9 @@ describe("the composer's model switch", () => {
   /** a change is answered once this settles */
   let holds: Promise<void> | null;
   let changes: number;
+  /** a read fails without saying anything of the pane */
+  let breaks: boolean;
+  let reads: number;
   /** the name the pill draws its model by */
   let drawn: string | null;
 
@@ -46,12 +49,17 @@ describe("the composer's model switch", () => {
     refuses = null;
     holds = null;
     changes = 0;
+    breaks = false;
+    reads = 0;
     drawn = null;
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
       if (pathname !== "/api/pane/model") return new Response(null, { status: 404 });
       if (!takesChange) return Response.json({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } }, { status: 404 });
-      if (init?.method !== "POST") return Response.json(agent);
+      if (init?.method !== "POST") {
+        reads += 1;
+        return breaks ? Response.json({ error: { code: "internal", message: "the server could not ask the agent" } }, { status: 500 }) : Response.json(agent);
+      }
       changes += 1;
       await holds;
       if (refuses !== null) return Response.json({ error: { code: "model_change_failed", message: refuses } }, { status: 409 });
@@ -176,6 +184,16 @@ describe("the composer's model switch", () => {
     expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
   });
 
+  it("keeps the button when a later read fails without the agent saying it takes no change", async () => {
+    await show();
+    breaks = true;
+    const before = reads;
+    await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
+    await until(() => reads > before);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(switches()).toBe(1);
+  });
+
   it("shows nothing of what one agent answered once the pane runs another agent", async () => {
     await open();
     await press(models()[1]);
@@ -240,6 +258,47 @@ describe("the composer's model switch", () => {
     await press(efforts()[0]);
     await until(() => pill().getAttribute("aria-busy") === null && changes === 1);
     expect(pill().textContent).toBe("claude-opus-5-5 low");
+  });
+
+  it("names the model as the conversation does when a change comes back to the model it still reports", async () => {
+    agent = { ...agent, models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
+    reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
+    await open();
+    await press(models()[1]);
+    await until(() => pill().textContent === "team/claude-sonnet-5 high");
+    await press(pill());
+    await until(() => menu() !== null);
+    await press(models()[0]);
+    await until(() => pill().getAttribute("aria-busy") === null && changes === 2);
+    expect(pill().textContent).toBe("claude-opus-5-5 high");
+  });
+
+  it("says at once that a change is out, and draws its spinner only once it has been out a second", async () => {
+    holds = new Promise<void>(() => {});
+    await open();
+    jest.useFakeTimers();
+    try {
+      await press(models()[1]);
+      const spinners = () => pill().querySelectorAll(".composer-model-switch-spinner").length;
+      expect([pill().getAttribute("aria-busy"), pill().querySelectorAll(".visually-hidden").length, spinners()]).toEqual(["true", 1, 0]);
+      await act(async () => { jest.advanceTimersByTime(999); });
+      expect(spinners()).toBe(0);
+      await act(async () => { jest.advanceTimersByTime(1); });
+      expect(spinners()).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("leaves Escape to the input method while a word is being composed in the field", async () => {
+    await open();
+    const escape = (isComposing: boolean) => act(async () => {
+      field().dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing }) as unknown as Event);
+    });
+    await escape(true);
+    expect(document.querySelectorAll(".composer-model-menu").length).toBe(1);
+    await escape(false);
+    expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
   });
 
   it("opens nothing while a change is out", async () => {

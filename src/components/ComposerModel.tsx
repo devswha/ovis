@@ -13,6 +13,7 @@ import type { ConversationMetadata } from "../../shared/protocol.ts";
 import type { PaneModelChoice, PaneModelEffort, PaneModelSelection, PaneModelState } from "../../shared/pane-model.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { useRowMenuPosition } from "./useRowMenuPosition.ts";
+import { ApiError } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -20,45 +21,55 @@ import { typeAheadFocused } from "../lib/typeAhead.ts";
 import { userErrorMessage } from "../lib/userError.ts";
 
 type Change = { model: string } | { effort: string };
+
+/** Whether the id an agent gives a model and the one a conversation reports are one model's: the same, or the agent's `<provider>/<id>` (OmO's) and that id alone. */
+const sameModel = (agents: string | null, conversations: string | null): boolean => agents !== null && conversations !== null && (agents === conversations || agents.endsWith(`/${conversations}`));
 type Phase = { kind: "idle" } | { kind: "changing" } | { kind: "failed"; reason: string };
 
 /**
  * The model controls of the pane's agent (GET /api/pane/model), read again whenever what the pane reports of it may
  * have moved, and the model and effort the pill shows: what the agent answered a change with, until the conversation
  * reports something else or the pane runs another agent, then the conversation's, else the agent's own answer (an ACP
- * child's conversation names none). A change of level answers for the level alone: the model keeps the name the
- * conversation gives it, which the agent may spell another way (OmO's `<provider>/<id>`).
+ * child's conversation names none). The model keeps the id the conversation gives it wherever the agent's answer is of
+ * that same model, which the agent may spell another way (OmO's `<provider>/<id>`): after a change of level, and after
+ * a change back to the model the conversation still reports. One model then has one name on the pill.
+ *
+ * An agent that takes no change says so (404 `no_model_control`), and its pill is words alone. A read that failed says
+ * nothing of the pane: what this pane's agent listed last stands until a read answers, so the button and an open panel
+ * do not leave on one lost answer; a first read that failed leaves the words alone, as before Ovis could change any.
  */
 export function usePaneModel(paneId: string, agent: string | null, metadata: ConversationMetadata | null | undefined, enabled: boolean, status: unknown) {
   const { fetchPaneModel, changePaneModel } = useMachineApi();
-  const [state, setState] = useState<PaneModelState | null>(null);
+  const [lists, setLists] = useState<{ pane: string; agent: string | null; state: PaneModelState } | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [answered, setAnswered] = useState<{ current: PaneModelSelection; of: "model" | "effort"; reported: string } | null>(null);
-  const reported = `${agent ?? ""}\0${metadata?.model ?? ""}\0${metadata?.reasoning_effort ?? ""}`;
-  const [read, setRead] = useState(0);
+  const reported = `${paneId}\0${agent ?? ""}\0${metadata?.model ?? ""}\0${metadata?.reasoning_effort ?? ""}`;
+  const [again, setAgain] = useState(0);
 
   useEffect(() => {
-    if (!enabled) { setState(null); return; }
+    if (!enabled) { setLists(null); return; }
     const controller = new AbortController();
     fetchPaneModel(paneId, controller.signal).then(
-      (next) => { if (!controller.signal.aborted) setState(next); },
-      () => { if (!controller.signal.aborted) setState(null); },
+      (next) => { if (!controller.signal.aborted) setLists({ pane: paneId, agent, state: next }); },
+      (error: unknown) => { if (!controller.signal.aborted && error instanceof ApiError && error.code === "no_model_control") setLists(null); },
     );
     return () => controller.abort();
-  }, [fetchPaneModel, paneId, agent, enabled, reported, status, read]);
+  }, [fetchPaneModel, paneId, agent, enabled, reported, status, again]);
+  // what one pane's agent listed is never another's
+  const state = lists !== null && lists.pane === paneId && lists.agent === agent ? lists.state : null;
 
   const change = (wanted: Change): void => {
     // one change at a time: a second choice made while the agent has not answered the first is not sent
     if (phase.kind === "changing") return;
     setPhase({ kind: "changing" });
     changePaneModel({ pane_id: paneId, ...wanted }).then((after) => {
-      setState(after);
+      setLists({ pane: paneId, agent, state: after });
       setAnswered({ current: after.current, of: "model" in wanted ? "model" : "effort", reported });
       setPhase(after.applied ? { kind: "idle" } : { kind: "failed", reason: "" });
     }, (error: unknown) => {
       const { message, detail } = userErrorMessage(error);
       setPhase({ kind: "failed", reason: detail ?? message });
-      setRead((count) => count + 1);
+      setAgain((count) => count + 1);
     });
   };
 
@@ -66,7 +77,8 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
 
   const told = { model: metadata?.model ?? state?.current.model ?? null, effort: metadata?.reasoning_effort ?? state?.current.effort ?? null };
   const held = answered !== null && answered.reported === reported ? answered : null;
-  const shown = held === null ? told : held.of === "effort" ? { model: told.model, effort: held.current.effort } : held.current;
+  const shown = held === null ? told
+    : { model: held.of === "effort" || sameModel(held.current.model, told.model) ? told.model : held.current.model, effort: held.current.effort };
   return { agent, state, phase, shown, change, settle };
 }
 
@@ -96,11 +108,16 @@ export function ModelSwitch({ control, name, children }: ModelSwitchProps) {
     : <ModelButton control={control} name={name} state={state}>{children}</ModelButton>;
 }
 
+/** how long a change is out before its spinner is drawn: the agent mostly answers within a frame or two, and a glyph that came and went then would only flicker */
+const SPINNER_AFTER_MS = 1000;
+
 /**
- * The model and the level as a button, which opens the panel below. While a change is out it opens nothing (a second
- * choice would not be sent), as T3 Code's picker stays shut while it is disabled. After a change the agent refused it
- * opens the panel with the cause said in it, as this app's row menu says what a row waits for, since a touch has no
- * tooltip to read it from; the alert is settled as that panel closes.
+ * The model and the level as a button, which opens the panel below. While a change is out it says so (its title, and
+ * words that are read) and opens nothing, since a second choice would not be sent, as T3 Code's picker stays shut
+ * while it is disabled; the spinner is drawn once the change has been out about a second, as the header names a lost
+ * connection only past one. After a change the agent refused it opens the panel with the cause said in it, as this
+ * app's row menu says what a row waits for, since a touch has no tooltip to read it from; the alert is settled as that
+ * panel closes.
  */
 function ModelButton({ control, name, state, children }: ModelSwitchProps & { state: PaneModelState }) {
   const t = useT();
@@ -111,21 +128,49 @@ function ModelButton({ control, name, state, children }: ModelSwitchProps & { st
   const drawn = control.shown.model !== null && name !== null ? { id: control.shown.model, name } : null;
 
   const changing = phase.kind === "changing";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!changing) { setSlow(false); return; }
+    const timer = window.setTimeout(() => setSlow(true), SPINNER_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [changing]);
   const refused = phase.kind === "failed" ? phase.reason || t("The agent did not take that choice") : null;
+  const says = changing ? t("Changing the model…") : refused;
   return (
     <>
       <button ref={anchor} type="button" className={`composer-model-info composer-model-switch${refused === null ? "" : " is-failed"}`}
-        aria-haspopup="dialog" aria-expanded={open} aria-busy={changing || undefined} aria-disabled={changing || undefined} title={refused ?? t("Change the model")}
+        aria-haspopup="dialog" aria-expanded={open} aria-busy={changing || undefined} aria-disabled={changing || undefined} title={says ?? t("Change the model")}
         onClick={() => { if (changing) return; if (open) close(); else setOpen(true); }}>
         {children}
         <span className="composer-model-switch-glyph" aria-hidden="true">
-          {changing ? <LoaderCircle className="composer-model-switch-spinner" /> : refused === null ? <ChevronDown /> : <TriangleAlert />}
+          {changing && slow ? <LoaderCircle className="composer-model-switch-spinner" /> : refused === null ? <ChevronDown /> : <TriangleAlert />}
         </span>
-        {refused !== null && <span className="visually-hidden">{refused}</span>}
+        {says !== null && <span className="visually-hidden">{says}</span>}
       </button>
       {open && anchor.current && <ModelMenu anchor={anchor.current} agent={control.agent} state={state} drawn={drawn} refused={refused} onChange={change} onClose={close} />}
     </>
   );
+}
+
+/**
+ * Shows a list with more rows than room from the row in force, where that row is not whole in its box: as near the
+ * box's middle as it can stand whole, with the box's lower edge through the middle of a row, so a list that goes on
+ * reads as going on. A list already shown from that row (`again`) is placed anew, since its box has changed.
+ */
+function showInForce(list: HTMLElement, again = false): void {
+  const rows = [...list.querySelectorAll<HTMLElement>(".menu-item")];
+  const row = rows.find((candidate) => candidate.getAttribute("aria-checked") === "true");
+  const room = list.clientHeight;
+  if (row === undefined || rows.length < 2 || list.scrollHeight <= room) return;
+  const box = list.getBoundingClientRect().top;
+  const at = (item: HTMLElement): number => item.getBoundingClientRect().top - box + list.scrollTop;
+  const [first, pitch, top, height] = [at(rows[0]!), at(rows[1]!) - at(rows[0]!), at(row), row.offsetHeight];
+  if (top >= list.scrollTop && top + height <= list.scrollTop + room && !(again && list.scrollTop > 0)) return;
+  // the lower edges that cut a row through its middle stand a pitch apart: the one that puts the row mid-way, kept
+  // between the first that leaves the row whole and the last that does
+  const cut = (edge: number): number => (edge - first - height / 2) / pitch;
+  const k = Math.max(Math.ceil(cut(top + height)), Math.min(Math.floor(cut(top + room)), Math.round(cut(top + height / 2 + room / 2))));
+  list.scrollTop = Math.max(0, first + k * pitch + height / 2 - room);
 }
 
 /** the models a long list shows before Show more; a list one longer shows whole, where the row would hide one model */
@@ -188,17 +233,22 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   useLayoutEffect(() => () => {
     if (!typeAheadFocused() && anchor.isConnected) anchor.focus({ preventScroll: true });
   }, [anchor]);
-  // a list that opens with what is in force outside its box (whole, a phone's shorter box, a screen too short for it)
-  // is scrolled to show it mid-way: read once the panel has its place, which is what cuts a list on a short screen
+  // a list with what is in force outside its box (whole, a phone's shorter box, a screen too short for it) is shown
+  // from that row: once the panel has its place, which is what cuts a list on a short screen, and again whenever a
+  // list's box changes size (a phone's keyboard squeezes the lists), unless the list has been moved by hand since
   const placed = place !== null;
   useLayoutEffect(() => {
     if (!placed) return;
-    for (const list of surface.current?.querySelectorAll<HTMLElement>(".composer-model-rows") ?? []) {
-      const row = list.querySelector<HTMLElement>('[aria-checked="true"]');
-      if (!row) continue;
-      const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
-      if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - (list.clientHeight - row.offsetHeight) / 2;
-    }
+    const lists = [...(surface.current?.querySelectorAll<HTMLElement>(".composer-model-rows") ?? [])];
+    const left = new Map<HTMLElement, number>();
+    const show = (list: HTMLElement, again = false): void => { showInForce(list, again); left.set(list, list.scrollTop); };
+    for (const list of lists) show(list);
+    if (typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver((entries) => {
+      for (const { target } of entries) if (target instanceof HTMLElement && target.scrollTop === left.get(target)) show(target, true);
+    });
+    for (const list of lists) sizes.observe(list);
+    return () => sizes.disconnect();
   }, [placed]);
   // the model that takes Show more's place takes the focus it had
   useLayoutEffect(() => {
@@ -209,7 +259,8 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      // while a word is being composed in the field, Escape is the input method's own
+      if (event.key !== "Escape" || event.isComposing) return;
       event.stopPropagation();
       event.preventDefault();
       onClose();
@@ -275,7 +326,7 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   // the name the agent lists it by, or the id the agent gave where its list has no such model
   const current = state.current.model;
   const running = current === null ? null
-    : drawn !== null && (current === drawn.id || current.endsWith(`/${drawn.id}`)) ? drawn.name
+    : drawn !== null && sameModel(current, drawn.id) ? drawn.name
     : offered.find((choice) => choice.id === current)?.label ?? null;
 
   const rows = (which: "model" | "effort", choices: readonly PaneModelEffort[]): ReactNode => {
@@ -284,7 +335,9 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
     return choices.map((choice, index) => {
       const checked = choice.id === chosen;
       return (
-        <button key={choice.id} type="button" role="menuitemradio" aria-checked={checked} tabIndex={index === home ? 0 : -1} className="menu-item" title={choice.label}
+        <button key={choice.id} type="button" role="menuitemradio" aria-checked={checked} tabIndex={index === home ? 0 : -1} title={choice.label}
+          // a model with no name but its id is drawn as the pill draws one, in the identifier face
+          className={`menu-item${which === "model" && choice.label === choice.id ? " is-id" : ""}`}
           onClick={() => { onClose(); if (!checked) onChange(which === "model" ? { model: choice.id } : { effort: choice.id }); }}>
           {/* every row is the pane's own agent, which the pill names: its mark is drawn per row and read on none */}
           {which === "model" && agent !== null && <span className="composer-model-mark" aria-hidden="true"><AgentMark agent={agent} size={16} /></span>}
@@ -299,9 +352,11 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
 
   return createPortal(
     <div ref={surface} className="menu composer-model-menu" role="dialog" aria-label={t("Model and reasoning")} aria-describedby={refused === null ? undefined : `${id}-refused`} style={place ?? { visibility: "hidden" }}
-      onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={(event) => { if ((event.target as HTMLElement).tagName !== "INPUT") event.preventDefault(); }}>
-      {/* the cause describes the panel: it is read as the panel opens, and stands over both lists */}
-      {refused !== null && <p id={`${id}-refused`} className="composer-model-refused"><TriangleAlert aria-hidden="true" />{refused}</p>}
+      // a press keeps the focus where it is, but for the field and the cause, whose words can be selected
+      onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={(event) => { const on = event.target as HTMLElement; if (on.tagName !== "INPUT" && on.closest(".composer-model-refused") === null) event.preventDefault(); }}>
+      {/* the cause describes the panel: it is read as the panel opens, and stands over both lists. It takes the focus a
+          press gives it (and no Tab), so selecting its words does not close the panel */}
+      {refused !== null && <p id={`${id}-refused`} className="composer-model-refused" tabIndex={-1}><TriangleAlert aria-hidden="true" /><span>{refused}</span></p>}
       <div className="composer-model-parts">
         {offered.length > 0 && (
           <div className="composer-model-models" style={room}>

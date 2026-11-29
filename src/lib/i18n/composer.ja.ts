@@ -281,4 +281,5 @@ export const COMPOSER_JA: Record<string, string> = {
   "Reasoning": "推論",
   "The agent did not take that choice": "エージェントはその選択を受け付けませんでした",
   "Change the model": "モデルを変更",
+  "Changing the model…": "モデルを変更中…",
 };

@@ -281,4 +281,5 @@ export const COMPOSER_KO: Record<string, string> = {
   "Reasoning": "추론",
   "The agent did not take that choice": "에이전트가 그 선택을 받지 않았습니다",
   "Change the model": "모델 바꾸기",
+  "Changing the model…": "모델 바꾸는 중…",
 };

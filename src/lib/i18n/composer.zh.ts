@@ -281,4 +281,5 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Reasoning": "推理",
   "The agent did not take that choice": "Agent 未接受该选择",
   "Change the model": "更改模型",
+  "Changing the model…": "正在更改模型…",
 };
