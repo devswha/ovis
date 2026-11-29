@@ -1303,8 +1303,8 @@ The snapshot is the last one a browser reported to this server, not a list of de
 | `Mod+Shift+B` | Toggle sidebar |
 | `Mod+Shift+O` | New workspace (`Mod+Shift+N` too, in the installed app: a Chrome tab keeps `Ctrl+Shift+N` for an incognito window) |
 | `Mod+Shift+↑` / `↓` | Previous / next pane |
-| `Mod+Shift+[` / `]` | Previous / next tab, as Chrome's, Brave's and Safari's own tab keys (a browser tab keeps them for its browser tabs; the installed app's page gets them) |
-| `Mod+Shift+,` | Settings |
+| `Mod+Shift+[` / `]` | Previous / next tab (on a Mac a browser tab keeps `⌘⇧[` / `]` for its own tabs, and the installed app's page gets them) |
+| `Mod+Shift+,` | Settings (`⌘,` too, in the Mac and desktop apps: a browser tab keeps `⌘,` for its own settings) |
 
 Selecting a pane or opening chat focuses its message box on desktop, while touch screens keep
 focus where it was. **Mod+Shift+E** focuses the selected pane's input in any mode, including the
