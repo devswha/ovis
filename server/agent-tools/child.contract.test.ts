@@ -175,7 +175,7 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     }
     const result = await fap("read", { session, what: "result", turn, wait_s: 5 });
     expect({ stop_reason: result.stop_reason, end_from: result.end_from, turn_end: result.turn_end, fidelity: result.fidelity, answer: result.final_message?.text ?? "" })
-      .toEqual({ stop_reason: end, end_from: "acp", turn_end: "strong", fidelity: "exact", answer });
+      .toEqual({ stop_reason: end, end_from: "acp", turn_end: "strong", fidelity: "exact", answer: answer || "all asked" });
     expect(await fap("interrupt", { session })).toMatchObject({ outcome: "already_ended", turn_id: turn });
     expect(await fap("close", { session })).toMatchObject({ kind: "closed" });
   });
