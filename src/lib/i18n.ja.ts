@@ -34,6 +34,10 @@ import { MEMORY_JA } from "./i18n/memory.ja.ts";
  * in English. Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "No PC matches.": "一致する PC はありません。",
+  "Reconnect / setup": "再接続 / セットアップ",
+  "Hide on this device": "このデバイスで非表示",
+  "Remove PC…": "PC を削除…",
   "{agent} needs input in {workspace}": "{workspace} の {agent} が入力を待っています",
   "{agent} finished in {workspace}": "{workspace} の {agent} が作業を完了しました",
   "Type the number": "番号を入力",

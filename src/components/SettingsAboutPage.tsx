@@ -49,7 +49,7 @@ function PluginsGroup() {
 }
 
 /** the PC's terminal runtime (herdr TUI or the Herdr app's core) and its move: Settings → PCs */
-export function RuntimeFacts({ version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane }: { version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: () => void; onOpenPane: (machineId: string, paneId: string) => void }) {
+export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts, bootId, onServerRestarted, onOpenPane }: { title?: string; version: string | null; runtime: "herdr" | "herdr-core" | null; core: HerdrCoreFacts | null; facts: HerdrRuntimeFacts | null; bootId: string | null; onServerRestarted?: () => void; onOpenPane: (machineId: string, paneId: string) => void }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
   const restarting = useSyncExternalStore(subscribeRestart, restartState);
@@ -68,7 +68,7 @@ export function RuntimeFacts({ version, runtime, core, facts: healthFacts, bootI
   const move = <RuntimeMove key="move" bootId={bootId} hidden={restarting !== null} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} />;
   if (restarting !== null) {
     return (
-      <SettingsGroup title={t("Terminal runtime")} section="runtime">
+      <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
         <p className="settings-item settings-hint" role="status">{restarting.lost ? t("Ovis has not answered since the restart. Reload this page in a moment; if it stays away, start Ovis again on this PC.")
           : restarting.to === "herdr-core" ? t("Restarting Ovis on the Herdr app…") : t("Restarting Ovis on herdr TUI…")}</p>
         {move}
@@ -92,7 +92,7 @@ export function RuntimeFacts({ version, runtime, core, facts: healthFacts, bootI
   const titled = (runtime: RuntimeName) => [name(runtime), versionOf(runtime)].filter(Boolean).join(" ");
   const others = (["herdr", "herdr-core"] as const).filter((runtime) => runtime !== served && runtime !== target && (runtime === "herdr-core" ? coreInstalled : tuiInstalled));
   return (
-    <SettingsGroup title={t("Terminal runtime")} section="runtime">
+    <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
       <SettingsRow label={t("In use")} description={t("Where this PC's terminals come from: herdr's TUI, or herdr-core, the Herdr app's core. With both installed, choosing the other restarts Ovis and shows its terminals; the panes of both keep running.")} icon={SquareTerminal} wide={target !== null}
         condition={!onCore && facts?.tui.running === false ? <span className="settings-hint">{t("herdr's TUI server is not running.")}</span> : undefined}>
         {target !== null

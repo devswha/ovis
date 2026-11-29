@@ -99,7 +99,7 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   /** Connect devices (the relay's QR code and code, then the devices connected here) or PCs (the PCs, the account, the other ways to add one) */
   view: "devices" | "pcs";
   /** opens another page of Settings on one of its groups: the account, which is the PCs page's */
-  onOpenPage: (page: "pcs", section: string) => void;
+  onOpenPage: (page: "environments", section: string) => void;
   /** closes Settings onto the main screen, after a sign-in in the sheet the setup checklist opened (closedBySignIn) */
   onHome: () => void;
   opensAll?: (() => boolean) | undefined;
@@ -185,7 +185,7 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? [], [account.pcs]);
   const openAccount = useCallback(() => {
     setConnecting(false);
-    if (view === "devices") { onOpenPage("pcs", "account"); return; }
+    if (view === "devices") { onOpenPage("environments", "account"); return; }
     const group = document.querySelector<HTMLElement>('.settings-dialog [data-section="account"]');
     group?.scrollIntoView({ block: "start" });
     group?.querySelector<HTMLElement>("button")?.focus();
@@ -219,13 +219,13 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
     <>
       {accountGroups}
       {/* the PCs: this one atop the others, each with how it is reached; adding one is the ways folded under them */}
-      <SettingsGroup section="pcs">
+      {(account.account !== null || (pcSettings?.set_aside?.length ?? 0) > 0) && <SettingsGroup section="pcs">
         <div className="settings-item my-devices">
-          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={watching} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} />
+          <MyPcRows accountOnly machines={machines} account={account.account} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={watching} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} />
           {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         </div>
         <DamagedPcFiles pcSettings={pcSettings} />
-      </SettingsGroup>
+      </SettingsGroup>}
       {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="others" onClose={closeConnect} />}
       <SettingsFold kind="more" keys={["pcLoad"]}>
         <SidebarPcsGroup machines={machines} />
@@ -361,7 +361,9 @@ function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; clos
   );
 }
 
-function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, watching, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+function MyPcRows({ accountOnly = false, machines, account, accountPcs, onAccountChanged, relayKey, watching, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+  /** the account's PCs not on this PC's list alone: Settings → Environments lists the rest */
+  accountOnly?: boolean;
   account: string | null;
   onAccountChanged: () => void;
   /** a watching device: the server refuses it the removal, so it is not offered */
@@ -383,7 +385,7 @@ function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, w
   const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id));
   return (
     <>
-    {local !== undefined && (
+    {local !== undefined && !accountOnly && (
       <ul className="devices-list my-pc-self">
         <li className="devices-row my-device-self" data-testid="this-pc">
           <div className="devices-name">
@@ -395,7 +397,7 @@ function MyPcRows({ machines, account, accountPcs, onAccountChanged, relayKey, w
     )}
     {children}
     <ul className="devices-list my-pcs">
-      {others.map((machine) => (
+      {!accountOnly && others.map((machine) => (
         <li key={machine.id} className={machine.state === "connected" ? "devices-row" : "devices-row is-away"}>
           <div className="devices-name">
             <span className="settings-label">{machine.name}<span className="devices-kind">PC</span></span>

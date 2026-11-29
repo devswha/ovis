@@ -36,6 +36,10 @@ import { MEMORY_ZH } from "./i18n/memory.zh.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "No PC matches.": "没有匹配的电脑。",
+  "Reconnect / setup": "重新连接 / 设置",
+  "Hide on this device": "在此设备上隐藏",
+  "Remove PC…": "移除 PC…",
   "{agent} needs input in {workspace}": "{workspace} 中的 {agent} 正在等待输入",
   "{agent} finished in {workspace}": "{workspace} 中的 {agent} 已完成工作",
   "Type the number": "输入数字",

@@ -32,6 +32,10 @@ import { MEMORY_KO } from "./i18n/memory.ko.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "No PC matches.": "맞는 PC가 없어요.",
+  "Reconnect / setup": "연결 설정…",
+  "Hide on this device": "이 기기에서 숨기기",
+  "Remove PC…": "PC 제거…",
   "{agent} needs input in {workspace}": "{workspace}에서 {agent}의 요청에 응답이 필요합니다",
   "{agent} finished in {workspace}": "{workspace}에서 {agent}의 작업이 끝났습니다",
   "Type the number": "숫자 입력",
