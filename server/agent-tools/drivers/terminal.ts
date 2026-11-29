@@ -9,7 +9,7 @@ import { SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../herdr-core/s
 import { newLayoutId, newShellLabels } from "../../herdr-core/layout-ops.ts";
 import { WORKTREE_LABEL } from "../../herdr-core/worktrees.ts";
 import type { TurnEvent } from "../../approvals/hub.ts";
-import { receiptOf, type Ledger, type TermTurn, type ToolChild } from "../ledger.ts";
+import { receiptOf, type Ledger, type ToolChild } from "../ledger.ts";
 import { PANE_RUN, type RunStore } from "../runs.ts";
 import { untrusted } from "../turns.ts";
 import type { FapCore } from "./core.ts";
@@ -30,6 +30,8 @@ const AGENTS: Record<string, { readonly binary: string; readonly modeArgs: reado
 const READY_MS = 45_000;
 /** how long a turn hc reports ended may wait for the hook that ends it before the hc report alone ends it (weak) */
 const HOOK_GRACE_MS = 15_000;
+/** how long the hook's end waits for a second source (hc or the transcript) before it stands alone, as weak */
+const CONFIRM_MS = 3_000;
 /** how long a result whose end is known waits, in real time, for the transcript to hold the answer */
 const ANSWER_GRACE_MS = 4_000;
 const TICK_MS = 300;
@@ -74,9 +76,10 @@ export class TerminalDriver implements SessionDriver {
     const row = this.options.ledger.children.get(paneId);
     const open = row?.drive === "terminal" ? row.turns.at(-1) : undefined;
     const term = open?.term;
-    if (!row || !open || !term || open.end !== null || open.seq === null) return;
+    // the row is written before anything is typed, and Claude may tell of the prompt before hc answers the send
+    if (!row || !open || !term || open.end !== null) return;
     if (turn.turn === "began") { if (term.began === null && term.hook === null) term.began = turn.prompt ?? ""; }
-    else if (term.began !== null && (term.began === "" || turn.prompt === null || turn.prompt === term.began)) term.hook = turn.failed ? "failed" : "ended";
+    else if (term.began !== null && (term.began === "" || turn.prompt === null || turn.prompt === term.began)) { term.hook = turn.failed ? "failed" : "ended"; term.hook_at = this.options.now(); }
     else return;
     this.options.ledger.save();
   }
@@ -179,8 +182,10 @@ export class TerminalDriver implements SessionDriver {
     const last = row.turns.at(-1);
     if (last && last.end === null && !(await this.settle(row, last, t))) return refuse("busy", "The child's turn is still running.");
     if (t.status?.state !== "idle" && t.status?.state !== "done") return refuse("busy", "The child is not at its prompt.");
+    // a hook tells the mode with every prompt; once one began, a mode no hook tells (the hub restarted) is not a known one
     const told = this.options.approvals?.toldMode(row.terminal);
     if (told && told.mode !== agent.mode) return refuse("not_granted", "Child permission mode changed.");
+    if (!told && this.options.approvals && row.turns.some(x => x.term?.began != null)) return refuse("not_granted", "The child's permission mode can no longer be confirmed.");
     const n = (last?.n ?? 0) + 1;
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
@@ -215,10 +220,11 @@ export class TerminalDriver implements SessionDriver {
     const state = await this.state(row);
     if (!turn || turn.end === null || !turn.term || state.on) return answer("state", { session: row.terminal, state });
     const term = turn.term;
-    let reply = await this.answerOf(row, term);
-    for (let waited = 0; reply === null && waited < (this.options.answerGraceMs ?? ANSWER_GRACE_MS); waited += TICK_MS) {
+    let reply = await this.answerOf(row, turn);
+    const deadline = Date.now() + (this.options.answerGraceMs ?? ANSWER_GRACE_MS);
+    while (reply === null && Date.now() < deadline) {
       await Bun.sleep(TICK_MS);
-      reply = await this.answerOf(row, term);
+      reply = await this.answerOf(row, turn);
     }
     return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: turn.end, end_from: term.end_from ?? "terminal", answer_from: reply === null ? null : "reader",
       turn_end: term.turn_end ?? "weak", fidelity: "derived", final_message: reply === null ? null : untrusted(row.terminal, reply),
@@ -231,19 +237,25 @@ export class TerminalDriver implements SessionDriver {
   }
 
   /**
-   * Whether the open turn has ended, from the ranked sources of FAP design 3.2, writing the end once it has. The hook
-   * for our prompt plus a second source (hc left `working`, or the transcript holds the answer) is strong; the hook alone
-   * is weak; hc alone ends it (weak) only after the hook had its grace, since Claude may report idle with work queued.
+   * Whether the open turn has ended, from the ranked sources of FAP design 3.2, writing the end once it has. While the
+   * TUI itself reports `working` or a dialog, the turn runs, whatever a hook said (another Stop hook can keep it going).
+   * The hook for our prompt with hc past our turn and at rest is strong; the hook alone is weak, only where hc has no
+   * status to tell and after a moment for one to come; hc alone ends it (weak) only after the hook had its grace.
    */
   private async settle(row: ToolChild, turn: ToolChild["turns"][number], t: Terminal): Promise<boolean> {
     const term = turn.term;
     if (turn.end !== null) return true;
     if (!term || turn.seq === null) return false;
-    const hcEnded = (t.turn ?? 0) > term.base && (t.status?.state === "idle" || t.status?.state === "done");
+    const state = t.status?.state ?? null;
+    if (state === "working" || state === "blocked") { term.ended_at = null; return false; }
+    const hcEnded = (t.turn ?? 0) > term.base && (state === "idle" || state === "done");
     if (hcEnded && term.ended_at === null) term.ended_at = this.options.now();
     if (!hcEnded) term.ended_at = null;
     let end: { from: "hook" | "terminal"; strong: boolean } | null = null;
-    if (term.hook !== null) end = { from: "hook", strong: hcEnded || (await this.answerOf(row, term)) !== null };
+    if (term.hook !== null) {
+      if (!hcEnded && (state !== null || this.options.now() - (term.hook_at ?? 0) < CONFIRM_MS)) return false;
+      end = { from: "hook", strong: hcEnded };
+    }
     else if (hcEnded && term.ended_at !== null && this.options.now() - term.ended_at >= (this.options.approvals ? HOOK_GRACE_MS : 0)) end = { from: "terminal", strong: false };
     if (!end) return false;
     turn.end = term.hook === "failed" ? "unknown" : "end_turn";
@@ -253,16 +265,20 @@ export class TerminalDriver implements SessionDriver {
     return true;
   }
 
-  /** The assistant's words after our own entry and before the next one, from the transcript; null when our entry is not found. */
-  private async answerOf(row: ToolChild, term: TermTurn): Promise<string | null> {
+  /**
+   * The assistant's words after our own entry and before the next one, from the transcript; null when our entry is not
+   * found. Ours is the first entry of our text written after we typed it and before our next turn was typed.
+   */
+  private async answerOf(row: ToolChild, turn: ToolChild["turns"][number]): Promise<string | null> {
+    const term = turn.term;
+    if (!term) return null;
     let turns: readonly ConversationTurn[];
     try { turns = await this.options.conversation(row.terminal); } catch { return null; }
-    const since = term.at - 5_000;
-    let at = -1;
-    for (let i = turns.length - 1; i >= 0; i--) {
-      const entry = turns[i]!;
-      if (entry.role === "user" && textOf(entry).trim() === term.text.trim() && (entry.ts === null || Date.parse(entry.ts) >= since)) { at = i; break; }
-    }
+    const until = row.turns.find(t => t.n > turn.n)?.term?.at ?? Infinity;
+    const at = turns.findIndex(entry => {
+      const ts = entry.ts === null ? NaN : Date.parse(entry.ts);
+      return entry.role === "user" && ts >= term.at && ts < until && textOf(entry).trim() === term.text.trim();
+    });
     if (at < 0) return null;
     const words: string[] = [];
     for (const entry of turns.slice(at + 1)) {

@@ -16,6 +16,8 @@ class FakeCore implements FapCore {
   readonly sent: { terminal: string; text: string }[] = [];
   next = 2;
   sendAnswer: SendResult | Error = { turn: 0, status: "idle", started: true };
+  /** what the TUI's hook tells while hc is still pasting */
+  duringSend: () => void = () => {};
   constructor() { this.terminals.set("t1", this.make("t1", { [SPACE]: "w1", [TAB]: "tab1", "ovis.workspace": "Repo" })); }
   private make(address: string, labels: Record<string, string>): Terminal {
     return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40 } as unknown as Terminal;
@@ -34,6 +36,7 @@ class FakeCore implements FapCore {
   async get(terminal: string) { return this.terminals.get(terminal) ?? null; }
   async send(terminal: string, text: string) {
     this.sent.push({ terminal, text });
+    this.duringSend();
     if (this.sendAnswer instanceof Error) throw this.sendAnswer;
     return this.sendAnswer;
   }
@@ -110,6 +113,16 @@ describe("send", () => {
     expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "not_granted" } });
     expect(core.sent).toEqual([]);
   });
+  it("refuses once no hook tells the mode of a session whose prompts the hook told before", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "hi" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" }); driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
+    core.report(row.terminal, "done", 1);
+    await driver.result(row, undefined);
+    expect(await driver.send(row, { task: "again" })).toMatchObject({ error: { code: "not_granted" } });
+    mode = "default";
+    expect(await driver.send(row, { task: "again" })).toMatchObject({ kind: "accepted" });
+  });
   it("answers received with a receipt that says how far delivery was proved, and a repeated key types nothing", async () => {
     const row = await opened();
     const first = await driver.send(row, { task: "hi", key: "k" });
@@ -163,11 +176,46 @@ describe("a turn's end and answer", () => {
     now += 60_000;
     expect(await end(row)).toMatchObject({ kind: "state", state: { state: "waiting_human", on: "approval" } });
   });
-  it("a hook end with no second source is weak", async () => {
+  it("never ends while the TUI reports working, whatever the hook and the transcript say", async () => {
     const row = await sent();
+    turns = [user("what is 2+2?", now + 10), said("I'll check first.")];
     driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" });
     driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
-    const result = await end(row);
-    expect(result).toMatchObject({ end_from: "hook", turn_end: "weak", final_message: null });
+    now += 60_000;
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });
+    turns.push(said("4"));
+    core.report(row.terminal, "done", 1);
+    expect(await end(row)).toMatchObject({ turn_end: "strong", final_message: { text: "I'll check first.\n\n4" } });
+  });
+  it("binds the answer to our own entry when the same words were sent again later", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "continue" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "a" }); driver.hookTurn(row.terminal, { turn: "ended", prompt: "a" });
+    core.report(row.terminal, "done", 1);
+    const firstAt = now + 10;
+    now += 5_000;
+    turns = [user("continue", firstAt), said("FIRST")];
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ final_message: { text: "FIRST" } });
+    mode = "default";
+    await driver.send(row, { task: "continue" });
+    turns.push(user("continue", now + 10), said("SECOND"));
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ final_message: { text: "FIRST" } });
+  });
+  it("a hook end is weak alone only where hc tells no status, after a moment for one", async () => {
+    const row = await sent();
+    core.report(row.terminal, null);
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" });
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });
+    now += 3_000;
+    expect(await end(row)).toMatchObject({ end_from: "hook", turn_end: "weak", final_message: null });
+  });
+  it("takes the prompt's hook told while hc was still typing it", async () => {
+    const row = await opened();
+    core.duringSend = () => driver.hookTurn(row.terminal, { turn: "began", prompt: "p9" });
+    await driver.send(row, { task: "what is 2+2?" });
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p9" });
+    core.report(row.terminal, "done", 1);
+    expect(await end(row)).toMatchObject({ end_from: "hook", turn_end: "strong" });
   });
 });
