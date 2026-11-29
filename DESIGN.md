@@ -5009,14 +5009,35 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   above the preview). Settings owns Escape until it closes; the preview keeps its history entry
   underneath for the next Back or close. With no preview open Settings stays at `--z-modal`. The
   command palette opened from its shortcut shows above both (`--z-palette`).
-- One page at a time. From 641px the dialog is two columns at a fixed size (`--content-w` wide,
-  `40rem` tall, so turning a page never moves its edge): a `13rem` list of pages on `--bg`
-  (icon + name, the open one on `--bg-hover` with its glyph in `--accent`) and the open page
-  beside it under its own title and the close button. A phone shows one of the two: the sheet
-  (`92%` tall) opens on the list, drawn as one card of rows with a chevron each, and a page
-  replaces it under a Back to settings control. The dialog's accessible name stays **Settings**
-  on every page; the list is a vertical `tablist` with one Tab stop, and the arrows walk it
-  (beside an open page they turn the page too). Escape closes the dialog from any page.
+- One page at a time, laid out as T3 Code's settings (its `_chat.settings` route): from 641px
+  Settings is a page of its own over the app, the full window without a border or shadow, with a
+  `15rem` list of pages down the left on `--bg-nav` and the open page beside it in one column of
+  `--content-w` under its own title and the close button. The list is grouped under small titles
+  as T3 Code's: the general pages (Appearance, Chat, Terminal, Alerts, Shortcuts), **Agents**
+  (Agents, Permissions, Models, Usage, Memory, Browser), **Connections** (Environments, Connect
+  devices), then Experimental and About. A phone shows one of the two: the sheet (`92%` tall)
+  opens on the list, drawn as one card of rows per group with a chevron each, and a page replaces
+  it under a Back to settings control. The dialog's accessible name stays **Settings** on every
+  page; the list is a vertical `tablist` with one Tab stop, and the arrows walk it (beside an open
+  page they turn the page too). Escape closes the dialog from any page.
+- What concerns every agent is set by topic, one page each listing every agent Ovis supports as a
+  row with the agent's own mark in the icon's place (`SettingsRow`'s `mark`), as T3 Code lists
+  its providers: **Permissions** (the flag each agent's launch takes, from one table read from each
+  CLI's `--help`, `lib/agentLaunchMode.ts` `AGENT_PERMISSIONS`; an agent with no such flag is a
+  greyed row saying so, and one action sets every row to skip asking, through a confirmation),
+  **Models** (the launch model and effort of the agents whose command line takes them), **Usage**
+  (each plan account Ovis reads, with its plan, its limit, when it resets and the PC that read it)
+  and **Browser** (each agent's browser tool, with one action for all). **Agents** keeps the list
+  of agents with each one's sign-in, binary, version and session resume, read only, in two columns
+  beside a phone's width (list and detail, as T3 Code's providers page). Ovis only adds launch
+  flags: no agent's own settings file is written.
+- **Environments** is T3 Code's Environments, as a list only: this PC's terminal runtime (herdr TUI
+  or herdr-core, its version and the switch between them) heads it, then the other PCs to search,
+  each with its state dot, how it is reached, its runtime and the sidebar's Manage PC actions in its
+  menu (a right click, a held press, or its button), and Add PC. **Connect devices** stays apart,
+  as T3 Code keeps Devices apart from Environments: it is the other direction (phones and
+  browsers that come in to this PC), and opens on the relay's QR code and pairing code, then the
+  devices connected.
 - Each page shows first what people change (set by the install counts of which settings differ
   from their defaults) and folds the rest under one quiet line at its end, as herdr-app keeps its
   Settings to a dozen rows and leaves the rest to its settings file: **More settings**, and
