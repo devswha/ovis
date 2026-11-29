@@ -1,7 +1,9 @@
 /**
  * One-shot element picker for a built-in browser tab (browserTabs.ts): injects a small
  * highlight overlay into an isolated world (PICK_WORLD) only while the user is picking, never
- * via a preload and never exposing a bridge to the page. Clicking an element removes the overlay,
+ * via a preload and never exposing a bridge to the page. A transparent shield over the viewport
+ * takes every pointer event while picking, so a click over a child frame selects the frame instead
+ * of pressing its controls. Clicking an element removes the overlay,
  * reads safe metadata (never reading input, textarea, select or password values), and lets the
  * main process take a cropped screenshot of the element. Pressing Escape, navigating, hiding,
  * closing or cancelling removes the overlay and resolves to null.
@@ -64,6 +66,18 @@ export const PICKER_SCRIPT = `(() => {
     const root = doc.documentElement;
     if (!root) { resolve(null); return; }
 
+    // Events inside a child frame never reach this window, so the shield covers them and takes the
+    // click; hit-testing looks through it (targetAt) to the element underneath.
+    const shield = doc.createElement("div");
+    shield.setAttribute("data-ovis-picker", "shield");
+    shield.style.position = "fixed";
+    shield.style.inset = "0";
+    shield.style.zIndex = "2147483647";
+    shield.style.background = "transparent";
+    shield.style.cursor = "crosshair";
+    shield.style.margin = "0";
+    shield.style.padding = "0";
+
     const box = doc.createElement("div");
     box.setAttribute("data-ovis-picker", "box");
     box.style.position = "fixed";
@@ -96,6 +110,7 @@ export const PICKER_SCRIPT = `(() => {
     pill.style.textOverflow = "ellipsis";
     pill.style.display = "none";
 
+    root.appendChild(shield);
     root.appendChild(box);
     root.appendChild(pill);
 
@@ -107,17 +122,27 @@ export const PICKER_SCRIPT = `(() => {
 
     const SKIP_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT", "OPTION", "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
 
-    function safeText(node, limit) {
+    // rendered: only what is drawn on the page (the picked element's text); a label an element
+    // references by id still names it while hidden, so accessible names pass false.
+    function safeText(node, limit, rendered) {
       if (!node) return "";
-      if (node.nodeType === 3) return node.nodeValue || "";
+      if (node.nodeType === 3) {
+        const parent = node.parentElement;
+        if (rendered && parent) {
+          const visibility = window.getComputedStyle(parent).visibility;
+          if (visibility === "hidden" || visibility === "collapse") return "";
+        }
+        return node.nodeValue || "";
+      }
       if (node.nodeType !== 1) return "";
       const el = node;
       if (SKIP_TAGS.has(el.tagName)) return "";
       if (el.isContentEditable || el.getAttribute("aria-hidden") === "true") return "";
       if (el.hasAttribute("data-ovis-picker")) return "";
+      if (rendered && (el.hidden === true || (typeof el.checkVisibility === "function" && !el.checkVisibility()))) return "";
       let out = "";
       for (const child of el.childNodes) {
-        out += safeText(child, limit - out.length) + " ";
+        out += safeText(child, limit - out.length, rendered) + " ";
         if (out.length >= limit * 2) break;
       }
       return out;
@@ -153,14 +178,18 @@ export const PICKER_SCRIPT = `(() => {
       return "";
     }
 
+    function pageElement(list) {
+      for (const el of list) if (!el.hasAttribute("data-ovis-picker")) return el;
+      return null;
+    }
+
     function targetAt(x, y) {
-      let el = doc.elementFromPoint(x, y);
+      let el = pageElement(doc.elementsFromPoint(x, y));
       while (el && el.shadowRoot) {
-        const inner = el.shadowRoot.elementFromPoint(x, y);
+        const inner = pageElement(el.shadowRoot.elementsFromPoint(x, y));
         if (!inner || inner === el) break;
         el = inner;
       }
-      if (!el || el.hasAttribute("data-ovis-picker")) return null;
       return el;
     }
 
@@ -204,6 +233,7 @@ export const PICKER_SCRIPT = `(() => {
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKey, true);
       root.style.cursor = prevCursor;
+      shield.remove();
       box.remove();
       pill.remove();
       if (globalThis[${JSON.stringify(CLEANUP_KEY)}] === cancel) {
@@ -244,7 +274,7 @@ export const PICKER_SCRIPT = `(() => {
         ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 5).map((c) => c.slice(0, 40))
         : [];
       const inEditable = Boolean(el.closest && el.closest("input, textarea, select, [contenteditable]"));
-      const text = inEditable ? "" : collapse(safeText(el, 120), 120);
+      const text = inEditable ? "" : collapse(safeText(el, 120, true), 120);
       const payload = {
         tag: (el.tagName || "").toLowerCase().slice(0, 40),
         role: collapse(el.getAttribute("role"), 40),

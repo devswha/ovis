@@ -55,6 +55,7 @@ describe("browserPicker helpers", () => {
     win.document.body.innerHTML = `
       <div id="checkout-card" class="card primary">
         <h2>Checkout</h2>
+        <span hidden>internal-only</span>
         <label for="secret-pw">Password</label>
         <input id="secret-pw" type="password" value="s3cr3t-password" title="Secret title" />
         <input id="card-num" type="text" value="4111-1111" />
@@ -70,11 +71,17 @@ describe("browserPicker helpers", () => {
 
     const runScript = new Function("window", "document", "globalThis", "requestAnimationFrame", `return (${PICKER_SCRIPT});`);
 
-    // 1. Picking the card skips all input/password/textarea values while keeping safe heading/button text
+    // the shield covers the page while picking, so hit-testing lists it first and looks through it
+    const stackAt = (target: unknown) => {
+      (win.document as unknown as { elementsFromPoint: (x: number, y: number) => unknown[] }).elementsFromPoint = () =>
+        [win.document.querySelector("[data-ovis-picker='shield']"), target].filter(Boolean);
+    };
+
+    // 1. Picking the card skips all input/password/textarea values and hidden text while keeping safe heading/button text
     const scope1: Record<string, unknown> = {};
-    (win.document as unknown as { elementFromPoint: (x: number, y: number) => unknown }).elementFromPoint = () => card;
+    stackAt(card);
     const pickedCardPromise = runScript(win, win.document, scope1, raf) as Promise<unknown>;
-    expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(2);
+    expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(3);
     win.dispatchEvent(new win.MouseEvent("mousemove", { clientX: 50, clientY: 50 }));
     win.dispatchEvent(new win.MouseEvent("click", { clientX: 50, clientY: 50, cancelable: true }));
     const pickedCard = parsePickedMeta(await pickedCardPromise);
@@ -87,11 +94,12 @@ describe("browserPicker helpers", () => {
     expect(pickedCard?.text).not.toContain("s3cr3t-password");
     expect(pickedCard?.text).not.toContain("4111-1111");
     expect(pickedCard?.text).not.toContain("private-note");
+    expect(pickedCard?.text).not.toContain("internal-only");
     expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(0);
 
     // 2. Picking the password input directly never reads value or title
     const scope2: Record<string, unknown> = {};
-    (win.document as unknown as { elementFromPoint: (x: number, y: number) => unknown }).elementFromPoint = () => pw;
+    stackAt(pw);
     const pickedPwPromise = runScript(win, win.document, scope2, raf) as Promise<unknown>;
     win.dispatchEvent(new win.MouseEvent("click", { clientX: 50, clientY: 70, cancelable: true }));
     const pickedPw = parsePickedMeta(await pickedPwPromise);
@@ -103,7 +111,7 @@ describe("browserPicker helpers", () => {
     // 3. Pressing Escape cancels cleanly and removes overlay
     const scope3: Record<string, unknown> = {};
     const cancelledPromise = runScript(win, win.document, scope3, raf) as Promise<unknown>;
-    expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(2);
+    expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(3);
     win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
     expect(await cancelledPromise).toBeNull();
     expect(win.document.querySelectorAll("[data-ovis-picker]").length).toBe(0);
