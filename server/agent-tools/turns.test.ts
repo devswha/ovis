@@ -68,7 +68,8 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
   });
   it("fap/1: open, send, read and close answer with receipts named by their audit rows", async () => {
     const opened = await fap("open", { harness: "test", cwd: dir, task: "echo A", key: "k1", wait_s: 5 });
-    expect(opened).toMatchObject({ contract: "fap/1", kind: "session", session: { drive: "acp", tier: "A", owner: "agent", real_tui: "handoff" },
+    // the fake harness has no description file, so no measured version: one tier below ACP's own
+    expect(opened).toMatchObject({ contract: "fap/1", kind: "session", session: { drive: "acp", tier: "B", owner: "agent", real_tui: "handoff" },
       receipt: { verb: "open", via: "acp", delivery: "confirmed", key: "k1", duplicate: false },
       result: { end_from: "acp", turn_end: "strong", fidelity: "exact", final_message: { text: "echo bytes=6" } } });
     const session = opened.session.address;

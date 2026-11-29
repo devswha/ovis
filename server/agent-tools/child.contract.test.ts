@@ -165,7 +165,7 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     const answer = recorded.filter(m => m.params?.update?.sessionUpdate === "agent_message_chunk").map(m => m.params.update.content?.text ?? "").join("");
     const end = recorded.filter(m => typeof m.result?.stopReason === "string").at(-1)!.result.stopReason;
     const opened = await fap("open", { harness, cwd: dir, task: "do the actions" });
-    expect(opened).toMatchObject({ kind: "session", session: { drive: "acp", tier: "A" }, sent: { kind: "accepted", receipt: { delivery: "confirmed" } } });
+    expect(opened).toMatchObject({ kind: "session", session: { drive: "acp", tier: "A" }, receipt: { verb: "open", delivery: "confirmed" }, sent: { accepted: true } });
     const session = opened.session.address, turn = opened.sent.turn_id;
     const child = acp.forPane(session)!;
     for (const _ of asked) {
