@@ -61,8 +61,11 @@ export const AGY_ASK_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?\benter\s+(?:Submit
  *
  * On narrow panes (47 cols), `ctrl+g edit/expand command` can clip to `ctrl+g edit/expand`.
  */
-export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b)/i;
-const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)))+$/i;
+export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b|\bf\s+full\s+diff\b)/i;
+// 1.5.19: a file creation or edit names `f full diff`; once the conversation holds an artifact, a command adds `ctrl+r Review`
+const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)|f\s+full\s+diff|ctrl\+r\s+Review))+$/i;
+/** The tip a 1.5.19 file edit prints above its question: Antigravity's own key, not part of what is asked about. */
+const AGY_EDIT_TIP_RE = /^shift\+tab to auto-approve file edits$/u;
 const AGY_APPROVAL_COMMAND_HINT_RE = /\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b/i;
 
 const AGY_HIDDEN_LINES_RE = /^⋯\s*\(\d+\s+lines?\s+hidden\)$/u;
@@ -102,9 +105,11 @@ export function agyWriteInWaits(screen: string): boolean {
 
 /**
  * The open `Write-in...` editor: its `Your answer:` label (the nearest above the hint, however many rows a long answer
- * wraps onto) and its input rows, with the first row's `> ` taken off.
+ * wraps onto) and its input rows, with the first row's `> ` taken off. Antigravity 1.5.19 marks no row: the field is
+ * empty rows, or the answer indented two spaces on every row it wraps onto, and that indent is taken off instead.
+ * An answer of 1.5.19's that starts with `>` looks like 1.5.6's mark, so such a field has both readings.
  */
-function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; rows: string[] } | null {
+function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; readings: string[][] } | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const shown = lines.map(cleanLine).filter(Boolean);
   if (!shown.slice(-6).some((_, at, tail) => AGY_WRITE_IN_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return null;
@@ -114,13 +119,13 @@ function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: numbe
   if (answerIndex < 0) return null;
   const rows = lines.slice(answerIndex + 1, hintIndex);
   while (rows.at(-1)?.match(/^ *$/)) rows.pop();
-  const first = rows[0];
-  if (first === undefined || !/^\s*>/.test(first)) return null;
-  rows[0] = first.replace(/^\s*> ?/, "");
+  const readings: string[][] = [];
+  if (rows[0] !== undefined && /^\s*>/.test(rows[0])) readings.push([rows[0].replace(/^\s*> ?/, ""), ...rows.slice(1)]);
+  if (rows.every((row) => /^ {2}\S/.test(row))) readings.push(rows.map((row) => row.slice(2)));
+  if (readings.length === 0) return null;
   // The last row can be padded with spaces. A row that wraps still carries its trailing text.
-  const last = rows.at(-1);
-  if (last !== undefined) rows[rows.length - 1] = last.replace(/ +$/, "");
-  return { lines, answerIndex, rows };
+  for (const reading of readings) if (reading.length) reading[reading.length - 1] = reading.at(-1)!.replace(/ +$/, "");
+  return { lines, answerIndex, readings };
 }
 
 /** The text a write-in types: Antigravity's one-line field takes each line break as a space (customSteps). */
@@ -132,17 +137,20 @@ export function agyCustomEditorMatches(screen: string, expected: ParsedPrompt, c
   if (!editor) return false;
   const draft = agyTypedWriteIn(answer);
   // A soft wrap can split a word or hide one separating space; whitespace within a row is still exact.
-  let positions = new Set([0]);
-  for (const [index, row] of editor.rows.entries()) {
-    const next = new Set<number>();
-    for (const at of positions) {
-      if (draft.startsWith(row, at)) next.add(at + row.length);
-      if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+  const reads = (rows: string[]): boolean => {
+    let positions = new Set([0]);
+    for (const [index, row] of rows.entries()) {
+      const next = new Set<number>();
+      for (const at of positions) {
+        if (draft.startsWith(row, at)) next.add(at + row.length);
+        if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+      }
+      if (next.size === 0) return false;
+      positions = next;
     }
-    if (next.size === 0) return false;
-    positions = next;
-  }
-  if (!partial && !positions.has(draft.length)) return false;
+    return partial || positions.has(draft.length);
+  };
+  if (!editor.readings.some(reads)) return false;
   const { lines, answerIndex } = editor;
   const syntheticHint = [
     "↑/↓ Navigate",
@@ -395,7 +403,9 @@ function readAgyApproval(screen: string): ParsedAgyApproval | null {
   const question = cleanLine(lines[questionIndex]!);
   if (!question.endsWith("?")) return null;
 
-  const rawBodyLines = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  const shownBody = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  // the edit dialog's tip stands right above its question; the same words inside a command stay in it
+  const rawBodyLines = title === "Pending edit" && AGY_EDIT_TIP_RE.test(shownBody.at(-1) ?? "") ? shownBody.slice(0, -1) : shownBody;
   if (rawBodyLines.length === 0) return null;
   // A command's own lines can draw a title over a rule: the header found is then inside the command, and the rows
   // above it (and any fold marker there) would be missing from the card. Only the dialog's one
