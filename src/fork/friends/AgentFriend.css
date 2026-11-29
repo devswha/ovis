@@ -20,21 +20,23 @@
   -webkit-user-drag: none;
 }
 
-/* Harness badge: the agent's mark on the friend's bottom-right corner, about 40% of the friend. It stays inside
-   the friend's box, which a slot may clip (a header, a tab). */
+/* Harness badge: the agent's mark on the friend's bottom-right corner, about 40% of the friend and never under 11px,
+   so a small friend does not get a speck. It stays inside the friend's box, which a slot may clip (a header, a tab). */
 .agent-friend-badge {
   position: absolute;
   right: 0;
   bottom: 0;
   display: flex;
   box-sizing: border-box;
-  width: 40%;
+  width: max(40%, 11px);
   aspect-ratio: 1;
-  padding: 6%;
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
   line-height: 0;
 }
+/* a transparent badge: no plate, and a mark's own tile or disc is dropped so only its glyph sits on the friend
+   (Claude's glyph, cream on its tile, takes the tile's orange) */
+.agent-friend-badge :is(.agent-mark-tile, .agent-mark-disc) { display: none; }
+.agent-friend-badge .agent-mark.omp svg > rect { display: none; }
+.agent-friend-badge .agent-mark.claude .agent-mark-glyph { fill: var(--mark-claude); }
 
 /* the mark fills the badge; the max-size keeps a list's own size for its marks (the inbox's tile) from outgrowing it */
 .agent-friend .agent-friend-badge > .agent-mark,
@@ -86,14 +88,52 @@
 
 /* a sidebar row's picture: its column wide, its row high; a two-line agent row is taller than the column is wide */
 .sidebar-mark { --friend-box: min(var(--side-box), var(--side-row)); }
-.agents-sidebar:not(.is-one-line) .agent-row > .sidebar-mark { --friend-box: var(--side-box); }
+/* a friend in the Agents list is as big as the workspaces sidebar's (its whole column): a one-line row grows to hold it,
+   its text staying centred (an agent without a friend keeps the compact row, a finger's row its touch height) */
+.agents-sidebar .agent-row > .sidebar-mark { --friend-box: var(--side-box); }
+.agents-sidebar.is-one-line .agent-row:has(> .sidebar-mark > .agent-friend) { min-height: max(var(--side-row), var(--side-box)); }
 
 /* a round or square avatar box is the friend's whole box */
 :is(.inbox-avatar-face, .droplet-mark, .palette-mark) > .agent-friend { width: 100%; height: 100%; }
-/* the header clips what leaves its line (.context): its friend stands on the line's floor with 2px of headroom for its
-   motion, and keeps the 22px of width its mark's column always had, whatever the density or font size */
-.context-title { --friend-slot: 22px; --friend-box: calc(var(--context-line) - 2px); }
-.context-title > .agent-friend { align-self: flex-end; margin-block: 0; }
+/* The header's friend fills the bar's inside, keeping the title where it was. It keeps the 22px column its mark always had
+   and ends 2px before the title (the gap less 2px); the rest of its width reaches back over the room before the title, where
+   the button ahead of it has only padding beyond its glyph, so the friend lets clicks through to it. The header clips what
+   leaves its line (.context), so that grows to the friend (every rule that reads --context-line follows) and, with its
+   margin giving back the room, to the friend's reach. Its motion stays in the picture's own margin. */
+.context {
+  --friend-slot: 22px;
+  --friend-box: calc(var(--header-h) - var(--hairline));
+  --friend-end: calc(var(--space-2) - 2px);
+  --friend-reach: max(0px, calc(var(--friend-box) - var(--friend-slot) - var(--friend-end)));
+}
+.context:has(> .context-title > .agent-friend) {
+  --context-line: max(calc(var(--fs-lg) * var(--lh-base)), var(--friend-box));
+  margin-inline-start: calc(-1 * var(--friend-reach));
+  padding-inline-start: var(--friend-reach);
+  pointer-events: none;
+}
+.context:has(> .context-title > .agent-friend) > :is(.context-title, .context-sub) { pointer-events: auto; }
+/* below 769px a header that also shows a connection or view-only line stacks it under the title: the friend then stands
+   beside both lines instead of in the title's row, and the line under the title starts after it (above, they share a row) */
+@media (max-width: 768px) {
+  .context:is(.has-connection, :has(.context-watch)):has(> .context-title > .agent-friend) {
+    position: relative;
+    justify-content: center;
+    min-height: var(--friend-box);
+    max-height: max(var(--touch-target), var(--friend-box));
+    padding-block: 0;
+  }
+  .context:is(.has-connection, :has(.context-watch)):has(> .context-title > .agent-friend) > :is(.context-title, .context-sub) {
+    padding-inline-start: calc(var(--friend-slot) + var(--space-2));
+  }
+  .context:is(.has-connection, :has(.context-watch)) > .context-title > .agent-friend { position: absolute; inset: 0 auto 0 0; margin: auto 0; }
+}
+.context-title > .agent-friend {
+  align-self: center;
+  margin-block: 0;
+  margin-inline: calc(-1 * var(--friend-reach)) calc(var(--friend-slot) - var(--friend-box) + var(--friend-reach));
+  pointer-events: none;
+}
 
 /* a glyph beside text keeps its width and spills 3px each way into the padding and gap around it */
 .tab-strip-faces, .tab-sheet-marks, .menu-item, .row-sheet-item { --friend-box: calc(var(--friend-slot) + 2 * var(--space-px-3)); }

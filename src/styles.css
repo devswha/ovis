@@ -103,6 +103,8 @@
   --syntax-type: #6cb8d6;
   --syntax-variable: #e0c08f;
   --syntax-meta: #b49dd6;
+  /* Claude's brand orange, the tile of its mark (AgentMark.tsx): the same in every theme */
+  --mark-claude: #d77655;
 
   /* type (comfortable density; compact overrides below) */
   --font-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif;
