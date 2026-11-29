@@ -434,7 +434,8 @@ export function MyPcRow({ machine, outside, items, rename = null }: { machine: M
   const menuButton = useRef<HTMLButtonElement>(null);
   const [why, setWhy] = useState(false);
   const managed = items.length > 0 && rename === null;
-  const runtime = machine.state === "connected" ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
+  // the runtime only once the PC said which: an older one says nothing, and is not taken for herdr TUI
+  const runtime = machine.state === "connected" && machine.runtime !== undefined ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
   return (
     <>
     <li className={`devices-row${machine.state === "connected" ? "" : " is-away"}${managed ? " has-press-menu" : ""}`} data-way={way ?? undefined} data-machine={machine.id}
@@ -442,7 +443,7 @@ export function MyPcRow({ machine, outside, items, rename = null }: { machine: M
       <StatusDot state={pcDot(machine)} size="inline" />
       <div className="devices-name">
         {rename !== null
-          ? <input className="input devices-pc-rename" defaultValue={machine.name} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
+          ? <input className="input devices-pc-rename" defaultValue={machine.name} maxLength={100} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Enter") rename(event.currentTarget.value);
@@ -488,7 +489,8 @@ function ManagedPcRow({ machine, machines, outside, watching, onSetup, onRemove 
     finally { setBusy(false); }
   };
   const items = manageActions(machine, { busy, canHide: canHideMachine(machines, hidden, machine.id) })
-    .filter(({ id }) => !watching || id === "hide")
+    // a PC this device only watches, or watches here, is changed by no one but hiding it on this device
+    .filter(({ id }) => !(watching || machine.view_only === true) || id === "hide")
     .map(({ id, disabled }): RowMenuItem => {
       switch (id) {
         case "rename": return { id, disabled, label: t("Rename…"), icon: Pencil, run: () => setRenaming(true) };
