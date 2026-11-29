@@ -311,6 +311,53 @@ describe("the tailnet node list", () => {
     expect((await gate(again.nodes, again.store, "100.64.0.9")).level).toBe("full");
   });
 
+  it("a row paired after the block lifts it only while no lock stands, its times parse, and the Allow is written", async () => {
+    const setup = (name: string) => {
+      const dir = stateDir(name);
+      const store = new DeviceStore(dir, null, null, { journal: DeviceJournal.open(dir) });
+      const nodes = new TailnetNodes(dir);
+      store.attachTailnetNodes(nodes);
+      nodes.block([{ id: "nPhone1CNTRL", hostname: "pixel" }]);
+      const row = store.match(store.pair(store.startPairing().code, "Phone", "drive", Date.now(), [], false)!.token)!;
+      return { dir, store, nodes, row };
+    };
+    const gate = (input: ReturnType<typeof setup>, extra: { locked?: () => boolean; whois?: () => Promise<{ id: string; hostname: string; login: string | null } | null> } = {}) =>
+      tailnetNodeGate({ level: "full", via: "device", role: "drive", device: input.row }, {
+        address: "100.64.0.9", owner: OWNER, nodes: input.nodes, rows: input.store, whois: async (at) => parseWhois(whoisJson(at)), ...extra,
+      }).then(({ access }) => access.level);
+
+    // a lock that comes while the node is looked up is the one that decides
+    const locking = setup("repair-lock");
+    let locked = false;
+    const lookup = Promise.withResolvers<null>();
+    const pending = gate(locking, { locked: () => locked, whois: () => lookup.promise.then(() => parseWhois(whoisJson("100.64.0.9"))) });
+    locked = true;
+    lookup.resolve(null);
+    expect([await pending, locking.nodes.isBlocked("nPhone1CNTRL"), locking.nodes.prompt()?.id]).toEqual(["none", true, "nPhone1CNTRL"]);
+    locked = false;
+    expect([await gate(locking, { locked: () => locked }), locking.nodes.isBlocked("nPhone1CNTRL")]).toEqual(["full", false]);
+
+    // a block time that does not parse is never before the pairing
+    const garbled = setup("repair-garbled");
+    const file = join(garbled.dir, TAILNET_NODES_FILE);
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { nodes: { changed_at: string }[] };
+    saved.nodes[0]!.changed_at = "not a time";
+    writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+    const reread = new TailnetNodes(garbled.dir);
+    garbled.store.attachTailnetNodes(reread);
+    expect([await gate({ ...garbled, nodes: reread }), reread.isBlocked("nPhone1CNTRL")]).toEqual(["none", true]);
+
+    // an Allow that cannot be written keeps the node out and asks this PC's window instead
+    const failing = setup("repair-write");
+    const rename = privateStateFs.renameSync;
+    const refuse = spyOn(privateStateFs, "renameSync").mockImplementation(((from: string, to: string) => {
+      if (String(to).endsWith(TAILNET_NODES_FILE)) throw new Error("simulated EIO");
+      return rename(from, to);
+    }) as typeof rename);
+    try { expect(await gate(failing)).toBe("none"); } finally { refuse.mockRestore(); }
+    expect([failing.nodes.isBlocked("nPhone1CNTRL"), failing.nodes.prompt()?.id]).toEqual([true, "nPhone1CNTRL"]);
+  });
+
   it("journals a removal's block before the row goes, and an Allow", () => {
     const dir = stateDir("journal");
     const journal = DeviceJournal.open(dir);

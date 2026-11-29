@@ -328,15 +328,16 @@ export interface TailnetNodeRows {
  * on its row. `address` is the request's one tailnet source address (X-Forwarded-For from the local tailscaled), null
  * for every request that did not come that way. A node that cannot be named is let in as before only while no node is
  * blocked: with one blocked it might be that one. `node`: the StableNodeID of a request let in from the tailnet, whose
- * connections and streams end when that node is blocked. `locked`: the account lock stands, so no block is lifted.
+ * connections and streams end when that node is blocked. `locked`: the account lock stands or the store fails closed,
+ * read when the decision is made, so no block is lifted.
  */
 export async function tailnetNodeGate(access: Access, input: {
   readonly address: string | null;
   readonly owner: string | null;
   readonly nodes: TailnetNodes;
-  readonly rows: Pick<TailnetNodeRows, "noteTailnetNode" | "allowTailnetNode"> & { has(rowId: string): boolean; addedAt(rowId: string): string | undefined };
+  readonly rows: Pick<TailnetNodeRows, "noteTailnetNode" | "allowTailnetNode"> & { has(rowId: string): boolean; pairedAt(rowId: string): string | undefined };
   readonly whois: (address: string) => Promise<TailnetNode | null>;
-  readonly locked?: boolean;
+  readonly locked?: () => boolean;
 }): Promise<{ readonly access: Access; readonly node: string | null }> {
   const as = (next: Access, node: string | null = null) => ({ access: next, node });
   if (access.level !== "full") return as(access);
@@ -360,14 +361,17 @@ export async function tailnetNodeGate(access: Access, input: {
     if (nodes.isBlocked(node.id)) {
       // a row the owner paired after the block lets its node in again, as Allow on the card would (#5022); one paired
       // before it is refused here, not let in only to have every stream it opens ended (onBlocked)
+      // a time that does not parse never counts as after the block
       const since = nodes.blockedAt(node.id);
-      const added = input.rows.addedAt(access.device.id);
-      if (input.locked === true || since === null || added === undefined || time(added) < time(since)) {
+      const paired = input.rows.pairedAt(access.device.id);
+      const after = since !== null && paired !== undefined && time(paired) >= time(since);
+      if (!after || input.locked?.() === true) {
         nodes.ask(node);
         return as({ level: "none", reason: "tailnet_blocked" });
       }
       try { input.rows.allowTailnetNode(node.id); } catch (error) {
         console.error(`[tailnet-nodes] ${node.id} was not let in again: ${error instanceof Error ? error.message : String(error)}`);
+        nodes.ask(node);
         return as({ level: "none", reason: "tailnet_blocked" });
       }
       nodes.settle(node.id);
