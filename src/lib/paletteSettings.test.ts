@@ -19,7 +19,7 @@ const MATRIX: readonly (readonly [Language, string, SettingsPageId, string])[] =
   ["en", "terminal font", "appearance", "typography"],
   ["en", "notifications", "alerts", "-"],
   ["en", "shortcuts", "shortcuts", "-"],
-  ["en", "phone", "devices", "-"],
+  ["en", "phone", "environments", "-"],
   ["en", "OpenAI API key", "chat", "openai-key"],
   ["en", "Return inserts a new line", "chat", "composer"],
   ["en", "Send queued messages automatically", "chat", "composer-more"],

@@ -6,8 +6,8 @@ import { RuntimeFacts } from "./SettingsAboutPage.tsx";
 import { SettingsBare, SettingsGroup, SettingsRow } from "./SettingsControls.tsx";
 
 /**
- * Settings → Environments' head, as T3 Code's "This app": this PC's terminal runtime (herdr TUI or herdr-core) with its
- * switch, and a line on each. The other PCs follow (DevicesPage's PCs view).
+ * Settings → Runtime, as T3 Code's "This app": this PC's terminal runtime (herdr TUI or herdr-core) with its switch, and
+ * a line on each. How this PC is reached and the other PCs are Environments' (DevicesPage).
  */
 export function ThisPcRuntime(facts: ComponentProps<typeof RuntimeFacts>) {
   const t = useT();
