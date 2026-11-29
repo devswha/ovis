@@ -142,8 +142,22 @@ Where the herdr plugin already runs Ovis, it does not add a second one: it says 
 On Windows x64, use `irm https://ovis.sh/install.ps1 | iex` in PowerShell.
 It requires Git for Windows and installs missing herdr and Bun for the user, without Node or WSL.
 It starts the plugin when herdr runs. Phone access stays optional: use the **Phone setup** action.
-On Windows it starts on herdr even where herdr-core is installed; **Settings → About → Terminals**
-then switches to the Herdr app's terminals (herdr-core).
+Where herdr is installed, it starts on herdr even where herdr-core is installed; **Settings → About →
+Terminals** then switches to the Herdr app's terminals (herdr-core).
+
+On a Windows PC that has herdr-core and no herdr, or with `OVIS_RUNTIME=herdr-core`, it installs neither
+herdr nor the plugin: the release's server goes to `%LOCALAPPDATA%\ovis\bin` as for the plugin, it
+writes `OVIS_RUNTIME=herdr-core` and the hc it found (`OVIS_HC_BIN`) to `~\.config\ovis\env`, and
+starts Ovis now and at every sign-in with no herdr: the value `Ovis on herdr-core` under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Task Manager's Startup apps) runs
+`%LOCALAPPDATA%\ovis\start-ovis.ps1`, which starts it only when it is not running. It is started now as
+herdr is below (a one-shot task in the signed-in desktop, `-Headless` with nobody signed in), and
+`-NoService` sets up no sign-in start. It installs releases only: a branch or `OVIS_FROM_SOURCE=1`
+needs `OVIS_RUNTIME=herdr`. An Ovis herdr plugin that already runs on herdr-core (switched in
+Settings, or `OVIS_RUNTIME=herdr-core` in its settings) is moved by the next run: its server stopped,
+its `env`/`.env` copied to `~\.config\ovis` (refused, changing nothing, where different settings are
+there already), the plugin uninstalled and herdr's sign-in start for it removed. Updates work as for
+the plugin's release: run the installer again.
 `OVIS_REF` selects a branch or tag for testing; otherwise it installs the latest release.
 
 Where herdr is not running, the Windows installer starts herdr's server with no window, and the app
@@ -451,6 +465,14 @@ removes its own); herdr keeps running:
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if ("$((Get-ItemProperty $run -Name Ovis -ErrorAction SilentlyContinue).Ovis)" -like '*\ovis\start-herdr.ps1"') { Remove-ItemProperty $run -Name Ovis }
 Remove-Item "$env:LOCALAPPDATA\ovis\start-herdr.ps1" -ErrorAction SilentlyContinue
+```
+
+On herdr-core (no herdr), stop Ovis and remove its sign-in start and files; `~\.config\ovis` stays:
+
+```powershell
+ovis stop
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Ovis on herdr-core' -ErrorAction SilentlyContinue
+Remove-Item -Recurse "$env:LOCALAPPDATA\ovis"
 ```
 
 Uninstall removes herdr's managed checkout. It does not touch `~/.config/ovis` (push
