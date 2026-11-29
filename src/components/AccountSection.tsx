@@ -9,15 +9,13 @@ import { Check } from "lucide-react";
 
 import type { ListAddState } from "../../shared/machines.ts";
 import type { AccountLimits } from "../../shared/protocol.ts";
-import { AddPcWaitOver, addByList, addInOnePress, closeAddWindow, holdListNumber, keepAddPcWaiting, listedInAccount, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, reopenAddWindow, thisPcInNoAccount, thisPcMembership, type AddPcWaiting, type OnePress, type ListedPc } from "../lib/account/addThisPc.ts";
+import { AddPcWaitOver, addByList, addInOnePress, closeAddWindow, keepAddPcWaiting, listedInAccount, listThisPc, onAddPcWaiting, pagePc, pcAnswers, readAddPcWaiting, reopenAddWindow, thisPcInNoAccount, thisPcMembership, type AddPcWaiting, type OnePress, type ListedPc } from "../lib/account/addThisPc.ts";
 import { deleteAccount, holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
 import { availableFrom, settlingUntil, useSettlingDeadline } from "../lib/account/methodSettling.ts";
 import { desktopAccount, desktopProviders, desktopSignIn, type DesktopAccountBridge } from "../lib/account/desktop.ts";
 import { ApiError, cancelListAdd, confirmListAdd, fetchBridgeHealth, fetchListAdd, fetchRelay, requestRelay } from "../lib/api.ts";
 import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } from "../lib/account/deviceSignIn.ts";
 import { AccountPcError, within } from "../lib/account/join.ts";
-import { pagePcs } from "../lib/account/listPcs.ts";
-import { pageAccountList } from "../lib/account/pageList.ts";
 import { myPcs, type MyPc } from "../lib/account/myPcs.ts";
 import { addOwnSignInMethod, ownSignIn, ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
 import { AccountService, AccountServiceError, DEVICE_PROVIDERS, indexedAccountService, offeredProviders, sameSignIn, SignedOutError, type AccountIdentityList, type DeviceProvider, type OfferedProviders } from "../lib/account/service.ts";
@@ -419,7 +417,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
   const listEnded = useEffectEvent((why: string) => setState({ kind: "error", message: listAddRefusal(t, why) }));
   /**
    * The number the PC shows for its add by the list, for the wait that ends `until`: drawn in the wait itself, where the
-   * person just pressed Add this PC (the window's own prompt of it may sit behind the dialog this screen is in), with
+   * person just pressed Add this PC, with
    * its yes and its No. `refused`: why the last yes confirmed nothing.
    */
   const [listNumber, setListNumber] = useState<{ readonly until: number; readonly run: string; readonly digits: string; readonly refused: string | null } | null>(null);
@@ -435,9 +433,6 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
       setListNumber((prior) => prior === null ? null : { ...prior, refused });
     }).finally(() => setAnswering(false));
   };
-  // while this wait shows a run's number, the window's own prompt leaves it to the wait (one place takes the yes)
-  const heldRun = state.kind === "waiting" && listNumber?.until === state.until ? listNumber.run : null;
-  useEffect(() => heldRun === null ? undefined : holdListNumber(heldRun), [heldRun]);
   useEffect(() => {
     if (begun === null) return;
     const until = begun.until;
@@ -1323,7 +1318,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
       if (loads.current !== generation) return;
       if (lists === null) { void read(); return; }
       const { pcs, methods } = lists;
-      setView((current) => ({ ...signedIn, pcs: myPcs(pagePcs(session.account, pcs), [], { now: Date.now() }), methods, limits: current.kind === "signed-in" && current.account === session.account ? current.limits : null, error: null }));
+      setView((current) => ({ ...signedIn, pcs: myPcs(pcs, [], { now: Date.now() }), methods, limits: current.kind === "signed-in" && current.account === session.account ? current.limits : null, error: null }));
     } catch (error) {
       // a sign-in that ended is none that just finished: one stored again later (another tab) adds nothing by itself
       if (error instanceof SignedOutError) {
@@ -1345,11 +1340,6 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     }
   });
   useEffect(() => { recheckAccount(); }, [offered, load, recheck]);
-  // the account's list moved (another device changed it, or a read brought it): the rows are read again from it
-  useEffect(() => {
-    const unfollow = pageAccountList()?.subscribe(() => { void load(); });
-    return () => unfollow?.();
-  }, [load]);
   // a sign-out or a deleted account takes Manage account's sheet with it; a sign-in again for this account (to add or
   // remove a way in) keeps it, so the step it asks for next shows where it was asked
   // and another account shown here (a sign-in that ended as someone else) never gets the sheet without asking
