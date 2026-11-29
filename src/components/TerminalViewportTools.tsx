@@ -137,6 +137,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       const output = outputVersion;
       const cols = terminal.cols, rows = terminal.rows;
       let readMetrics: PaneScrollInfo | null = null;
+      let answered = false;
       try {
         let found: PaneFindResponse | null = null;
         if (query) {
@@ -146,6 +147,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         const metrics = found?.scroll ?? await api.fetchPaneScroll(paneId);
         if (!alive || revision !== version || cols !== terminal.cols || rows !== terminal.rows) return;
         readMetrics = metrics;
+        answered = true;
         setScroll((old) => validScroll(metrics) ? old && old.offset_from_bottom === metrics.offset_from_bottom && old.max_offset_from_bottom === metrics.max_offset_from_bottom && old.viewport_rows === metrics.viewport_rows ? old : metrics : null);
         if (validScroll(metrics)) {
           const last = scrollRef.current;
@@ -170,7 +172,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         if (alive && revision === version) { clearHits(); if (!query) setScroll(null); idle = 0; }
       } finally {
         pending = false;
-        if (alive) schedule(scrollPollDelay(dirty || !!heldPage || !!heldLines, idle++, readMetrics, following()));
+        if (alive) schedule(scrollPollDelay(dirty || !!heldPage || !!heldLines, idle++, readMetrics, following(), answered));
       }
     };
     const following = () => {
