@@ -73,4 +73,8 @@ describe("mirrorWheelReports", () => {
     expect(mirrorWheelReports(true, "pi", -6, 81, 25)).toBe("\x1b[<65;41;13M".repeat(2));
     expect(mirrorWheelReports(true, "pi", 1, 0, 0)).toBe("\x1b[<64;1;1M");
   });
+
+  test("sends pi run by a launcher the same reports", () => {
+    expect(mirrorWheelReports(true, "gentle-shell", 3, 80, 24)).toBe("\x1b[<64;40;12M");
+  });
 });
