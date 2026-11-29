@@ -4,6 +4,13 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
+  "Runtime": "ランタイム",
+  "Executable": "実行ファイル",
+  "Version": "バージョン",
+  "Extra launch arguments": "追加の起動引数",
+  "Environment variables": "環境変数",
+  "Add variable": "変数を追加",
+  "Demo: not saved yet": "デモ: まだ保存されません",
   "Using a Gemini API key": "Gemini API キーを使用中",
   "Agents you can install": "インストールできるエージェント",
   "No other agents to install here.": "ここにインストールできるほかのエージェントはありません。",

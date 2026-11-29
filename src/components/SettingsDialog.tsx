@@ -8,7 +8,7 @@ import { useT } from "../lib/i18n.ts";
 import { focusInOtherModal, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { KeyBarSettings } from "./KeyBarSettings.tsx";
 import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
-import { SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsControls.tsx";
+import { SettingsBare, SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsControls.tsx";
 import { useSettings } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
@@ -26,7 +26,7 @@ import { AlertsPage } from "./SettingsAlertsPage.tsx";
 import { ExperimentalPage } from "./SettingsExperimentalPage.tsx";
 import { ShortcutsPage } from "./SettingsShortcutsPage.tsx";
 import { DevicesPage } from "./SettingsDevicesPage.tsx";
-import { AboutPage } from "./SettingsAboutPage.tsx";
+import { AboutPage, RuntimeFacts } from "./SettingsAboutPage.tsx";
 import { BrowserPage } from "./SettingsBrowserPage.tsx";
 import type { MemoryView } from "../../shared/memory.ts";
 import { waitingNotes } from "../lib/memory.ts";
@@ -135,11 +135,11 @@ function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyB
 const MOVED_GROUPS: Readonly<Record<string, string>> = { phone: "devices", remote: "pcs", portal: "connect-others", "chat-more": "conversation" };
 
 /** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { account: "pcs", pcs: "pcs", remote: "pcs", portal: "pcs", "connect-others": "pcs", "sidebar-pcs": "pcs", "remote-more": "pcs", links: "browser", "agent-browser-tools": "browser" };
+const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { runtime: "pcs", account: "pcs", pcs: "pcs", remote: "pcs", portal: "pcs", "connect-others": "pcs", "sidebar-pcs": "pcs", "remote-more": "pcs", links: "browser", "agent-browser-tools": "browser" };
 
 function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
   const moved = section ? MOVED_TO_PAGE[section] : undefined;
-  return moved !== undefined && (page === "devices" || page === "chat") ? moved : page;
+  return moved !== undefined && (page === "devices" || page === "chat" || page === "about") ? moved : page;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -393,11 +393,14 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       // after every device went, its own pairing included, a browser asks the server where it stands: the roster answers, or the gate does
       case "devices": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
         machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="devices" onOpenPage={(to, group) => openFromSearch(to, [group])} />;
-      case "pcs": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
-        machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="pcs" onOpenPage={(to, group) => openFromSearch(to, [group])} />;
+      case "pcs": return <>
+        <SettingsBare.Provider value="rows"><RuntimeFacts version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} /></SettingsBare.Provider>
+        <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
+        machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="pcs" onOpenPage={(to, group) => openFromSearch(to, [group])} />
+      </>;
       case "browser": return <BrowserPage />;
       case "experimental": return <ExperimentalPage />;
-      case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrCore={herdrCore} herdrRuntimeFacts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} bridgesFollow={pcSettings?.auto_update_bridges === true} />;
+      case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrRuntimeFacts={herdrRuntimeFacts} bridgesFollow={pcSettings?.auto_update_bridges === true} />;
       default: return null;
     }
   };

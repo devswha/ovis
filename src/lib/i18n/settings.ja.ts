@@ -256,7 +256,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Through Portal": "Portal経由",
   "Through the Ovis relay": "Ovis リレー経由",
   "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "このブラウザーのリクエストは、Ovis リレー経由でペアリングしたスマートフォンから端末間暗号化で届きました。リレーは内容を読めません。",
-  "Terminals": "ターミナル",
+  "Terminal runtime": "ターミナルランタイム",
   "The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.": "この PC には Herdr アプリのコア（hc {version}）もあります。herdr の代わりにそのターミナルを表示できます。",
   "How to switch": "切り替え方",
   "Restarting Ovis on the Herdr app…": "Herdr アプリで Ovis を再起動しています…",

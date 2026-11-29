@@ -256,7 +256,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Through Portal": "经由 Portal",
   "Through the Ovis relay": "经由 Ovis 中继",
   "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "此浏览器的请求来自通过 Ovis 中继配对的手机，端到端加密：中继无法读取内容。",
-  "Terminals": "终端",
+  "Terminal runtime": "终端运行时",
   "The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.": "此 PC 上也有 Herdr 应用的核心（hc {version}）。Ovis 可以显示它的终端来代替 herdr 的。",
   "How to switch": "切换方法",
   "Restarting Ovis on the Herdr app…": "正在以 Herdr 应用重启 Ovis…",

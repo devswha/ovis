@@ -4,6 +4,13 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETUP_KO: Record<string, string> = {
+  "Runtime": "런타임",
+  "Executable": "실행 파일",
+  "Version": "버전",
+  "Extra launch arguments": "추가 실행 인수",
+  "Environment variables": "환경 변수",
+  "Add variable": "변수 추가",
+  "Demo: not saved yet": "데모: 아직 저장 안 됨",
   "Using a Gemini API key": "Gemini API 키 사용 중",
   "Agents you can install": "설치할 수 있는 에이전트",
   "No other agents to install here.": "여기 더 설치할 에이전트가 없어요.",
