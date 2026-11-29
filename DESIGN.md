@@ -3814,13 +3814,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Markdown supports headings, lists (a task item `- [x]` / `- [ ]` shows a checked or empty box in
   place of its bullet, not clickable), links, quotes, tables, inline/fenced code and code-copy
   actions.
-  A long press on a rendered link in the Android app opens the phone's sheet (RowMenu,
-  `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the tap's own way) and, where the
-  WebView has `navigator.share`, **Share link**; the link's words are its title, the address under
-  them. Android's WebView draws no link menu of its own, while Chrome, Safari and the iOS app's
-  WKWebView do, and keep theirs: the sheet follows Android Chrome's link menu, cut to those three.
-  Only the WebView's own long press (its `contextmenu`, not a mouse's) opens it, so a tap, a swipe
-  and a press on other words keep their meaning.
+  A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app
+  opens the phone's sheet (RowMenu, `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the
+  tap's own way) and, where the phone has `navigator.share`, **Share link**; the link's words are
+  its title, the address under them. Android's WebView draws no link menu of its own, and the Home
+  Screen app's opens one press in several and selects the link's words otherwise, while Chrome,
+  Safari and the iOS app's WKWebView keep theirs: the sheet follows Android Chrome's link menu, cut
+  to those three. On Android only the WebView's own long press (its `contextmenu`, not a mouse's)
+  opens it; iOS fires no `contextmenu` for a touch, so there a touch or a pen held still on a link
+  for `LONG_PRESS_MS` opens it, the link's words are not selectable while that press lasts, and a
+  click on the link within `LONG_PRESS_CLICK_MS` of its lift, and before the next press, is dropped.
+  A tap, a swipe and a press on other words keep their meaning.
   In the iPhone and iPad Home Screen web app on iOS or iPadOS 17 and later, an HTTPS link to
   another site opens in Safari, where the user is signed in, not in the app's own view.
   `safariLinks.ts` uses Safari's undocumented `x-safari-https:` for `ExternalLink` taps and terminal links alike, a
@@ -6510,6 +6514,10 @@ until then the card's hairline is its edge in light.
   uses, saves only after Save anyway.
   Reservations vary by browser and installed-app mode; a warning is not a guarantee of delivery.
   Bindings belong to this browser, not the remote PC or pane. Hold-to-dictate remains fixed.
+  Settings also opens with macOS's own settings chord, ⌘, (no Shift), in the Mac and desktop apps, whose
+  page gets it: a browser tab (an installed web app's window too) keeps ⌘, for the browser's settings,
+  and a ⌘ chord never reaches a shell. A key recorded on Settings' row, or Off, replaces both keys as it
+  replaces any default; Ovis for Mac's Ovis → Settings… item opens Settings whatever key it has.
   Previous/Next tab and Previous/Next workspace follow Zed's and Warp's previous/next tab actions,
   with no default key (their ⌘⇧[ and ⌘⇧] are the browser's own tab switch): a step goes through the
   selected pane's tabs in the strip's order, or this PC's workspace rows as the sidebar draws them

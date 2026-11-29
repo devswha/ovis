@@ -1,6 +1,8 @@
 import type { TailnetPcsOptions } from "./tailnet-pcs.ts";
 import type { SshCandidatesOptions } from "./ssh-candidates.ts";
 import "./adopt-legacy-env.ts";
+import { LAUNCHED_BY_RUST } from "./launcher-channel.ts";
+import { launcherUpdates } from "./launcher-updates.ts";
 import { claimServerState, machineEngine, machineFailure, machineHerdrBinary, machineSnapshot, machineSocket, machineSocketRefusal, machineUnauthorized, MACHINE_DIRECT_CARRIER_ENABLED, ownerSocketPath } from "./machine-profile.ts";
 import { ProfileFolderError, profileFolderRefusal } from "./profile-marker.ts";
 import { holdForLife, OwnerGuardBusy } from "./owner-guard.ts";
@@ -445,6 +447,9 @@ export function createServer(
   // Device migration creates the journal's companions. Recover interrupted notices before their whole records fold.
   if (devices.error === null && devices.accountError === null && safetyLog && journal) {
     journal.recordSnapshotLifts(safetyLog);
+    try { journal.closeUnanswerable(); } catch (error) {
+      console.warn(`[devices] notices nobody can answer stay open this run: ${error instanceof Error ? error.message : String(error)}`);
+    }
     try { safetyLog.fold(); } catch (error) { console.error(`[account] the safety log could not be folded: ${error instanceof Error ? error.message : String(error)}`); }
   }
   for (const strict of [safetyLog?.strict, pcAccount?.strict, removals?.strict, journal?.strict]) if (strict) console.error(strict);
@@ -460,6 +465,8 @@ export function createServer(
     onTurn: (paneId, kind, turn) => { core.hookTurn(paneId, kind, turn); agentTools?.hookTurn(paneId, turn); },
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
+    // pi's approvals stay on until a browser turns the shared setting off
+    wanted: (kind) => kind !== "pi" || preferences.get().settings.piApprovals !== false,
   });
   const codexServers = new CodexServers(approvals);
   // the agents this server drives over ACP run under keepers in this PC's own herdr-core; the ones an earlier run
@@ -1050,7 +1057,7 @@ export async function serve(): Promise<void> {
   }
   // named after any fallback above, so the line says what this server serves
   if (!profile) console.log(`Runtime: ${choice.runtime} (${choice.reason})`);
-  const updates = connectUpdater();
+  const updates = connectUpdater(LAUNCHED_BY_RUST ? launcherUpdates() : undefined);
   const telemetry = new Telemetry({ stateDir, version, env: process.env, fetch, previousVersion: () => updates.installed().previous_version, runtime: herdrCore === null ? "herdr" : "herdr-core" });
   const portal = profile ? undefined : new PortalService({ stateDir });
   // the direct carrier on this PC's private and Tailscale addresses, which the phone apps' OvisDirect plugin opens (docs/relay.md)
