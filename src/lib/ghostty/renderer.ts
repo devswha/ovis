@@ -104,7 +104,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const announcer = document.createElement("div");
   announcer.className = "visually-hidden";
   announcer.setAttribute("aria-live", "polite");
-  layer.append(below, text, above, cursor, announcer);
+  // the row over the first sits beside the rows, not among them: the grid's rows are the text's children
+  layer.append(below, edge, text, above, cursor, announcer);
   screen.append(layer);
 
   let cols = 0;
@@ -157,7 +158,6 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       text.append(row);
       rowEls.push(row);
     }
-    text.append(edge);
   };
 
   // glyphs are fitted to their cells as xterm's rows are (terminalGlyphs.ts): a wide glyph that leaves its two cells
@@ -400,7 +400,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       }
       edge.hidden = pixels === 0 || edgeHtml === "";
       const transform = pixels > 0 ? `translateY(${pixels}px)` : "";
-      for (const part of [below, text, above, cursor]) part.style.transform = transform;
+      for (const part of [below, edge, text, above, cursor]) part.style.transform = transform;
     },
     dispose() {
       lateFaces.stop();
