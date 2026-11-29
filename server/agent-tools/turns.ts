@@ -1,7 +1,7 @@
 import type { AcpChild, AcpChildren } from "../acp/children.ts";
 import { KeeperRequestError, type KeeperClient } from "../acp/client.ts";
 import { NO_MODES, allowsDelegatedMode } from "./harnesses.ts";
-import type { Ledger, ToolChild } from "./ledger.ts";
+import { receiptOf, type Ledger, type ToolChild } from "./ledger.ts";
 import { HARNESS_LIMITS, UNASKED_HARNESSES, answer, harnessStopReason, refuse } from "../../shared/harness-tool.ts";
 import type { SessionRef, SessionState, Untrusted } from "../../shared/harness-contract.generated.ts";
 
@@ -9,7 +9,9 @@ export function untrusted(from: string, text: string): Untrusted {
   const bytes = Buffer.from(text);
   return { untrusted: true as const, from, text: bytes.subarray(0, 65536).toString("utf8"), ...(bytes.length > 65536 ? { truncated: true as const } : {}) };
 }
-export const childRef = (row: ToolChild, child: AcpChild): SessionRef => ({ address: row.terminal, drive: "acp", machine: "local", harness: row.harness, ...(row.version && { version: row.version }), agent_session_id: child.client.session, parent: row.parent, started_by: "agent" });
+/** An ACP child follows its parent's tab, so Ovis chose no place for it (`place: null`); F4 in its keeper hands it to the real TUI. */
+export const childRef = (row: ToolChild, child: AcpChild): SessionRef => ({ address: row.terminal, uid: row.id, drive: "acp", tier: "A", real_tui: "handoff", owner: "agent", place: null,
+  machine: "local", harness: row.harness, ...(row.version && { version: row.version }), agent_session_id: child.client.session, parent: row.parent, started_by: "agent" });
 export function childState(child: AcpChild, row?: ToolChild, parent = false): SessionState {
   const { client } = child;
   const turn = row?.turns.at(-1)?.n ?? null;
@@ -63,7 +65,7 @@ export class ChildTurns {
     const expectedMode = delegatedMode(row.harness, child.client);
     if (expectedMode === null) return refuse("not_granted", "Child permission mode is not allowed.");
     const key = typeof args.key === "string" ? args.key : null;
-    const accepted = (n: number, duplicate: boolean) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate });
+    const accepted = (n: number, duplicate: boolean, receipt?: object) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this child.");
     if (child.client.pending().length) return refuse("waiting_human", "A person must answer the child's card.");
     const duplicate = key && row.turns.find(t => t.key === key);
@@ -89,9 +91,9 @@ export class ChildTurns {
     }
     turn.seq = child.client.turnSequence;
     this.ledger.save();
-    this.ledger.audit(row, "send", n);
+    const record = this.ledger.audit(row, "send", n);
     this.forget(child); this.watch(child);
-    return accepted(n, false);
+    return accepted(n, false, receiptOf(record, "send", key, false, "confirmed"));
   }
   async wait(child: AcpChild, row: ToolChild, ms: number, signal: AbortSignal) {
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -114,15 +116,15 @@ export class ChildTurns {
     const q = client.questions.current;
     if (!q?.parent || q.id !== args.question_id) return refuse("waiting_human", "This question is not waiting for you.");
     if (args.choice === undefined && args.choices === undefined && args.text === undefined) {
-      if (client.questions.handoff(q.id)) this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null);
-      return answer("state", { session, state: childState(child, row) });
+      const record = client.questions.handoff(q.id) ? this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null) : null;
+      return answer("state", { session, state: childState(child, row), ...(record && { receipt: receiptOf(record, "answer", null, false, "confirmed") }) });
     }
     if (args.choices !== undefined && args.choice !== undefined) return refuse("bad_request", "Supply choice or choices, not both.");
     const indices = Array.isArray(args.choices) ? args.choices : typeof args.choice === "number" ? [args.choice] : [];
     const result = await client.questions.respond(q.id, expectedMode, { indices, ...(typeof args.text === "string" ? { text: args.text } : {}) });
     if (result !== "answered") return refuse(result === "invalid" ? "bad_request" : "unavailable", "The answer was not accepted.");
-    this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null);
-    return answer("answered", { session, question_id: q.id });
+    const record = this.ledger.audit(row, "answer", row.turns.at(-1)?.n ?? null);
+    return answer("answered", { session, question_id: q.id, receipt: receiptOf(record, "answer", null, false, "confirmed") });
   }
   result(child: AcpChild, row: ToolChild, id: unknown, parent = true) {
     if (child.client.status === "unknown") return refuse("taken_over", "ACP does not own this conversation.");
@@ -131,7 +133,7 @@ export class ChildTurns {
     if (id !== undefined && !turn) return refuse("unknown_session", "Unknown turn.");
     if (!turn || state.on || turn.end === null || !child.client.connected) return answer("state", { session: row.terminal, state });
     const latest = turn.seq === child.client.turnSequence ? child.client.turn : null;
-    return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: harnessStopReason(turn.end), end_from: "acp", answer_from: latest ? "acp" : null,
+    return answer("result", { session: row.terminal, turn_id: `${row.id}.${turn.n}`, stop_reason: harnessStopReason(turn.end), end_from: "acp", answer_from: latest ? "acp" : null, turn_end: "strong", fidelity: "exact",
       final_message: latest?.text ? untrusted(row.terminal, latest.text) : null, error: latest?.error ? untrusted(row.terminal, latest.error) : null, usage: latest ? child.client.usage : null,
       model: latest && child.client.model && /^[\w.:-]+(?:\/[\w.:-]+)*$/.test(child.client.model) ? child.client.model : null });
   }

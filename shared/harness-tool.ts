@@ -1,9 +1,15 @@
 import schema from "./harness-contract.schema.json";
 
+/** The FAP calls: discovery plus the five session calls. */
 export const TOOL_SCHEMAS = schema.tools;
-export const HARNESS_CONTRACT = "ovis-harness/0";
+/** The `ovis-harness/0` verbs, still answered for children started before fap/1 (server/agent-tools/verbs.ts). */
+export const LEGACY_TOOL_SCHEMAS = schema.legacy_tools;
+export const FAP_CONTRACT = "fap/1";
+export const LEGACY_CONTRACT = "ovis-harness/0";
+export type Contract = typeof FAP_CONTRACT | typeof LEGACY_CONTRACT;
 export const harnessStopReason = (value: string): string => schema.$defs.TurnResult.properties.stop_reason.enum.includes(value) ? value : "unknown";
 export type HarnessVerb = keyof typeof TOOL_SCHEMAS;
+export type LegacyVerb = keyof typeof LEGACY_TOOL_SCHEMAS;
 export const VIEW_VERBS = ["machines", "harnesses", "ls", "read"] as const;
 export const HARNESS_LIMITS = { child_minutes: 60, calls_per_minute: 30, wait_seconds: 45 } as const;
 
@@ -33,6 +39,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 export const harnessVerb = (value: unknown): value is HarnessVerb => typeof value === "string" && Object.hasOwn(TOOL_SCHEMAS, value);
-export const isView = (verb: HarnessVerb) => VIEW_VERBS.some(v => v === verb);
-export const answer = <K extends string, B extends object>(kind: K, body: B) => ({ contract: HARNESS_CONTRACT, kind, ...body });
+export const legacyVerb = (value: unknown): value is LegacyVerb => typeof value === "string" && Object.hasOwn(LEGACY_TOOL_SCHEMAS, value);
+export const isView = (verb: string) => VIEW_VERBS.some(v => v === verb);
+export const answer = <K extends string, B extends object>(kind: K, body: B) => ({ contract: FAP_CONTRACT, kind, ...body });
 export const refuse = (code: string, message: string) => answer("refusal", { error: { code, message } });

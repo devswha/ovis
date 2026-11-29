@@ -1,7 +1,13 @@
 import { realpathSync } from "node:fs";
 import { isBrowserToolAgent } from "../../shared/browser-tools.ts";
 import { UNASKED_HARNESSES } from "../../shared/harness-tool.ts";
-import type { Capabilities } from "../../shared/harness-contract.generated.ts";
+import type { Capabilities, SessionRef } from "../../shared/harness-contract.generated.ts";
+import type { ConversationResponse } from "../../shared/protocol.ts";
+
+type ReaderAgent = ConversationResponse["source"] extends infer S ? S extends `${infer A}-transcript` ? A : never : never;
+const READER_AGENTS: ReadonlySet<string> = new Set<ReaderAgent>(["dsh", "kiro", "copilot", "grok", "agy", "muse", "letta", "kimi", "claude", "omp", "omo", "gjc", "pi", "cmd", "codex", "devin", "opencode", "hermes"]);
+/** A terminal session's tier (FAP design, section 8): B when Ovis reads the agent's transcript file, else C (the screen only). */
+export const terminalTier = (kind: string): SessionRef["tier"] => READER_AGENTS.has(kind) ? "B" : "C";
 
 const adapters = {
   claude: { command: "claude-agent-acp", pathVar: "CLAUDE_CODE_EXECUTABLE" },

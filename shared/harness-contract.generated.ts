@@ -24,7 +24,7 @@ export interface Capabilities {
   acp_protocol: number | null;
   approvals: ("acp" | "hook" | "keys" | (string & {}))[];
   browser_tool: boolean;
-  drive: ("acp" | "terminal" | (string & {}))[];
+  drive: Wire[];
   images: boolean;
   level: "structured" | "terminal" | (string & {});
   memory_tool: boolean;
@@ -35,20 +35,39 @@ export interface Capabilities {
   tool_delivery: ("mcp" | "shell" | (string & {}))[];
   transcript: "acp" | "file" | "none" | (string & {});
   turn_end: "none" | "strong" | "weak" | (string & {});
-  turn_end_from: ("acp" | "hook" | "reader" | "terminal" | (string & {}))[];
+  turn_end_from: EndFrom[];
 }
 
 export interface AuditRecord {
   at: string;
   child: string;
   harness: string;
+  id: string;
   machine: string;
   parent: string;
+  principal: "agent" | "pane" | (string & {});
   run: string;
   stop_reason: string | null;
   turn_id: string | null;
-  verb: "answer" | "send" | "start" | "stop" | "turn" | (string & {});
+  verb: "answer" | "close" | "interrupt" | "open" | "send" | "start" | "stop" | "turn" | (string & {});
+  via: Wire;
 }
+
+export interface Receipt {
+  at: string;
+  delivery: "confirmed" | "started" | "typed" | (string & {});
+  duplicate: boolean;
+  id: string;
+  key: string | null;
+  session: string;
+  turn_id: string | null;
+  verb: "answer" | "close" | "interrupt" | "open" | "send" | (string & {});
+  via: Wire;
+}
+
+export type Wire = "acp" | "sdk" | "terminal" | (string & {});
+
+export type EndFrom = "acp" | "hook" | "reader" | "screen" | "sdk" | "terminal" | (string & {});
 
 export interface Screen {
   cols: number;
@@ -75,7 +94,7 @@ export interface Refusal {
 
 export type Scope = "send" | "start" | "start_elsewhere" | "view" | (string & {});
 
-export type RefusalCode = "ancestor_target" | "approval_required" | "bad_request" | "busy" | "depth_exceeded" | "not_granted" | "not_owner" | "rate_limited" | "self_target" | "start_failed" | "taken_over" | "time_limit" | "tools_off" | "unavailable" | "unknown_contract" | "unknown_session" | "waiting_human" | (string & {});
+export type RefusalCode = "ancestor_target" | "approval_required" | "bad_request" | "busy" | "depth_exceeded" | "not_granted" | "not_owner" | "rate_limited" | "self_target" | "start_failed" | "taken_over" | "time_limit" | "tools_off" | "unavailable" | "unknown_contract" | "unknown_session" | "unsupported" | "waiting_human" | (string & {});
 
 export interface Untrusted {
   from: string;
@@ -84,19 +103,37 @@ export interface Untrusted {
   untrusted: true;
 }
 
+export interface PlaceRef {
+  tab_id: string;
+  workspace_id: string;
+}
+
+export type Place = {
+  in: "other" | "parent" | (string & {});
+} | {
+  name?: string;
+  tab?: string;
+  workspace: string;
+};
+
 export interface SessionRef {
   address: string;
   agent_session_id: string | null;
-  drive: "acp" | "terminal" | (string & {});
+  drive: Wire;
   harness: string;
   machine: string;
+  owner: "agent" | null | "user" | (string & {});
   parent: string | null;
+  place: PlaceRef | null;
+  real_tui: "attached" | "handoff" | "none" | (string & {});
   started_by: "agent" | "human" | (string & {});
+  tier: "A" | "B" | "C" | (string & {});
+  uid: string | null;
   version?: string;
 }
 
 export interface SessionState {
-  on?: "approval" | "question" | (string & {});
+  on?: "approval" | "auth" | "question" | (string & {});
   question?: ChildQuestion;
   state: "done" | "gone" | "idle" | "waiting_human" | "waiting_parent" | "working" | (string & {});
   turn: number | null;
@@ -117,15 +154,23 @@ export interface SendAccepted {
   turn_id: string;
 }
 
+export type InterruptOutcome = "already_ended" | "exited" | "still_working" | "stopped" | "unknown" | (string & {});
+
 export interface TurnResult {
-  answer_from: "acp" | null | "reader" | "terminal" | (string & {});
-  end_from: "acp" | "hook" | "reader" | "terminal" | (string & {});
+  answer_from: "acp" | null | "reader" | "sdk" | "terminal" | (string & {});
+  end_from: EndFrom;
   error: Untrusted | null;
+  fidelity: "derived" | "exact" | "guess" | (string & {});
   final_message: Untrusted | null;
   model: string | null;
   stop_reason: "cancelled" | "end_turn" | "gone" | "max_tokens" | "max_turn_requests" | "refusal" | "unknown" | (string & {});
-  turn_id: string;
+  turn_end: "strong" | "weak" | (string & {});
+  turn_id: string | null;
   usage: {
+    cost?: {
+      amount: number;
+      currency: string;
+    };
     tokens?: number;
   } | null;
 }

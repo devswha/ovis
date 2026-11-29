@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HARNESS_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
@@ -44,7 +44,7 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     programs.clear(); connection.close(); serveRuntime(null); rmSync(dir, { recursive: true, force: true });
   });
   async function call(verb: string, args: object) {
-    const value = await lineCall(hub.address, { id: 1, contract: HARNESS_CONTRACT, token, verb, args }, 5000);
+    const value = await lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 5000);
     if (!isRecord(value)) throw new Error("invalid answer");
     return value;
   }

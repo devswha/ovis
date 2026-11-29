@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HARNESS_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -110,7 +110,7 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     programs.clear(); connection.close(); serveRuntime(null); rmSync(dir, { recursive: true, force: true });
   });
   async function call(verb: string, args: object) {
-    const value = await lineCall(hub.address, { id: 1, contract: HARNESS_CONTRACT, token, verb, args }, 10_000);
+    const value = await lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 10_000);
     if (!isRecord(value)) throw new Error("invalid answer");
     return value;
   }

@@ -20,6 +20,49 @@ fallback and starts on other machines below describe future work.
   `hc read`?). It has not run. If it fails, the harness tool keeps only the view and safety verbs and
   leaves send, wait and result to hc (plan, M15).
 
+## fap/1
+
+The wire id is `fap/1` (FAP, design `~/.dori-sa/reports/fap-design/DESIGN.md`; the owner took every
+recommendation of its section 7 on 2026-11-29). It is `ovis-harness/0` plus the changes below;
+`shared/harness-contract.schema.json` stays the one source, and its `legacy_tools` keep the `/0`
+verbs.
+
+- **Five session calls**: `open`, `send`, `read`, `interrupt`, `close`, beside `machines`,
+  `harnesses` and `ls`. A request sent as `ovis-harness/0` is still answered, in its own envelope
+  and kind tags, by the same code through one verb table (`server/agent-tools/verbs.ts`):
+
+  | `/0` verb | `fap/1` call |
+  |---|---|
+  | `start` | `open` |
+  | `ask` | `open` with `task` and `wait_s` (the `/0` answer keeps kind `ask`) |
+  | `send` | `send` with `task` |
+  | `answer` | `send` with `answer: {question_id, choice \| choices \| text}` |
+  | `wait` | `read` with `what: state` and `wait_s` (30 s when `/0` named none) |
+  | `result` | `read` with `what: result` and optional `turn` |
+  | `stop` | `close` (the `/0` answer keeps kind `stopped`) |
+
+  The MCP tools are `agent_<call>`; the `/0` tool names stay callable for one release.
+- **`interrupt`** stops a running turn and keeps the session. Until it is built it answers
+  `unsupported`.
+- **Receipts.** `open`, `send`, an answer and `close` carry `receipt {id, verb, at, session,
+  turn_id, key, duplicate, via, delivery}`; `id` is the row the call wrote to `audit.jsonl`, which
+  now also records `id`, `principal` (`agent` or `pane`) and `via` (the wire). A repeated key
+  changes nothing and carries no receipt.
+- **Trust on every result.** `TurnResult` gains `turn_end` (`strong`, `weak`) and `fidelity`
+  (`exact`, `derived`, `guess`); `end_from` gains `sdk` and `screen`, `answer_from` gains `sdk`.
+  An ACP turn is `strong`/`exact`; a read of another agent's transcript is `weak`/`derived` with
+  `turn_id: null`.
+- **`unsupported`**, a new refusal code: this wire or agent can never do this here, so open the
+  terminal. `unavailable` still means "it may have happened; read before repeating".
+- **Where and whose.** `open` takes `wire` (`acp`, `sdk`, `terminal`) and `place` (`{in: parent}`,
+  `{in: other}`, or `{workspace, tab?, name?}`). `SessionRef` gains `uid`, `tier` (A, B, C),
+  `real_tui` (`attached`, `handoff`, `none`), `owner` (`user`, `agent`, or null when unknown) and
+  `place` (`{workspace_id, tab_id}`, or null when Ovis chose none: an ACP child follows its
+  parent's tab). `drive` gains `sdk`; `SessionState.on` gains `auth`.
+
+The sections below were written for `ovis-harness/0`; where they name a `/0` verb, read the
+`fap/1` call from the table above.
+
 ## Decisions
 
 **The goal (owner, 2026-11-23).** With Ovis installed, an agent such as Claude Code or omo uses
@@ -44,7 +87,7 @@ The owner decided the four questions H0 waited on (2026-11-24, in the Dori sessi
 | D23 | Default limits of the harness tool | Depth 1, settable up to 3. No limit on running children per parent (owner decision 2026-11-24). 60 minutes per child. 30 calls per minute per run. Cost is shown wherever the harness reports it. No further limit. | `Limits`; rules G4, G5 and G7 |
 
 **D19 clarification (2026-11-25):** An agent may answer its own child's structured question, never
-its permission request. `agent_answer` takes a session and question ID, not a card's permission
+its permission request. `agent_send` with an `answer` (`/0`: `agent_answer`) takes a session and question ID, not a card's permission
 option ID. A successful answer or pass is audited without the question or answer text (G6).
 No answer within 30 seconds, or an explicit pass, hands the question to the person. See
 [question support by harness](harness-tool.md#when-the-child-asks-a-question). G8 is unchanged.
@@ -139,7 +182,7 @@ The draft is written below as TypeScript for reading.
 
 ```ts
 // Every --json line and every MCP tool answer is one of these, one JSON object per line.
-type Envelope<K extends string, B> = { contract: "ovis-harness/0"; kind: K } & B;
+type Envelope<K extends string, B> = { contract: "fap/1" | "ovis-harness/0"; kind: K } & B;   // fields fap/1 added: see "fap/1" above
 
 // ---- identity --------------------------------------------------------------
 interface Machine {

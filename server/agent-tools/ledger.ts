@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../shared/harness-tool.ts";
 import { writePrivate } from "./runs.ts";
 import type { AcpChildren } from "../acp/children.ts";
-import type { AuditRecord } from "../../shared/harness-contract.generated.ts";
+import type { AuditRecord, Receipt, Wire } from "../../shared/harness-contract.generated.ts";
 
 export interface ToolChild {
   id: string;
@@ -15,17 +16,25 @@ export interface ToolChild {
   run: string;
   created: number;
   held: boolean;
+  /** Absent on rows written before fap/1: those are ACP children started by an agent run. */
+  readonly drive?: Wire;
+  readonly principal?: AuditRecord["principal"];
   turns: { key: string | null; n: number; seq: number | null; end: string | null }[];
 }
-type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created">;
+type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
-    && (v.version === undefined || typeof v.version === "string");
+    && (v.version === undefined || typeof v.version === "string")
+    && (v.drive === undefined || v.drive === "acp" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane");
 }
 function isChild(row: unknown): row is ToolChild {
   return isRecord(row) && typeof row.id === "string" && typeof row.terminal === "string" && typeof row.held === "boolean"
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string"))
     && isLaunch(row);
+}
+/** What an answer that changed something carries: its audit row, named by the row's id (G6). */
+export function receiptOf(record: AuditRecord, verb: Receipt["verb"], key: string | null, duplicate: boolean, delivery: Receipt["delivery"]): Receipt {
+  return { id: record.id, verb, at: record.at, session: record.child, turn_id: record.turn_id, key, duplicate, via: record.via, delivery };
 }
 export class Ledger {
   readonly children = new Map<string, ToolChild>();
@@ -58,7 +67,7 @@ export class Ledger {
       const intent = this.launches.get(run);
       if (!intent || intent.parent !== terminal.parent || intent.harness !== child.harness) throw new Error("Unverified keeper ownership.");
       const row: ToolChild = { ...intent, id: child.id, terminal: terminal.address, held: false, turns: [] };
-      this.children.set(row.terminal, row); this.save(); this.audit(row, "start", null);
+      this.children.set(row.terminal, row); this.save(); this.audit(row, "open", null);
     }
     for (const key of this.launches.keys()) this.finish(key);
     return terminals;
@@ -66,10 +75,12 @@ export class Ledger {
   begin(intent: Launch): void { this.launches.set(intent.run, intent); this.saveLaunches(); }
   finish(run: string): void { if (this.launches.delete(run)) this.saveLaunches(); }
   private saveLaunches(): void { writePrivate(join(this.dir, "launches.json"), JSON.stringify([...this.launches.values()])); }
-  audit(row: ToolChild, verb: "start" | "stop" | "send" | "answer" | "turn", turn: number | null, end: string | null = null): void {
+  audit(row: ToolChild, verb: "open" | "close" | "send" | "answer" | "interrupt" | "turn", turn: number | null, end: string | null = null): AuditRecord {
     const file = join(this.dir, "audit.jsonl");
     if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) >= 10 * 1024 * 1024) renameSync(file, join(this.dir, "audit.1.jsonl"));
-    const record: AuditRecord = { at: new Date().toISOString(), run: row.starter, parent: row.parent, child: row.terminal, machine: "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end };
+    const record: AuditRecord = { id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
+      run: row.starter, parent: row.parent, child: row.terminal, machine: "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end };
     appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    return record;
   }
 }

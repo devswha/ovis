@@ -2,16 +2,17 @@ import { chmodSync, lstatSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections } from "./connections.ts";
-import { HARNESS_CONTRACT, HARNESS_LIMITS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, refuse, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { parseVersion } from "../../shared/agent-catalog.ts";
 import { projectSafeCommand } from "../entries.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import { AcpStartFailed, AcpUnavailable, type AcpChildren } from "../acp/children.ts";
 import { KeeperDisconnected, KeeperRequestError } from "../acp/client.ts";
 import { harnessVersionExecutable, resolveHarness, type HarnessCommand } from "./harnesses.ts";
-import { RunStore, type Run } from "./runs.ts";
-import { Ledger, type ToolChild } from "./ledger.ts";
+import { PANE_RUN, RunStore, type Run } from "./runs.ts";
+import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
 import { validArgs } from "./guards.ts";
+import { fromLegacy, toLegacy, type FapCall } from "./verbs.ts";
 import { ChildTurns, childRef, childState, delegatedMode } from "./turns.ts";
 import { HarnessView, type ViewOptions } from "./view.ts";
 import { provePane, socketPeer, stillIn, type PaneReader } from "./pane-proof.ts";
@@ -63,9 +64,20 @@ export class AgentToolHub {
     this.settingsChanged();
   }
   get setting() { return this.options.setting(); }
-  private verbs(principal: { depth: number }): readonly string[] {
+  private verbs(principal: { depth: number }, contract: Contract = FAP_CONTRACT): readonly string[] {
     const policy = this.setting;
-    return policy.level === "off" ? [] : policy.level === "start" && policy.harnesses.length > 0 && principal.depth < policy.depth ? Object.keys(TOOL_SCHEMAS) : VIEW_VERBS;
+    const all = Object.keys(contract === LEGACY_CONTRACT ? LEGACY_TOOL_SCHEMAS : TOOL_SCHEMAS);
+    return policy.level === "off" ? [] : policy.level === "start" && policy.harnesses.length > 0 && principal.depth < policy.depth ? all : VIEW_VERBS;
+  }
+  /** One request of either contract as a fap/1 call, or null when its arguments are not valid. */
+  private parse(contract: Contract, verb: unknown, args: unknown): FapCall | null {
+    if (contract === LEGACY_CONTRACT) return legacyVerb(verb) && validArgs(LEGACY_TOOL_SCHEMAS[verb], args) ? fromLegacy(verb, args) : null;
+    if (!harnessVerb(verb) || !validArgs(TOOL_SCHEMAS[verb], args)) return null;
+    // send has two bodies, a task or an answer to the child's question; a key belongs to a task
+    if (verb === "send" && ((args.task === undefined) === (args.answer === undefined) || args.answer !== undefined && args.key !== undefined)) return null;
+    if (verb === "open" && args.wait_s !== undefined && args.task === undefined) return null;
+    if (verb === "read" && (args.what === "transcript" || args.what === "screen") && (args.turn !== undefined || args.wait_s !== undefined)) return null;
+    return { verb, args };
   }
   reconcileLaunches() { return this.ledger.reconcile(this.options.acp); }
   settingsChanged(): void {
@@ -104,8 +116,12 @@ export class AgentToolHub {
     try { return await next; } finally { if (this.tails.get(id) === next) this.tails.delete(id); }
   }
   private async call(input: unknown, signal: AbortSignal, socket: Socket): Promise<object> {
-    if (!isRecord(input) || input.contract !== HARNESS_CONTRACT) return refuse("unknown_contract", "Unknown contract.");
-    if ("principal" in input || "pane_hint" in input) return this.paneCall(input, signal, socket);
+    if (!isRecord(input) || (input.contract !== FAP_CONTRACT && input.contract !== LEGACY_CONTRACT)) return refuse("unknown_contract", "Unknown contract.");
+    const reply = await this.answerCall(input, input.contract, signal, socket);
+    return input.contract === LEGACY_CONTRACT ? toLegacy(input.verb, reply) : reply;
+  }
+  private async answerCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
+    if ("principal" in input || "pane_hint" in input) return this.paneCall(input, contract, signal, socket);
     const { token, verb, args } = input;
     const auth = () => !signal.aborted && !this.closed && this.setting.level !== "off" && typeof token === "string" ? this.runs.verify(token) : null;
     const deny = () => this.setting.level === "off" ? refuse("tools_off", "Agent tools are off.") : refuse("not_granted", "This run is not granted that operation.");
@@ -113,19 +129,19 @@ export class AgentToolHub {
     const run = auth();
     if (!run && verb === "scope" && !this.closed && this.setting.level !== "off" && typeof token === "string") {
       const reservation = this.runs.discovery(token);
-      if (reservation) return answer("scope", { verbs: this.verbs(reservation) });
+      if (reservation) return answer("scope", { verbs: this.verbs(reservation, contract) });
     }
     if (!run) return deny();
-    return this.act(run, auth, deny, verb, args, signal, began);
+    return this.act(run, auth, deny, contract, verb, args, signal, began);
   }
   /**
    * A call from a pane hc started, with no token: the kernel and hc say which pane (pane-proof.ts).
    * Nothing the caller sends names the pane, and HC_TERMINAL_ID (`pane_hint`) can only fail the proof.
    */
-  private async paneCall(input: Record<string, unknown>, signal: AbortSignal, socket: Socket): Promise<object> {
+  private async paneCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
     const { verb, args, pane_hint: hint } = input;
     if (input.principal !== "pane" || Object.keys(input).some(k => !PANE_CALL_FIELDS.has(k)) || (hint !== undefined && (typeof hint !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(hint)))) return refuse("bad_request", "Invalid pane call.");
-    if (verb !== "scope" && !(harnessVerb(verb) && validArgs(verb, args))) return refuse("bad_request", "Invalid or unexpected argument.");
+    if (verb !== "scope" && !this.parse(contract, verb, args)) return refuse("bad_request", "Invalid or unexpected argument.");
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
     if (this.setting.level === "off") return refuse("tools_off", "Agent tools are off.");
     if (this.setting.level !== "start") return refuse("not_granted", "Let agents call other agents is off in Ovis.");
@@ -143,46 +159,56 @@ export class AgentToolHub {
       if (signal.aborted || this.closed || this.setting.level !== "start") return refuse("not_granted", "The grant changed.");
       const run = this.runs.bindPane(key);
       const auth = () => !signal.aborted && !this.closed && this.setting.level === "start" && stillIn(peer, key) && this.runs.hasPaneRun(run.id);
-      return await this.act(run, auth, () => refuse("not_granted", "This pane's run has ended."), verb, args, signal, began);
+      return await this.act(run, auth, () => refuse("not_granted", "This pane's run has ended."), contract, verb, args, signal, began);
     } finally { peer.close(); }
   }
-  private async act(run: Run, auth: () => unknown, deny: () => ReturnType<typeof refuse>, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
+  private async act(run: Run, auth: () => unknown, deny: () => ReturnType<typeof refuse>, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
     if (!this.runs.takeCall(run.id, this.now())) return refuse("rate_limited", "Too many calls in the past minute.");
     if (verb === "scope") {
-      const verbs = this.verbs(run);
-      const ownsChild = !verbs.includes("stop") && [...this.ledger.children.values()].some(row => row.starter === run.id);
-      return answer("scope", { verbs: ownsChild ? [...verbs, "stop"] : verbs });
+      const verbs = this.verbs(run, contract), close = contract === LEGACY_CONTRACT ? "stop" : "close";
+      const ownsChild = !verbs.includes(close) && [...this.ledger.children.values()].some(row => row.starter === run.id);
+      return answer("scope", { verbs: ownsChild ? [...verbs, close] : verbs });
     }
-    if (!harnessVerb(verb)) return refuse("bad_request", "Unknown verb.");
-    if (!isView(verb) && verb !== "stop" && this.setting.level !== "start") return deny();
-    if (!validArgs(verb, args)) return refuse("bad_request", "Invalid or unexpected argument.");
-    const privilegedRead = verb === "read" && (args.what === "result" || args.what === "screen");
-    if (privilegedRead && !this.verbs(run).includes("result")) return deny();
-    if (isView(verb)) {
+    if (!(contract === LEGACY_CONTRACT ? legacyVerb(verb) : harnessVerb(verb))) return refuse("bad_request", "Unknown verb.");
+    // a parent may still end what it started after its grant shrinks
+    if (!isView(String(verb)) && !["stop", "close", "interrupt"].includes(String(verb)) && this.setting.level !== "start") return deny();
+    const call = this.parse(contract, verb, args);
+    if (!call) return refuse("bad_request", "Invalid or unexpected argument.");
+    return this.perform(run, auth, deny, call, signal, began);
+  }
+  private async perform(run: Run, auth: () => unknown, deny: () => ReturnType<typeof refuse>, call: FapCall, signal: AbortSignal, began: number): Promise<object> {
+    const { verb, args } = call;
+    const drives = () => this.verbs(run).includes("open");
+    // a wait or a turn's result is the owner's read of its own child; a plain read views any agent pane
+    const ownerRead = verb === "read" && (call.legacy === "wait" || call.legacy === "result" || !call.legacy && (args.wait_s !== undefined || args.turn !== undefined));
+    const privilegedRead = verb === "read" && (args.what === "result" || args.what === "screen" || ownerRead);
+    if (privilegedRead && !drives()) return deny();
+    if (isView(verb) && !ownerRead) {
       const result = await this.view.query(verb, args, this.turns, run.id);
-      return auth() && (!privilegedRead || this.verbs(run).includes("result")) ? result : deny();
+      return auth() && (!privilegedRead || drives()) ? result : deny();
     }
-    const allowed = () => !!auth() && (verb === "stop" || this.verbs(run).includes(verb));
+    const allowed = () => !!auth() && (verb === "close" || verb === "interrupt" || drives());
     const session = String(args.session ?? "");
-    if (verb === "start" || verb === "ask") {
+    if (verb === "open") {
       if (run.depth < this.setting.depth && !this.setting.harnesses.includes(String(args.harness))) return refuse("not_granted", "This harness was not enabled.");
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
+      if (args.wire !== undefined && args.wire !== "acp") return refuse("unsupported", `The ${String(args.wire)} wire is not available here: open the agent in a terminal instead.`);
+      if (args.place !== undefined && !(isRecord(args.place) && args.place.in === "parent")) return refuse("unsupported", "An ACP child shows under its parent's tab; it cannot be placed elsewhere.");
       const started = await this.serial(run.id, async () => {
         if (!allowed()) return deny();
         return this.start(run, args, allowed);
       });
-      if (verb === "start" || !("session" in started) || started.kind !== "session") return started;
-      if ("send_error" in started) return started;
+      if (args.wait_s === undefined || !("session" in started) || started.kind !== "session" || "send_error" in started || !started.sent) return started;
       const ref = started.session;
       const remaining = Math.max(0, HARNESS_LIMITS.wait_seconds - (this.now() - began) / 1000);
-      const turnId = started.sent?.turn_id;
-      const waiting = await this.wait(run, ref.address, { ...args, turn: turnId, timeout_s: Math.min(Number(args.timeout_s ?? 30), remaining) }, signal);
+      const turnId = started.sent.turn_id;
+      const waiting = await this.wait(run, ref.address, turnId, Math.min(Number(args.wait_s), remaining), signal);
       if (!allowed()) return deny();
       if (!("state" in waiting)) return waiting;
       const child = this.options.acp.forPane(ref.address), row = this.ledger.children.get(ref.address);
       const result = child && row && waiting.state.state === "done" ? this.turns.result(child, row, turnId) : null;
       const payload = result?.kind === "result" ? (({ contract: _contract, kind: _kind, session: _session, ...body }) => body)(result) : null;
-      return answer("ask", { session: ref, state: waiting.state, sent: started.sent, result: payload });
+      return { ...started, state: waiting.state, ...(payload && { result: payload }) };
     }
     if (session === run.self) return refuse("self_target", "A run cannot target itself.");
     if (this.runs.ancestors(run).includes(session)) return refuse("ancestor_target", "A run cannot target an ancestor.");
@@ -195,16 +221,19 @@ export class AgentToolHub {
     await child.client.ready(signal);
     if (!allowed()) return deny();
     this.turns.watch(child);
-    if (verb === "result") return this.turns.result(child, row, args.turn);
-    if (verb === "wait") {
-      const result = await this.wait(run, session, args, signal);
-      return allowed() ? result : deny();
+    if (verb === "read") {
+      if (args.what === "state" || args.wait_s !== undefined) {
+        const waited = await this.wait(run, session, args.turn, Number(args.wait_s ?? 0), signal);
+        if (!allowed()) return deny();
+        if (args.what === "state" || !("state" in waited)) return waited;
+      }
+      return this.turns.result(child, row, args.turn);
     }
+    if (verb === "interrupt") return refuse("unsupported", "Interrupting a child's turn is not available yet: a person can stop it in Ovis.");
     return this.serial(run.id, async () => {
       if (!allowed()) return deny();
       if (this.options.acp.forPane(session) !== child) return refuse("unknown_session", "The child has ended.");
-      if (verb === "send") return this.turns.send(child, row, args);
-      if (verb === "answer") return this.turns.answerQuestion(child, row, args);
+      if (verb === "send") return isRecord(args.answer) ? this.turns.answerQuestion(child, row, args.answer) : this.turns.send(child, row, args);
       if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this session.");
       try {
         const receipt = await child.client.request("_keeper/tool_stop", {}, signal);
@@ -214,23 +243,23 @@ export class AgentToolHub {
         throw error;
       }
       await this.options.acp.stop(row.id);
-      this.ledger.audit(row, "stop", null);
+      const record = this.ledger.audit(row, "close", null);
       this.turns.forget(child);
       this.ledger.children.delete(session); this.ledger.save(); this.runs.revoke(row.run);
-      return answer("stopped", { session, stopped: true });
+      return answer("closed", { session, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
     });
   }
-  private async wait(run: Run, session: string, args: Record<string, unknown>, signal: AbortSignal) {
+  private async wait(run: Run, session: string, turn: unknown, seconds: number, signal: AbortSignal) {
     const row = this.ledger.children.get(session), child = this.options.acp.forPane(session);
     if (!row || !child || row.id !== child.id) return refuse("unknown_session", "The child has ended.");
-    if (args.turn && args.turn !== `${row.id}.${row.turns.at(-1)?.n}`) {
-      const old = row.turns.find(t => `${row.id}.${t.n}` === args.turn);
+    if (turn && turn !== `${row.id}.${row.turns.at(-1)?.n}`) {
+      const old = row.turns.find(t => `${row.id}.${t.n}` === turn);
       return old?.end ? answer("state", { session, state: { state: "done", turn: old.n } }) : refuse("unknown_session", "Unknown turn.");
     }
     const n = this.waits.get(run.id) ?? 0;
     if (n >= 8) return refuse("rate_limited", "Too many open waits.");
     this.waits.set(run.id, n + 1);
-    try { return await this.turns.wait(child, row, Number(args.timeout_s ?? 30) * 1000, signal); }
+    try { return await this.turns.wait(child, row, seconds * 1000, signal); }
     finally { this.waits.set(run.id, (this.waits.get(run.id) ?? 1) - 1); }
   }
   private async start(run: Run, args: Record<string, unknown>, allowed: () => boolean) {
@@ -263,7 +292,7 @@ export class AgentToolHub {
       if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) { key.cancel(); return refuse("not_granted", "The grant changed."); }
       if (expired()) { key.cancel(); return refuse("time_limit", "This child no longer starts new work."); }
       const version = output === null ? undefined : parseVersion(output, "reported") ?? undefined;
-      const intent = { run: key.id, parent: run.self, starter: run.id, harness: kind, version, created: this.now() };
+      const intent = { run: key.id, parent: run.self, starter: run.id, harness: kind, version, created: this.now(), drive: "acp" as const, principal: run.harness === PANE_RUN ? "pane" as const : "agent" as const };
       if (typeof args.key === "string") this.runs.rememberStart(run.id, args.key, key.id);
       this.ledger.begin(intent);
       const child = await this.options.acp.start({ ...launch, harness: kind, parentPane: run.self, runId: key.id, mcpServers: [this.command(key.tokenFile)], askEveryTime: true });
@@ -287,14 +316,16 @@ export class AgentToolHub {
         return refuse("not_granted", "The child's starting permissions could not be confirmed.");
       }
       const row: ToolChild = { ...intent, id: child.id, terminal: child.terminal, created: this.now(), held: false, turns: [] };
-      this.ledger.children.set(child.terminal, row); this.ledger.save(); this.ledger.audit(row, "start", null); this.turns.watch(child);
+      this.ledger.children.set(child.terminal, row); this.ledger.save();
+      const receipt = receiptOf(this.ledger.audit(row, "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
+      this.turns.watch(child);
       this.ledger.finish(key.id);
       if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) { key.cancel(); return refuse("not_granted", "The grant changed while starting."); }
       key.bind({ self: child.terminal, depth: run.depth + 1, root: run.root, harness: kind, started_by: run.id });
       const accepted = args.task ? await this.turns.send(child, row, args) : null;
-      if (accepted?.kind === "refusal") return answer("session", { session: childRef(row, child), state: childState(child, row), sent: null, send_error: accepted.error });
+      if (accepted?.kind === "refusal") return answer("session", { session: childRef(row, child), state: childState(child, row), sent: null, send_error: accepted.error, receipt });
       const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;
-      return answer("session", { session: childRef(row, child), state: childState(child, row), sent });
+      return answer("session", { session: childRef(row, child), state: childState(child, row), sent, receipt });
     } catch (error) {
       if (error instanceof AcpStartFailed && error.agentCode === -32000) this.view.signInNeeded.add(kind);
       const live = await this.options.acp.terminals().catch(() => null);

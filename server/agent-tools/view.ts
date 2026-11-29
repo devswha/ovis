@@ -8,7 +8,7 @@ import { paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { Machine } from "../../shared/machines.ts";
 import { readPrompt } from "../prompt.ts";
-import { harnessCapabilities } from "./harnesses.ts";
+import { harnessCapabilities, terminalTier } from "./harnesses.ts";
 import { childState, ChildTurns, untrusted } from "./turns.ts";
 import type { Ledger } from "./ledger.ts";
 
@@ -34,9 +34,11 @@ export class HarnessView {
         const { panes } = await sessionSnapshot();
         return answer("sessions", { sessions: panes.filter(eligible).map(p => {
           const child = this.acp.forPane(p.pane_id), row = this.ledger.children.get(p.pane_id);
-          return { address: p.pane_id, drive: child ? "acp" : "terminal", harness: p.agent, machine: "local", parent: panes.some(parent => parent.pane_id === p.parent_pane_id) ? p.parent_pane_id : null, agent_session_id: child?.client.session ?? p.agent_session?.value ?? null,
-            ...(row && row.id === child?.id && row.version && { version: row.version }),
-            started_by: row && row.id === child?.id ? "agent" : "human", state: child ? childState(child, row) : { state: p.agent_status === "blocked" ? "waiting_human" : p.agent_status, turn: null } };
+          const own = !!row && row.id === child?.id;
+          return { address: p.pane_id, uid: child?.id ?? null, drive: child ? "acp" : "terminal", tier: child ? "A" : terminalTier(p.agent ?? ""), real_tui: child ? "handoff" : "attached",
+            owner: own ? "agent" : null, place: { workspace_id: p.workspace_id, tab_id: p.tab_id }, harness: p.agent, machine: "local", parent: panes.some(parent => parent.pane_id === p.parent_pane_id) ? p.parent_pane_id : null, agent_session_id: child?.client.session ?? p.agent_session?.value ?? null,
+            ...(own && row?.version && { version: row.version }),
+            started_by: own ? "agent" : "human", state: child ? childState(child, row) : { state: p.agent_status === "blocked" ? "waiting_human" : p.agent_status, turn: null } };
         }) });
       }
       default: return this.read(args, turns, reader);
@@ -81,7 +83,7 @@ export class HarnessView {
         }] : [];
       }));
       output = args.what === "result" ? answer("result", { session, final_message: before.state === "done" ? items.reverse().find(item => item.type === "agent_message_chunk")?.text ?? null : null,
-        end_from: "reader", answer_from: "reader", stop_reason: "unknown", usage: null, error: null, model: null, turn_id: null }) : answer("transcript", { session, items, next: history.cursor ?? null });
+        end_from: "reader", answer_from: "reader", turn_end: "weak", fidelity: "derived", stop_reason: "unknown", usage: null, error: null, model: null, turn_id: null }) : answer("transcript", { session, items, next: history.cursor ?? null });
     }
     const after = await state();
     observe();

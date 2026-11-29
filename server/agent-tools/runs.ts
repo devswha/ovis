@@ -8,6 +8,8 @@ import { localPane, procLink, sameKey, type PaneKey, type PaneTerminal } from ".
 import { idPattern, paneRegistry, readPaneRuns, readTokenRuns, type PaneSaved, type Run, type RunState, type Saved } from "./run-state.ts";
 
 export type { Run } from "./run-state.ts";
+/** The harness name of a pane's own run (bindPane): a caller proven by its pane, not by a token. */
+export const PANE_RUN = "hc-pane";
 const digest = (token: string) => createHash("sha256").update(token).digest();
 /**
  * Whether a Linux process is the one the pane's shell (`shell`, the terminal's own pid) started with this token file in
@@ -77,7 +79,7 @@ export class RunStore {
       this.panes.delete(id);
     }
     const id = randomBytes(8).toString("hex");
-    const run: Run = { id, self: key.pane, depth: 0, started_by: null, root: id, harness: "hc-pane", created_ms: Date.now() };
+    const run: Run = { id, self: key.pane, depth: 0, started_by: null, root: id, harness: PANE_RUN, created_ms: Date.now() };
     const epoch = this.paneRunEpoch();
     this.panes.set(id, { run, key, ...(epoch === null ? {} : { epoch }) });
     try { this.save("panes"); } catch (error) { this.panes.delete(id); throw error; }
