@@ -41,6 +41,8 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   }, [fetchPaneModel, paneId, agent, enabled, reported, status, read]);
 
   const change = (wanted: Change): void => {
+    // one change at a time: a second choice made while the agent has not answered the first is not sent
+    if (phase.kind === "changing") return;
     setPhase({ kind: "changing" });
     changePaneModel({ pane_id: paneId, ...wanted }).then((after) => {
       setState(after);
