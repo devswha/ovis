@@ -1095,6 +1095,33 @@ describe("the hosted shell's front page", () => {
       expect(rendered.length).toBeGreaterThan(0);
     });
 
+    it("opens the PC where a join waits, never the one opened last, when a tapped ring of the account started the app", async () => {
+      const [a, b, c] = ["a".repeat(32), "b".repeat(32), "c".repeat(32)];
+      launch();
+      localStorage.setItem("ovis-last-pc", b);
+      const went: string[] = [];
+      let ring = true;
+      // the phone app, its ring tapped (src/lib/account/doorbell.ts); its notifications are off, so it puts no doorbell
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: {
+        isNativePlatform: () => true, getPlatform: () => "android",
+        PluginHeaders: [{ name: "OvisPush", methods: ["checkPermissions", "subscribeAccount", "unsubscribeAccount", "takeRing"].map((name) => ({ name })) }],
+        nativePromise: async (_plugin: string, method: string, options?: Record<string, unknown>) => {
+          if (method === "checkPermissions") return { notifications: "denied" };
+          if (method === "takeRing") { const taken = ring; if (options?.keep !== true) ring = false; return { ring: taken }; }
+          return {};
+        },
+      } });
+      const joins: NonNullable<RelayShellMount["accountFetch"]> = async (input) => new URL(String(input)).pathname === "/v1/admissions"
+        ? Response.json({ admissions: [{ key: "tablet-key", label: "Tablet", server_id: c, at: new Date().toISOString() }] })
+        : directoryOf([])(input);
+      try {
+        await mountRelayShell(mountFor({ ...await registeredSignIn(), accountFetch: joins, store: deviceStore(await pcs(a, b, c)), navigate: (path) => { went.push(path); }, checkPc: answering() }));
+        await until(() => went.length > 0 && !ring, "the ring's answer");
+        await drain();
+      } finally { Reflect.deleteProperty(globalThis, "Capacitor"); }
+      expect(went).toEqual([`/s/${c}/`]);
+    });
+
     it("opens only a finished pairing, never a row still waiting for one", async () => {
       launch();
       const went: string[] = [];
@@ -1580,6 +1607,31 @@ describe("the hosted shell's front page", () => {
       }));
       await until(() => went.length > 0, "the account's PC opened");
       expect(went).toEqual([expect.stringMatching(new RegExp(`^/s/${listed.server_id}/#offer=`))]);
+    });
+
+    it("starts no join for an account PC when the page moved to another fragment during the launch's check of it", async () => {
+      launch();
+      const went: string[] = [];
+      const pair = generateKeyPair();
+      const listed = { server_id: deriveServerId(pair.publicKey), label: "Desk", added_at: new Date(Date.now() - 864e5).toISOString(), last_seen_at: new Date(Date.now() - 60_000).toISOString(), public_key: Buffer.from(pair.publicKey).toString("hex"), relay: AP };
+      const accountStore = memoryAccountStore();
+      await accountStore.set("session", { service: SERVICE, account: "acct-test", provider: "github", access_token: "access", refresh_token: "refresh", expires_at: Date.now() + 3_600_000 });
+      const checking = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+      let navigated = false;
+      // the mount waits on the launch, and so on the check this test holds
+      const mounted = mountRelayShell(mountFor({
+        store: deviceStore([]), navigate: (path) => { went.push(path); }, navigatedSinceEntry: () => navigated, accountStore, accountService: SERVICE, accountProviders: ["github"],
+        checkPc: async () => { checking.resolve(); await answer.promise; return { kind: "answered", route: "relay", relay: AP, rttMs: 20 }; },
+        accountFetch: async (input) => new URL(String(input)).pathname === "/v1/pcs" ? Response.json({ pcs: [listed] }) : new Response(null, { status: 404 }),
+      }));
+      await checking.promise;
+      // a fragment or Back while the check runs, which leaves the screen as it was
+      navigated = true;
+      answer.resolve();
+      await mounted;
+      await until(() => went.length > 0 || last().state.kind !== "connecting", "the check's end");
+      expect(went).toEqual([]);
+      expect(last().state).toMatchObject({ kind: "empty" });
     });
 
     it("goes on to the join card of an account PC this device is not in yet when every saved PC is off", async () => {

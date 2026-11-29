@@ -1444,7 +1444,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   unchanged. It follows herdr's workspace scope: Rename, Close workspace/group, repository
   worktree actions, and Expand/Collapse for a group. Dismissal restores the prior focus. The
   explicit `⋯` uses those same actions at its button. An edited name keeps the browser's paste menu;
-  touch long press still reorders. Agents and PC headers keep the browser's context menu.
+  touch long press still reorders. Agents keep the browser's context menu; a PC's header opens its own
+  menu (below).
   An agent row selects its pane. Its `⋯` (drawn as a workspace row's is) opens its menu with
   Pin agent or Unpin agent and Mute alerts or Unmute alerts; a right-click opens the same menu at
   the pointer and leaves the focus where it was.
@@ -1515,6 +1516,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   pane's tab, and is not offered where the strip is left out (a lone tab on a cramped screen).
   The `⋯` beside the selected tab holds the same tab actions (the strip's `+` opens a shell tab, so
   New tab with agent… stays here) and also carries the open pane's actions, less Split and Zoom where a phone shows one pane at a time.
+  In a tab of one pane it leaves out Close pane, which Close tab does there, and Clear pane name,
+  which is Rename pane saved empty; Rename pane stays, since the pane's label (the sidebar's, the
+  alerts') is not the tab's. The header's More does likewise. The pane's right-click menu, the
+  palette and the Close pane shortcut keep the pane's own items.
   Touch and narrow layouts keep that `⋯` in view; a desktop with a mouse (`hover: hover`,
   `pointer: fine`, wider than 768px) draws it on the selected tab only, in its place at rest but
   hidden (`opacity` 0, `visibility` hidden, so the strip never reflows), and fades it in
@@ -1522,7 +1527,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   itself has keyboard focus, or while its menu is open; it is named "Actions for {tab}" with
   `aria-haspopup="menu"`. Right-click and the context-menu key open the full tab menu as before.
   A lone pane beside such a `⋯` draws no second ellipsis (its actions are in the tab's menu), on a
-  desktop as on touch. The pane's own context menu carries pane actions; it opens at the pointer
+  desktop as on touch. Nor does a lone pane under the header's tab strip (from 769px, one pane in
+  view): the header's More, beside the strip, lists its actions after its own items, splits and zoom
+  included, so two `⋯` buttons never stand one above the other. The pane's own context menu carries pane actions; it opens at the pointer
   without changing which pane is focused. The pane header's ellipsis opens the same menu on touch.
   A phone (at most 640px wide, the sheets' width) draws its tabs as Settings -> Appearance -> Tabs on
   a phone says, a choice of the device's (`phoneTabs`, #3375). Under the header, the default, is the
@@ -1612,7 +1619,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   rather than another app's policy; at `<=480px` both go with the other header pills.
 
 ### Sidebar roster row and footer
-- No top bar. The sidebar opens with the plan panel (when Settings puts it there), the PC workspace groups and a separate **Agents** list spanning the connected PCs. A workspace starts from the `+` on its PC's header (the lone Host's **New workspace** row, below), from the `+` beside the logo that a desktop's One line rows draw for the selected PC, or from the **New workspace**
+- No top bar. The sidebar opens with the plan panel (when Settings puts it there), the PC workspace groups and a separate **Agents** list spanning the connected PCs. A workspace starts from **New workspace** in its PC's menu (the lone Host's **New workspace** row, below), from the `+` beside the logo that a desktop's One line rows draw for the selected PC, or from the **New workspace**
   button in the dashed **No workspaces yet** box of an empty PC. **Add PC** lives in Settings →
   Remote PCs and in the command palette. Search, as in finding anything and acting on it (panes by
   status, path or folder, actions, plugins), lives in the command palette, as the Codex and Claude
@@ -1721,22 +1728,23 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   With **Group agents by state**, Agents is above PCs, and the line's directions, folds and
   `aria-controls` follow that order. Each order keeps its own height: `ovis:sidebar-split` for
   PCs above, `ovis:sidebar-split-agents-first` for Agents above.
-- Each PC's header stays the head of its workspaces, and its own caret beside the `+` folds
-  those workspaces; a pointer on its name folds them too, and the keyboard has the caret. The
-  section's caret folds the whole roster instead. A folded PC is one row, with no gap to the
-  next: a `--space-4` gap of its own made each about a row and a half (issue 2617). An open PC's
-  workspaces end with a `--space-2` gap before the next header. At rest a header's trailing cell
-  says how many agents run on that PC (`.machine-agent-count`, its words, **3 agents running**, for
-  a screen reader; no tooltip, as presses pass through it to the `+` and a hover hides it), and a
-  disconnected PC, whose snapshot is the last one seen, counts nothing; a pointer over the header
-  or the focus in it trades that count for its manage button, caret and `+`, as the Codex app shows
-  a row's actions on hover. The caret and the `+` keep their cells while unseen, so the name never
-  moves and a press lands on them. Only a fine pointer that hovers, with no touch screen beside it,
-  gets the trade: under a finger, on a hybrid laptop with a touch screen, or with no hover, the
-  actions always show (a disabled `+` dimmed as ever) and the count stays out of sight, still read by a
-  screen reader. A coarse primary pointer gets the existing finger-sized actions (`Machines.css`);
-  hybrid action visibility does not change that sizing rule. A connected PC's clipped state line keeps no padding, which
-  would lengthen the list's scroll.
+- Each PC's header stays the head of its workspaces, and has no button but its title: a press on the name folds
+  those workspaces (Enter and Space from the keyboard). The section's caret folds the whole roster instead. A folded
+  PC is one row, with no gap to the next: a `--space-4` gap of its own made each about a row and a half (issue 2617).
+  An open PC's workspaces end with a `--space-2` gap before the next header. The header's trailing cell always says
+  how many agents run on that PC (`.machine-agent-count`, its words, **3 agents running**, for a screen reader), and a
+  disconnected PC, whose snapshot is the last one seen, counts nothing. Beside a PC's name a small word says how this
+  PC reaches it (`lib/pcWay.ts`): **Relay**, **Tailscale** or **Same Wi-Fi** for a PC added through the relay, by the
+  route it is on now (`Machine.route`, `direct_via`), **SSH**, or **Address**; the Host says **Host**, a herdr-core
+  machine nothing. The PC's menu (manage, New workspace) opens on the header itself: a right click (or Ctrl+click), a
+  held press under a finger, or Shift+F10 / the Menu key (`lib/usePressMenu.ts`); the title's tooltip and its
+  accessible description say so. A screen reader also finds **Manage {name}** as a button the Tab key skips
+  (`.machine-menu-reader`, visually hidden), since a gesture or a key chord is no sure way in there. In Settings a PC's
+  row opens the same kind of menu (Remove PC…), and its **Manage {name}** button is drawn only while the keyboard is
+  on it. This follows Finder's sidebar and Zed's project panel, whose rows carry their actions
+  in a context menu rather than in buttons on the row, which kept the header to its name (it used to trade the count
+  for a manage button, a caret and a `+` on hover). A connected PC's clipped state line keeps no padding, which would
+  lengthen the list's scroll.
 - When the sidebar shows one PC and it is the Host (the only PC, or the others hidden on this device), its group
   has no header: there is no other PC to tell it from, and the workspaces start the list, as the Claude app lists its
   sessions with no heading for the computer they run on. Nothing the header held is lost. The state words, the notice
@@ -1747,10 +1755,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   filter neither searches nor suggests a name no row shows. The Claude and Codex apps put their New button at the top;
   here it closes the list, so the workspaces come first. A desktop's One line rows leave the row out, since the `+`
   beside the logo starts the workspace there; a phone's drawer (`<=768px`) keeps the row on either row height, as its
-  top row draws no `+` (the PC group header, below). A Host has no Manage PC menu, and Add PC is in Settings and the
-  palette. A lone PC that is not the Host keeps its header: its name says which PC this is, and its Manage PC menu has
+  top row draws no `+` (the PC group header, below). A Host's menu holds only New workspace, and Add PC is in Settings
+  and the palette. A lone PC that is not the Host keeps its header: its name says which PC this is, and its menu has
   no other place. No setting turns this off, since nothing is lost.
-- **Settings → Remote PCs → Show in sidebar**, and Manage PC's **Hide on this device**, hide a PC on this device (`lib/hiddenMachines.ts`,
+- **Settings → Remote PCs → Show in sidebar**, and the PC menu's **Hide on this device**, hide a PC on this device (`lib/hiddenMachines.ts`,
   its own `ovis:hidden-pcs` key, like the fold): it leaves the PC groups, the Agents list and the
   command palette, stays connected, and a link or an alert to its pane still opens that pane. The
   list shows when there are two PCs or more, the Host first; the last PC shown cannot be hidden, and
@@ -2212,49 +2220,36 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   palette, which has no header, names the workspace and folder once when they are the same.
 - A PC group header is a monitor icon in the leading cell, the name in `--text-strong` semibold, “Host” for
   the local machine (also when it is the only PC: the name alone does not say which computer it
-  is), and a state dot (done = connected, working pulse = connecting/reconnecting, blocked =
-  error, idle = disconnected), then the fold's caret (`.machine-toggle`, always shown; the name
-  itself is not a control) and a `+` in the status column that starts a workspace on that
-  PC (disabled while it is offline). An SSH PC's manage button sits before the
-  caret and shows on hover, focus, while its menu is open, while the PC is not connected, and always
-  on touch. Connected is the dot alone; every other state is also written under the name, with the server's
-  error clamped to two lines and complete in the tooltip.
-- In a phone's drawer (`<=768px`) a PC's own `+` is how the list starts a workspace on it, on a folded PC too:
-  the top row over the drawer draws no `+`. One `+` there made the workspace on the selected PC without saying
-  which, and the owner asked for it on the PC's row (before, One line rows hid each PC's `+` in the drawer). Under
-  a finger on One line rows the header ends on its rows' own trailing columns: the `+`, a `--touch-target` square,
-  is centred on their state cell (`--space-6` wide, so it reaches into the gutter), and the caret's glyph on their
-  `⋯`, the caret's `--touch-target` box ending where the `+`'s starts, so the two never share a tap and the name
-  keeps the room it had. With a mouse in a window that narrow the `+` shows on hover, as a desktop's does. Two lines
-  rows there keep their header's layout, and every width from `769px` keeps the header as it was. A `+` that is off
-  (its PC away, or a device that only watches) rests in view there wherever a finger may come, a touch screen beside
-  a mouse too (`any-pointer: coarse`), so it dims to `0.75`, not the `0.55` of a row action a pointer brings out:
-  the least round step that holds its glyph at 3:1 on the drawer's surface in all 25 shipped theme entries
-  (Catppuccin Latte and Solarized Light, the tightest, need `0.73`; `0.55` leaves 15 of them under 3:1, `0.7`
-  three). The lone Host's row is off the same way on a watching device: its `+` as dim and its words in their own
-  ink, as a menu's item that is off keeps AA, while the header over the drawer says **View only**. It follows this
-  header's own desktop form, whose actions on the PC's row are modelled on the Codex app's (above), and shows them
-  at rest since a finger has no hover. It differs from T3 Code on a phone, whose one New thread starts in the
-  current thread's project: that is what the drawer's top row did, and with several PCs it did not say which.
+  is) or, for any other PC, the way it is reached in the same small dim word, and a state dot (done = connected,
+  working pulse = connecting/reconnecting, blocked = error, idle = disconnected), then the agent count. The title is
+  the one control: a press folds the PC, and its menu opens on the header (right click, a held press, Shift+F10).
+  Connected is the dot alone; every other state is also written under the name, with the server's error clamped to
+  two lines and complete in the tooltip.
+- In a phone's drawer (`<=768px`) a PC's menu (a held press on its header) is how the list starts a workspace on it,
+  on a folded PC too: the top row over the drawer draws no `+`. One `+` there made the workspace on the selected PC
+  without saying which. The lone Host's **New workspace** row stays (above); on a watching device it is off, its `+`
+  dimmed to `0.75` and its words in their own ink, while the header over the drawer says **View only**. It differs
+  from T3 Code on a phone, whose one New thread starts in the current thread's project: that is what the drawer's
+  top row did, and with several PCs it did not say which.
 - Brief (a PC's header in a phone's drawer). Primary action: fold or open the PC by its name. Priorities: which
-  PC this is, whether it is connected, then what can be done on it (manage, fold, start a workspace). Required
-  content: the monitor, the name, **Host** for the local machine, the state dot, an SSH PC's Manage button, the
-  fold's caret, the `+`. Left out on purpose: a `+` in the top row over the drawer, a word beside the `+` (its name
-  says the PC to a screen reader), the agent count, heard and not seen under a finger.
-- Layout: a PC's header over its rows in a phone's drawer - a label with trailing actions on the columns its rows
-  keep -> `badge-list` rows
+  PC this is, how it is reached and whether it is connected, then what can be done on it (in its menu). Required
+  content: the monitor, the name, **Host** for the local machine or the way it is reached, the state dot, the agent
+  count. Left out on purpose: buttons on the header (a held press opens its menu), a `+` in the top row over the
+  drawer.
+- Layout: a PC's header over its rows in a phone's drawer - a label with its count on the column its rows keep ->
+  `badge-list` rows
   (<https://github.com/changeroa/StyleGallery/blob/main/patterns/in-line-grouping/badge-list.md>); scroll owner:
   `.machine-list`, the PCs' one scroller, beside the Agents' own (`.agent-list-contents`); a group, a header and a
-  row scroll nothing of their own; anti-patterns: a trailing action whose column moves with the name's length, an
-  action in the bar over the list rather than on the row it acts on, two actions that share a tap, a focus order
-  that leaves the drawn order.
-- Manage PC opens a row menu (`RowMenu`): a popover under the button on a desktop, a bottom sheet on a phone, as a
-  workspace's and an agent's ⋯ do. Its head names the PC, with its state word and "over SSH" (a PC added through the relay:
-  "through the relay") under the name. The items
-  are **Rename…**, **Disconnect** (**Connect** while the PC is disabled), **Reconnect / setup**, **Update bridge…**,
+  row scroll nothing of their own; anti-patterns: an action in the bar over the list rather than on the row it acts
+  on, a held press that also folds the PC.
+- The PC's menu is a row menu (`RowMenu`): a popover at the pointer on a desktop, a bottom sheet on a phone, as a
+  workspace's and an agent's ⋯ do. Its head names the PC, with its state word and the way it is reached under the
+  name ("over SSH", "by its address"; a PC added through the relay "through the relay", "Tailscale, direct" or "Same
+  Wi-Fi, direct" by the route it is on now). It starts with **New workspace** (disabled while the PC is away or this
+  device only watches), then, after a rule, **Rename…**, **Disconnect** (**Connect** while the PC is disabled), **Reconnect / setup**, **Update bridge…**,
   **Hide on this device** and, after a rule, **Remove PC…** in the danger colour. Rename… swaps the name in the header
   for a field (up to 100 characters, its text selected): Enter saves, and Escape or a click away keeps the old name;
-  Enter and Escape give the focus back to the manage button, and on a phone that Escape leaves the drawer out. Remove PC… asks in the dialog a workspace's Close asks
+  Enter and Escape give the focus back to the PC's name, and on a phone that Escape leaves the drawer out. Remove PC… asks in the dialog a workspace's Close asks
   in (`ConfirmDialog`), which says only the registration goes and shows a failure in place. Hide on this device
   follows Show in sidebar's rules: the last PC shown has no such item, and the focus goes to the PC list's first row
   that takes it, not the page. A PC herdr manages keeps herdr's limits: no Rename…, Disconnect or Remove PC…, and
@@ -2452,7 +2447,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     runs in (the workspace, a worktree by its short name, then the tab), or **Ready** when its
     name already says the place. With more than one PC shown each PC's rows stand under its own
     header, the sidebar's one-line PC header (MachineHeader.tsx: the monitor mark, the name, the
-    host tag, the away dot, the agent count at rest and the fold's caret), in the PCs' order and
+    host tag or the way it is reached, the away dot and the agent count), in the PCs' order and
     folded with the same stored fold as that PC in the sidebar; the line names no PC. A filter or
     a search draws only the groups it leaves a row in. The words are `--text-dim`; a row that asks for a
     look (needs you, done and not looked at) draws them in `--text`, one step stronger, as a
@@ -3574,6 +3569,20 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Empty sections say what will show there in one dim line. The panel never polls the browser:
   it follows main's change events.
 
+### Browser element picker (`.browser-panel-pick`)
+- In the desktop app's built-in browser panel (`BrowserPanel.tsx`), a single **Pick element**
+  button (`MousePointerClick`, right beside the address input) lets the person click an element
+  on a page they control (`mine` tabs, or `agent` tabs while held) and attach safe element metadata
+  (allowed address without query, tag/id/classes selector, role, accessible label, dimensions and
+  visible text) to the chat composer draft without sending. A cropped PNG screenshot is attached
+  only when capture succeeds. The button works only for a pane this window can type in.
+- Follows Orca's Design Mode and T3 Code's preview Annotate flow, narrowed to Ovis's security
+  boundary: tabs still carry no preload and no app bridge; picking injects a one-shot script into
+  an isolated world (`PICK_WORLD`, inline element styles so strict page CSP holds) only while
+  active, skips `<input>`, `<textarea>`, `<select>` and `[contenteditable]` values (passwords
+  included), removes the overlay before `capturePage`, and cleans up on Escape, Cancel, tab
+  switch, dialog cover or navigation. No new button is added to the composer.
+
 ### Header context and connection
 - A selected pane shows agent mark + title (`--fs-md`), then on the same line the crumb
   PC › workspace › folder (`--fs-xs`, `--text-dim`); with one PC registered the PC is left out, as
@@ -3805,13 +3814,17 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Markdown supports headings, lists (a task item `- [x]` / `- [ ]` shows a checked or empty box in
   place of its bullet, not clickable), links, quotes, tables, inline/fenced code and code-copy
   actions.
-  A long press on a rendered link in the Android app opens the phone's sheet (RowMenu,
-  `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the tap's own way) and, where the
-  WebView has `navigator.share`, **Share link**; the link's words are its title, the address under
-  them. Android's WebView draws no link menu of its own, while Chrome, Safari and the iOS app's
-  WKWebView do, and keep theirs: the sheet follows Android Chrome's link menu, cut to those three.
-  Only the WebView's own long press (its `contextmenu`, not a mouse's) opens it, so a tap, a swipe
-  and a press on other words keep their meaning.
+  A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app
+  opens the phone's sheet (RowMenu, `MarkdownLinkMenu.tsx`) with **Copy link**, **Open link** (the
+  tap's own way) and, where the phone has `navigator.share`, **Share link**; the link's words are
+  its title, the address under them. Android's WebView draws no link menu of its own, and the Home
+  Screen app's opens one press in several and selects the link's words otherwise, while Chrome,
+  Safari and the iOS app's WKWebView keep theirs: the sheet follows Android Chrome's link menu, cut
+  to those three. On Android only the WebView's own long press (its `contextmenu`, not a mouse's)
+  opens it; iOS fires no `contextmenu` for a touch, so there a touch or a pen held still on a link
+  for `LONG_PRESS_MS` opens it, the link's words are not selectable while that press lasts, and a
+  click on the link within `LONG_PRESS_CLICK_MS` of its lift, and before the next press, is dropped.
+  A tap, a swipe and a press on other words keep their meaning.
   In the iPhone and iPad Home Screen web app on iOS or iPadOS 17 and later, an HTTPS link to
   another site opens in Safari, where the user is signed in, not in the app's own view.
   `safariLinks.ts` uses Safari's undocumented `x-safari-https:` for `ExternalLink` taps and terminal links alike, a
@@ -5372,7 +5385,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   as FilesDialog's tabs), and under each the things that way found, each with one action, then a
   field to type one. If the PC's own window is signed in to a different account, the relay tab keeps
   this hierarchy: one line explaining the mismatch, **Move this PC to this account** as the primary
-  action, then a quiet button for the PC's existing sign-in path. **SSH** (only for the PC's owner
+  action, then a quiet button for the PC's existing sign-in path; while a PC whose account no longer
+  exists moves there by itself, the line is **Moving this PC to this account…** with no button, and
+  the buttons come back if that move could not be made (`OtherAccountNotice`). **SSH** (only for the PC's owner
   on its own page) lists the PCs saved in herdr (**Connect**), the server's ssh config hosts and its
   Tailscale login's PCs, one row each: the name,
   the address dim and ellipsized (under the name on a phone), a neutral pill for where it was found
@@ -5389,8 +5404,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a container), as another user, or whose User a Match may set is a row of its own, by its alias,
   with its port in the dim text, and only the PC's own plain row takes that PC's Tailscale answer
   (Added, In your account, the update line). Nothing merges by name: two hosts of one HostName stay
-  two (`lib/reachablePcs.ts`). Under the list, **A PC not in the list** takes user@host or another PC's
-  https address and connects it as the SSH tab's field does. **Phones and
+  two (`lib/reachablePcs.ts`). It has no field of its own: a PC not in the list is typed in the SSH
+  tab's, and a list that could not be read is said, with **Try again**, here and not in the SSH tab
+  (owner, 2026-11-28: no input in two tabs). **Phones and
   devices** stacks, under a hairline each, the Tailscale address and QR code, the six-digit pairing
   code (`components/CompactPair.tsx`, started when the tab first opens) and Portal where the server
   offers it. **Ovis relay** is the account's, and draws buttons, not sentences, by state: signed
@@ -5406,7 +5422,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   this PC in the account and the relay online, the tab is the signed-in line and the phone's QR code,
   no list of the account's PCs (the sidebar has them). Where Add PC over SSH adds a PC to the account
   (this PC's own window, signed in to the account this PC is in, as `sshAddOffered` says), the tab
-  puts its phone part first, laid out as the Tailscale tab's top (owner, 2026-11-23): the QR code that
+  puts its phone part first (owner, 2026-11-23): the QR code that
   opens this PC's page (below), and beside it Pair with a code's six digits, made only on a press
   (**Get a pairing code**, then Refresh and Copy), then the signed-in line; no Pair with a code below
   it. Nothing that admits a device by itself is made as the tab opens: a code drawn at once would let
@@ -5449,15 +5465,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   linked), and it is deliberate here: a pairing QR code on a PC with members would let in whoever
   scans it with nobody approving, so that PC's QR code only opens its page and the account's own
   approval decides. Relay pairing without the
-  account, a code from another PC and Tailscale PCs added through the relay are gone from it. Every tab
-  ends in its phone part (`PhoneScan`, `.connect-phone-scan`: a hairline above, a phone icon and
-  one line, **Scan it with the Ovis app on your phone**, then that way's QR code with the code it
-  carries in `CompactPair`, or the one Tailscale step that gives this PC an address); there is no
-  separate Phones and devices tab (owner, 2026-11-22: a phone sees at once which QR code is its
-  own), as Tailscale's and WhatsApp's add-a-device screens put the QR code on the screen of the way
-  it connects. A window with no tab (a phone's page, the hosted shell, a device that only watches)
+  account, a code from another PC and Tailscale PCs added through the relay are gone from it. The phone
+  part (`PhoneScan`, `.connect-phone-scan`: a hairline above, a phone icon and one line, **Scan it with
+  the Ovis app on your phone**, then the QR code) is the relay tab's alone, and a touch screen
+  (`(pointer: coarse)`) is drawn none, since it cannot scan itself; the six-digit code is Pair with a
+  code's alone, and the Tailscale tab keeps only the one Tailscale step that gives this PC an address,
+  above its list (`.connect-tailscale-step`; owner, 2026-11-28: the same code and QR code stood in two
+  tabs; the setup guide's Tailscale way still draws that address as a QR code); there is no separate
+  Phones and devices tab. A window with no tab (a phone's page, the hosted shell, a device that only watches)
   shows what pairs a device without signing in alone. A tab once opened stays mounted, so its code
-  is not minted again; Tailscale and Direct share the PC's one pending code. The dialog closes by itself once My devices sees the device a code let in.
+  is not minted again. The dialog closes by itself once My devices sees the device a code let in.
 - The Ovis relay's own group in More settings: its state as the row's sentence with the switch,
   then **Reset relay identity** (confirmed in the shared `ConfirmDialog`; none for a serve-only
   install, which refuses it). Not shown in the hosted shell or to a read-only device.
@@ -6613,6 +6630,10 @@ until then the card's hairline is its edge in light.
   uses, saves only after Save anyway.
   Reservations vary by browser and installed-app mode; a warning is not a guarantee of delivery.
   Bindings belong to this browser, not the remote PC or pane. Hold-to-dictate remains fixed.
+  Settings also opens with macOS's own settings chord, ⌘, (no Shift), in the Mac and desktop apps, whose
+  page gets it: a browser tab (an installed web app's window too) keeps ⌘, for the browser's settings,
+  and a ⌘ chord never reaches a shell. A key recorded on Settings' row, or Off, replaces both keys as it
+  replaces any default; Ovis for Mac's Ovis → Settings… item opens Settings whatever key it has.
   Previous/Next tab and Previous/Next workspace follow Zed's and Warp's previous/next tab actions,
   with no default key (their ⌘⇧[ and ⌘⇧] are the browser's own tab switch): a step goes through the
   selected pane's tabs in the strip's order, or this PC's workspace rows as the sidebar draws them

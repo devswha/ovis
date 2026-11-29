@@ -2,6 +2,7 @@ import type { DialogReader } from "./registry.ts";
 import { startScreenMetadata } from "../start-screen.ts";
 import {
   ANSI_RE,
+  CARD_BODY_MAX,
   KEY,
   SOLID_RULE_RE,
   cleanLine,
@@ -40,6 +41,36 @@ import {
  */
 export const AGY_ASK_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?\benter\s+(?:Submit(?:\s+All)?|Select|Write-in)\b[\s\S]*?\besc\s+Skip\b/i;
 
+/**
+ * Antigravity CLI's (`agy`) tool/command approval dialog:
+ *
+ *   Command
+ *   ────────────────────────────────────────
+ *
+ *   Requesting permission for:
+ *      touch am-short.flag
+ *
+ *   Run this command?
+ *   > 1. Yes, run command
+ *     2. Yes, and always allow in this conversation for commands that start with 'touch'
+ *     3. Yes, and always allow for commands that start with 'touch' (Persist to settings.json)
+ *     4. No, cancel
+ *
+ *     ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+ *   esc to cancel                                              Gemini 4 Neon · xhigh
+ *
+ * On narrow panes (47 cols), `ctrl+g edit/expand command` can clip to `ctrl+g edit/expand`.
+ */
+export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b|\bf\s+full\s+diff\b)/i;
+// 1.5.19: a file creation or edit names `f full diff`; once the conversation holds an artifact, a command adds `ctrl+r Review`
+const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)|f\s+full\s+diff|ctrl\+r\s+Review))+$/i;
+/** The tip a 1.5.19 file edit prints above its question: Antigravity's own key, not part of what is asked about. */
+const AGY_EDIT_TIP_RE = /^shift\+tab to auto-approve file edits$/u;
+const AGY_APPROVAL_COMMAND_HINT_RE = /\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b/i;
+
+const AGY_HIDDEN_LINES_RE = /^⋯\s*\(\d+\s+lines?\s+hidden\)$/u;
+const AGY_REQUESTING_RE = /^Requesting permission for:$/u;
+
 const AGY_WRITE_IN_HINT_RE = /\benter\s+Submit(?:\s+All)?\s*·\s*esc\s+Back\b/i;
 const AGY_FOOTER_RE = /^(?:esc to cancel {2,}| {20,})(?:[a-z][\w-]* · )?[\p{L}\p{N}][\p{L}\p{N} ._()+/-]* · [a-z-]+ *$/u;
 
@@ -74,9 +105,11 @@ export function agyWriteInWaits(screen: string): boolean {
 
 /**
  * The open `Write-in...` editor: its `Your answer:` label (the nearest above the hint, however many rows a long answer
- * wraps onto) and its input rows, with the first row's `> ` taken off.
+ * wraps onto) and its input rows, with the first row's `> ` taken off. Antigravity 1.5.19 marks no row: the field is
+ * empty rows, or the answer indented two spaces on every row it wraps onto, and that indent is taken off instead.
+ * An answer of 1.5.19's that starts with `>` looks like 1.5.6's mark, so such a field has both readings.
  */
-function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; rows: string[] } | null {
+function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; readings: string[][] } | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const shown = lines.map(cleanLine).filter(Boolean);
   if (!shown.slice(-6).some((_, at, tail) => AGY_WRITE_IN_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return null;
@@ -86,13 +119,13 @@ function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: numbe
   if (answerIndex < 0) return null;
   const rows = lines.slice(answerIndex + 1, hintIndex);
   while (rows.at(-1)?.match(/^ *$/)) rows.pop();
-  const first = rows[0];
-  if (first === undefined || !/^\s*>/.test(first)) return null;
-  rows[0] = first.replace(/^\s*> ?/, "");
+  const readings: string[][] = [];
+  if (rows[0] !== undefined && /^\s*>/.test(rows[0])) readings.push([rows[0].replace(/^\s*> ?/, ""), ...rows.slice(1)]);
+  if (rows.every((row) => /^ {2}\S/.test(row))) readings.push(rows.map((row) => row.slice(2)));
+  if (readings.length === 0) return null;
   // The last row can be padded with spaces. A row that wraps still carries its trailing text.
-  const last = rows.at(-1);
-  if (last !== undefined) rows[rows.length - 1] = last.replace(/ +$/, "");
-  return { lines, answerIndex, rows };
+  for (const reading of readings) if (reading.length) reading[reading.length - 1] = reading.at(-1)!.replace(/ +$/, "");
+  return { lines, answerIndex, readings };
 }
 
 /** The text a write-in types: Antigravity's one-line field takes each line break as a space (customSteps). */
@@ -104,17 +137,20 @@ export function agyCustomEditorMatches(screen: string, expected: ParsedPrompt, c
   if (!editor) return false;
   const draft = agyTypedWriteIn(answer);
   // A soft wrap can split a word or hide one separating space; whitespace within a row is still exact.
-  let positions = new Set([0]);
-  for (const [index, row] of editor.rows.entries()) {
-    const next = new Set<number>();
-    for (const at of positions) {
-      if (draft.startsWith(row, at)) next.add(at + row.length);
-      if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+  const reads = (rows: string[]): boolean => {
+    let positions = new Set([0]);
+    for (const [index, row] of rows.entries()) {
+      const next = new Set<number>();
+      for (const at of positions) {
+        if (draft.startsWith(row, at)) next.add(at + row.length);
+        if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+      }
+      if (next.size === 0) return false;
+      positions = next;
     }
-    if (next.size === 0) return false;
-    positions = next;
-  }
-  if (!partial && !positions.has(draft.length)) return false;
+    return partial || positions.has(draft.length);
+  };
+  if (!editor.readings.some(reads)) return false;
   const { lines, answerIndex } = editor;
   const syntheticHint = [
     "↑/↓ Navigate",
@@ -273,6 +309,171 @@ export function agySameQuestion(shown: ParsedPrompt | null | undefined, expected
   return id !== undefined && id === questionIds.get(expected);
 }
 
+interface ParsedAgyApproval {
+  readonly title: string;
+  readonly question: string;
+  readonly body: string;
+  readonly labels: string[];
+  readonly selectedIndex: number;
+  readonly truncated: boolean;
+}
+
+function agyApprovalHintIndex(lines: string[]): number {
+  const shown = lines.map(cleanLine).filter(Boolean);
+  if (!shown.slice(-6).some((_, at, tail) => AGY_APPROVAL_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return -1;
+  const hintIndex = findLastIndex(lines, (_, index) => AGY_APPROVAL_HINT_RE.test(wrapped(lines, index)));
+  if (hintIndex < 0 || AGY_ASK_HINT_RE.test(wrapped(lines, hintIndex))) return -1;
+  // Consume the complete wrapped approval hint (1–3 rows) so a split `tab Amend ·` / `ctrl+g edit/expand command`
+  // is never rejected as trailing output, while unrelated lines after the hint still fail closed.
+  const span = [3, 2, 1].find((rows) =>
+    hintIndex + rows <= lines.length
+    && AGY_APPROVAL_HINT_WHOLE_RE.test(lines.slice(hintIndex, hintIndex + rows).map(cleanLine).filter(Boolean).join(" ")),
+  );
+  if (span === undefined) return -1;
+  const below = lines.slice(hintIndex + span).filter((line) => cleanLine(line) !== "");
+  if (below.length === 0) return hintIndex;
+  if (below.length !== 1) return -1;
+  const row = below[0]!.replace(ANSI_RE, "");
+  return /^esc to cancel *$/.test(row)
+    || (AGY_FOOTER_RE.test(row) && startScreenMetadata("agy-transcript", row).model !== null)
+    ? hintIndex : -1;
+}
+
+function findAgyApprovalHeader(lines: string[], hintIndex: number): number {
+  for (let index = hintIndex - 1; index >= 0; index -= 1) {
+    const title = cleanLine(lines[index]!);
+    if (!title || title === "Question" || title.length > 64 || /^[>●○▸❯›]/.test(title) || isDivider(lines[index]!)) continue;
+    if (SOLID_RULE_RE.test(cleanLine(lines[index + 1] ?? ""))) return index;
+  }
+  return -1;
+}
+
+function readAgyApproval(screen: string): ParsedAgyApproval | null {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return null;
+
+  const headerIndex = findAgyApprovalHeader(lines, hintIndex);
+  if (headerIndex < 0) return null;
+  const title = cleanLine(lines[headerIndex]!);
+
+  let optionsEnd = hintIndex - 1;
+  while (optionsEnd > headerIndex + 1 && !cleanLine(lines[optionsEnd]!)) optionsEnd -= 1;
+  if (optionsEnd <= headerIndex + 1) return null;
+
+  // Locate the start of the numbered options (`1. ...`) above the hint, allowing wrapped option labels.
+  let firstOptionIndex = -1;
+  for (let index = optionsEnd; index > headerIndex + 1; index -= 1) {
+    const raw = lines[index]!.replace(ANSI_RE, "");
+    if (isDivider(raw)) break;
+    const match = raw.match(AGY_ROW_RE);
+    if (match && Number.parseInt(match[2]!, 10) === 1) {
+      firstOptionIndex = index;
+      break;
+    }
+  }
+  if (firstOptionIndex < 0) return null;
+
+  const rows: { selected: boolean; rawLines: string[] }[] = [];
+  for (let index = firstOptionIndex; index <= optionsEnd; index += 1) {
+    const raw = lines[index]!.replace(ANSI_RE, "");
+    const clean = cleanLine(raw);
+    if (!clean) return null;
+    if (isDivider(raw)) return null;
+    const match = raw.match(AGY_ROW_RE);
+    if (match) {
+      if (Number.parseInt(match[2]!, 10) !== rows.length + 1) return null;
+      const rest = match[3]!.trim();
+      if (!rest || /^\[[xX ]\]\s+/.test(rest)) return null;
+      rows.push({ selected: Boolean(match[1]), rawLines: [rest] });
+      continue;
+    }
+    if (rows.length === 0) return null;
+    rows.at(-1)!.rawLines.push(clean);
+  }
+
+  const width = screenWidth(lines);
+  const namedRows = rows.map((row) => ({ ...row, label: joinWrapped(row.rawLines, width) }));
+  if (namedRows.length < 2 || namedRows.length > 9 || namedRows.some((row) => !row.label) || namedRows.filter((row) => row.selected).length !== 1) return null;
+  if (namedRows.at(-1)!.label === AGY_WRITE_IN) return null;
+
+  let questionIndex = firstOptionIndex - 1;
+  while (questionIndex > headerIndex + 1 && !cleanLine(lines[questionIndex]!)) questionIndex -= 1;
+  if (questionIndex <= headerIndex + 1) return null;
+  const question = cleanLine(lines[questionIndex]!);
+  if (!question.endsWith("?")) return null;
+
+  const shownBody = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  // the edit dialog's tip stands right above its question; the same words inside a command stay in it
+  const rawBodyLines = title === "Pending edit" && AGY_EDIT_TIP_RE.test(shownBody.at(-1) ?? "") ? shownBody.slice(0, -1) : shownBody;
+  if (rawBodyLines.length === 0) return null;
+  // A command's own lines can draw a title over a rule: the header found is then inside the command, and the rows
+  // above it (and any fold marker there) would be missing from the card. Only the dialog's one
+  // `Requesting permission for:` line directly under the header proves the body is whole.
+  const requesting = lines.slice(0, questionIndex).flatMap((line, index) => AGY_REQUESTING_RE.test(cleanLine(line)) ? [index] : []);
+  const bodyStart = Math.min(headerIndex, requesting[0] ?? headerIndex);
+  const truncated = requesting.length > 1 || (requesting.length === 1 && requesting[0]! < headerIndex)
+    || lines.slice(bodyStart, questionIndex).some((line) => AGY_HIDDEN_LINES_RE.test(cleanLine(line)));
+  const detailLines = AGY_REQUESTING_RE.test(rawBodyLines[0]!) && rawBodyLines.length > 1 ? rawBodyLines.slice(1) : rawBodyLines;
+  const body = detailLines.join("\n");
+  return {
+    title,
+    question,
+    body,
+    labels: namedRows.map((row) => row.label),
+    selectedIndex: namedRows.findIndex((row) => row.selected),
+    truncated: truncated || body.length > CARD_BODY_MAX,
+  };
+}
+
+/**
+ * Whether an Antigravity approval dialog is live at the end of the screen: queued chat messages must hold rather than
+ * pressing Enter into the approval menu.
+ */
+export function agyApprovalWaits(screen: string): boolean {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return false;
+  return findAgyApprovalHeader(lines, hintIndex) >= 0 || AGY_APPROVAL_COMMAND_HINT_RE.test(wrapped(lines, hintIndex));
+}
+
+/**
+ * Whether an Antigravity approval dialog must be answered in the terminal (e.g. a multiline command whose lines
+ * Antigravity folded behind `⋯ (N lines hidden)` or a body exceeding `CARD_BODY_MAX`). Neither `agy-approval` nor
+ * a generic fallback card answers it, even when a tall command scrolled the dialog's header off the top of the pane.
+ */
+export function agyApprovalLeftToTerminal(screen: string): boolean {
+  const parsed = readAgyApproval(screen);
+  if (parsed !== null) return parsed.truncated;
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = agyApprovalHintIndex(lines);
+  if (hintIndex < 0) return false;
+  const headerIndex = findAgyApprovalHeader(lines, hintIndex);
+  const start = headerIndex >= 0 ? headerIndex + 2 : 0;
+  return lines.slice(start, hintIndex).some((line) => AGY_HIDDEN_LINES_RE.test(cleanLine(line)));
+}
+
+export function parseAgyApproval(screen: string): ParsedPrompt | null {
+  const parsed = readAgyApproval(screen);
+  if (parsed === null || parsed.truncated) return null;
+  return finishPrompt("agy", {
+    kind: "approval",
+    title: parsed.title,
+    question: parsed.question,
+    body: parsed.body,
+    options: parsed.labels.map((label) => ({ label, description: null })),
+    multi_select: false,
+    custom_option_index: null,
+  }, {
+    responder: "agy-approval",
+    menuLabels: parsed.labels,
+    selectedIndex: parsed.selectedIndex,
+    checkedOptionIndices: [],
+    customMenuIndex: null,
+    rejectWithEscapeIndex: null,
+  });
+}
+
 export const readers: readonly DialogReader[] = [{
   id: "agy-question",
   agents: ["agy"],
@@ -281,5 +482,14 @@ export const readers: readonly DialogReader[] = [{
   list: "none",
   parse(screen) {
     return parseAgyQuestion(screen);
+  },
+}, {
+  id: "agy-approval",
+  agents: ["agy"],
+  priority: 10,
+  reread: "none",
+  list: "none",
+  parse(screen) {
+    return parseAgyApproval(screen);
   },
 }];

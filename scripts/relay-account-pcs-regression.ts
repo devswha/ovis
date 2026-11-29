@@ -201,7 +201,7 @@ async function openRelayTab(page: Page, expected = "This PC is in an account. Ad
 const accountRow = (page: Page, name: string) => page.locator(`.account-pc-group[aria-label="PC ${name}"]`);
 
 async function opened(page: Page, name: string): Promise<void> {
-  const selected = page.locator(`.machine-title[aria-current="true"][title="${name}"]`);
+  const selected = page.locator(`section.machine-group[aria-label="PC ${name}"] .machine-title[aria-current="true"]`);
   const setup = page.locator("dialog.machine-dialog[open]");
   await selected.or(setup).first().waitFor();
   assert.equal(await setup.count(), 0, `${name} opens with no SSH setup dialog`);
@@ -243,7 +243,7 @@ try {
   await shot(adding.page, "after-add");
 
   const connecting = await accountWindow(browser, pageErrors);
-  assert.equal(await connecting.page.locator('.machine-title[aria-current="true"][title="Desk"]').count(), 0, "a new window starts on another PC");
+  assert.equal(await connecting.page.locator('section.machine-group[aria-label="PC Desk"] .machine-title[aria-current="true"]').count(), 0, "a new window starts on another PC");
   // nothing that admits a device by itself is made as the tab opens: no relay offer, no relay code, no pairing code
   const made: string[] = [];
   connecting.page.on("request", (request) => {
@@ -251,8 +251,8 @@ try {
     if (request.method() === "POST" && ["/api/relay/offer", "/api/relay/code", "/api/devices/pair/start"].includes(path)) made.push(path);
   });
   const mine = await openRelayTab(connecting.page);
-  // signed in to this PC's own account in this PC's own window, the top is laid out as the Tailscale tab's: the account QR
-  // code (as on main), its six digits only on a press beside it, then the signed-in line; the account's PCs are in the sidebar
+  // signed in to this PC's own account in this PC's own window, the top is the phone part: the account QR code (as on
+  // main), its six digits only on a press beside it, then the signed-in line; the account's PCs are in the sidebar
   assert.equal(await mine.getByRole("button", { name: "Add from account", exact: true }).count(), 0, "no prompt");
   assert.equal(await mine.getByText("Your account's PCs", { exact: true }).count(), 0, "the relay tab lists no account PCs");
   const phonePart = mine.getByTestId("connect-phone-scan");

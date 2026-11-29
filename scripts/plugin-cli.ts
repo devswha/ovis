@@ -48,7 +48,6 @@ const LOGIN: Spec = {
     ["--qr", "After signing in, show a QR code for a device of your account to scan, instead of waiting for Add"],
     ["--print", "With --qr: write the QR code even where the output is not a terminal"],
     ["--approve", "After signing in, approve here the device that adds this PC, comparing six digits"],
-    ["--confirm <six digits>", "Say yes to the number this PC shows while it is added to an account that keeps a signed list, where nobody can type at the add that shows it"],
     ["--github, --google", "Sign in at GitHub's or Google's own device page"],
   ],
   // `link --code` is `pair --relay`; `--device-auth` is codex's name for --no-browser
@@ -57,7 +56,7 @@ const LOGIN: Spec = {
 };
 
 const SPECS: Readonly<Record<string, Spec>> = {
-  agent: { command: "agent", passThrough: true, summary: "Use this coding agent's local harness tools", usage: "ovis agent <machines|harnesses|ls|read|start|send|wait|result|ask|answer|stop> [arguments] --json\n  ovis agent answer <session> --question-id <id> [--choice <index>] --json  (when waiting_parent)", more: HARNESS_SKILL },
+  agent: { command: "agent", passThrough: true, summary: "Use this coding agent's local harness tools", usage: "ovis agent <scope|machines|harnesses|ls|open|send|read|interrupt|close|events> [arguments] --json\n  ovis agent events [--session <session>] [--after-epoch <epoch> --after-seq <seq>] --json  (one line per event until stopped)\n  ovis agent send <session> --question-id <id> [--choice <index>] --json  (when waiting_parent)\n  start, wait, result, ask, answer and stop still work for one release (ovis-harness/0)", more: HARNESS_SKILL },
   login: LOGIN,
   add: LOGIN,
   link: LOGIN,
