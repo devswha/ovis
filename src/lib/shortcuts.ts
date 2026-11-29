@@ -154,6 +154,7 @@ export function matchShortcut(event: ShortcutEventLike, platformIsMac: boolean, 
     }
   }
   const hasMod = platformIsMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (platformIsMac && hasMod && !event.shiftKey && !event.altKey && shortcutEventKey(event) === "," && !Object.hasOwn(overrides, "settings")) return "settings";
   if (!hasMod || !event.shiftKey || event.altKey) return null;
   const key = shortcutEventKey(event);
   for (const shortcut of SHORTCUTS) {

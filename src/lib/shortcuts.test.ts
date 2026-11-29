@@ -116,6 +116,31 @@ describe("keepsArrowsForText", () => {
   });
 });
 
+describe("settings on a Mac", () => {
+  const comma = (patch: Partial<ShortcutEventLike> = {}) => keyEvent(",", { code: "Comma", metaKey: true, shiftKey: false, ...patch });
+
+  it("opens with ⌘, as every Mac app's does, and still with ⌘⇧,", () => {
+    expect(matchShortcut(comma(), true)).toBe("settings");
+    expect(matchShortcut(keyEvent(",", { metaKey: true }), true)).toBe("settings");
+    expect(matchShortcut(comma({ key: "<" }), true)).toBe("settings");
+  });
+
+  it("is macOS alone: Ctrl+, stays the terminal's, and other modifiers are no binding", () => {
+    expect(matchShortcut(comma({ metaKey: false, ctrlKey: true }), false)).toBeNull();
+    expect(matchShortcut(comma({ metaKey: false, ctrlKey: true }), true)).toBeNull();
+    expect(matchShortcut(comma({ altKey: true }), true)).toBeNull();
+    expect(matchShortcut(comma({ shiftKey: true }), true)).toBe("settings");
+    expect(matchShortcut(comma({ key: ".", code: "Period" }), true)).toBeNull();
+  });
+
+  it("gives the key up when Settings is rebound or turned off, as another default does", () => {
+    expect(matchShortcut(comma(), true, { settings: null })).toBeNull();
+    expect(matchShortcut(comma(), true, { settings: "p" })).toBeNull();
+    expect(matchShortcut(keyEvent("p", { metaKey: true }), true, { settings: "p" })).toBe("settings");
+    expect(matchShortcut(keyEvent(",", { metaKey: true }), true, { settings: "ctrl+k" })).toBeNull();
+  });
+});
+
 describe("new workspace", () => {
   it("opens with Mod+Shift+O, which a browser tab lets through, and still with Mod+Shift+N", () => {
     const press = (key: string) => matchShortcut({ key, ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, false);

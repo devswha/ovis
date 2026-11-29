@@ -258,6 +258,10 @@ final class WebPageController: NSObject, ObservableObject {
         }
     }
 
+    func openSettings() {
+        webView.evaluateJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', metaKey: true }))")
+    }
+
     /// The page's unsent drafts, read before it goes for a page at another address (another port is
     /// another origin, whose storage holds none of them).
     func unsentDrafts() async -> [String: String] {
