@@ -96,13 +96,17 @@ interface PcDoc {
 }
 
 const REASONS: ReadonlySet<string> = new Set(["revoke_all", "identity_reset", "left_on_pc", "unlisted"]);
+const SIGNED_LIST_WRITTEN = "it was written while this PC followed its account's signed list, which this Ovis no longer does";
+
+/** A file an Ovis that followed its account's signed list wrote (PcDoc.v 2), met while this server runs: it fails closed as at a start. */
+class SignedListFileError extends Error {}
 const ID = /^[0-9a-f]{32}$/;
 const ACCOUNT = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function parsePcAccount(value: unknown): (PcDoc & { counterOnly?: true }) | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "it is not this PC's account state";
   const doc = value as Partial<PcDoc>;
-  if ((doc.v as unknown) === 2) return "it was written while this PC followed its account's signed list, which this Ovis no longer does";
+  if ((doc.v as unknown) === 2) return SIGNED_LIST_WRITTEN;
   if (doc.v !== 1) return "unknown version";
   if (!Number.isSafeInteger(doc.next_admit) || doc.next_admit! < 1) return "invalid next_admit";
   // S2-03 wrote the counter alone: the binding is not migrated yet, and the upgrade takes it from the rows (T50)
@@ -279,7 +283,7 @@ function docOnDisk(path: string): PcDoc | null {
   }
   let parsed: ReturnType<typeof parsePcAccount>;
   try { parsed = parsePcAccount(JSON.parse(text)); } catch { throw new Error(`${path} is not JSON`); }
-  if (typeof parsed === "string") throw new Error(`${path} cannot be trusted: ${parsed}`);
+  if (typeof parsed === "string") throw new (parsed === SIGNED_LIST_WRITTEN ? SignedListFileError : Error)(`${path} cannot be trusted: ${parsed}`);
   const { counterOnly: _counterOnly, ...doc } = parsed;
   return doc;
 }
@@ -715,7 +719,7 @@ export class PcAccountState {
     const before = committedId(this.doc.binding);
     withFileLock(this.path, () => {
       // read, reconcile, write, as one turn: what another server of this folder wrote meanwhile is never written over
-      const doc = reconciled(this.doc, next, docOnDisk(this.path), this.path);
+      const doc = reconciled(this.doc, next, this.onDisk(), this.path);
       writePrivateState(this.path, doc);
       this.doc = doc;
       this.seen = stamp(this.path);
@@ -726,8 +730,9 @@ export class PcAccountState {
   /**
    * Takes into memory what another Ovis server on this folder wrote since this one read the file: a clear of the
    * binding this one still holds. Called at the moments that matter (before an unlisting, before a read of the
-   * account's snapshot admits anybody), so a second server decides as one that left its account without waiting for a
-   * write of its own. It writes nothing; a file that does not read changes nothing.
+   * account's snapshot admits anybody, a device signs in), so a second server decides as one that left its account
+   * without waiting for a write of its own. It writes nothing; a file that does not read changes nothing, except a v 2
+   * file an older Ovis wrote, after which this PC fails closed (onDisk).
    */
   refresh(): void {
     if (this.problem !== null || this.fresh) return;
@@ -735,7 +740,7 @@ export class PcAccountState {
     const now = stamp(this.path);
     if (now === null || now === this.seen) return;
     let disk: PcDoc | null;
-    try { disk = docOnDisk(this.path); } catch { return; }
+    try { disk = this.onDisk(); } catch { return; }
     this.seen = now;
     if (disk === null) return;
     let doc: PcDoc;
@@ -748,4 +753,16 @@ export class PcAccountState {
   }
   /** The file as this server last read or wrote it (stamp); null before either. */
   private seen: string | null = null;
+
+  /**
+   * docOnDisk for this folder's own file. An older Ovis on this PC that followed its account's signed list can write
+   * v 2 over it while this server runs: from then on this PC fails closed, as a start that read that file does, and the
+   * binding this server held in memory admits nobody.
+   */
+  private onDisk(): PcDoc | null {
+    try { return docOnDisk(this.path); } catch (error) {
+      if (error instanceof SignedListFileError) this.problem ??= error.message;
+      throw error;
+    }
+  }
 }

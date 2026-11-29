@@ -2502,6 +2502,7 @@ export class DeviceStore {
    * caller without the key learns nothing; else the row's own verdict, read after the proof (T66).
    */
   async matchAccountRelay(deviceId: string, nonce: Uint8Array, signature: string, serverId: string): Promise<{ match: DeviceMatch } | { refused: Exclude<AccessAnswer, { ok: true }>; holdUntil: string | null; readmission?: ReturnType<AccountRowSource["readmission"]> } | null> {
+    this.pc?.refresh();
     if (this.joinedRows === null || this.accountError !== null || nonce.byteLength !== 32 || !/^[A-Za-z0-9_-]{86}$/.test(signature)) return null;
     const member = this.devices.find((d) => d.id === deviceId);
     const row = this.joinedRows.row(deviceId);
@@ -3072,6 +3073,8 @@ export class DeviceStore {
 
   /** The transport owns a fresh 32-byte nonce per session and consumes AUTH only once. */
   async matchRelay(deviceId: string, nonce: Uint8Array, signature: string, serverId: string, now = Date.now()): Promise<DeviceMatch | null> {
+    // what another Ovis on this folder wrote to the account file since it was last read (a v 2 file fails closed)
+    this.pc?.refresh();
     if (this.failsClosed) return null;
     const device = this.devices.find((d) => d.id === deviceId && d.relay_public_key !== undefined);
     // a row that waits to link signs in as any row does, by the key its PAIR named, while it stands; only that
@@ -3123,6 +3126,7 @@ export class DeviceStore {
     }
     for (const device of this.devices) {
       if (!same(digest, device.token_hash)) continue;
+      this.pc?.refresh();
       if (this.failsClosed) return null;
       // a row its evidence covers or a block freezes opens nothing, whichever way it signs in (S14, S22)
       if (this.catchingUp(device.id) || (this.evidence !== null ? this.stale(device) : this.carriedListedExpired(device, now)) || !this.memberAdmitted(device, now)) return null;

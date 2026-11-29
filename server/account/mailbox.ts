@@ -984,7 +984,9 @@ export class AccountMailbox {
     const waiting = this.waiting();
     const text = JSON.stringify(record);
     if (waiting.some((kept) => JSON.stringify(kept) === text)) return true;
-    if (this.pendingError !== null) return false;
+    // a PC whose account state cannot be trusted keeps nothing for later: the record is undecided, and its sender tries
+    // again once the state is repaired, as apply() answers it (records.ts)
+    if (this.pendingError !== null || this.options.devices.accountError !== null) return false;
     const next = [...this.pending, record];
     // full: a waiting add makes room (it can come again); with none, the remove is undecided and its sender tries again
     if (waiting.length >= PENDING_MAX) {

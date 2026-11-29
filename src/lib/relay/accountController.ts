@@ -674,7 +674,6 @@ export function createAccountController(mount: RelayShellMount, view: {
     const done = enrollOwned(opened, serverId, fresh, introducible, { ...options, settled, signal });
     void done.finally(() => { mine.delete(stop); if (mine.size === 0 && stops.get(serverId) === mine) stops.delete(serverId); }).catch(() => {});
     // a link the PC refused leaves the session to whoever says why (shell.tsx), rather than opening the app over it
-    // a link refused for a PC the account's list removed is said on the pairing's own screen, in place of the app
     void done.then(settled, (error: unknown) => { if (refusalOf(error) === null) settled(); });
     running.set(done, serverId);
     void done.then(() => running.delete(done), () => running.delete(done));
