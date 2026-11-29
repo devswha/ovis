@@ -370,16 +370,28 @@ is not offered. `harnessCapabilities` in `server/agent-tools/harnesses.ts` build
 flags in that one place. This section was read at `origin/main` 7d9229772 (2026-11-25), not at the
 commit named at the top.
 
+Since FAP stage 3 the facts come from one description file per first-class agent,
+`shared/agents/<id>.json` (checked against `$defs.AgentDescription` in the schema file by
+`shared/agent-descriptions.test.ts`): its wires in the order they are tried, each ACP launch
+(command, adapter, environment, ordinary and full-access modes, config options, session meta, own
+daemon) and each terminal wire (launch with the arguments that pin the ordinary mode, how the mode
+is held: pinned, told by the hook, or none; reader; ranked turn-end sources; `sdk` side channel;
+approvals; input rules; interrupt), with the versions it was measured on. `resolveHarness`, the
+mode tables, the callable harness lists and the default grant read them. Adding an agent is a file
+plus fixtures. What a harness reports is the file intersected with proof on this PC, built in
+`harnessCapabilities` alone:
+
 What `agent_harnesses` reports today, and from what:
 
 | Flag | Reported today | From |
 |---|---|---|
-| `drive` | `["terminal", "acp"]` when Ovis finds an ACP command here, else `["terminal"]` | `resolveHarness`: GJC, OpenCode, agy, Copilot, Gemini CLI (`gemini`), Kiro (`kiro-cli`), Kimi Code (`kimi`), Qwen Code (`qwen`) and Prime Agent (`prime-agent`) on the PATH; Claude Code and Codex with their installed adapters. No version pin (read, `server/agent-tools/harnesses.ts`). |
-| `level` | `structured` with ACP drive, else `terminal` | as `drive` |
+| `drive` | `acp` when its file's ACP launch resolves here; `terminal` when its file has a terminal wire whose mode is pinned, told or absent and its program is here; in that order | `resolveHarness` and `terminalOpens` (`server/agent-tools/harnesses.ts`) |
+| `tier` | The best tier a new child gets here: A for ACP, or a terminal wire whose `sdk` serves this version; B with a reader; C without; one lower when the version is outside the file's `tested` window (an ACP wire measured only through its adapter keeps its tier, as Ovis does not read the adapter's version; a wire never measured drops one). `null` when nothing opens | `harnessTier`, `childTier` |
+| `level` | `structured` with ACP drive or a served `sdk`, else `terminal` | as `drive` |
 | `acp_protocol` | `1` with ACP drive, else `null` | the version the checked launches answered; not read again from each launch's `initialize` |
 | `approvals` | `keys` always; `hook` when the approval hub has an adapter for the harness (Claude Code, pi, OmO, omp), whether or not the launched version gets the hook; `acp` with ACP drive. Codex's app-server answers are not announced yet | `approvals.handles` (read, `server/approvals/hub.ts`) |
-| `transcript` | `acp` with ACP drive, else `none` | the file readers are not announced here yet |
-| `turn_end`, `turn_end_from` | `strong` from `acp` with ACP drive (the `session/prompt` response); else `weak` from `terminal` | as `drive` |
+| `transcript` | `acp` with ACP drive, `file` with a terminal wire that has a reader, else `none` | the file |
+| `turn_end`, `turn_end_from` | `strong` with ACP drive or a served `sdk`; else `weak` from the terminal wire's sources (`hook` only where the hub has the hook), `none` without any. `turn_end` is the end a path always gives, never the best it sometimes gives: Claude's terminal results are mostly `strong` though it says `weak` | the file and the approval hub |
 | `tool_delivery`, `browser_tool` | `mcp` and `shell` for a browser-tool harness (Claude Code, Codex, Copilot) or with ACP drive; `browser_tool` for the first three. OmO and pi report none, though their launch extension adds the server (`server/agent-tools/launch.ts`) | `BROWSER_TOOL_AGENTS` (read, `shared/browser-tools.ts`) |
 | `model_switch`, `resume`, `images`, `slash_commands`, `subagents`, `memory_tool` | the safe value (`none`, `false`) | not gathered per harness yet (H4) |
 
@@ -412,9 +424,32 @@ The calling agent uses the same verbs either way and reads `drive` on the `Sessi
 fallback applies when the ACP start fails, for example a missing adapter or an `initialize` with no
 answer.
 
-Built in `fap/1` for Claude Code only (`server/agent-tools/drivers/terminal.ts`; owner decision 4
-of the FAP design: only an agent whose ordinary mode is pinned at launch). An `open` without `wire`
-takes ACP where it works here and otherwise this wire; a `/0` `start` stays ACP only. What it does:
+Built in `fap/1` for every agent whose description has a terminal wire with its mode held (owner
+decision 4 of the FAP design): Claude Code, Codex, OmO, omp, and pi 1.x
+(`server/agent-tools/drivers/terminal.ts`). An `open` without `wire` takes ACP where it works here
+and otherwise this wire; a `/0` `start` stays ACP only. How each holds its mode, recorded in an
+isolated HOME against a saved full-access setting (`server/agent-tools/fixtures/`):
+
+| Agent | Launch | Held by | Turn ends from |
+|---|---|---|---|
+| Claude Code | `claude --permission-mode default` | the flag, and the hook tells the mode with every prompt | hook + hc agreeing (`strong`), else one alone (`weak`) |
+| Codex | `codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer="user"`, on its own app server (0.169 to 0.171) | the flags, which outrank a saved `never`, `danger-full-access` and `auto_review` | `sdk`: a task goes as `turn/start` and its own `turn/completed` ends it (`strong`); a task sent before the server names a thread is typed and ends from hc (`weak`) |
+| OmO | `omo --permission-preset read-only` (reads freely, asks before edits and shell) | the flag, above a saved `full-access`, OmO's default | hook (its runs) + hc |
+| omp | `omp --approval-mode always-ask` | the flag (omp's runtime layer), above a saved `yolo`, omp's default | hc alone after the grace (`weak`): its hook tells no turns |
+| pi 1.x | `pi` | no modes: it runs every tool unasked, and Ovis's hook holds shell commands only. So it is never in the default grant; a person adds it in Settings, as Prime Agent | hc alone (`weak`) |
+
+OpenCode's TUI is described too, with its service as its rank (a) source for a person's pane (`ls`
+says tier A while Ovis has proven the pane's service), but it is no agent's child: OpenCode 2.2.2
+allows everything but `.env` reads by default, and no launch flag or environment pins an asking
+mode for one launch (`OPENCODE_PERMISSION` is gone, and the shared service owns the configuration).
+FAP opens OpenCode over ACP only. Another program named `pi` (senpi, on some PCs) is not opened:
+an agent with no modes is that agent only in the versions measured.
+
+**One contract per driver.** `server/agent-tools/drivers/contract.test.ts` replays a recording per
+agent version (`fixtures/terminal/`, recorded with `OVIS_FAP_TRACE` set: every fact the driver saw)
+on the recording's clock, and the same script (open, two sends, read each result, interrupt) must
+give the recorded tier, receipts, turn ids, ends and answers. `child.contract.test.ts` runs that
+script over every recorded ACP adapter. The rules below were first built for Claude Code:
 
 - `open` runs `claude --permission-mode default` with the approval hook, under the caller's pane
   (`parent`, with `no_notify` so hc types no note into the parent), labelled `ovis.fap=<uid>` and
@@ -431,8 +466,9 @@ takes ACP where it works here and otherwise this wire; a `/0` `start` stays ACP 
   one source alone is `weak`; hc alone ends it only after the hook had 15 s. A dialog never ends a
   turn. `final_message` is the transcript text after our own entry and before the next one.
 - Not built yet: answering the child's questions (`unsupported`; a person answers in Ovis),
-  multi-line tasks, handing a child back after a person took it over, and any other agent on this
-  wire.
+  multi-line tasks, handing a child back after a person took it over, reading the mode Codex's
+  server tells (`thread/settings/updated`) or OmO's extension can read, and a terminal wire for
+  agents without a description file.
 
 ## Three harnesses
 
