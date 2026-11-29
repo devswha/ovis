@@ -1,10 +1,12 @@
 /** Agy's append-only step ledger, reduced in physical order before shared paging. */
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID, type Hash } from "node:crypto";
-import { closeSync, fstatSync, openSync, read as readFd, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, read as readFd, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ConversationPart, ConversationTurn } from "../shared/protocol.ts";
+import { imageType, MAX_IMAGE_BYTES } from "./codex-images.ts";
 import { ConversationReadPending } from "./conversation-shared.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "./sqlite-snapshot.ts";
 import type { AgyPendingStep } from "./dialogs/agy-record.ts";
@@ -318,6 +320,23 @@ function agyEnvelope(text: string): { request: string; metadata: string } | null
 export function agyUserText(text: string): string {
   return agyEnvelope(text)?.request ?? text;
 }
+const AGY_RASTER_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+export const AGY_MEDIA_REF = /^agy-media:(\d+):(\d+):([A-Za-z0-9_-]{16})$/;
+
+function agyMediaImages(value: Record<string, unknown>, line: string, stepIndex: number): { media_type: string; ref: string }[] {
+  if (!Array.isArray(value.media) || value.media.length === 0) return [];
+  const digest = hash(line).slice(0, 16);
+  const images: { media_type: string; ref: string }[] = [];
+  for (let idx = 0; idx < value.media.length; idx++) {
+    const item = record(value.media[idx]);
+    const mime = typeof item.mime_type === "string" ? item.mime_type.toLowerCase() : "";
+    const uri = typeof item.uri === "string" ? item.uri : "";
+    if (!AGY_RASTER_MIME.has(mime) || !uri.startsWith("file://")) continue;
+    images.push({ media_type: mime, ref: `agy-media:${stepIndex}:${idx}:${digest}` });
+  }
+  return images;
+}
+
 function outputRef(path: string, step: Step): string {
   const index = indexes.get(path)!;
   return `agy:${hash(JSON.stringify([path, index.identity, index.revision, step.start, step.digest]))}`;
@@ -328,7 +347,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   let idle = false;
   let woken = false;
   type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
-  let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
+  let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; images: { media_type: string; ref: string }[]; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
   const appendAssistant = (parts: ConversationPart[], ts: string | null, fromPlanner: boolean): void => {
     if (!parts.length) return;
     const previous = turns.at(-1);
@@ -352,17 +371,18 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     if (generics.length === calls.length && generics.every((entry, idx) => entry.stepIndex === plannerIndex + 1 + idx)) {
       for (let idx = 0; idx < calls.length; idx++) {
         const result = generics[idx]!;
-        if (!result.content) continue;
-        trimOutput(calls[idx]!, result.content, path && result.step ? outputRef(path, result.step) : `agy:${hash(result.line)}`);
+        if (result.images.length > 0) calls[idx]!.images = result.images;
+        if (!result.content && result.images.length === 0) continue;
+        if (result.content) trimOutput(calls[idx]!, result.content, path && result.step ? outputRef(path, result.step) : `agy:${hash(result.line)}`);
         const previous = turns.at(-1);
         if (previous?.role === "assistant" && !woken && !idle) previous.end_ts = result.ts ?? undefined;
       }
       return;
     }
     for (const result of generics) {
-      if (!result.content) continue;
-      const part: ToolPart = { kind: "tool", name: "Tool output", summary: `Step ${result.stepIndex}`, input: "", output: "" };
-      trimOutput(part, result.content, path && result.step ? outputRef(path, result.step) : `agy:${hash(result.line)}`);
+      if (!result.content && result.images.length === 0) continue;
+      const part: ToolPart = { kind: "tool", name: "Tool output", summary: `Step ${result.stepIndex}`, input: "", output: "", ...(result.images.length > 0 ? { images: result.images } : {}) };
+      if (result.content) trimOutput(part, result.content, path && result.step ? outputRef(path, result.step) : `agy:${hash(result.line)}`);
       appendAssistant([part], result.ts, false);
     }
   };
@@ -373,7 +393,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     const content = typeof value.content === "string" ? value.content : "";
     const ts = typeof value.created_at === "string" ? value.created_at : null;
     if (value.type === "GENERIC" && pendingBatch !== null) {
-      pendingBatch.generics.push({ stepIndex: value.step_index as number, content, line, ts, step: steps?.get(value.step_index as number) });
+      pendingBatch.generics.push({ stepIndex: value.step_index as number, content, images: agyMediaImages(value, line, value.step_index as number), line, ts, step: steps?.get(value.step_index as number) });
       continue;
     }
     flushBatch();
@@ -395,11 +415,12 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     const callParts: ToolPart[] = [];
     let malformedCall = false;
     if (value.type === "GENERIC") {
-      if (!content) continue;
+      const images = agyMediaImages(value, line, value.step_index as number);
+      if (!content && images.length === 0) continue;
       // Native exports provide no call ID. Keep this result independent of planner calls.
-      const part: ToolPart = { kind: "tool", name: "Tool output", summary: `Step ${value.step_index}`, input: "", output: "" };
+      const part: ToolPart = { kind: "tool", name: "Tool output", summary: `Step ${value.step_index}`, input: "", output: "", ...(images.length > 0 ? { images } : {}) };
       const step = steps?.get(value.step_index as number);
-      trimOutput(part, content, path && step ? outputRef(path, step) : `agy:${hash(line)}`);
+      if (content) trimOutput(part, content, path && step ? outputRef(path, step) : `agy:${hash(line)}`);
       parts.push(part);
     } else {
       if (content) parts.push({ kind: "text", text: content });
@@ -446,5 +467,74 @@ export async function agyToolOutput(path: string, ref: string): Promise<string |
   } catch (error) {
     if (error instanceof FileBusyError) throw error;
     return null;
+  }
+}
+
+export async function agyImage(path: string, ref: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
+  const match = AGY_MEDIA_REF.exec(ref);
+  if (!match) return null;
+  const stepIndex = Number(match[1]);
+  const mediaIndex = Number(match[2]);
+  const digestPrefix = match[3]!;
+  if (!Number.isSafeInteger(stepIndex) || !Number.isSafeInteger(mediaIndex)) return null;
+  let uri: string | null = null;
+  try {
+    uri = await withAgyHistory(path, (projection, fd) => {
+      const visible = new Set(projection.indices);
+      for (const step of indexes.get(path)?.visible ?? []) {
+        if (step.type !== "GENERIC" || step.index !== stepIndex || !visible.has(step.index) || !step.digest.startsWith(digestPrefix)) continue;
+        const bytes = Buffer.alloc(step.end - step.start);
+        if (readSync(fd, bytes, 0, bytes.length, step.start) !== bytes.length) return null;
+        const value = entry(bytes.toString("utf8"));
+        if (!Array.isArray(value.media)) return null;
+        const item = record(value.media[mediaIndex]);
+        const mime = typeof item.mime_type === "string" ? item.mime_type.toLowerCase() : "";
+        return AGY_RASTER_MIME.has(mime) && typeof item.uri === "string" && item.uri.startsWith("file://") ? item.uri : null;
+      }
+      return null;
+    });
+  } catch (error) {
+    if (error instanceof FileBusyError) throw error;
+    return null;
+  }
+  if (uri === null) return null;
+  let filePath: string;
+  try { filePath = fileURLToPath(uri); } catch { return null; }
+  let mediaDir: string;
+  let mediaDirReal: string;
+  try {
+    mediaDir = join(dirname(realpathSync(path)), "media");
+    const dirInfo = lstatSync(mediaDir);
+    if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
+    mediaDirReal = realpathSync(mediaDir);
+  } catch { return null; }
+  let parentDir: string;
+  try { parentDir = realpathSync(dirname(filePath)); } catch { return null; }
+  const name = basename(filePath);
+  if (parentDir !== mediaDirReal || !name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return null;
+  const target = join(mediaDirReal, name);
+  let targetInfo: ReturnType<typeof lstatSync>;
+  try { targetInfo = lstatSync(target); } catch { return null; }
+  if (!targetInfo.isFile() || targetInfo.isSymbolicLink()) return null;
+  let imgFd: number;
+  try { imgFd = openSync(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)); } catch { return null; }
+  try {
+    const stat = fstatSync(imgFd);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) return null;
+    const current = lstatSync(target);
+    if (realpathSync(mediaDir) !== mediaDirReal || current.dev !== stat.dev || current.ino !== stat.ino) return null;
+    const buf = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < stat.size) {
+      const n = readSync(imgFd, buf, offset, stat.size - offset, offset);
+      if (n <= 0) return null;
+      offset += n;
+    }
+    const mediaType = imageType(buf);
+    return mediaType === null ? null : { mediaType, bytes: new Uint8Array(buf) };
+  } catch {
+    return null;
+  } finally {
+    closeSync(imgFd);
   }
 }

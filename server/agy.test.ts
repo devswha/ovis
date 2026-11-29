@@ -1,10 +1,11 @@
 import { expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AGY_CATALOG_BYTES, AgyUnavailable, agyCatalog, agyDatabasePath, parseAgyTranscript, withAgyHistory } from "./agy.ts";
+import { pathToFileURL } from "node:url";
+import { AGY_CATALOG_BYTES, AGY_MEDIA_REF, AgyUnavailable, agyCatalog, agyDatabasePath, agyImage, forgetAgyState, parseAgyTranscript, withAgyHistory } from "./agy.ts";
 
 /** Writes a WAL catalog from a process that then dies without closing it, as agy does when killed:
  * nothing checkpoints, and no handle stays open, so a test may delete side files on any platform. */
@@ -463,4 +464,132 @@ it("splits the longest effort word off a planner model id", async () => {
       expect(await withAgyHistory(transcript, (projection) => ({ model: projection.model, effort: projection.reasoning_effort }))).toEqual({ model: "gemini-4-neon", effort: "extra-low" });
     } finally { db.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const TINY_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
+
+it("attaches raster media from GENERIC steps to paired calls and standalone rows, skipping non-raster and non-file URIs", () => {
+  const step = (step_index: number, type: string, content = "", extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ step_index, type, status: "DONE", created_at: "2026-11-22T10:00:00Z", content, ...extra });
+
+  const turns = parseAgyTranscript([
+    step(0, "USER_INPUT", "inspect screenshot"),
+    step(1, "PLANNER_RESPONSE", "", {
+      tool_calls: [
+        { name: "read_file", args: { Path: "/repo/a.png" } },
+        { name: "read_file", args: { Path: "/repo/b.png" } },
+      ],
+    }),
+    step(2, "GENERIC", "", {
+      media: [
+        { mime_type: "image/png", uri: "file:///tmp/media/a.png" },
+        { mime_type: "image/svg+xml", uri: "file:///tmp/media/bad.svg" },
+        { mime_type: "image/jpeg", uri: "https://example.com/remote.jpg" },
+      ],
+    }),
+    step(3, "GENERIC", "text and photo", {
+      media: [{ mime_type: "IMAGE/WEBP", uri: "file:///tmp/media/b.webp" }],
+    }),
+    step(4, "PLANNER_RESPONSE", "Noted."),
+    step(5, "GENERIC", "", {
+      media: [{ mime_type: "image/gif", uri: "file:///tmp/media/standalone.gif" }],
+    }),
+  ].join("\n"));
+
+  const tools = turns[1]!.parts.filter((part): part is Extract<typeof part, { kind: "tool" }> => part.kind === "tool");
+  expect(tools.length).toBe(3);
+  expect(tools[0]!.images).toHaveLength(1);
+  expect(tools[0]!.images![0]!.media_type).toBe("image/png");
+  expect(AGY_MEDIA_REF.test(tools[0]!.images![0]!.ref)).toBe(true);
+  expect(tools[1]!.output).toBe("text and photo");
+  expect(tools[1]!.images).toHaveLength(1);
+  expect(tools[1]!.images![0]!.media_type).toBe("image/webp");
+  expect(tools[2]!.name).toBe("Tool output");
+  expect(tools[2]!.images).toHaveLength(1);
+  expect(tools[2]!.images![0]!.media_type).toBe("image/gif");
+});
+
+it("serves raster images from the session media directory and refuses traversal, symlinks, spoofed bytes and rewound steps", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-media-")));
+  const transcript = join(dir, "brain", "session", ".system_generated", "logs", "transcript_full.jsonl");
+  const mediaDir = join(dirname(transcript), "media");
+  const outsideDir = join(dir, "outside");
+  const dbPath = agyDatabasePath(transcript);
+  mkdirSync(dirname(dbPath), { recursive: true });
+  mkdirSync(mediaDir, { recursive: true });
+  mkdirSync(outsideDir, { recursive: true });
+
+  const goodPng = join(mediaDir, "good.png");
+  const spoofSvg = join(mediaDir, "spoof.png");
+  const outsidePng = join(outsideDir, "secret.png");
+  const linkedPng = join(mediaDir, "link.png");
+  fs.writeFileSync(goodPng, TINY_PNG);
+  fs.writeFileSync(spoofSvg, "<svg xmlns='http://www.w3.org/2000/svg'/>");
+  fs.writeFileSync(outsidePng, TINY_PNG);
+  if (process.platform !== "win32") symlinkSync(outsidePng, linkedPng);
+
+  const lines = [
+    JSON.stringify({ step_index: 0, type: "USER_INPUT", status: "DONE", content: "show" }),
+    JSON.stringify({
+      step_index: 1,
+      type: "GENERIC",
+      status: "DONE",
+      content: "",
+      media: [
+        { mime_type: "image/png", uri: pathToFileURL(goodPng).href },
+        { mime_type: "image/png", uri: pathToFileURL(spoofSvg).href },
+        { mime_type: "image/png", uri: pathToFileURL(outsidePng).href },
+        { mime_type: "image/png", uri: pathToFileURL(linkedPng).href },
+      ],
+    }),
+  ];
+  fs.writeFileSync(transcript, `${lines.join("\n")}\n`);
+
+  const db = new Database(dbPath);
+  try {
+    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY); INSERT INTO steps VALUES (0), (1);");
+    const turns = parseAgyTranscript(lines.join("\n"));
+    const images = (turns[1]!.parts[0] as Extract<(typeof turns)[1]["parts"][number], { kind: "tool" }>).images!;
+    expect(images).toHaveLength(4);
+
+    const served = await agyImage(transcript, images[0]!.ref);
+    expect(served?.mediaType).toBe("image/png");
+    expect(Buffer.from(served!.bytes)).toEqual(TINY_PNG);
+
+    // Non-raster bytes masquerading as image/png, paths outside media/, bad refs
+    expect(await agyImage(transcript, images[1]!.ref)).toBeNull();
+    expect(await agyImage(transcript, images[2]!.ref)).toBeNull();
+    if (process.platform !== "win32") expect(await agyImage(transcript, images[3]!.ref)).toBeNull();
+    expect(await agyImage(transcript, "agy-media:1:0:wrongdigest12345")).toBeNull();
+    expect(await agyImage(transcript, "not-a-ref")).toBeNull();
+
+    // Symlinked media directory must be refused
+    if (process.platform !== "win32") {
+      const movedMedia = join(dir, "moved-media");
+      fs.renameSync(mediaDir, movedMedia);
+      symlinkSync(movedMedia, mediaDir, "dir");
+      expect(await agyImage(transcript, images[0]!.ref)).toBeNull();
+      rmSync(mediaDir);
+      fs.renameSync(movedMedia, mediaDir);
+      expect((await agyImage(transcript, images[0]!.ref))?.mediaType).toBe("image/png");
+    }
+
+    // Rewound step removed from SQLite catalog must no longer be served
+    db.exec("DELETE FROM steps WHERE idx = 1");
+    expect(await agyImage(transcript, images[0]!.ref)).toBeNull();
+  } finally {
+    db.close();
+    forgetAgyState(transcript);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
