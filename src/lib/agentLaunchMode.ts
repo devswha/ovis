@@ -38,6 +38,9 @@ export const AGENT_PERMISSIONS: Readonly<Record<string, AgentPermission>> = {
   cmd: { kind: "modes", flag: "--permission-mode", modes: ["default", "plan", "accept-edits", "dont-ask", "yolo"], skip: "yolo" }, // 1.88.2
   muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never" }, // 1.4.25
   droid: { kind: "modes", flag: "--auto", modes: ["low", "medium", "high"], skip: "high" }, // 1.9.0
+  gemini: { kind: "modes", flag: "--approval-mode", modes: ["default", "auto_edit", "yolo", "plan"], skip: "yolo" }, // 0.71.1
+  qwen: { kind: "modes", flag: "--approval-mode", modes: ["plan", "default", "auto-edit", "auto", "yolo"], skip: "yolo" }, // 0.28.4
+  kimi: { kind: "switch", args: ["--auto"] }, // 2.8.1: Never Ask mode
 };
 /** a switch that is on */
 export const PERMISSION_ON = "on";

@@ -40,7 +40,7 @@ function CatalogFailed({ retry }: { retry: () => void }) {
 }
 
 /** checked and found to take no permission flag */
-const NO_FLAG = new Set(["gjc", "letta", "dsh-tui"]);
+const NO_FLAG = new Set(["gjc", "letta", "dsh-tui", "prime-agent"]);
 /** Ovis's own saved settings: Claude Code's mode, Codex's sandbox and approvals, pi's ask before shell commands */
 const SAVED = new Set(["claude", "codex", "pi"]);
 const OWN_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", pi: "pi" };

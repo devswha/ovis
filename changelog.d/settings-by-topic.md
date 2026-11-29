@@ -9,6 +9,6 @@
 - Factory's Droid is one of the agents Settings → Agents lists, installs and starts. Command Code
   wears its own mark.
 - Settings → Permissions keeps a permission for each agent whose command line takes one (Copilot,
-  OpenCode, Devin, Grok, Antigravity, Kiro, Oh My Pi, OmO, Command Code, Muse, Droid), started with it from
+  OpenCode, Devin, Grok, Antigravity, Kiro, Oh My Pi, OmO, Command Code, Muse, Droid, Gemini, Qwen, Kimi), started with it from
   New workspace, New tab and New worktree, which can change it for that launch. Ovis adds the
   flag; the agents' own settings files are not touched.
