@@ -31,8 +31,9 @@ const whoisJson = (address: string) => {
   return node === undefined ? null : JSON.stringify({ Node: { StableID: node.id, ComputedName: node.name, Name: `${node.name}.example.ts.net.` }, UserProfile: { LoginName: node.login } });
 };
 const guard = { "content-type": "application/json", "x-herdr-machine": "1" };
-const over = (address: string, extra: Record<string, string> = {}) => ({ "x-forwarded-for": address, "tailscale-user-login": OWNER, ...extra });
-const tagged = (address: string, extra: Record<string, string> = {}) => ({ "x-forwarded-for": address, ...extra });
+type Over = (address: string, extra?: Record<string, string>) => Record<string, string>;
+const over: Over = (address, extra = {}) => ({ "x-forwarded-for": address, "tailscale-user-login": OWNER, ...extra });
+const tagged: Over = (address, extra = {}) => ({ "x-forwarded-for": address, ...extra });
 
 const dirs: string[] = [];
 const servers: { stop: () => void }[] = [];
