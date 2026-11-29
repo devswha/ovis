@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Inbox, Languages, Layers, ListTree, MessageSquare, MousePointer2, Palette, PanelLeft, Rows3, Search, Shapes, Smartphone, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
 
+import { Markdown } from "./Markdown.tsx";
 import { CHAT_FONT_MAX, CHAT_FONT_MIN, chatFontSize, DEFAULT_SETTINGS, MARKDOWN_STYLES, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, phoneInboxOn, useSettings, uiFontSize, type MarkdownStyle } from "../lib/settings.ts";
 import { isThemeId, pickTheme, rowFor, THEME_IDS, type Mode, type ThemeId } from "../lib/themes.ts";
 import { chosenTheme, customRow, customRowId, type CustomTheme } from "../lib/customThemes.ts";
@@ -268,59 +269,21 @@ function markdownStyleName(t: Translate, style: MarkdownStyle): string {
   }
 }
 
+/** what Chat Markdown is shown on: a short reply drawn by Chat's own Markdown, in the style picked */
 function MarkdownStylePicker() {
   const { settings, update } = useSettings();
   const t = useT();
-  const strip = useRef<HTMLDivElement>(null);
-  const current = settings.markdownStyle;
-  const pick = (markdownStyle: MarkdownStyle): void => update({ markdownStyle });
-  const step = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
-    const cards = [...(strip.current?.querySelectorAll<HTMLElement>("[data-markdown-style-card]") ?? [])];
-    const at = cards.indexOf(document.activeElement as HTMLElement);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? cards.length - 1 : (at + (event.key === "ArrowRight" ? 1 : -1) + cards.length) % cards.length;
-    event.preventDefault();
-    const id = cards[next]?.dataset["markdownStyleCard"] as MarkdownStyle | undefined;
-    if (id && MARKDOWN_STYLES.includes(id)) pick(id);
-    cards[next]?.focus();
-    cards[next]?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  };
+  const sample = `### ${t("Sample reply")}\n${t("A reply with **bold**, *italic* and `inline code`.")}\n\n- ${t("A list item")}\n- ${t("Another item")}\n\n> ${t("A quoted note")}`;
   return (
     <>
       <SettingsRow icon={FileText} label={t("Chat Markdown")} description={t("How assistant Markdown replies are styled in Chat, using the active theme's colors. The choice applies on every device.")}
         keywords={t("markdown style prose headings inline code colors editorial tinted colorful plain")} reset={["markdownStyle"]}>
-        <span className="settings-condition">{markdownStyleName(t, current)}</span>
+        <Segmented label={t("Chat Markdown")} value={settings.markdownStyle} onChange={(markdownStyle) => update({ markdownStyle })}
+          options={MARKDOWN_STYLES.map((style) => ({ value: style, label: markdownStyleName(t, style) }))} />
       </SettingsRow>
-      <div className="settings-item theme-strip">
-        <div className="theme-strip-frame">
-          <div ref={strip} className="theme-cards" role="radiogroup" aria-label={t("Chat Markdown")} onKeyDown={step}>
-            {MARKDOWN_STYLES.map((style) => {
-              const name = markdownStyleName(t, style);
-              const checked = current === style;
-              return (
-                <button key={style} type="button" role="radio" aria-checked={checked} title={name} tabIndex={checked ? 0 : -1}
-                  className="theme-card" data-markdown-style-card={style} onClick={() => pick(style)}>
-                  <span className={`markdown-style-art is-${style}`} aria-hidden="true">
-                    <span className="markdown-style-art-head">
-                      <span className="markdown-style-art-h" />
-                      <span className="markdown-style-art-rule" />
-                    </span>
-                    <span className="markdown-style-art-line">
-                      <span className="markdown-style-art-text" />
-                      <span className="markdown-style-art-em" />
-                      <span className="markdown-style-art-code" />
-                    </span>
-                    <span className="markdown-style-art-quote">
-                      <span className="markdown-style-art-dot" />
-                      <span className="markdown-style-art-text" />
-                    </span>
-                  </span>
-                  <span className="theme-card-name">{name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+      {/* Chat's markdown rules read data-markdown-style on <html>, so the sample is the style in use */}
+      <div className="settings-item markdown-style-sample" data-testid="markdown-style-sample">
+        <div className="chat-turn-agent"><Markdown>{sample}</Markdown></div>
       </div>
     </>
   );

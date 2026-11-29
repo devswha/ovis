@@ -7,6 +7,11 @@
 export const SETTINGS_JA: Record<string, string> = {
   "Usage": "使用量",
   "Browser tool for every agent": "すべてのエージェントのブラウザツール",
+  "Sample reply": "回答の例",
+  "A reply with **bold**, *italic* and `inline code`.": "**太字**、*斜体*、`インラインコード` を含む回答です。",
+  "A list item": "リストの項目",
+  "Another item": "別の項目",
+  "A quoted note": "引用したメモ",
   "Chat Markdown": "チャットの Markdown",
   "Outside the account": "アカウント外",
   "Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.": "その PC の Ovis でこのアカウントにサインインすると、リレー経由で接続されます。",

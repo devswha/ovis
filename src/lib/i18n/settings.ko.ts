@@ -7,6 +7,11 @@
 export const SETTINGS_KO: Record<string, string> = {
   "Usage": "사용량",
   "Browser tool for every agent": "모든 에이전트에 브라우저 도구",
+  "Sample reply": "예시 답변",
+  "A reply with **bold**, *italic* and `inline code`.": "**굵게**, *기울임*, `인라인 코드`가 들어간 답변입니다.",
+  "A list item": "목록 항목",
+  "Another item": "다른 항목",
+  "A quoted note": "인용한 메모",
   "Chat Markdown": "채팅 마크다운",
   "Outside the account": "계정 밖",
   "Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.": "그 PC의 Ovis에서 이 계정으로 로그인하면 릴레이로 연결됩니다.",
