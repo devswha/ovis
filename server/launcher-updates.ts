@@ -72,11 +72,12 @@ export function launcherUpdates(env: Env = process.env): SupervisorChannel {
   });
   const rustHost = new AbortController();
   process.once("SIGTERM", () => { updater.stop(); rustHost.abort(); });
-  const ready = updater.initialize().then(async (active) => {
+  // read only once accepted: an update's current.json is written then (crates/ovis-launcher activate), and before it
+  // this server would take the release it runs for an old one and remove it
+  const ready = accepted.promise.then(() => updater.initialize()).then((active) => {
     if (updater.status.managed) dropOtherReleases(stateDir, active?.directory === root ? null : active);
     // started again after an update failed to start: the status says so as the supervisor's failed install did
     if (env["OVIS_UPDATE_NOTICE"]) { updater.status = { ...updater.status, phase: "error" }; publish(); }
-    await accepted.promise;
     updater.start();
     if (active && active.directory !== root) void installMissingRustHost(active.directory, rustHost.signal);
     console.log(`Managed updates: ${updater.status.auto_update ? "automatic install" : "automatic checks, install from Settings"}`);

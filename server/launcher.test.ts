@@ -16,7 +16,7 @@ type Seen = { what: string; boot?: string; pid?: number; cwd?: string; notice?: 
 // in its folder exits at once, as a release that cannot start does.
 const SERVER = `
 import ${JSON.stringify(join(import.meta.dir, "launcher-channel.ts"))};
-import { appendFileSync, existsSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 const boot = process.env.OVIS_BOOT_ID;
 const say = (what) => appendFileSync(process.env.TEST_EVENTS, JSON.stringify({ what, boot, pid: process.pid, cwd: process.cwd(), notice: process.env.OVIS_UPDATE_NOTICE ?? null }) + "\\n");
 if (existsSync("fail-once") || existsSync("fail-always")) {
@@ -24,7 +24,11 @@ if (existsSync("fail-once") || existsSync("fail-always")) {
   say("start-failed");
   process.exit(4);
 }
-process.on("message", (message) => say("message:" + message.type));
+process.on("message", (message) => {
+  say("message:" + message.type);
+  // what an accepted server's updater reads first: it must already name an update the launcher just started
+  if (message.type === "bridge-accepted") say("current:" + (existsSync(process.env.TEST_CURRENT) ? readFileSync(process.env.TEST_CURRENT, "utf8") : "none"));
+});
 process.on("SIGTERM", () => { say("sigterm"); process.exit(0); });
 process.on("disconnect", () => { say("disconnect"); process.exit(0); });
 Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch(request) {
@@ -109,7 +113,7 @@ async function launch({ saved }: { saved?: (state: string) => string } = {}): Pr
   const plan = {
     lock: join(state, "launcher.lock"), state_dir: state, probe: `127.0.0.1:${port}`,
     herdr: process.platform === "win32" ? "\\\\.\\pipe\\ovis-launcher-test-none" : join(dir, "no-herdr.sock"),
-    argv: [process.execPath, join(dir, "server.ts")], env: { TEST_EVENTS: events, PORT: String(port) },
+    argv: [process.execPath, join(dir, "server.ts")], env: { TEST_EVENTS: events, TEST_CURRENT: join(state, "current.json"), PORT: String(port) },
     release: { directory: release ?? source, revision: release ? REVISION : "" }, source: { directory: source, revision: "" },
   };
   const env = { ...process.env, TEST_EVENTS: events, TEST_PLAN: JSON.stringify(plan) } as Record<string, string>;
@@ -176,9 +180,9 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     await send(run, { type: "activate", release: record });
     const second = await acceptedAfter(run, first.boot!);
     expect(second.cwd).toBe(next);
-    // recorded once the new server is accepted, as the supervisor commits it: right after, not before
-    const current = join(run.state, "current.json");
-    expect(await until(() => existsSync(current) && JSON.parse(readFileSync(current, "utf8")) as unknown, "current.json")).toEqual(record);
+    // recorded before the new server is accepted: its updater reads current.json as soon as it is
+    const told = await until(() => seen(run).find((event) => event.what.startsWith("current:") && event.boot === second.boot), "what the accepted server found");
+    expect(JSON.parse(told.what.slice("current:".length))).toEqual(record);
   }, LIMIT_MS * 2);
 
   it("rolls back an update that does not start, and tells the restored server why", async () => {

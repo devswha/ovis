@@ -276,6 +276,15 @@ struct Launcher {
 }
 
 impl Launcher {
+    /// A server started and accepted: it may act on what the launcher recorded from now on.
+    fn start(&mut self, release: &Release) -> Result<Bridge, String> {
+        let mut bridge = self.launch(release)?;
+        accept(&mut bridge, release);
+        Ok(bridge)
+    }
+
+    /// A server started and answering, not yet accepted: what it is to find when it is (an update's current.json)
+    /// is recorded first, since an accepted server's updater reads it.
     fn launch(&mut self, release: &Release) -> Result<Bridge, String> {
         if stopping() {
             return Err("Ovis is stopping".into());
@@ -317,8 +326,6 @@ impl Launcher {
             }
             self.collect(Some(&mut bridge), TICK);
             if bridge.channel.is_some() && ready(&self.plan, &boot) {
-                bridge.send(&json!({ "type": "bridge-accepted" }));
-                eprintln!("ovis-launcher: the server (pid {}) runs from {}", bridge.child.id(), release.directory.display());
                 return Ok(bridge);
             }
         }
@@ -370,7 +377,7 @@ impl Launcher {
 
     fn run(mut self) -> ! {
         let first = self.active.clone();
-        let mut current = match self.launch(&first) {
+        let mut current = match self.start(&first) {
             Ok(bridge) => Some(bridge),
             Err(_) if stopping() => exit(0),
             Err(error) if first.directory == self.plan.source.directory => fail(&error),
@@ -379,7 +386,7 @@ impl Launcher {
                 let _ = fs::remove_file(self.plan.state_dir.join("current.json"));
                 self.active = self.plan.source.clone();
                 let source = self.active.clone();
-                Some(self.launch(&source).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) }))
+                Some(self.start(&source).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) }))
             }
         };
         let mut crashes: Vec<Instant> = Vec::new();
@@ -401,7 +408,7 @@ impl Launcher {
             }
             if current.is_none() && retry_at.is_some_and(|at| Instant::now() >= at) {
                 let active = self.active.clone();
-                match self.launch(&active) {
+                match self.start(&active) {
                     Ok(bridge) => {
                         current = Some(bridge);
                         retry_at = None;
@@ -460,7 +467,7 @@ impl Launcher {
     fn restart_for_runtime(&mut self, mut bridge: Bridge, id: &str) -> Bridge {
         self.stop(&mut bridge);
         let active = self.active.clone();
-        match self.launch(&active) {
+        match self.start(&active) {
             Ok(next) => next,
             Err(_) if stopping() => exit(0),
             Err(error) => {
@@ -468,7 +475,7 @@ impl Launcher {
                     fail(&error);
                 }
                 eprintln!("The bridge failed to start on the chosen runtime ({error}); going back to the previous one.");
-                self.launch(&active).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) })
+                self.start(&active).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) })
             }
         }
     }
@@ -501,11 +508,12 @@ impl Launcher {
             .last();
         self.pending.retain(|(from, _)| *from != replaced);
         match self.launch(&next) {
-            Ok(started) => {
+            Ok(mut started) => {
                 if let Err(error) = write_private(&self.plan.state_dir.join("current.json"), &record.to_string()) {
                     eprintln!("The update runs, but current.json could not be written ({error}); the next start runs the previous release.");
                 }
                 let _ = fs::remove_file(self.plan.state_dir.join("failed.json"));
+                accept(&mut started, &next);
                 self.active = next;
                 self.notice = None;
                 started
@@ -522,10 +530,15 @@ impl Launcher {
                 eprintln!("{notice}");
                 self.notice = Some(notice);
                 let previous = self.active.clone();
-                self.launch(&previous).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) })
+                self.start(&previous).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) })
             }
         }
     }
+}
+
+fn accept(bridge: &mut Bridge, release: &Release) {
+    bridge.send(&json!({ "type": "bridge-accepted" }));
+    eprintln!("ovis-launcher: the server (pid {}) runs from {}", bridge.child.id(), release.directory.display());
 }
 
 fn backoff(crashes: usize) -> Duration {
