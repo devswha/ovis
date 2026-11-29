@@ -165,7 +165,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "에이전트 {n}개",
   "Chat": "채팅",
   "Agent default": "에이전트 기본값",
-  "Devices and PCs": "기기와 PC",
   "Access token": "접속 토큰",
 
   "Command palette": "패널과 명령 검색",

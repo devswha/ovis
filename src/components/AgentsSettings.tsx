@@ -15,6 +15,7 @@ import { useT } from "../lib/i18n.ts";
 import { loadIntegrations, outcomeFor, type IntegrationsResult } from "../lib/integrations.ts";
 import { lastSeen } from "../lib/lastSeen.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
+import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useSettings } from "../lib/settings.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
 import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
@@ -86,7 +87,8 @@ function LaunchDefaultRows({ agent, model, effort, efforts, onModel, onEffort }:
  * The browser tool this PC's server adds when it starts the agent (shared/browser-tools.ts). The choice is kept on
  * the PC whose page this is, so another PC's agents are not offered it here.
  */
-function BrowserToolRow({ agent }: { agent: BrowserToolAgent }) {
+/** the browser tool an agent drives; Settings → Browser lists it for every agent by the agent's name */
+export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; label?: string }) {
   const { settings, update } = useSettings();
   const t = useT();
   const local = useMachineId() === "local";
@@ -98,7 +100,7 @@ function BrowserToolRow({ agent }: { agent: BrowserToolAgent }) {
     update({ agentBrowserTools: next === "" ? rest : { ...rest, [agent]: next } });
   };
   return (
-    <SettingsRow icon={Globe} label={t("Browser tool")} htmlFor={id} wide
+    <SettingsRow icon={Globe} label={label ?? t("Browser tool")} htmlFor={id} wide
       description={t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
       condition={tool === undefined ? undefined : <code className="settings-integration-command">{browserToolCommand(tool, "").join(" ")}</code>}>
       <SettingsSelect id={id} value={tool ?? ""} onChange={(event) => choose(BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
@@ -247,7 +249,12 @@ function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolea
   }
 }
 
-function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
+/**
+ * One agent: a row that opens its details under it (`accordion`, a phone or a search), or, on a wide page as T3 Code's
+ * Providers, a row of the list (`pick`, `open` its being chosen) beside the chosen one's details (`detail`)
+ */
+function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
+  mode?: "accordion" | "pick" | "detail";
   entry: AgentsPageRow;
   open: boolean;
   onToggle: () => void;
@@ -270,7 +277,7 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
   // an account another tool recorded is listed here, but the agent itself is still to be signed in
   const signedIn = accounts.filter(isSignIn);
   const detailsId = `agents-details-${agent.id}`;
-  const action = usesGeminiApiKey || open || watching || !read || provider === null || (entry.missing !== null && signedIn.length === 0) ? null
+  const action = usesGeminiApiKey || (mode === "accordion" && open) || watching || !read || provider === null || (entry.missing !== null && signedIn.length === 0) ? null
     : again.length === 1 ? <UsageSignInAgain usage={again[0]!} onStarted={onLocalLogin} onFollow={onFollow} />
       : signedIn.length === 0 ? <button type="button" className="btn agents-row-action" aria-label={t("Sign in to {agent}", { agent: agent.name })} onClick={() => provider === "claude" || provider === "codex" ? onFollow({ provider, default: true }) : onAddAccount(provider)}><KeyRound aria-hidden="true" /><span className="agents-row-action-label">{t("Sign in")}</span></button>
         : null;
@@ -278,38 +285,55 @@ function AgentItem({ entry, open, onToggle, allProviders, removed, read, limitsO
   const { settings } = useSettings();
   const launch = agent.id === "claude" ? [settings.claudeLaunchModel, settings.claudeLaunchEffort] : agent.id === "codex" ? [settings.codexLaunchModel, settings.codexLaunchEffort] : null;
   const defaults = launch === null ? null : launch.some((value) => value !== "") ? launch.map((value) => value || t("Agent default")).join(" · ") : t("Agent default");
-  return (
-    <li className="agents-item" data-agent={agent.id} data-section={provider === null ? undefined : `accounts-${provider}`} tabIndex={provider === null ? undefined : -1}>
+  const details = <>
+      {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
+      {!usesGeminiApiKey && provider !== null && (read ? <>
+        {entry.missing !== null && <p className="agents-detail-note settings-condition" role="status">{t("Ovis reads {agent}'s sign-in from the desktop keyring with {command}, which this PC does not have. Install it (the libsecret-tools package on Debian and Ubuntu, libsecret on Fedora and Arch), then open this page again.", { agent: agent.name, command: entry.missing })}</p>}
+        <div className="agents-detail-head">
+          <span>{t("Accounts")} <span className="usage-account-count">{accounts.length}</span></span>
+          {!watching && <button type="button" className="btn btn-ghost" onClick={() => onAddAccount(provider)}><Plus aria-hidden="true" />{t("Add account")}</button>}
+        </div>
+        {(entry.missing === null || accounts.length > 0) && <ProviderAccounts id={provider} providers={allProviders} removed={removed} onLocalLogin={watching ? undefined : onLocalLogin} onFollow={onFollow} />}
+      </> : <p className="agents-detail-note" role="status">{limitsOn ? t("Loading…") : t("Turn on plan limits to see accounts.")}</p>)}
+      {!usesGeminiApiKey && provider === null && signIn !== null && (local && signIn.provider === null
+        ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
+        : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
+      {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
+      {entry.integration !== null
+        ? <div className="settings-card agents-detail-card"><IntegrationRow integration={entry.integration} label={t("Session resume")} /></div>
+        : integrationsRead && <p className="agents-detail-note">{t("herdr has no session resume for {agent}.", { agent: agent.name })}</p>}
+  </>;
+  if (mode === "detail") return (
+    <section className="settings-card agents-detail-panel" data-agent={agent.id} aria-label={agent.name}>
       <div className="agents-summary">
-        <button type="button" className="agents-toggle" aria-expanded={open} aria-controls={open ? detailsId : undefined} onClick={onToggle}>
+        <span className="agents-toggle is-static">
           <AgentMark agent={agent.id} size={22} />
           <span className="agents-summary-text">
             <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
             {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
           </span>
           {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
-          <ChevronDown className="agents-chevron" aria-hidden="true" />
-        </button>
+        </span>
         {action}
       </div>
-      {open && <div className="agents-details" id={detailsId}>
-        {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
-        {!usesGeminiApiKey && provider !== null && (read ? <>
-          {entry.missing !== null && <p className="agents-detail-note settings-condition" role="status">{t("Ovis reads {agent}'s sign-in from the desktop keyring with {command}, which this PC does not have. Install it (the libsecret-tools package on Debian and Ubuntu, libsecret on Fedora and Arch), then open this page again.", { agent: agent.name, command: entry.missing })}</p>}
-          <div className="agents-detail-head">
-            <span>{t("Accounts")} <span className="usage-account-count">{accounts.length}</span></span>
-            {!watching && <button type="button" className="btn btn-ghost" onClick={() => onAddAccount(provider)}><Plus aria-hidden="true" />{t("Add account")}</button>}
-          </div>
-          {(entry.missing === null || accounts.length > 0) && <ProviderAccounts id={provider} providers={allProviders} removed={removed} onLocalLogin={watching ? undefined : onLocalLogin} onFollow={onFollow} />}
-        </> : <p className="agents-detail-note" role="status">{limitsOn ? t("Loading…") : t("Turn on plan limits to see accounts.")}</p>)}
-        {!usesGeminiApiKey && provider === null && signIn !== null && (local && signIn.provider === null
-          ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
-          : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
-        {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
-        {entry.integration !== null
-          ? <div className="settings-card agents-detail-card"><IntegrationRow integration={entry.integration} label={t("Session resume")} /></div>
-          : integrationsRead && <p className="agents-detail-note">{t("herdr has no session resume for {agent}.", { agent: agent.name })}</p>}
-      </div>}
+      <div className="agents-details" id={detailsId}>{details}</div>
+    </section>
+  );
+  return (
+    <li className="agents-item" data-agent={agent.id} data-section={provider === null ? undefined : `accounts-${provider}`} tabIndex={provider === null ? undefined : -1}>
+      <div className="agents-summary">
+        <button type="button" className="agents-toggle" aria-expanded={mode === "accordion" ? open : undefined} aria-pressed={mode === "pick" ? open : undefined} aria-controls={open ? detailsId : undefined} onClick={onToggle}>
+          <AgentMark agent={agent.id} size={22} />
+          <span className="agents-summary-text">
+            <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
+            {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
+          </span>
+          {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
+          {mode === "accordion" && <ChevronDown className="agents-chevron" aria-hidden="true" />}
+        </button>
+        {mode === "accordion" && action}
+      </div>
+      {mode === "accordion" && open && <div className="agents-details" id={detailsId}>{details}</div>}
     </li>
   );
 }
@@ -401,6 +425,9 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
     return () => controller.abort();
   }, [t]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  // a wide page lists the agents beside the chosen one's details; a phone or a search opens each under its row
+  const split = useMediaQuery("(min-width: 900px)") && !searching;
+  const [picked, setPicked] = useState<string | null>(null);
   const toggle = (id: string): void => setOpen((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -422,6 +449,8 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
       : integrationOutcome.kind === "error" ? <p className="settings-hint agents-note" role="alert">{integrationOutcome.message}</p> : null;
 
   const otherIntegrations = page?.otherIntegrations ?? [];
+  const itemProps = { allProviders: providers, removed, read: settings.showUsage && usage.report !== null, limitsOn: settings.showUsage, local, watching, integrationsRead: integrationOutcome?.kind === "list",
+    onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn };
   return (
     <SettingsBare.Provider value={true}>
       {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
@@ -442,10 +471,17 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
         {agents === null ? catalogError === null && <div className="settings-card"><p className="settings-item settings-hint" role="status">{t("Loading…")}</p></div>
           : page === null ? null
             : page.rows.length === 0 ? <div className="settings-card"><p className="settings-item settings-hint">{page.installsUnknown ? t("Ovis cannot tell which agents this PC has. Install them from a terminal on it.") : t("None on this PC yet.")}</p></div>
+              : split ? (() => {
+                const chosen = page.rows.find((entry) => entry.agent.id === picked) ?? page.rows[0]!;
+                return <div className="agents-split">
+                  <ul className="settings-card agents-card agents-pick">
+                    {page.rows.map((entry) => <AgentItem key={entry.agent.id} mode="pick" entry={entry} open={entry === chosen} onToggle={() => setPicked(entry.agent.id)} {...itemProps} />)}
+                  </ul>
+                  <AgentItem key={chosen.agent.id} mode="detail" entry={chosen} open onToggle={() => undefined} {...itemProps} />
+                </div>;
+              })()
               : <ul className="settings-card agents-card">
-                {page.rows.map((entry) => <AgentItem key={entry.agent.id} entry={entry} open={open.has(entry.agent.id)} onToggle={() => toggle(entry.agent.id)}
-                  allProviders={providers} removed={removed} read={settings.showUsage && usage.report !== null} limitsOn={settings.showUsage} local={local} watching={watching} integrationsRead={integrationOutcome?.kind === "list"}
-                  onLocalLogin={onLocalLogin} onAddAccount={(provider) => setDialog({ kind: "add", provider })} onFollow={setSigningIn} />)}
+                {page.rows.map((entry) => <AgentItem key={entry.agent.id} entry={entry} open={open.has(entry.agent.id)} onToggle={() => toggle(entry.agent.id)} {...itemProps} />)}
               </ul>}
         {integrationNote}
       </section>

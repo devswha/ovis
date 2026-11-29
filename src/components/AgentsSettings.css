@@ -308,3 +308,39 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* a wide page: the agents listed beside the chosen one's details (T3 Code's Providers) */
+.agents-split {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.agents-pick .agents-toggle[aria-pressed="true"] {
+  background: var(--bg-hover);
+}
+
+.agents-pick .agents-item:first-child .agents-toggle {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.agents-pick .agents-item:last-child .agents-toggle {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.agents-pick .agents-defaults {
+  display: none;
+}
+
+.agents-detail-panel {
+  min-width: 0;
+}
+
+.agents-toggle.is-static {
+  cursor: default;
+}
+
+.agents-detail-panel > .agents-details {
+  padding-left: var(--space-4);
+}

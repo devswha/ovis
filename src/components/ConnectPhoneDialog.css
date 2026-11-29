@@ -22,6 +22,20 @@
   flex-shrink: 0;
 }
 
+/* in Settings → Devices the ways to connect are the page's first card, the other ways folded under it */
+.connect-inline > .settings-card {
+  padding: var(--space-4);
+  overflow: visible;
+}
+
+.connect-others .connect-tabs-bar {
+  padding: 0 0 var(--space-3);
+}
+
+.connect-others .connect-phone-body {
+  overflow: visible;
+}
+
 /* the tab bar stays put between the header and the body that scrolls */
 .connect-tabs-bar {
   display: flex;

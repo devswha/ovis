@@ -167,7 +167,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "エージェント: {n} 件",
   "Chat": "チャット",
   "Agent default": "エージェントの既定",
-  "Devices and PCs": "デバイスと PC",
   "Access token": "アクセストークン",
 
   "Command palette": "ペインとコマンドを検索",

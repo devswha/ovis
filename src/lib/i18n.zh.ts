@@ -169,7 +169,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "{n} 个代理",
   "Chat": "聊天",
   "Agent default": "Agent 默认",
-  "Devices and PCs": "设备和电脑",
   "Access token": "访问 Token",
 
   "Command palette": "搜索窗格和命令",

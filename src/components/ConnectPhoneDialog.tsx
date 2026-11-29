@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, RefreshCw, Smartphone, X } from "lucide-react";
+import { Check, ChevronRight, Copy, RefreshCw, Smartphone, X } from "lucide-react";
 
 import "./ConnectPhoneDialog.css";
 import "./DevicesPanel.css";
@@ -199,15 +199,22 @@ export interface ConnectPhoneDialogProps {
   onPairingHeld?: (held: boolean) => void;
   onRevokedAll?: () => void;
   onClose: () => void;
+  /**
+   * Drawn in a page instead of over it, where nothing closes it: `first` is the first way alone (the relay where it
+   * has a tab: Settings → Connect devices), `others` the other ways in one fold (Settings → PCs)
+   */
+  inline?: "first" | "others";
 }
 
-export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: givenTailscale = givenPlan, platform: givenPlatform, pairUrl, relay, readOnly, closesGate, canPair, signedIn, accountId = null, provider = null, joinBySignIn, account, onAddPc, machines, onConnectMachine, addsOverSsh = false, accountPcs, pcAddFromAccount, onAccountSetup, onPairingHeld, onRevokedAll, onClose }: ConnectPhoneDialogProps) {
+export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: givenTailscale = givenPlan, platform: givenPlatform, pairUrl, relay, readOnly, closesGate, canPair, signedIn, accountId = null, provider = null, joinBySignIn, account, onAddPc, machines, onConnectMachine, addsOverSsh = false, accountPcs, pcAddFromAccount, onAccountSetup, onPairingHeld, onRevokedAll, onClose, inline }: ConnectPhoneDialogProps) {
   const t = useT();
   const id = useId();
-  const surface = useFocusTrap<HTMLDivElement>(true);
-  useSheetSwipe(surface, onClose);
-  usePhoneSheetBack(() => { onClose(); }, true, true);
+  const inPage = inline !== undefined;
+  const surface = useFocusTrap<HTMLDivElement>(!inPage);
+  useSheetSwipe(surface, inPage ? null : onClose);
+  usePhoneSheetBack(() => { onClose(); }, !inPage, true);
   useEffect(() => {
+    if (inPage) return;
     const onKey = (event: KeyboardEvent): void => {
       if (surface.current === null) return;
       if (event.key !== "Escape" || event.isComposing || nativeModalOver(surface.current)) return;
@@ -218,7 +225,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, surface]);
+  }, [onClose, surface, inPage]);
 
   const phone = useMediaQuery(PHONE_QUERY);
   const touch = useMediaQuery(TOUCH_QUERY);
@@ -239,11 +246,18 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
     window.addEventListener(ACCOUNT_QR_WATCH_EVENT, onWatch);
     return () => window.removeEventListener(ACCOUNT_QR_WATCH_EVENT, onWatch);
   }, [hasAccount]);
-  const tab = chosen !== null && tabs.includes(chosen) ? chosen : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
+  // in the page, the relay (else the first way) is always open and the others are picked inside their fold
+  const firstWay = tabs.includes("relay") ? "relay" : tabs[0] ?? null;
+  const primary = inline === "first" ? firstWay : null;
+  const others = inline === "others" ? tabs.filter((way) => way !== firstWay) : inline === "first" ? [] : tabs;
+  const [othersOpen, setOthersOpen] = useState(asked !== null && asked !== firstWay);
+  const tab = chosen !== null && others.includes(chosen) ? chosen : inPage ? (asked !== null && others.includes(asked) ? asked : others[0] ?? null) : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
   // until the relay's state comes, which tab opens is not known: nothing is mounted, so no pairing code is made unasked
   const waiting = !readOnly && relayPending(relay);
   const opened = useRef(new Set<ConnectTab>());
-  if (tab !== null && !waiting) opened.current.add(tab);
+  if (primary !== null && !waiting) opened.current.add(primary);
+  if (tab !== null && !waiting && (!inPage || othersOpen)) opened.current.add(tab);
+  const shownWay = (way: ConnectTab): boolean => way === primary || (tab === way && (!inPage || othersOpen));
   const label: Record<ConnectTab, string> = { relay: t("Ovis relay"), tailscale: "Tailscale", ssh: "SSH" };
   const { status: portal } = usePortal();
   const local = localWays({ plan, readOnly, canPair, portal });
@@ -258,7 +272,64 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   const codeOnTop = !touch && addsOverSsh && tabs.includes("tailscale") && relay.status?.phase === "online" && relay.status.blocked === null
     && machines.some((machine) => machine.kind === "local" && machine.server_id !== undefined);
   const pairByCode = local.code && <PairByCode shared={sharedCode} phone={phone} />;
-  useTailscaleWatch(!waiting && ((tab === "tailscale" && tailnetStep !== null) || (tab === null && local.tailscaleStep !== null)), setFresh);
+  const noWay = inline === "first" ? primary === null : inline === "others" ? false : tab === null;
+  useTailscaleWatch(!waiting && ((shownWay("tailscale") && tailnetStep !== null) || (noWay && local.tailscaleStep !== null)), setFresh);
+
+  const panel = (way: ConnectTab): ReactNode => {
+    if (!opened.current.has(way) || !tabs.includes(way)) return null;
+    if (way === "tailscale") return (
+      <div key={way} className="connect-tab" data-tab-panel="tailscale" hidden={!shownWay(way)}>
+        {tailnetStep !== null && <div className="connect-tailscale-step" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
+        <TailscaleTab found={found} onAddPc={onAddPc!} />
+      </div>
+    );
+    if (way === "ssh") return (
+      <div key={way} className="connect-tab" data-tab-panel="ssh" hidden={!shownWay(way)}>
+        <SshTab found={found} machines={machines} onAddPc={onAddPc!} onConnectMachine={onConnectMachine} />
+        {codeTab === "ssh" && pairByCode}
+        {portal?.supported === true && <PortalRow readOnly={readOnly} status={portal} />}
+      </div>
+    );
+    return (
+      <div key={way} className="connect-tab" data-tab-panel="relay" hidden={!shownWay(way)}>
+        <RelayTab relay={relay} closesGate={closesGate} signedIn={signedIn} accountId={accountId} provider={provider} joinBySignIn={joinBySignIn} account={account} phone={phone}
+          pcAddFromAccount={pcAddFromAccount} onAccountSetup={onAccountSetup}
+          active={shownWay("relay")} onPairingHeld={onPairingHeld} onRevokedAll={onRevokedAll} machines={machines} onConnectMachine={onConnectMachine} addsOverSsh={addsOverSsh && tabs.includes("tailscale")} pairShared={sharedCode} />
+        {codeTab === "relay" && !codeOnTop && pairByCode}
+        {addsOverSsh && tabs.includes("tailscale") && <ReachablePcList found={found} accountPcs={inAccount} onAddPc={onAddPc!} />}
+      </div>
+    );
+  };
+  // the ways to pick between; in the page only the folded ones
+  const tabsBar = others.length > (inPage ? 1 : 0) && (
+    <div className="connect-tabs-bar">
+      <div className="segmented connect-tabs" role="group" aria-label={t("How to connect")}>
+        {others.map((way) => <button key={way} type="button" aria-pressed={tab === way} data-tab={way} onClick={() => setChosen(way)}>{label[way]}</button>)}
+      </div>
+    </div>
+  );
+
+  if (inPage) return (
+    <section className="settings-section connect-inline" data-section={inline === "first" ? "connect" : "connect-others"} aria-label={inline === "first" ? t("Add a connection") : t("Other ways to connect")}>
+      {inline === "first" && <div className="settings-card connect-phone-body">
+        {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
+        {noWay && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
+        {primary !== null && panel(primary)}
+      </div>}
+      {others.length > 0 && !waiting && (
+        <details className="settings-fold connect-others" open={othersOpen} onToggle={(event) => setOthersOpen(event.currentTarget.open)}>
+          <summary>
+            <ChevronRight className="settings-fold-chevron" aria-hidden="true" />
+            <span className="settings-fold-title">{t("Other ways to connect")}</span>
+          </summary>
+          <div className="settings-fold-body">
+            {tabsBar}
+            <div className="connect-phone-body">{others.map(panel)}</div>
+          </div>
+        </details>
+      )}
+    </section>
+  );
 
   return createPortal(
     <SettingsQuery.Provider value={[]}>
@@ -269,38 +340,11 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
           <button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}><X aria-hidden="true" /></button>
         </header>
         {/* the tabs stay put above the body, which scrolls: a long tab (many PCs) never takes them out of reach */}
-        {tabs.length > 0 && (
-          <div className="connect-tabs-bar">
-            <div className="segmented connect-tabs" role="group" aria-label={t("How to connect")}>
-              {tabs.map((way) => <button key={way} type="button" aria-pressed={tab === way} data-tab={way} onClick={() => setChosen(way)}>{label[way]}</button>)}
-            </div>
-          </div>
-        )}
+        {tabsBar}
         <div className="modal-body connect-phone-body">
           {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
           {tab === null && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
-          {opened.current.has("tailscale") && tabs.includes("tailscale") && (
-            <div className="connect-tab" data-tab-panel="tailscale" hidden={tab !== "tailscale"}>
-              {tailnetStep !== null && <div className="connect-tailscale-step" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
-              <TailscaleTab found={found} onAddPc={onAddPc!} />
-            </div>
-          )}
-          {opened.current.has("ssh") && tabs.includes("ssh") && (
-            <div className="connect-tab" data-tab-panel="ssh" hidden={tab !== "ssh"}>
-              <SshTab found={found} machines={machines} onAddPc={onAddPc!} onConnectMachine={onConnectMachine} />
-              {codeTab === "ssh" && pairByCode}
-              {portal?.supported === true && <PortalRow readOnly={readOnly} status={portal} />}
-            </div>
-          )}
-          {opened.current.has("relay") && tabs.includes("relay") && (
-            <div className="connect-tab" data-tab-panel="relay" hidden={tab !== "relay"}>
-              <RelayTab relay={relay} closesGate={closesGate} signedIn={signedIn} accountId={accountId} provider={provider} joinBySignIn={joinBySignIn} account={account} phone={phone}
-                pcAddFromAccount={pcAddFromAccount} onAccountSetup={onAccountSetup}
-                active={tab === "relay"} onPairingHeld={onPairingHeld} onRevokedAll={onRevokedAll} machines={machines} onConnectMachine={onConnectMachine} addsOverSsh={addsOverSsh && tabs.includes("tailscale")} pairShared={sharedCode} />
-              {codeTab === "relay" && !codeOnTop && pairByCode}
-              {addsOverSsh && tabs.includes("tailscale") && <ReachablePcList found={found} accountPcs={inAccount} onAddPc={onAddPc!} />}
-            </div>
-          )}
+          {(["tailscale", "ssh", "relay"] as const).map(panel)}
         </div>
       </div>
     </div>

@@ -95,7 +95,11 @@ export function changePcDescription(t: Translate, demo: boolean, host: string): 
   return demo ? t("This is the demo. Go back to the app's list of PCs to open yours.") : t("This app shows {address}. Go back to its list of PCs to open another.", { address: host });
 }
 
-export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines, pcSettings, pcSettingsError, onPcSettings, openAddPc, connectPc, onHome, opensAll, withdrawn }: {
+export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRevokedAll, machines, pcSettings, pcSettingsError, onPcSettings, openAddPc, connectPc, onHome, opensAll, withdrawn }: {
+  /** Connect devices (the relay's QR code and code, then the devices connected here) or PCs (the PCs, the account, the other ways to add one) */
+  view: "devices" | "pcs";
+  /** opens another page of Settings on one of its groups: the account, which is the PCs page's */
+  onOpenPage: (page: "pcs", section: string) => void;
   /** closes Settings onto the main screen, after a sign-in in the sheet the setup checklist opened (closedBySignIn) */
   onHome: () => void;
   opensAll?: (() => boolean) | undefined;
@@ -141,8 +145,9 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     return () => window.removeEventListener(ADD_CONNECTION_EVENT, open);
   }, []);
   const searching = useContext(SettingsQuery).length > 0;
+  // the page opens on the ways to connect (the relay's QR code and code first); a search keeps the one button and its sheet
+  const connectInline = !searching;
   const [devicesMore, setDevicesMore] = useState<HTMLDivElement | null>(null);
-  const [devicesCheck, setDevicesCheck] = useState<HTMLDivElement | null>(null);
   const closeConnect = useCallback(() => setConnecting(false), []);
   const pairingHeld = useRef(false);
   const holdPairing = useCallback((held: boolean) => { pairingHeld.current = held; }, []);
@@ -164,7 +169,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const [pcAccount, setPcAccount] = useState<string | null>(null);
   const [pcAddFromAccount, setPcAddFromAccount] = useState<PcAccountStatus["pcAddFromAccount"]>();
   useEffect(() => {
-    if (!connecting && account.account === null) { setPcAccount(null); setPcAddFromAccount(undefined); return; }
+    if (!connecting && !connectInline && account.account === null) { setPcAccount(null); setPcAddFromAccount(undefined); return; }
     let live = true;
     pcAccountStatus(apiFetch).then((status) => {
       if (live) { setPcAccount(status.account); setPcAddFromAccount(status.pcAddFromAccount); }
@@ -172,7 +177,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
       if (live) { setPcAccount(null); setPcAddFromAccount(error instanceof AccountPcError && error.code === "strict" ? "unavailable" : undefined); }
     });
     return () => { live = false; };
-  }, [account.account, connecting]);
+  }, [account.account, connecting, connectInline]);
   const joinBySignIn = account.account !== null && pcAccount === account.account && relay.status?.phase === "online";
   // where Add PC over SSH adds the PC to the account (MachineDialog asks the same), the relay tab lists the PCs to add
   const addsOverSsh = sshAddListed({ pcAddFromAccount, auth, signedInAccount: account.signedIn ? account.account : null, pcAccount });
@@ -180,44 +185,77 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const accountPcs = useMemo(() => account.pcs?.filter((pc) => pc.listed && pc.joined === true).map((pc) => pc.server_id) ?? [], [account.pcs]);
   const openAccount = useCallback(() => {
     setConnecting(false);
+    if (view === "devices") { onOpenPage("pcs", "account"); return; }
     const group = document.querySelector<HTMLElement>('.settings-dialog [data-section="account"]');
     group?.scrollIntoView({ block: "start" });
     group?.querySelector<HTMLElement>("button")?.focus();
-  }, []);
+  }, [view, onOpenPage]);
   const readAccountAgain = useCallback(() => setAccountChecks((count) => count + 1), []);
   const touchPhone = useMediaQuery("(pointer: coarse)");
   const selfRelay = touchPhone && relayOffered(relay) && relay.status?.phase === "online" && !relayReadOnly ? <UseRelayHere /> : null;
+  const connectProps = {
+    asked: connectAsked, plan, tailscale, platform: access?.platform, pairUrl,
+    relay, readOnly: relayReadOnly, closesGate, canPair: auth?.via !== "portal",
+    signedIn: account.signedIn, accountId: account.account, provider: account.provider, joinBySignIn,
+    pcAddFromAccount, onAccountSetup: openAccount,
+    account: accountService !== null && account.reachable ? { service: accountService, onOpen: openAccount, onSignedIn: (home: boolean) => {
+      readAccountAgain();
+      const closed = closedBySignIn(home, connectAsked);
+      if (closed !== "nothing") setConnecting(false);
+      if (closed === "settings") onHome();
+    }, ...(opensAll === undefined ? {} : { opensAll }) } : null,
+    onAddPc: (preset?: AddPcPreset) => { setConnecting(false); openAddPc(preset); }, machines, addsOverSsh, accountPcs,
+    onConnectMachine: (machine: Machine) => { setConnecting(false); connectPc(machine); },
+    onPairingHeld: holdPairing, onRevokedAll,
+  };
+  const watching = auth?.role === "watch";
+  const accountGroups = <>
+    {/* a PC page the hosted app opened has no PC sign-in of its own: the hosted one, with its Sign out and Manage account */}
+    {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={watching} />}
+    <AccountSection watching={watching} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
+  </>;
+
+  if (view === "pcs") return (
+    <>
+      {accountGroups}
+      {/* the PCs: this one atop the others, each with how it is reached; adding one is the ways folded under them */}
+      <SettingsGroup section="pcs">
+        <div className="settings-item my-devices">
+          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={watching} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} />
+          {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
+        </div>
+        <DamagedPcFiles pcSettings={pcSettings} />
+      </SettingsGroup>
+      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="others" onClose={closeConnect} />}
+      <SettingsFold kind="more" keys={["pcLoad"]}>
+        <SidebarPcsGroup machines={machines} />
+        <RemotePcsMore machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={onPcSettings} />
+      </SettingsFold>
+    </>
+  );
+
   return (
     <>
-      {/* the account first: the sign-in the relay depends on is not left in More settings */}
-      {/* a PC page the hosted app opened has no PC sign-in of its own: the hosted one, with its Sign out and Manage account */}
-      {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={auth?.role === "watch"} />}
-      <AccountSection watching={auth?.role === "watch"} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
+      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="first" onClose={closeConnect} />}
+      {/* the account is the PCs page's; it is read here too, unseen, for the relay's QR code it decides (the sign-in, the account's PCs) */}
+      <div hidden>{accountGroups}</div>
 
-      {/* what is connected to this PC: its name atop one list of the other PCs, phones and browsers, the one in use first */}
+      {/* what is connected to this PC: its phones and browsers, the one in use first */}
       <SettingsGroup section="devices">
         <ListReason />
         <OwnJoins />
         <div className="settings-item my-devices">
-          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} onAccountChanged={readAccountAgain} watching={auth?.role === "watch"} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} selfAction={setDevicesCheck}>
-            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} checkSlot={devicesCheck} />
-          </MyPcRows>
-          {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
+          <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
         </div>
-        {/* how anything else gets connected: one button, its sheet picks the way; a search finds it as a row by every way it holds */}
-        {searching ? (
+        {/* a search finds the ways to connect as a row by every way it holds, and opens them in their sheet */}
+        {searching && (
           <SettingsRow label={t("Add a connection")} keywords={t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH Portal add PC remote PCs")}>
             <button type="button" className="btn btn-primary" onClick={() => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); }}><Plus aria-hidden="true" />{t("Add a connection")}</button>
           </SettingsRow>
-        ) : (
-          <div className="settings-item devices-add">
-            <button type="button" className="btn btn-primary" onClick={() => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); }}><Plus aria-hidden="true" />{t("Add a connection")}</button>
-          </div>
         )}
-        <DamagedPcFiles pcSettings={pcSettings} />
       </SettingsGroup>
 
-      <SettingsFold kind="more" keys={["keepScreenOn", "pcLoad"]}>
+      <SettingsFold kind="more" keys={["keepScreenOn"]}>
         {(nativeApp || relayPc !== null) && (
           <SettingsGroup title={t("This app")} section="this-app">
             {nativeApp && (
@@ -259,26 +297,10 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
           </SettingsRow>
         </SettingsGroup>
         {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} onReset={() => setIdentityResets((count) => count + 1)} />}
-        <SidebarPcsGroup machines={machines} />
         <AccessFacts facts={security} />
-        <RemotePcsMore machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={onPcSettings} />
       </SettingsFold>
 
-      {connecting && (
-        <ConnectPhoneDialog asked={connectAsked} plan={plan} tailscale={tailscale} platform={access?.platform} pairUrl={pairUrl}
-          relay={relay} readOnly={relayReadOnly} closesGate={closesGate} canPair={auth?.via !== "portal"}
-          signedIn={account.signedIn} accountId={account.account} provider={account.provider} joinBySignIn={joinBySignIn}
-          pcAddFromAccount={pcAddFromAccount} onAccountSetup={openAccount}
-          account={accountService !== null && account.reachable ? { service: accountService, onOpen: openAccount, onSignedIn: (home) => {
-            readAccountAgain();
-            const closed = closedBySignIn(home, connectAsked);
-            if (closed !== "nothing") setConnecting(false);
-            if (closed === "settings") onHome();
-          }, ...(opensAll === undefined ? {} : { opensAll }) } : null}
-          onAddPc={(preset) => { setConnecting(false); openAddPc(preset); }} machines={machines} addsOverSsh={addsOverSsh} accountPcs={accountPcs}
-          onConnectMachine={(machine) => { setConnecting(false); connectPc(machine); }}
-          onPairingHeld={holdPairing} onRevokedAll={onRevokedAll} onClose={closeConnect} />
-      )}
+      {connecting && !connectInline && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}
     </>
   );
 }
