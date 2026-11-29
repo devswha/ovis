@@ -15,10 +15,17 @@ describe("the composer's model switch", () => {
   let agent: PaneModelState;
   let takesChange: boolean;
   let reports: ConversationMetadata | null;
+  /** what the agent answers a change with instead of taking it */
+  let refuses: string | null;
+  /** a change is answered once this settles */
+  let holds: Promise<void> | null;
+  let changes: number;
+  /** the name the pill draws its model by */
+  let drawn: string | null;
 
   function Pill({ kind, status }: { kind: string; status: string }) {
     const control = usePaneModel(PANE, kind, reports, true, status);
-    return <ModelSwitch control={control}>{`${control.shown.model ?? "none"} ${control.shown.effort ?? "none"}`}</ModelSwitch>;
+    return <ModelSwitch control={control} name={drawn}>{`${control.shown.model ?? "none"} ${control.shown.effort ?? "none"}`}</ModelSwitch>;
   }
 
   beforeEach(() => {
@@ -36,11 +43,18 @@ describe("the composer's model switch", () => {
     };
     takesChange = true;
     reports = null;
+    refuses = null;
+    holds = null;
+    changes = 0;
+    drawn = null;
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
       if (pathname !== "/api/pane/model") return new Response(null, { status: 404 });
       if (!takesChange) return Response.json({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } }, { status: 404 });
       if (init?.method !== "POST") return Response.json(agent);
+      changes += 1;
+      await holds;
+      if (refuses !== null) return Response.json({ error: { code: "model_change_failed", message: refuses } }, { status: 409 });
       const { pane_id: _, ...change } = JSON.parse(String(init.body)) as { pane_id: string; model?: string; effort?: string };
       agent = { ...agent, current: { ...agent.current, ...change } };
       return Response.json({ ...agent, applied: true });
@@ -90,6 +104,20 @@ describe("the composer's model switch", () => {
     expect(checks(efforts())).toEqual([["low", "false"], ["high", "true"]]);
   });
 
+  it("lists the model the agent runs first, by its id and with the check, where its list does not name it", async () => {
+    agent = { ...agent, current: { model: "axwith/gpt-6-luna", effort: "high" } };
+    await open();
+    expect(checks(models())).toEqual([["axwith/gpt-6-luna", "true"], ["Opus 5.5", "false"], ["Sonnet 5", "false"]]);
+  });
+
+  it("draws the words alone, with nothing to press, once the agent leaves nothing to choose", async () => {
+    await show();
+    agent = { ...agent, models: [{ id: "opus", label: "Opus 5.5" }], efforts: [] };
+    await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
+    await until(() => switches() === 0);
+    expect(page.one(".composer-model-info").tagName).toBe("SPAN");
+  });
+
   it("draws no reasoning column for an agent that reports no efforts", async () => {
     agent = { ...agent, efforts: [], current: { model: "opus", effort: null } };
     await open();
@@ -111,6 +139,17 @@ describe("the composer's model switch", () => {
     agent = { ...agent, current: { model, effort: "high" } };
     await open();
     expect(all(".composer-model-head-model")[0]?.textContent).toBe(named);
+  });
+
+  it.each([
+    ["as the pill draws it, where the conversation spells that model without the agent's provider", "claude-opus-5-5", "Opus 5.5", "Opus 5.5"],
+    ["by its listed name, where the pill draws another model", "claude-sonnet-4", "Sonnet 4", "Claude Opus 5.5"],
+  ] as const)("names the model the levels are of in their head, %s", async (_name, conversation, pillName, head) => {
+    agent = { ...agent, models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
+    reports = { model: conversation, reasoning_effort: "high" };
+    drawn = pillName;
+    await open();
+    expect(all(".composer-model-head-model")[0]?.textContent).toBe(head);
   });
 
   it.each([
@@ -168,7 +207,7 @@ describe("the composer's model switch", () => {
   });
 
   it("lists the rest on Show more, and hands its focus to the model that takes its place", async () => {
-    agent = { ...agent, models: NINE };
+    agent = { ...agent, models: NINE, current: { model: NINE[0]!.id, effort: "high" } };
     await open();
     more()?.focus();
     await press(more());
@@ -184,6 +223,47 @@ describe("the composer's model switch", () => {
     await press(row());
     await until(() => pill().textContent === runs);
     expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
+  });
+
+  it.each([
+    ["model", () => models()[0]],
+    ["level", () => efforts()[1]],
+  ] as const)("closes without a request on the %s already in force", async (_what, row) => {
+    await open();
+    await press(row());
+    expect([document.querySelectorAll(".composer-model-menu").length, changes]).toEqual([0, 0]);
+  });
+
+  it("keeps the model's name as the conversation gives it through a change of level", async () => {
+    reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
+    await open();
+    await press(efforts()[0]);
+    await until(() => pill().getAttribute("aria-busy") === null && changes === 1);
+    expect(pill().textContent).toBe("claude-opus-5-5 low");
+  });
+
+  it("opens nothing while a change is out", async () => {
+    let answer = (): void => {};
+    holds = new Promise<void>((resolve) => { answer = resolve; });
+    await open();
+    await press(models()[1]);
+    await until(() => pill().getAttribute("aria-busy") === "true");
+    await press(pill());
+    expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
+    answer();
+    await until(() => pill().textContent === "sonnet high");
+  });
+
+  it("says in the panel what the agent refused, and settles the alert as that panel closes", async () => {
+    refuses = "Codex refused the change";
+    await open();
+    await press(models()[1]);
+    await until(() => pill().classList.contains("is-failed"));
+    await press(pill());
+    await until(() => menu() !== null);
+    expect([all(".composer-model-refused")[0]?.textContent, pill().classList.contains("is-failed")]).toEqual(["Codex refused the change", true]);
+    await press(pill());
+    expect([document.querySelectorAll(".composer-model-menu").length, pill().classList.contains("is-failed")]).toEqual([0, false]);
   });
 
   it("takes the first match on Enter in the field", async () => {

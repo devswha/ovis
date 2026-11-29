@@ -36,6 +36,33 @@
   outline-offset: var(--ring-offset);
 }
 
+/* while a change is out the button opens nothing: a second choice would not be sent */
+.composer-model-switch[aria-disabled="true"] {
+  cursor: progress;
+}
+
+/* under a finger the button answers a touch target tall while the pill is drawn no taller: the pill lets through what
+   stands over and under it (its ends still cut what is too wide), and a touch on those rows is the button's */
+@media (pointer: coarse) {
+  .composer-pill:has(.composer-model-switch) {
+    overflow: clip visible;
+  }
+
+  .composer-status:not([data-model="out"]) .composer-model-switch {
+    position: relative;
+  }
+
+  .composer-status:not([data-model="out"]) .composer-model-switch::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
+  }
+}
+
 .composer-pill:has(.composer-model-switch:focus-visible),
 .composer-status:has(.composer-model-switch:focus-visible),
 .composer-status[data-hint] > .composer-status-meta:has(.composer-model-switch:focus-visible) {
@@ -97,10 +124,40 @@
   --model-pitch: calc(var(--model-row) + var(--space-half));
   position: fixed;
   z-index: calc(var(--z-drawer) + 1);
-  flex-direction: row;
   width: max-content;
   max-width: calc(100vw - var(--space-4));
   padding: 0;
+}
+
+/* why the agent did not take the last change, over both lists in the panel its alerted pill opens: a touch has no
+   tooltip to read it from. It takes the panel's width and never sets it */
+.composer-model-refused {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 0;
+  min-width: 100%;
+  margin: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border-bottom: var(--hairline) solid var(--border);
+  color: var(--status-blocked);
+  font-size: var(--fs-md);
+  line-height: var(--lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.composer-model-refused svg {
+  flex: none;
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+}
+
+/* the parts, side by side under what stands over both of them */
+.composer-model-parts {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .composer-model-models,
@@ -176,6 +233,13 @@
 
 .composer-model-search .input:focus-visible {
   outline: none;
+}
+
+/* the browser's own cancel glyph is not this app's: the field is cleared by its keys */
+.composer-model-search .input::-webkit-search-cancel-button,
+.composer-model-search .input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 /* the field's focus is the rule under it, in the accent and as thick as a ring */
@@ -295,8 +359,11 @@
    models' rows give way first (the shrink factor: all of what is missing, down to their floor), then the levels' */
 @media (max-width: 640px) {
   .menu.composer-model-menu {
-    flex-direction: column;
     width: min(var(--menu-w-wide), calc(100vw - var(--space-4)));
+  }
+
+  .composer-model-parts {
+    flex-direction: column;
   }
 
   .composer-model-models {
@@ -314,5 +381,18 @@
   .composer-model-models + .composer-model-efforts {
     border-top: var(--hairline) solid var(--border);
     border-left: 0;
+  }
+}
+
+/* a phone whose field has the focus has its keyboard over half the screen, and what is typed is looked for among the
+   models: there the levels give way first, down to a row and a half under their head, and then the models */
+@media (max-width: 640px) and (pointer: coarse) {
+  .composer-model-menu:has(.composer-model-search:focus-within) .composer-model-models {
+    flex-shrink: 1;
+  }
+
+  .composer-model-menu:has(.composer-model-search:focus-within) .composer-model-efforts {
+    flex-shrink: 999;
+    min-height: calc(var(--space-2-5) + var(--model-row) + var(--hairline) + var(--model-pitch) * min(var(--effort-count), 1.5) - var(--space-half) + var(--space-2-5) + var(--space-1-5));
   }
 }
