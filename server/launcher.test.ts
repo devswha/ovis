@@ -123,12 +123,17 @@ async function launch({ saved }: { saved?: (state: string) => string } = {}): Pr
   return run;
 }
 
+const gone = (pid: number) => { try { process.kill(pid, 0); return false; } catch { return true; } };
+
 afterEach(async () => {
   for (const run of runs.splice(0)) {
     run.launcher.kill("SIGKILL");
     await run.launcher.exited;
-    for (const event of seen(run)) if (event.pid) try { process.kill(event.pid, "SIGKILL"); } catch {}
-    rmSync(run.dir, { recursive: true, force: true });
+    const pids = [...new Set(seen(run).flatMap((event) => event.pid ? [event.pid] : []))];
+    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
+    // Windows keeps a folder busy while a process that ran in it is still going away
+    await until(() => pids.every(gone), "the run's servers to exit");
+    rmSync(run.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
