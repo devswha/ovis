@@ -1,0 +1,92 @@
+/**
+ * The updater of a server the Rust launcher started (crates/ovis-launcher): the same Updater
+ * server/supervisor.ts runs, run here in the server so that nothing beside the launcher stays resident.
+ * It speaks to the update API as the supervisor's IPC does (server/update-api.ts SupervisorChannel). An
+ * install hands the release it built to the launcher (`activate`), which starts it, records it in
+ * current.json once it answers, and otherwise starts this release again, told why (OVIS_UPDATE_NOTICE)
+ * with the revision in failed.json. This server is stopped either way, so nothing after the hand-over runs here.
+ */
+import { readdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DEFAULT_PORT } from "../shared/protocol.ts";
+import { readUpdateIpcRequest } from "../shared/update.ts";
+import { COMPILED, ROOT } from "./entries.ts";
+import { installMissingRustHost } from "./rust-host-install.ts";
+import type { SupervisorChannel } from "./update-api.ts";
+import { defaultStateDir, updateStateDir } from "./update-state.ts";
+import { installedBinaryAt, pluginBinaryOf, updateChannel, Updater, type Release } from "./updater.ts";
+
+type Env = Record<string, string | undefined>;
+
+/** Asks the launcher to run `release`: settles only when it refuses, since a launcher that takes it stops this server. */
+function handOver(release: Release): Promise<void> {
+  return new Promise((_resolve, reject) => {
+    const refused = (message: unknown) => {
+      const told = message as { type?: unknown; error?: unknown } | null;
+      if (told?.type !== "activate-refused") return;
+      process.off("message", refused);
+      reject(new Error(`The launcher did not start the update: ${String(told.error)}`));
+    };
+    process.on("message", refused);
+    if (!process.send?.({ type: "activate", release })) {
+      process.off("message", refused);
+      reject(new Error("The launcher is gone, so the update was not started."));
+    }
+  });
+}
+
+/** Releases this updater built that nothing runs now: one an update failed to start, or one an update replaced. */
+function dropOtherReleases(stateDir: string, active: Release | null): void {
+  try {
+    for (const entry of readdirSync(stateDir, { withFileTypes: true })) {
+      const directory = join(stateDir, entry.name);
+      if (entry.isDirectory() && entry.name.startsWith("release-") && directory !== active?.directory) rmSync(directory, { recursive: true, force: true });
+    }
+  } catch (error) { console.error("Old update folders were not removed:", error); }
+}
+
+export function launcherUpdates(env: Env = process.env): SupervisorChannel {
+  const root = resolve(env["OVIS_SOURCE_ROOT"] || ROOT);
+  const port = Number(env["PORT"] || DEFAULT_PORT);
+  const appStateDir = resolve(env["OVIS_STATE_DIR"] || defaultStateDir(env));
+  const stateDir = updateStateDir(root, port, appStateDir);
+  const listeners: ((message: unknown) => void)[] = [];
+  const publish = () => {
+    if (updater.status.phase === "error") console.error(`Update failed: ${updater.status.error}`);
+    const message = { type: "update-status", status: { ...updater.status, revision_bound_install: true }, notes: updater.notes, installed: updater.installed };
+    for (const listener of listeners) listener(message);
+  };
+  const pluginRoot = env["HERDR_PLUGIN_ROOT"];
+  const updater = new Updater({ root, stateDir, autoUpdate: env["OVIS_AUTO_UPDATE"] === "1", publish,
+    channel: () => updateChannel(env, appStateDir),
+    pluginCheckout: pluginRoot !== undefined && resolve(pluginRoot) === root,
+    pluginBinary: pluginBinaryOf(env["OVIS_PLUGIN_CHECKOUT"], COMPILED),
+    installedBinary: installedBinaryAt(root, COMPILED),
+    notice: env["OVIS_UPDATE_NOTICE"] || undefined,
+    activate: (next) => handOver(next),
+  });
+  // the launcher accepts this server once its health check passed: an install before then would stop it under the check
+  const accepted = Promise.withResolvers<void>();
+  process.on("message", (message: unknown) => {
+    if ((message as { type?: unknown } | null)?.type === "bridge-accepted") accepted.resolve();
+  });
+  const rustHost = new AbortController();
+  process.once("SIGTERM", () => { updater.stop(); rustHost.abort(); });
+  const ready = updater.initialize().then(async (active) => {
+    if (updater.status.managed) dropOtherReleases(stateDir, active?.directory === root ? null : active);
+    await accepted.promise;
+    updater.start();
+    if (active && active.directory !== root) void installMissingRustHost(active.directory, rustHost.signal);
+    console.log(`Managed updates: ${updater.status.auto_update ? "automatic install" : "automatic checks, install from Settings"}`);
+  }, (error: unknown) => console.error("The updater did not start:", error));
+  return {
+    send(message: unknown) {
+      if ((message as { type?: unknown } | null)?.type === "update-status-request") { void ready.then(publish); return; }
+      const request = readUpdateIpcRequest(message);
+      if (!request) return;
+      if (request.command === "cancel") updater.cancel(request.install_id);
+      else void ready.then(() => updater.request(request.command, true, request.command === "install" ? request.expected_revision : undefined, request.command === "install" ? request.install_id : undefined));
+    },
+    onMessage(listener) { listeners.push(listener); },
+  };
+}
