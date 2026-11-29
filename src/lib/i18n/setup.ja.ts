@@ -4,6 +4,10 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
+  "Apply": "適用",
+  "Ask before shell commands": "シェルコマンドの前に確認",
+  "Skip confirmations for every agent": "すべてのエージェントで確認をスキップ",
+  "Demo: not saved yet": "デモ: まだ保存されません",
   "Executable": "実行ファイル",
   "Version": "バージョン",
   "Using a Gemini API key": "Gemini API キーを使用中",

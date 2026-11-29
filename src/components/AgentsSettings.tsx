@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users, Zap } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, ShieldOff, SquareTerminal, Tag, Users, Zap } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, isBrowserToolAgent, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
@@ -44,11 +44,11 @@ export interface AgentsSettingsProps {
   onOpenGuide: () => void;
 }
 
-function claudeModeName(mode: ClaudeLaunchMode, t: Translate): string {
+export function claudeModeName(mode: ClaudeLaunchMode, t: Translate): string {
   return mode === "acceptEdits" ? t("Accept edits") : mode === "auto" ? t("Auto") : mode === "plan" ? t("Plan")
     : mode === "dontAsk" ? t("Don't ask") : mode === "bypassPermissions" ? t("Bypass permissions") : t("Agent default");
 }
-function codexModeName(mode: CodexLaunchMode, t: Translate): string {
+export function codexModeName(mode: CodexLaunchMode, t: Translate): string {
   return mode === "readOnly" ? t("Read only") : mode === "auto" ? t("Auto") : mode === "fullAccess" ? t("Full access") : t("Agent default");
 }
 
@@ -253,8 +253,10 @@ function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolea
  * One agent: a row that opens its details under it (`accordion`, a phone or a search), or, on a wide page as T3 Code's
  * Providers, a row of the list (`pick`, `open` its being chosen) beside the chosen one's details (`detail`)
  */
-function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
+function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow, piAsk, onPiAsk }: {
   mode?: "accordion" | "pick" | "detail";
+  piAsk: boolean;
+  onPiAsk: (ask: boolean) => void;
   entry: AgentsPageRow;
   open: boolean;
   onToggle: () => void;
@@ -299,6 +301,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
         ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
         : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
       {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
+      {agent.id === "pi" && <PiApprovalRow ask={piAsk} onAsk={onPiAsk} />}
       {local && <AgentRuntimeRows agent={agent} />}
       {entry.integration !== null
         ? <div className="settings-card agents-detail-card"><IntegrationRow integration={entry.integration} label={t("Session resume")} /></div>
@@ -365,6 +368,20 @@ function PlanLimits({ watching }: { watching: boolean }) {
   );
 }
 
+/**
+ * pi's ask before a shell command (#5029, not merged yet): the demo keeps the switch on this page only, said by its mark
+ */
+function PiApprovalRow({ ask, onAsk }: { ask: boolean; onAsk: (ask: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="settings-card agents-detail-card">
+      <SettingsRow icon={ShieldCheck} label={t("Ask before shell commands")} condition={<span className="settings-condition">{t("Demo: not saved yet")}</span>}>
+        <Toggle label={t("Ask before shell commands")} checked={ask} onChange={onAsk} />
+      </SettingsRow>
+    </div>
+  );
+}
+
 /** the agent's binary and version as this PC found them, read only (T3 Code's provider page) */
 function AgentRuntimeRows({ agent }: { agent: AgentCatalogRow }) {
   const t = useT();
@@ -382,7 +399,7 @@ function SectionHead({ children }: { children?: ReactNode }) {
 
 export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onOpenPane, onOpenGuide }: AgentsSettingsProps) {
   const t = useT();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
   const api = useMachineApi();
   const machineId = useMachineId();
@@ -440,6 +457,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
   // a wide page lists the agents beside the chosen one's details; a phone or a search opens each under its row
   const split = useMediaQuery("(min-width: 900px)") && !searching;
   const [picked, setPicked] = useState<string | null>(null);
+  const [piAsk, setPiAsk] = useState(true);
   const toggle = (id: string): void => setOpen((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -462,7 +480,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
 
   const otherIntegrations = page?.otherIntegrations ?? [];
   const itemProps = { allProviders: providers, removed, read: settings.showUsage && usage.report !== null, limitsOn: settings.showUsage, local, watching, integrationsRead: integrationOutcome?.kind === "list",
-    onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn };
+    onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn, piAsk, onPiAsk: setPiAsk };
   return (
     <SettingsBare.Provider value={true}>
       {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
@@ -470,6 +488,12 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
       {!watching && local && <SettingsGroup section="guide">
         <SettingsRow icon={Compass} label={t("Setup guide")} description={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}>
           <button type="button" className="btn" onClick={() => { onOpenGuide(); openSetupGuide(); }}>{t("Open setup guide")}</button>
+        </SettingsRow>
+      </SettingsGroup>}
+
+      {!watching && <SettingsGroup section="skip-all">
+        <SettingsRow icon={ShieldOff} label={t("Skip confirmations for every agent")}>
+          <button type="button" className="btn" onClick={() => { update({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess" }); setPiAsk(false); }}>{t("Apply")}</button>
         </SettingsRow>
       </SettingsGroup>}
 

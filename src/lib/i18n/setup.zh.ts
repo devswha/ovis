@@ -4,6 +4,10 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
+  "Apply": "应用",
+  "Ask before shell commands": "执行 shell 命令前询问",
+  "Skip confirmations for every agent": "所有代理都跳过确认",
+  "Demo: not saved yet": "演示：尚未保存",
   "Executable": "可执行文件",
   "Version": "版本",
   "Using a Gemini API key": "正在使用 Gemini API 密钥",

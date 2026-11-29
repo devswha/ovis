@@ -4,6 +4,10 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETUP_KO: Record<string, string> = {
+  "Apply": "적용",
+  "Ask before shell commands": "셸 명령 전에 묻기",
+  "Skip confirmations for every agent": "모든 에이전트를 확인 건너뛰기로",
+  "Demo: not saved yet": "데모: 아직 저장 안 됨",
   "Executable": "실행 파일",
   "Version": "버전",
   "Using a Gemini API key": "Gemini API 키 사용 중",
