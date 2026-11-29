@@ -23,7 +23,7 @@ describe("fork settings compatibility", () => {
     expect(DEFAULT_SETTINGS.phoneTabs).toBe("row");
     expect(loadSettings().keyBarItems).not.toContainEqual({ type: "modifier", modifier: "super" });
     expect(loadSettings()).toMatchObject({ phoneTabs: "row",
-      squareCorners: false, moreViewToggle: false, agentFriends: false, foldSubAgents: false, hideBrand: false,
+      squareCorners: false, moreViewToggle: false, agentFriends: false, friendBadge: false, foldSubAgents: false, hideBrand: false,
       piModelPicker: false, chatMotion: false, piLiveVoice: false,
       computerView: false, pullRequests: false, readAloud: false });
   });
@@ -32,7 +32,7 @@ describe("fork settings compatibility", () => {
     const raw = JSON.stringify({ contextCircle: true, speechVoice: "af_heart", openLiveWork: true });
     records.set("ovis:settings", raw);
     expect(loadSettings()).toMatchObject({ phoneTabs: "header",
-      squareCorners: true, moreViewToggle: true, agentFriends: true, foldSubAgents: true, hideBrand: true,
+      squareCorners: true, moreViewToggle: true, agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true,
       piModelPicker: true, chatMotion: true, piLiveVoice: true,
       computerView: true, pullRequests: true, readAloud: true });
     expect(loadSettings().keyBarItems).toContainEqual({ type: "modifier", modifier: "super" });

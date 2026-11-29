@@ -19,6 +19,7 @@ export interface ForkSettings {
   squareCorners: boolean;
   moreViewToggle: boolean;
   agentFriends: boolean;
+  friendBadge: boolean;
   foldSubAgents: boolean;
   hideBrand: boolean;
   piModelPicker: boolean;
@@ -35,7 +36,7 @@ export interface ForkSettings {
 export const FORK_DEFAULTS: ForkSettings = {
   followOmarchy: false, openLiveWork: true,
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
-  squareCorners: false, moreViewToggle: false, agentFriends: false,
+  squareCorners: false, moreViewToggle: false, agentFriends: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
   piModelPicker: false, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false,
@@ -79,7 +80,7 @@ export function migrateForkSettings(raw: unknown): unknown {
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
   return { phoneTabs: "header", ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
-    agentFriends: true, foldSubAgents: true, hideBrand: true, piModelPicker: true, chatMotion: true,
+    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, piModelPicker: true, chatMotion: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }
 

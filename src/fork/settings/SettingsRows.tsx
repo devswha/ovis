@@ -3,7 +3,7 @@ import { isPiVoice, PI_VOICES } from "../../../shared/pi-voice.ts";
 import { SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BadgeCheck, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { NAVIGATIONS, type ForkSettings } from "./settings.ts";
@@ -38,6 +38,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
     </SettingsGroup>
     <SettingsGroup title={t("Agents")} section="fork-agents">
       {toggle("agentFriends", t("Agent friends"), Smile, t("Each agent has a friend's face and name in the lists and its alerts."))}
+      {toggle("friendBadge", t("Harness badge"), BadgeCheck, t("Each friend wears its agent's harness logo on its corner."))}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show a sub-agent icon."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>

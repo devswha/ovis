@@ -1,9 +1,14 @@
+/* A friend fills its slot. The slot names the largest square it has in --friend-box (the 22px is for a slot that
+   names none); a slot narrower than that (a glyph, the header's mark) also names its width in --friend-slot, and the friend spills
+   evenly into the padding and gap around it, so the text beside it stays where it was. See "Slots" below. */
 .agent-friend {
+  --friend-size: var(--friend-box, 22px);
   position: relative;
   display: inline-block;
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
+  width: var(--friend-size);
+  height: var(--friend-size);
+  margin: calc((var(--friend-slot, var(--friend-size)) - var(--friend-size)) / 2);
   transform-origin: 50% 100%;
 }
 
@@ -15,6 +20,32 @@
   -webkit-user-drag: none;
 }
 
+/* Harness badge: the agent's mark on the friend's bottom-right corner, about 40% of the friend. It stays inside
+   the friend's box, which a slot may clip (a header, a tab). */
+.agent-friend-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  box-sizing: border-box;
+  width: 40%;
+  aspect-ratio: 1;
+  padding: 6%;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  line-height: 0;
+}
+
+/* the mark fills the badge; the max-size keeps a list's own size for its marks (the inbox's tile) from outgrowing it */
+.agent-friend .agent-friend-badge > .agent-mark,
+.agent-friend .agent-friend-badge svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+
 .agent-friend.is-working { animation: friend-bounce 1.1s steps(6) infinite; }
 /* a done agent hops and waves once, then rests: an idle screen holds no running animation (IS-018) */
 .agent-friend.is-done { animation: friend-hop 0.5s ease-out 2, friend-wave 1.6s steps(8) 1s 1; }
@@ -22,29 +53,55 @@
 
 .is-offline .agent-friend { opacity: 0.45; filter: grayscale(1); animation: none; }
 
+/* The motion stays within the box (percentages are of the friend's own size): a slot that clips, such as a tab, keeps it whole.
+   The wave lifts the friend by what its tilt lowers a bottom corner (half the width times sin 4deg), so the badge stays in. */
 @keyframes friend-bounce {
   0%, 100% { transform: translateY(0) scale(1, 1); }
-  45% { transform: translateY(-2px) scale(0.97, 1.03); }
-  90% { transform: translateY(0) scale(1.04, 0.96); }
+  45% { transform: translateY(-4%) scale(0.96, 1); }
+  90% { transform: translateY(0) scale(1, 0.94); }
 }
 
 @keyframes friend-hop {
   0%, 100% { transform: translateY(0); }
-  40% { transform: translateY(-5px); }
+  40% { transform: translateY(-6%); }
 }
 
 @keyframes friend-wave {
   0%, 60%, 100% { transform: rotate(0); }
-  15%, 45% { transform: rotate(-9deg); }
-  30% { transform: rotate(9deg); }
+  15%, 45% { transform: translateY(-3.5%) rotate(-4deg); }
+  30% { transform: translateY(-3.5%) rotate(4deg); }
 }
 
 @keyframes friend-wobble {
   0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-1px); }
-  75% { transform: translateX(1px); }
+  25% { transform: translateX(-3%); }
+  75% { transform: translateX(3%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .agent-friend, .agent-friend.is-working, .agent-friend.is-done, .agent-friend.is-blocked { animation: none; }
 }
+
+/* Slots: where a friend stands, and the largest square each has from its own row or glyph geometry. */
+
+/* a sidebar row's picture: its column wide, its row high; a two-line agent row is taller than the column is wide */
+.sidebar-mark { --friend-box: min(var(--side-box), var(--side-row)); }
+.agents-sidebar:not(.is-one-line) .agent-row > .sidebar-mark { --friend-box: var(--side-box); }
+
+/* a round or square avatar box is the friend's whole box */
+:is(.inbox-avatar-face, .droplet-mark, .palette-mark) > .agent-friend { width: 100%; height: 100%; }
+/* the header clips what leaves its line (.context): its friend stands on the line's floor with 2px of headroom for its
+   motion, and keeps the 22px of width its mark's column always had, whatever the density or font size */
+.context-title { --friend-slot: 22px; --friend-box: calc(var(--context-line) - 2px); }
+.context-title > .agent-friend { align-self: flex-end; margin-block: 0; }
+
+/* a glyph beside text keeps its width and spills 3px each way into the padding and gap around it */
+.tab-strip-faces, .tab-sheet-marks, .menu-item, .row-sheet-item { --friend-box: calc(var(--friend-slot) + 2 * var(--space-px-3)); }
+.tab-strip-faces, .tab-sheet-marks { --friend-slot: 18px; }
+.menu-item, .row-sheet-item { --friend-slot: var(--icon-size-md); }
+.chat-empty { --friend-slot: var(--avatar-size); --friend-box: calc(var(--friend-slot) + 2 * var(--space-2)); }
+
+/* a split tab's two friends overlap by half, and the pair keeps the room its two small ones took; the first stands
+   in front, so the second does not cover its badge */
+.tab-strip-faces.is-split { --friend-slot: 13px; --friend-box: 22px; }
+.tab-strip-faces.is-split > .agent-friend:first-child { z-index: 1; }

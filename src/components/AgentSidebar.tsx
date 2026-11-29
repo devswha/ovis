@@ -102,7 +102,7 @@ function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, ba
   const t = useT();
   const showProgress = progress !== undefined && (status === "working" || status === "blocked");
   return <>
-    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role} status={status}>{mark === null ? <Terminal /> : friend ? <AgentFriend friend={friend} status={status} /> : <AgentMark agent={mark} size={18} />}</ForkRolePicture></span>
+    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role} status={status}>{mark === null ? <Terminal /> : friend ? <AgentFriend friend={friend} agent={mark} status={status} /> : <AgentMark agent={mark} size={18} />}</ForkRolePicture></span>
     <span className="agent-copy">
       {markKind && <span className="visually-hidden">{markKind}: </span>}
       <span className="agent-main">

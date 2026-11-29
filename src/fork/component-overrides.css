@@ -355,20 +355,6 @@
   flex: 0 0 auto;
 }
 
-[data-fork-agent-friends="true"] .tab-strip-faces .agent-friend {
-  width: 18px;
-  height: 18px;
-}
-
-[data-fork-agent-friends="true"] .tab-strip-faces.is-split .agent-friend {
-  width: 15px;
-  height: 15px;
-}
-
-[data-fork-agent-friends="true"] .tab-strip-faces.is-split > * + * {
-  margin-left: -4px;
-}
-
 /* src/components/UsageSettings.css */
 [data-fork-square-corners="true"] .usage-account-status::before {
   border-radius: var(--radius-circle);

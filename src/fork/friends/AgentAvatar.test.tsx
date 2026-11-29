@@ -14,10 +14,10 @@ const machine = { id: "m1", state: "connected", snapshot: { panes: [{ pane_id: "
 
 /** the stored settings this device has, and the friends /api/friends answers */
 const asks = { started: 0, answered: 0 };
-function device(agentFriends: boolean, friends: Record<string, string>) {
+function device(agentFriends: boolean, friends: Record<string, string>, more: Record<string, boolean> = {}) {
   asks.started = 0;
   asks.answered = 0;
-  window.localStorage.setItem("ovis:settings", JSON.stringify({ agentFriends }));
+  window.localStorage.setItem("ovis:settings", JSON.stringify({ agentFriends, ...more }));
   globalThis.fetch = (async () => {
     asks.started += 1;
     const answer = new Response(JSON.stringify({ friends }), { headers: { "content-type": "application/json" } });
@@ -55,12 +55,24 @@ describe("AgentAvatar", () => {
     return page.container.innerHTML;
   };
 
-  it("draws the friend alone, with no harness logo, when Agent friends is on and the pane has one", async () => {
+  it("draws the friend, with no harness badge, when Agent friends is on and the pane has one", async () => {
     device(true, { "m1:p1": "neko" });
     const out = await draw(<AgentAvatar agent="claude" size={18} machineId="m1" paneId="p1" status="working" />);
     expect(out).toContain("agent-friend is-working");
-    expect(out).toContain("width: 22px");
+    expect(out).not.toContain("agent-friend-badge");
     expect(out).not.toContain("agent-mark");
+  });
+
+  it("wears the agent's harness mark on the friend's corner only with Harness badge on", async () => {
+    device(true, { "m1:p1": "neko" }, { friendBadge: true });
+    const on = await draw(<AgentAvatar agent="claude" machineId="m1" paneId="p1" />);
+    expect(on).toMatch(/agent-friend-badge"><span class="agent-mark claude/);
+    await reopen();
+    device(true, { "m1:p1": "neko" }, { friendBadge: false });
+    const off = await draw(<AgentAvatar agent="claude" machineId="m1" paneId="p1" />);
+    expect(off).toContain("agent-friend");
+    expect(off).not.toContain("agent-friend-badge");
+    expect(off).not.toContain("agent-mark");
   });
 
   it("draws the agent's mark when friends are off, the pane has none, or no pane is named", async () => {

@@ -10,14 +10,10 @@ import { useFriends } from "./friends.ts";
 export const friendMood = (status: KnownStatus | undefined): AgentStatus | undefined =>
   status === "waiting" ? "working" : status === "unknown" ? undefined : status;
 
-/** a friend is drawn a little larger than the agent's mark it replaces, which has no frame of its own */
-export const FRIEND_EXTRA = 4;
-
 export interface AgentAvatarProps {
   agent: string;
-  /** the mark's px size; the friend's is FRIEND_EXTRA more, or `friendSize` */
+  /** the agent's mark's px size; a friend fills its slot instead (AgentFriend.css) */
   size?: number;
-  friendSize?: number | "fill";
   /** the running agent's pane: without it, or with no friend for it, the agent's mark is drawn */
   paneId?: string | null;
   /** the PC the pane is on: the context's when unset */
@@ -26,13 +22,14 @@ export interface AgentAvatarProps {
 }
 
 /**
- * What stands for a running agent: its friend's picture alone, with no harness logo, when Agent
- * friends is on and the pane has one; else the agent's mark. A harness's own mark (the agent picker,
- * the settings, the usage meters) stays an AgentMark: it names a harness, not a running agent.
+ * What stands for a running agent: its friend's picture when Agent friends is on and the pane has one
+ * (with the harness mark on its corner if Harness badge is on); else the agent's mark. A harness's own
+ * mark (the agent picker, the settings, the usage meters) stays an AgentMark: it names a harness, not
+ * a running agent.
  */
-export function AgentAvatar({ agent, size = 16, friendSize, paneId, machineId, status }: AgentAvatarProps) {
+export function AgentAvatar({ agent, size = 16, paneId, machineId, status }: AgentAvatarProps) {
   const friends = useFriends();
   const context = useMachineId();
   const friend: Friend | undefined = paneId == null ? undefined : friends[friendKey(machineId ?? context, paneId)];
-  return friend ? <AgentFriend friend={friend} size={friendSize ?? size + FRIEND_EXTRA} status={friendMood(status)} /> : <AgentMark agent={agent} size={size} />;
+  return friend ? <AgentFriend friend={friend} agent={agent} status={friendMood(status)} /> : <AgentMark agent={agent} size={size} />;
 }

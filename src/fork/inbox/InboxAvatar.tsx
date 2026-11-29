@@ -13,6 +13,6 @@ export function ForkInboxAvatar({ row }: { row: { mark: string | null; pane: Her
   if (role) return <span className="inbox-avatar" aria-hidden="true"><span className="inbox-avatar-face fork-role-face"><RoleIcon status={paneStatus(row.pane)} /></span></span>;
   if (row.mark === null || !friends[friendKey(row.machine.id, row.pane.pane_id)]) return <InboxAvatar mark={row.mark} />;
   return <span className={`inbox-avatar${["claude", "omp", "omo"].includes(row.mark) ? " is-tile" : ""}`} aria-hidden="true">
-    <span className="inbox-avatar-face"><AgentAvatar agent={row.mark} size={32} friendSize="fill" paneId={row.pane.pane_id} machineId={row.machine.id} status={paneStatus(row.pane)} /></span>
+    <span className="inbox-avatar-face"><AgentAvatar agent={row.mark} size={32} paneId={row.pane.pane_id} machineId={row.machine.id} status={paneStatus(row.pane)} /></span>
   </span>;
 }
