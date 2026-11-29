@@ -507,14 +507,16 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         return found?.kind === "offline" && found.reason === "pc";
       };
       const order = view?.kind === "signed-in" ? accountLaunchPcs((view.pcs ?? []).filter((row) => !foundOff(row.server_id))).slice(0, LAUNCH_PCS) : [];
-      let pc: MyPc | null = null;
+      let pc: MyPc | null = null, moved = false;
       if (order.length > 0) {
         // #16: only one that is on is asked; with none on, the front page says to turn one on
         const loaded = entries, asking: RelayShellState = { kind: "connecting", name: order[0]?.name ?? null };
         show(asking);
         const on = await reachable(order.map((row) => ({ server_id: row.server_id, server_public_key: row.join.server_public_key, relay: row.join.relay, name: row.name })));
         if (entries !== loaded || shown !== asking || left) return;
-        pc = order.find((row) => row.server_id === on) ?? null;
+        // an address taken meanwhile (a fragment, Back) wins over the launch, as for the probes above: no join, the front page
+        moved = launchStays();
+        if (!moved) pc = order.find((row) => row.server_id === on) ?? null;
       }
       // a PC new in the account that this device may sign in to by the account's key gets its sheet and is asked nothing:
       // the person's one press opens it that way (pressedAccountOpen), where a join asked by itself would wait, on a PC no
@@ -527,7 +529,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       // which opens a PC the account lets this device into by itself (security-triage condition 3)
       if (pc !== null && joinAtOnce(pc, true)) return;
       // signed in with nothing saved here and none of the account's PCs to ask: one line says to turn a PC on (#16)
-      if (view?.kind === "signed-in") { waitingPc = true; waitingPcName = order[0]?.name ?? (view.pcs ?? []).find((row) => !row.paired)?.name ?? null; }
+      if (view?.kind === "signed-in" && !moved) { waitingPc = true; waitingPcName = order[0]?.name ?? (view.pcs ?? []).find((row) => !row.paired)?.name ?? null; }
     }
     // the line to turn a PC on stays while it holds: signed in, nothing saved here, and the account lists PCs not on yet
     const view = account.state;

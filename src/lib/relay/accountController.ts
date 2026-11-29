@@ -323,7 +323,9 @@ export function createAccountController(mount: RelayShellMount, view: {
     }, async (error: unknown): Promise<LeaveOutcome> => {
       console.warn("Ovis: this device did not leave the account", error instanceof Error ? error.name : error);
       if (changedSince) {
-        // the page reads the sign-in that took the place of the one the question was drawn for
+        // the page reads the sign-in that took the place of the one the question was drawn for: once this leave no
+        // longer holds `leaving`, which a refresh waits on
+        leaving = false;
         if (epoch === generation) void refresh(true);
         return { left: false, message: t("Your sign-in changed while this was asked. Nothing was removed.") };
       }
@@ -749,11 +751,16 @@ export function createAccountController(mount: RelayShellMount, view: {
       };
       const status = await pcAccountStatus(fetch);
       signal?.throwIfAborted();
-      /** The pairing stays this device's own, with nothing said of an account at its row. */
-      const keptOwn = async (): Promise<"local"> => {
+      /**
+       * The pairing stays this device's own, with nothing said of an account at its row. `refusedLink`: the PC refused
+       * the link this attempt sent, so the key it kept as pending goes too: a later revoked sign-in never promotes it.
+       */
+      const keptOwn = async (refusedLink = false): Promise<"local"> => {
         await enrollmentStore.update(serverId, (current) => {
           const { account: _left, account_enrollment: _steps, ...own } = assertPairing(current) as SavedDevice;
-          return own;
+          if (!refusedLink) return own;
+          const { pending_key: _refused, ...kept } = own;
+          return kept;
         });
         return "local";
       };
@@ -822,7 +829,7 @@ export function createAccountController(mount: RelayShellMount, view: {
         }
         if (listAlone) {
           settled?.();
-          return await keptOwn();
+          return await keptOwn(true);
         }
       }
       // the app's session proved the old key, or none: it signs in again with the account key, so this device can approve
