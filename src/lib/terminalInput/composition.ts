@@ -11,6 +11,8 @@ import type { InputPlatform } from "./platform.ts";
 /** Hangul jamo and syllables: a key or an edit that a Korean input method composes. */
 const HANGUL_KEY = /^[ᄀ-ᇿ㄰-㆏가-힯]$/;
 const HANGUL_TEXT = /^[ᄀ-ᇿ㄰-㆏가-힯]+$/;
+/** Shift, Ctrl, Alt, CapsLock and the Meta keys: holding one is no key of its own. */
+const MODIFIER_KEYS = [16, 17, 18, 20, 91, 93];
 
 interface IPosition {
   start: number;
@@ -199,8 +201,9 @@ export class CompositionHelper {
         const lineBreak = ev.inputType === 'insertLineBreak';
         if (this._pendingTextareaChange(this._open229Keys > 0, lineBreak)) {
           this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
-          if (lineBreak && this._pending229Inputs === 0) this._textarea.value = '';
-          if (this._pending229Inputs > 0) this._handleAnyTextareaChanges();
+          if (lineBreak) this._textarea.value = '';
+          // The same key may edit again before its keyup (a deleted space, then ". "): diff that too.
+          if (this._pending229Inputs > 0 || this._open229Keys > 0) this._handleAnyTextareaChanges();
           return true;
         }
       }
@@ -224,6 +227,14 @@ export class CompositionHelper {
       this._compositionView.style.display = 'none';
     }
     return true;
+  }
+
+  /** A whole-string key sent this insertion itself (#1488): the 229 diff waiting for it must not send it again. */
+  public skipTextareaChange(): void {
+    if (!this._pendingTextareaChange) return;
+    this._pendingTextareaChange = undefined;
+    this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
+    if (this._pending229Inputs > 0) this._handleAnyTextareaChanges();
   }
 
   /** Commit the corrected DOM range before a following key, paste, syllable or blur. */
@@ -320,7 +331,7 @@ export class CompositionHelper {
     }
     if (this._replacementComposition) {
       // Switching layouts and holding modifiers do not commit a provisional syllable.
-      if ([229, 16, 17, 18, 20, 91, 93, 129].includes(ev.keyCode)) return false;
+      if ([229, ...MODIFIER_KEYS, 129].includes(ev.keyCode)) return false;
       // Backspace/Delete edit the pending syllable; input() tracks the DOM edit that follows.
       if (deleteKey) return false;
       this.finishReplacement();
@@ -357,7 +368,7 @@ export class CompositionHelper {
   /** Release an open Apple WebKit 229 key once all pending keys have lifted. */
   public keyup(ev: KeyboardEvent): void {
     if (!this.platform.isAppleWebKit || this._open229Keys === 0) return;
-    if ([16, 17, 18, 20, 91, 93].includes(ev.keyCode)) return;
+    if (MODIFIER_KEYS.includes(ev.keyCode)) return;
     this._open229Keys = Math.max(0, this._open229Keys - 1);
     if (this._open229Keys === 0) {
       this._pendingTextareaChange?.(false);

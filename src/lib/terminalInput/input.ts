@@ -507,6 +507,7 @@ export class TerminalInput {
     const textKey = this._textKey;
     if (textKey && ev.inputType === 'insertText' && ev.data === textKey.text) {
       this._textKey = undefined;
+      this._composition.skipTextareaChange();
       this.keyEvent.fire({ key: textKey.text, domEvent: textKey.event });
       this.triggerData(textKey.text, true);
       this.cancel(ev);

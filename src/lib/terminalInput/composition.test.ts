@@ -352,6 +352,23 @@ describe("iOS third-party keyboard IPC-delayed keyCode 229 input", () => {
     expect(sent).toEqual(["hi ", "\x7f. "]);
   });
 
+  it("forwards every edit of one keydown(229): a delete then an insertion", () => {
+    const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+    dispatch(textarea, "keydown", { key: "hi ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("insertText", "hi ", "hi ");
+    dispatch(textarea, "keyup", { key: "hi ", keyCode: 229 });
+
+    // A double-space period: the keyboard deletes the space, then inserts ". ".
+    dispatch(textarea, "keydown", { key: " ", keyCode: 229 });
+    jest.runAllTimers();
+    edit("deleteContentBackward", null, "hi");
+    edit("insertText", ". ", "hi. ");
+    dispatch(textarea, "keyup", { key: " ", keyCode: 229 });
+    jest.runAllTimers();
+    expect(sent).toEqual(["hi ", "\x7f", ". "]);
+  });
+
   it("delivers overlapping rapid keydown(229) bursts without dropping or duplicating trailing chunks", () => {
     const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
     dispatch(textarea, "keydown", { key: "今天", keyCode: 229 });
@@ -393,6 +410,19 @@ describe("iOS third-party keyboard IPC-delayed keyCode 229 input", () => {
     term.paste("!");
     expect(sent).toEqual(["this is", "!"]);
   });
+
+  for (const delayed of [true, false]) {
+    it(`sends a whole-string keypress after keydown(229) once (delayed: ${delayed})`, () => {
+      const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      dispatch(textarea, "keydown", { key: "你好", keyCode: 229 });
+      if (delayed) jest.runAllTimers();
+      dispatch(textarea, "keypress", { key: "你好", charCode: 20320 });
+      edit("insertText", "你好", "你好");
+      dispatch(textarea, "keyup", { key: "你好", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["你好"]);
+    });
+  }
 
   it("does not double-send when input arrives synchronously before setTimeout(0)", () => {
     const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
