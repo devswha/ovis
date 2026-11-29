@@ -750,12 +750,6 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
     try { version = String((JSON.parse(readFileSync(join(checkout, "package.json"), "utf8")) as { version?: unknown }).version); } catch {}
     if ((compareVersions(version, "0.5.4") ?? -1) < 0) return 1;
   }
-  settleStateDir();
-  // a launcher nothing records could not be stopped: it only ever takes a recorded server's place
-  if (recordedPid() !== former || recordedServer(former) !== "ours") {
-    process.stderr.write(`The Rust launcher was not started: pid ${former} is not the Ovis server ${PID_FILE} records.\n`);
-    return 1;
-  }
   // OVIS_LAUNCHER_RELEASE: the launcher and its launch plan run from this release, which its updates must keep
   const child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
     cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
@@ -787,13 +781,15 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
     return 1;
   };
   if (!answered || ended()) return await giveUp(ended() ? `it stopped (exit ${child.exitCode ?? child.signalCode})` : `Ovis did not answer ${origin}/api/health within ${READY_TIMEOUT_MS / 1000}s`);
-  // the start that ran the old launcher holds the turn until Ovis answers: recorded after it, never under it
+  // the start that ran the old launcher holds the turn until Ovis answers, and records that launcher before then (on
+  // Windows only after a slow query for its birth): its record is read, and the new one written, once the turn is had
   const turn = await takeTurn();
   if (typeof turn === "string") return await giveUp(turn);
   let owner: string | null = null;
   try {
     settleStateDir();
-    if (recordedPid() !== former) return await giveUp("a stop or a start replaced the old launcher's record meanwhile");
+    // a launcher nothing records could not be stopped: it only ever takes a recorded server's place
+    if (recordedPid() !== former || recordedServer(former) !== "ours") return await giveUp(`pid ${former} is not the Ovis server ${PID_FILE} records`);
     // a signal's cleanup is stopping it already: never record what it stops
     if (abandoned) return 1;
     const birth = readProcessBirth(launcherPid);

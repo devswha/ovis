@@ -314,11 +314,14 @@ describe.skipIf(process.platform === "win32")("the Rust launcher", () => {
     expect(() => process.kill(launcherPid, 0)).toThrow();
   });
 
-  it("starts no launcher in place of a server the plugin does not record", async () => {
+  it("leaves no launcher running, and records none, in place of a server the plugin does not record", async () => {
+    mkdirSync(join(scratch, "state"));
     const result = await run("launcher-handover", { OVIS_LAUNCHER_BIN: servingLauncher() }, { args: [String(process.pid)] });
     expect(result.exitCode).toBe(1);
     expect(result.err).toContain(`pid ${process.pid} is not the Ovis server`);
-    expect(existsSync(join(scratch, "launcher-pid"))).toBe(false);
+    const launcherPid = Number(readFileSync(join(scratch, "launcher-pid"), "utf8"));
+    expect(() => process.kill(launcherPid, 0)).toThrow();
+    expect(existsSync(join(scratch, "state", "server.pid"))).toBe(false);
   });
 });
 
