@@ -110,6 +110,18 @@
   min-height: calc(var(--control-h) + var(--space-3) * 2);
 }
 
+/* away from a touch screen a row needs no finger's room: herdr-app's denser rows (touch keeps the taller ones) */
+@media not all and (pointer: coarse) {
+  .settings-card > .settings-row,
+  .settings-card > .settings-item {
+    padding-block: var(--space-2);
+  }
+
+  .settings-card > .settings-row {
+    min-height: calc(var(--control-h) + var(--space-2) * 2);
+  }
+}
+
 .settings-card > * + * {
   border-top: var(--hairline) solid var(--border);
 }
