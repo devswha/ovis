@@ -6510,8 +6510,10 @@ until then the card's hairline is its edge in light.
   uses, saves only after Save anyway.
   Reservations vary by browser and installed-app mode; a warning is not a guarantee of delivery.
   Bindings belong to this browser, not the remote PC or pane. Hold-to-dictate remains fixed.
-  Previous/Next tab and Previous/Next workspace follow Zed's and Warp's previous/next tab actions,
-  with no default key (their ⌘⇧[ and ⌘⇧] are the browser's own tab switch): a step goes through the
+  Previous/Next tab follow Zed's and Warp's previous/next tab actions on the keys Chrome, Brave and
+  Safari switch their own tabs with, ⌘⇧[ and ⌘⇧] (Ctrl+Shift+[ and ] elsewhere): a browser tab keeps
+  those for its browser tabs, while the installed app's page (app/mac, the desktop app) gets them,
+  as New session keeps Mod+Shift+N. Previous/Next workspace keep no default key. A step goes through the
   selected pane's tabs in the strip's order, or this PC's workspace rows as the sidebar draws them
   (pins first, a folded group's worktrees and the rows a filter leaves out passed over), wraps around, and opens the pane a click there opens. A draft gives the key back at its edge, as
   for the pane steps.

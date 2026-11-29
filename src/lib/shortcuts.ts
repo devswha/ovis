@@ -29,8 +29,8 @@ export const SHORTCUTS = [
   { id: "close-tab", label: "Close tab", keys: [] },
   { id: "previous-pane", label: "Previous pane", keys: ["Mod", "Shift", "ArrowUp"] },
   { id: "next-pane", label: "Next pane", keys: ["Mod", "Shift", "ArrowDown"] },
-  { id: "previous-tab", label: "Previous tab", keys: [] },
-  { id: "next-tab", label: "Next tab", keys: [] },
+  { id: "previous-tab", label: "Previous tab", keys: ["Mod", "Shift", "["] },
+  { id: "next-tab", label: "Next tab", keys: ["Mod", "Shift", "]"] },
   { id: "previous-workspace", label: "Previous workspace", keys: [] },
   { id: "next-workspace", label: "Next workspace", keys: [] },
   { id: "settings", label: "Settings", keys: ["Mod", "Shift", ","] },
@@ -68,6 +68,8 @@ const KEY_TO_ID: Readonly<Record<string, ShortcutId>> = {
   o: "new-session",
   ArrowUp: "previous-pane",
   ArrowDown: "next-pane",
+  "[": "previous-tab",
+  "]": "next-tab",
   ",": "settings",
 };
 
