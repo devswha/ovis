@@ -36,6 +36,8 @@ export interface MachineHeaderProps {
   /** drawn in place of the name (the sidebar's rename field): the title is then no button */
   name?: ReactNode;
   titleRef?: Ref<HTMLButtonElement>;
+  /** a status the header shows as a button of its own (the hosted app's carrier lost, whose dot says why): no PC action */
+  actions?: ReactNode;
   /**
    * the PC's menu, opened on the header (usePressMenu): no button of its own is drawn. A screen reader gets one it can
    * press (`onOpen`, at the header), which the Tab key skips: the keyboard has Shift+F10 on the title.
@@ -43,7 +45,7 @@ export interface MachineHeaderProps {
   menu?: { handlers: HTMLAttributes<HTMLElement>; open: boolean; sheet: boolean; onOpen: (anchor: HTMLElement) => void };
 }
 
-export function MachineHeader({ machine, folded, onToggle, compact, agents, dot, current = false, name, titleRef, menu }: MachineHeaderProps) {
+export function MachineHeader({ machine, folded, onToggle, compact, agents, dot, current = false, name, titleRef, actions, menu }: MachineHeaderProps) {
   const t = useT();
   const wayWord = usePcWayWord();
   const way = pcWay(machine);
@@ -65,6 +67,7 @@ export function MachineHeader({ machine, folded, onToggle, compact, agents, dot,
         title={menuWords === null ? machine.name : `${machine.name} \u2014 ${menuWords}`} aria-current={current ? "true" : undefined} onClick={onToggle}>{body}</button>}
     {menu && <button type="button" className="visually-hidden machine-menu-reader" tabIndex={-1} aria-haspopup={menu.sheet ? "dialog" : "menu"} aria-expanded={menu.open}
       onClick={(event) => menu.onOpen(event.currentTarget.closest<HTMLElement>(".machine-header")!)}>{t("Manage {name}", { name: machine.name })}</button>}
+    {actions}
     {agents !== null && <span className="machine-agent-count"><span aria-hidden="true">{agents.count}</span><span className="visually-hidden">{agents.words}</span></span>}
   </header>;
 }

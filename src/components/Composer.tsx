@@ -497,7 +497,26 @@ export function Composer({
     element.style.height = `${measurement.scrollHeight}px`;
   }, []);
 
-  useLayoutEffect(sizeTextarea, [sizeTextarea, text, text.length === 0 ? placeholder : null, boxWidth, facesLoaded]);
+  // A keystroke burst coalesces into one measure per frame: the first character schedules the
+  // frame, the rest leave it pending, and the callback clears its own id so the next burst re-arms.
+  const sizeFrame = useRef(0);
+  useLayoutEffect(() => {
+    if (sizeFrame.current !== 0) return;
+    sizeFrame.current = requestAnimationFrame(() => {
+      sizeFrame.current = 0;
+      sizeTextarea();
+    });
+  }, [sizeTextarea, text]);
+  useEffect(() => () => cancelAnimationFrame(sizeFrame.current), []);
+
+  // Rare events (the placeholder showing or hiding, a box width change, a face arriving) resize in
+  // the same layout pass: a synchronous measure costs nothing there and avoids a frame of
+  // visibly-wrong height. It also drops any pending coalesced frame, which would only re-measure.
+  useLayoutEffect(() => {
+    cancelAnimationFrame(sizeFrame.current);
+    sizeFrame.current = 0;
+    sizeTextarea();
+  }, [sizeTextarea, text.length === 0 ? placeholder : null, boxWidth, facesLoaded]);
 
   useEffect(() => {
     const frame = requestAnimationFrame(sizeTextarea);
@@ -1716,7 +1735,7 @@ export function Composer({
             </button>
           )}
           {dictation.shown && <MicButton dictation={dictation} disabled={viewOnly} />}
-          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode"} plan={plan} />
+          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode" || kind === "pi"} plan={plan} />
           {agent === "claude" && <Artifacts paneId={paneId} status={agentStatus} />}
           {agent === "omp" && <OmpBtw paneId={paneId} />}
         </div>
