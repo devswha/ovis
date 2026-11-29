@@ -21,6 +21,8 @@ interface Props {
   pageScroll?: { current: ((direction: -1 | 1) => void) | null };
   lineScroll?: { current: ((lines: number) => void) | null };
   onApplicationPage?: (direction: -1 | 1) => void;
+  /** A wheel over a screen herdr keeps no history for; true when the program took it. */
+  onApplicationWheel?: (lines: number) => boolean;
   enabled: boolean;
   interactive: boolean;
   search: TerminalSearchState | null;
@@ -31,7 +33,7 @@ interface Props {
 const HELD_PAGE_MS = 1000;
 const HELD_PAGE_RETURN_MS = 3 * HELD_PAGE_MS;
 
-export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageScroll, lineScroll, onApplicationPage, enabled, interactive, search, onError }: Props) {
+export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageScroll, lineScroll, onApplicationPage, onApplicationWheel, enabled, interactive, search, onError }: Props) {
   const t = useT();
   const api = useMachineApi();
   const layer = useRef<HTMLDivElement>(null);
@@ -237,6 +239,8 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     const scrollLines = (lines: number, fresh = false) => {
       if (!interactive || !alive || viewportIntent.isSearching() || !showing()) return;
       const metrics = scrollRef.current;
+      // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can
+      if (validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel?.(lines)) return;
       const stale = !fresh && metricsOutput !== outputVersion && Date.now() - metricsAt > SCROLL_POLL_BUSY_MS;
       if (validScroll(metrics) && !stale) {
         // lines held on stale metrics go out with a line these metrics are fresh enough for: the read that would release
@@ -314,7 +318,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       document.removeEventListener("visibilitychange", visibility);
       refreshRef.current = () => {}; writeRef.current = () => {};
     };
-  }, [terminal, paneId, enabled, interactive, query, api, t, viewportIntent, pageScroll, lineScroll, onApplicationPage]);
+  }, [terminal, paneId, enabled, interactive, query, api, t, viewportIntent, pageScroll, lineScroll, onApplicationPage, onApplicationWheel]);
 
   useEffect(() => { refreshRef.current(); }, [search?.result]);
   return <div ref={layer} className="terminal-viewport-tools" aria-hidden={!enabled || undefined}>

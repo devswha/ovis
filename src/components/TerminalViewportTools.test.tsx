@@ -251,7 +251,7 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     jest.restoreAllMocks();
   });
 
-  async function mount(herdr: ReturnType<typeof fakeHerdr>) {
+  async function mount(herdr: ReturnType<typeof fakeHerdr>, onApplicationWheel?: (lines: number) => boolean) {
     spyOn(machineContext, "useMachineApi").mockReturnValue(herdr.api as unknown as ReturnType<typeof machineContext.useMachineApi>);
     const written: (() => void)[] = [], resized: (() => void)[] = [], wheeled: (() => void)[] = [];
     const listener = () => ({ dispose() {} });
@@ -284,6 +284,7 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     await page.render(createElement(TerminalViewportTools, {
       viewportIntent: new ViewportIntentGate(), terminal, paneId: "w1:p1", lineScroll, pageScroll,
       onApplicationPage: (direction: -1 | 1) => { programPages.push(direction); programKeys.push(`${direction}@${Date.now() - start}`); },
+      ...(onApplicationWheel ? { onApplicationWheel } : {}),
       enabled: true, interactive: true, search: null, onError: (message: string) => { errors.push(message); },
     }));
     start = Date.now();
@@ -613,6 +614,44 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     await view.at(2050); await view.page(-1);
     // Then: the poll kept main's pace, so the metrics are fresh and the key goes to the program at once, as on main
     expect(view.programKeys).toEqual(["-1@2050"]);
+  });
+
+  it("hands wheel lines to the program when herdr keeps no history and the program takes them", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.enterAlternateScreen();
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return true; });
+    await view.answerReads();
+    await view.at(10); await view.wheel(3);
+    await view.at(20); await view.wheel(-3);
+    await view.answerAll(3000);
+    expect(asked).toEqual([3, -3]);
+    expect(herdr.targets).toEqual([]);
+    expect(view.errors).toEqual([]);
+  });
+
+  it("scrolls herdr's history without asking the program while there is history", async () => {
+    const herdr = fakeHerdr(300);
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return true; });
+    await view.answerReads();
+    await view.at(10); await view.wheel(3);
+    await view.answerAll(3000);
+    expect(asked).toEqual([]);
+    expect(herdr.offset).toBe(3);
+  });
+
+  it("keeps a wheel line on herdr's path when the program does not take it", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.enterAlternateScreen();
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return false; });
+    await view.answerReads();
+    await view.at(10); await view.wheel(3);
+    await view.answerAll(3000);
+    expect(asked).toEqual([3]);
+    expect(herdr.offset).toBe(0);
+    expect(view.errors).toEqual([]);
   });
 
   /** one order of the merge review: herdr's state at mount, then timed steps, each at its ms after mounting */

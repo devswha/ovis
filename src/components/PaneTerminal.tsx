@@ -55,6 +55,7 @@ import { learnFromSend } from "../lib/tabLabels.ts";
 import { useT } from "../lib/i18n.ts";
 import { isAppShortcut } from "../lib/shortcuts.ts";
 import { plainPageDirection } from "../lib/pageScroll.ts";
+import { HERDR_MOUSE_SCROLL_LINES } from "../lib/wheelSteps.ts";
 import { keyboardTypingField, keyboardUp } from "../lib/keyboard.ts";
 import { keyboardControl } from "../lib/keyboardControl.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
@@ -933,6 +934,18 @@ export function PaneTerminal({
     socket.sendInput(pane, direction < 0 ? "\x1b[5~" : "\x1b[6~");
   }, []);
 
+  // A mirror carries no mouse modes, so only Pi, whose full-screen view reads SGR wheel reports, is sent them (#1446).
+  const sendApplicationWheel = useCallback((lines: number): boolean => {
+    const pane = paneRef.current, socket = socketRef.current, term = termRef.current;
+    if (!pane || !term || !socket?.connected || mirroredRef.current !== true || agentRef.current !== "pi" || !activeRef.current
+        || !presentedRef.current || chatViewRef.current || modalOpen() || observeRef.current || heldRef.current || endedRef.current
+        || releasedRef.current || secretRef.current !== null || composingRef.current || compositionCommitPendingRef.current) return false;
+    const steps = Math.max(1, Math.round(Math.abs(lines) / HERDR_MOUSE_SCROLL_LINES));
+    const report = `\x1b[<${lines > 0 ? 64 : 65};${Math.max(1, Math.ceil(term.cols / 2))};${Math.max(1, Math.ceil(term.rows / 2))}M`;
+    socket.sendInput(pane, report.repeat(steps));
+    return true;
+  }, []);
+
   useLayoutEffect(() => {
     if (!controls || !active || !paneId) return;
     const current: PaneControls = {
@@ -1143,6 +1156,7 @@ export function PaneTerminal({
           pageScroll={chatView ? undefined : pageScroll}
           lineScroll={chatView ? undefined : lineScroll}
           onApplicationPage={sendApplicationPage}
+          onApplicationWheel={sendApplicationWheel}
           enabled={presented && connected && outputReady && !chatView && !held && !ended && !released && !unsupported}
           interactive={!viewOnly && !secretActive && !viewportSearching} search={searchState} onError={setInputError} />}
         {paneId !== null && chatMounted && (
