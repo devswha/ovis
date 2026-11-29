@@ -1,3 +1,8 @@
+/**
+ * The composer's model switch. The panel it opens (ModelMenu) is adapted from T3 Code's model picker:
+ * apps/web/src/components/chat/ModelPickerContent.tsx, ModelListRow.tsx, ComposerModelEffort.tsx and
+ * ProviderModelPicker.tsx (MIT, Copyright (c) 2026 T3 Tools Inc.; THIRD_PARTY_NOTICES.md).
+ */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, LoaderCircle, Search, TriangleAlert } from "lucide-react";
@@ -5,7 +10,8 @@ import { Check, ChevronDown, LoaderCircle, Search, TriangleAlert } from "lucide-
 import "./ComposerModel.css";
 
 import type { ConversationMetadata } from "../../shared/protocol.ts";
-import type { PaneModelChoice, PaneModelState } from "../../shared/pane-model.ts";
+import type { PaneModelEffort, PaneModelState } from "../../shared/pane-model.ts";
+import { AgentMark } from "./AgentMark.tsx";
 import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
@@ -57,7 +63,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
 
   const shown = answered !== null && answered.reported === reported ? answered.state.current
     : { model: metadata?.model ?? state?.current.model ?? null, effort: metadata?.reasoning_effort ?? state?.current.effort ?? null };
-  return { state, phase, shown, change, settle: () => setPhase((now) => now.kind === "failed" ? { kind: "idle" } : now) };
+  return { agent, state, phase, shown, change, settle: () => setPhase((now) => now.kind === "failed" ? { kind: "idle" } : now) };
 }
 
 interface ModelSwitchProps {
@@ -98,7 +104,7 @@ function ModelButton({ control, state, children }: ModelSwitchProps & { state: P
         </span>
         {failed && <span className="visually-hidden">{title}</span>}
       </button>
-      {open && anchor.current && <ModelMenu anchor={anchor.current} state={state} onChange={change} onClose={close} />}
+      {open && anchor.current && <ModelMenu anchor={anchor.current} agent={control.agent} state={state} onChange={change} onClose={close} />}
     </>
   );
 }
@@ -109,18 +115,22 @@ const PARTS = ".composer-model-models, .composer-model-efforts";
 
 interface ModelMenuProps {
   anchor: HTMLElement;
+  /** the pane's agent, whose mark every model's row starts with */
+  agent: string | null;
   state: PaneModelState;
   onChange: (wanted: Change) => void;
   onClose: () => void;
 }
 
 /**
- * What the pill opens, as one panel: the models under a field that filters them and, where the agent reports any, the
- * reasoning levels beside them, each list with a check on what the agent runs. The panel hangs from its edge at the
- * pill (useRowMenuPosition's pinned) and nothing typed or picked in it changes its size, so what was pressed stays
- * under the pointer.
+ * What the pill opens, as one panel, drawn as T3 Code draws its model picker: the models under a field that filters
+ * them, each row the agent's mark, the name and a check after the name of the one the agent runs; and, where the agent
+ * reports any, the reasoning levels in a column beside them, under a head that names the model they are of, with a
+ * check on the level in force and Default on the one the agent names as that model's own. The panel hangs from its
+ * edge at the pill (useRowMenuPosition's pinned) and nothing typed or picked in it changes its size, so what was
+ * pressed stays under the pointer.
  */
-function ModelMenu({ anchor, state, onChange, onClose }: ModelMenuProps) {
+function ModelMenu({ anchor, agent, state, onChange, onClose }: ModelMenuProps) {
   const t = useT();
   const id = useId();
   const surface = useRef<HTMLDivElement>(null);
@@ -153,12 +163,18 @@ function ModelMenu({ anchor, state, onChange, onClose }: ModelMenuProps) {
   useLayoutEffect(() => () => {
     if (!typeAheadFocused() && anchor.isConnected) anchor.focus({ preventScroll: true });
   }, [anchor]);
-  // a list that scrolls as it opens (whole, or on a screen too short for it) shows the model in force, mid-way
+  // a list that opens with what is in force outside its box (whole, a phone's shorter box, a screen too short for it)
+  // is scrolled to show it mid-way: read once the panel has its place, which is what cuts a list on a short screen
+  const placed = place !== null;
   useLayoutEffect(() => {
-    const list = surface.current?.querySelector<HTMLElement>(".composer-model-models > .composer-model-rows");
-    const row = list?.querySelector<HTMLElement>('[aria-checked="true"]');
-    if (list && row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
-  }, []);
+    if (!placed) return;
+    for (const list of surface.current?.querySelectorAll<HTMLElement>(".composer-model-rows") ?? []) {
+      const row = list.querySelector<HTMLElement>('[aria-checked="true"]');
+      if (!row) continue;
+      const [box, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+      if (at.top < box.top || at.bottom > box.bottom) list.scrollTop += at.top - box.top - (list.clientHeight - row.offsetHeight) / 2;
+    }
+  }, [placed]);
   // the model that takes Show more's place takes the focus it had
   useLayoutEffect(() => {
     if (!whole || !revealed.current) return;
@@ -229,16 +245,26 @@ function ModelMenu({ anchor, state, onChange, onClose }: ModelMenuProps) {
     setWhole(true);
   };
 
-  const rows = (which: "model" | "effort", choices: readonly PaneModelChoice[]): ReactNode => {
+  // the model the levels are of: by its listed name, or by the id the agent gave where its list has no such model
+  const running = state.models.find((choice) => choice.id === state.current.model)?.label ?? state.current.model;
+
+  const rows = (which: "model" | "effort", choices: readonly PaneModelEffort[]): ReactNode => {
     const chosen = state.current[which];
     const home = Math.max(0, choices.findIndex((choice) => choice.id === chosen));
-    return choices.map((choice, index) => (
-      <button key={choice.id} type="button" role="menuitemradio" aria-checked={choice.id === chosen} tabIndex={index === home ? 0 : -1} className="menu-item" title={choice.label}
-        onClick={() => { onClose(); onChange(which === "model" ? { model: choice.id } : { effort: choice.id }); }}>
-        <span className="menu-item-main">{choice.label}</span>
-        {choice.id === chosen && <Check aria-hidden="true" />}
-      </button>
-    ));
+    return choices.map((choice, index) => {
+      const checked = choice.id === chosen;
+      return (
+        <button key={choice.id} type="button" role="menuitemradio" aria-checked={checked} tabIndex={index === home ? 0 : -1} className="menu-item" title={choice.label}
+          onClick={() => { onClose(); onChange(which === "model" ? { model: choice.id } : { effort: choice.id }); }}>
+          {/* every row is the pane's own agent, which the pill names: its mark is drawn per row and read on none */}
+          {which === "model" && agent !== null && <span className="composer-model-mark" aria-hidden="true"><AgentMark agent={agent} size={16} /></span>}
+          <span className="menu-item-main">{choice.label}</span>
+          {/* on the level in force the check stands where Default would, and Default is still read */}
+          {choice.default && <span className={`composer-model-default${checked ? " visually-hidden" : ""}`}>{t("Default")}</span>}
+          {checked && <Check className="composer-model-check" aria-hidden="true" />}
+        </button>
+      );
+    });
   };
 
   return createPortal(
@@ -258,7 +284,6 @@ function ModelMenu({ anchor, state, onChange, onClose }: ModelMenuProps) {
                 onChange({ model: first.id });
               }} />
           </label>
-          <span className="composer-model-rule" role="separator" />
           {models.length === 0
             ? <p id={`${id}-models`} className="composer-model-rows composer-model-none" role="status">{t("No matches")}</p>
             : (
@@ -275,8 +300,10 @@ function ModelMenu({ anchor, state, onChange, onClose }: ModelMenuProps) {
       )}
       {state.efforts.length > 0 && (
         <div className="composer-model-efforts">
-          <div className="menu-heading composer-model-head" id={`${id}-effort`}>{t("Reasoning")}</div>
-          <span className="composer-model-rule" role="separator" />
+          <div className="composer-model-head">
+            <span id={`${id}-effort`}>{t("Reasoning")}</span>
+            {running !== null && <span className="composer-model-head-model" title={running}>{running}</span>}
+          </div>
           <div className="composer-model-rows" role="menu" aria-labelledby={`${id}-effort`}>{rows("effort", state.efforts)}</div>
         </div>
       )}

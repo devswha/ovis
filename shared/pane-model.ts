@@ -16,6 +16,11 @@ export interface PaneModelChoice {
   label: string;
 }
 
+/** A reasoning effort the agent offers. `default` marks the one it names as its model's own: only a Codex server does. */
+export interface PaneModelEffort extends PaneModelChoice {
+  default?: true;
+}
+
 /** What the agent says it runs, by the choices' ids: null where it names none. */
 export interface PaneModelSelection {
   model: string | null;
@@ -28,7 +33,7 @@ export interface PaneModelState {
   /** the models the agent offers; empty when it lets none be chosen */
   models: PaneModelChoice[];
   /** the reasoning efforts the current model offers; empty when it has none to choose */
-  efforts: PaneModelChoice[];
+  efforts: PaneModelEffort[];
   current: PaneModelSelection;
 }
 

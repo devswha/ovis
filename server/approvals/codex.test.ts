@@ -1274,7 +1274,7 @@ describe("Ovis on the pane's Codex server", () => {
     { id: "codex-auto-review", model: "codex-auto-review", displayName: "Auto review", hidden: true, defaultReasoningEffort: "low", supportedReasoningEfforts: [] },
   ], nextCursor: null };
 
-  it("lists the models Codex offers, its hidden ones aside, with the efforts of the one the pane's thread runs", async () => {
+  it("lists the models Codex offers, its hidden ones aside, with the efforts of the one the pane's thread runs and that model's default marked", async () => {
     const { codex } = launched("0.171.0", ["t1"]);
     await running(codex);
     codex.send({ method: "thread/settings/updated", params: { threadId: "t1", threadSettings: { model: "gpt-5.5", effort: "high" } } });
@@ -1283,7 +1283,7 @@ describe("Ovis on the pane's Codex server", () => {
     codex.send({ id: (await request(codex, "model/list"))["id"], result: MODELS });
     expect(await listed).toEqual({
       via: "codex", models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "gpt-5.5", label: "GPT-5.5" }],
-      efforts: ["low", "medium", "high", "xhigh"].map((effort) => ({ id: effort, label: effort })),
+      efforts: [{ id: "low", label: "low" }, { id: "medium", label: "medium", default: true }, { id: "high", label: "high" }, { id: "xhigh", label: "xhigh" }],
       current: { model: "gpt-5.5", effort: "high" },
     });
     // asked once per connection

@@ -77,8 +77,8 @@ describe("the composer's model switch", () => {
     await page.render(<SettingsProvider><Pill kind={kind} status={status} /></SettingsProvider>);
     await until(() => switches() === (takesChange ? 1 : 0));
   }
-  async function open(at?: DOMRect): Promise<void> {
-    await show();
+  async function open(at?: DOMRect, kind?: string): Promise<void> {
+    await show("idle", kind);
     if (at) pill().getBoundingClientRect = () => at;
     await press(pill());
     await until(() => menu() !== null);
@@ -95,6 +95,35 @@ describe("the composer's model switch", () => {
     await open();
     expect(names(models())).toEqual(["Opus 5.5", "Sonnet 5"]);
     expect(all(".composer-model-efforts").length).toBe(0);
+  });
+
+  it("starts each model's row with the mark of the pane's agent, which is read on none of them, and no level's row", async () => {
+    await open(undefined, "codex");
+    expect(models().map((row) => row.querySelectorAll('[aria-hidden="true"] .agent-mark.codex').length)).toEqual([1, 1]);
+    expect(efforts().map((row) => row.querySelectorAll(".agent-mark").length)).toEqual([0, 0]);
+  });
+
+  it.each([
+    ["by its listed name", "sonnet", "Sonnet 5"],
+    ["by the id the agent gave, where its list has no such model", "claude-opus-5-5", "claude-opus-5-5"],
+    ["with no word, where the agent names no model", null, undefined],
+  ] as const)("names the model the levels are of in their head, %s", async (_name, model, named) => {
+    agent = { ...agent, current: { model, effort: "high" } };
+    await open();
+    expect(all(".composer-model-head-model")[0]?.textContent).toBe(named);
+  });
+
+  it.each([
+    ["drawn beside the level the agent names as its model's own", "high", "drawn"],
+    ["read but not drawn on that level while it is the one in force, where its check stands", "medium", "read"],
+  ] as const)("marks Default, %s, and no other level", async (_name, effort, how) => {
+    agent = { ...agent, efforts: [{ id: "low", label: "low" }, { id: "medium", label: "medium", default: true }, { id: "high", label: "high" }], current: { model: "opus", effort } };
+    await open();
+    const marks = efforts().map((row) => {
+      const mark = row.querySelector(".composer-model-default");
+      return [row.querySelector(".menu-item-main")?.textContent, mark === null ? null : mark.classList.contains("visually-hidden") ? "read" : "drawn"];
+    });
+    expect(marks).toEqual([["low", null], ["medium", how], ["high", null]]);
   });
 
   it("draws the model as plain words, with nothing to press, once the agent answers that it takes no change from here", async () => {
