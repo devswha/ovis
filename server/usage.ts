@@ -294,7 +294,7 @@ async function linuxKeyring(ctx: UsageContext, attributes: string[], parse: (val
 }
 
 async function fromKeychain(ctx: UsageContext, service: string, accounts: Array<string | undefined>, parse: (value: string) => SignIn | null): Promise<SignIn | "locked" | null> {
-  if (ctx.platform !== "darwin" && ctx.platform !== "win32") return null;
+  if (ctx.platform !== "darwin") return null;
   for (const account of accounts) {
     const found = await ctx.keychain(service, account);
     if (found.status === "locked") return "locked";
@@ -787,7 +787,10 @@ async function antigravityCredentials(ctx: UsageContext, checkLocked: boolean) {
   const file = antigravitySignIn(readText(join(dir, "antigravity-oauth-token")));
   const keychain = ctx.platform === "linux"
     ? ctx.has("secret-tool") ? await linuxKeyring(ctx, ["service", "gemini", "username", "antigravity"], antigravitySignIn, checkLocked || file === null) : null
-    : await fromKeychain(ctx, "gemini", ["antigravity"], antigravitySignIn);
+    : ctx.platform === "win32"
+      // only agy's: other CLIs keep files on Windows, and an item read there would change what they report
+      ? await ctx.keychain("gemini", "antigravity").then((found) => found.status === "found" ? antigravitySignIn(found.value) : null)
+      : await fromKeychain(ctx, "gemini", ["antigravity"], antigravitySignIn);
   return { file, keychain };
 }
 
@@ -1120,7 +1123,7 @@ async function readKeychain(service: string, account?: string): Promise<Keychain
   if (process.platform === "win32") {
     // the generic credential go-keyring writes on Windows, named `<service>:<account>`
     try {
-      const value = readWindowsCredential(account === undefined ? service : `${service}:${account}`, MAX_READ_BYTES);
+      const value = readWindowsCredential(`${service}:${account ?? ""}`, MAX_READ_BYTES);
       return value === null ? { status: "missing" } : { status: "found", value: value.trim() };
     } catch {
       return { status: "missing" };

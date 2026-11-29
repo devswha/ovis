@@ -1052,6 +1052,13 @@ describe("providers", () => {
     expect(requests[0]!.init.headers).toMatchObject({ authorization: "Bearer ya29-wincred" });
   });
 
+  it("reads no other CLI's Windows Credential Manager item", async () => {
+    keychain.set("Claude Code-credentials|me", { status: "found", value: JSON.stringify({ claudeAiOauth: { accessToken: "wincred-claude" } }) });
+    const report = await new UsageService(context("win32"), only("claude")).report();
+    expect(report.providers).toEqual([]);
+    expect(requests).toHaveLength(0);
+  });
+
   it("reads Antigravity from the Linux desktop keyring without a token file", async () => {
     commands.set("secret-tool lookup service gemini username antigravity", JSON.stringify({
       token: { access_token: "ya29-keyring", expiry: new Date(NOW + HOUR).toISOString() },
