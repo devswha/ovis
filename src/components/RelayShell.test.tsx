@@ -2238,7 +2238,7 @@ describe("pairing with a typed code", () => {
     const html = render(props({ kind: "code-entry", failure: "no-pc" }));
     expect(html).toMatch(/<input[^>]*name="code"/);
     expect(html).not.toMatch(/<input[^>]*name="code"[^>]*value=/);
-    expect(html).toContain("Settings → Connect devices");
+    expect(html).toContain("Settings → Environments");
     expect(html).not.toContain("older Ovis");
     expect(html).toContain("No PC shows this code");
   });
