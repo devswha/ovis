@@ -16,6 +16,7 @@ import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { ApiError } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
+import { modelLabel, type ModelLabel } from "../lib/modelName.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { typeAheadFocused } from "../lib/typeAhead.ts";
 import { userErrorMessage } from "../lib/userError.ts";
@@ -24,6 +25,18 @@ type Change = { model: string } | { effort: string };
 
 /** Whether the id an agent gives a model and the one a conversation reports are one model's: the same, or the agent's `<provider>/<id>` (OmO's) and that id alone. */
 const sameModel = (agents: string | null, conversations: string | null): boolean => agents !== null && conversations !== null && (agents === conversations || agents.endsWith(`/${conversations}`));
+
+/**
+ * The name the pill draws a model by that the agent does not list under the id the conversation reports: the name
+ * known for that id for certain (modelLabel), else the name the agent lists the model by where it spells it with a
+ * provider before the id (OmO's) and lists one such model alone, else the id as received. No name is guessed.
+ */
+export function reportedModelName(id: string, offered: readonly PaneModelChoice[]): ModelLabel {
+  const known = modelLabel(id);
+  if (known.named) return known;
+  const spelled = offered.filter((choice) => sameModel(choice.id, id));
+  return spelled.length === 1 ? { text: spelled[0]!.label, named: spelled[0]!.label !== id } : known;
+}
 
 /** The id a conversation will give the model an agent answered with: OmO names a model `<provider>/<id>` (server/omo-model.ts) and its conversation reports that id alone; any other agent's id is the same in both. */
 const conversationId = (via: PaneModelVia, id: string | null): string | null => via === "omo" && id !== null && id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
@@ -207,6 +220,12 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   const id = useId();
   const surface = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
+  // the lists a hand has moved (a wheel, a finger, the arrows): they stay where they were put
+  const moved = useRef(new WeakSet<HTMLElement>());
+  const byHand = (on: Element): void => {
+    const list = on.closest<HTMLElement>(".composer-model-rows");
+    if (list !== null) moved.current.add(list);
+  };
   const offered = listedModels(state);
   // a model in force past the fold opens the list whole: its check is what the list is opened to see
   const [whole, setWhole] = useState(() => offered.findIndex((choice) => choice.id === state.current.model) >= SHOWN);
@@ -238,21 +257,28 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   }, [anchor]);
   // a list with what is in force outside its box (whole, a phone's shorter box, a screen too short for it) is shown
   // from that row: once the panel has its place, which is what cuts a list on a short screen, and again whenever a
-  // list's box changes size (a phone's keyboard squeezes the lists), unless the list has been moved by hand since
+  // list's box changes size (a phone's keyboard squeezes the lists), unless a hand has moved the list since
   const placed = place !== null;
+  const none = models.length === 0;
   useLayoutEffect(() => {
     if (!placed) return;
     const lists = [...(surface.current?.querySelectorAll<HTMLElement>(".composer-model-rows") ?? [])];
-    const left = new Map<HTMLElement, number>();
-    const show = (list: HTMLElement, again = false): void => { showInForce(list, again); left.set(list, list.scrollTop); };
-    for (const list of lists) show(list);
+    for (const list of lists) if (!moved.current.has(list)) showInForce(list);
     if (typeof ResizeObserver === "undefined") return;
     const sizes = new ResizeObserver((entries) => {
-      for (const { target } of entries) if (target instanceof HTMLElement && target.scrollTop === left.get(target)) show(target, true);
+      for (const { target } of entries) if (!moved.current.has(target as HTMLElement)) showInForce(target as HTMLElement, true);
     });
     for (const list of lists) sizes.observe(list);
     return () => sizes.disconnect();
-  }, [placed]);
+  }, [placed, none]);
+  // a field emptied again leaves the models as they opened: shown from the model in force, wherever the list stood
+  const filtering = terms.length > 0;
+  useLayoutEffect(() => {
+    const list = placed && !filtering ? surface.current?.querySelector<HTMLElement>(".composer-model-models > .composer-model-rows") : null;
+    if (!list) return;
+    moved.current.delete(list);
+    showInForce(list);
+  }, [placed, filtering]);
   // the model that takes Show more's place takes the focus it had
   useLayoutEffect(() => {
     if (!whole || !revealed.current) return;
@@ -307,6 +333,7 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
       : stops[(at + step) % stops.length];
     if (next === undefined) return;
     event.preventDefault();
+    byHand(next);
     next.focus();
   };
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
@@ -356,7 +383,7 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   return createPortal(
     <div ref={surface} className="menu composer-model-menu" role="dialog" aria-label={t("Model and reasoning")} aria-describedby={refused === null ? undefined : `${id}-refused`} style={place ?? { visibility: "hidden" }}
       // a press keeps the focus where it is, but for the field and the cause, whose words can be selected
-      onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={(event) => { const on = event.target as HTMLElement; if (on.tagName !== "INPUT" && on.closest(".composer-model-refused") === null) event.preventDefault(); }}>
+      onKeyDown={onKeyDown} onBlur={onBlur} onWheel={(event) => byHand(event.target as Element)} onTouchMove={(event) => byHand(event.target as Element)} onMouseDown={(event) => { const on = event.target as HTMLElement; if (on.tagName !== "INPUT" && on.closest(".composer-model-refused") === null) event.preventDefault(); }}>
       {/* the cause describes the panel: it is read as the panel opens, and stands over both lists. It takes the focus a
           press gives it (and no Tab), so selecting its words does not close the panel */}
       {refused !== null && <p id={`${id}-refused`} className="composer-model-refused" tabIndex={-1}><TriangleAlert aria-hidden="true" /><span>{refused}</span></p>}

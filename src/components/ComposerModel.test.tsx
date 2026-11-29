@@ -5,10 +5,20 @@ import type { PaneModelState } from "../../shared/pane-model.ts";
 import type { ConversationMetadata } from "../../shared/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { ModelSwitch, usePaneModel } from "./ComposerModel.tsx";
+import { ModelSwitch, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
 
 const PANE = "w9:p1";
 const NINE = ["Opus 5.5", "Sonnet 5", "Haiku 5", "Opus 5", "Sonnet 4.8", "Opus 4.7", "Haiku 4.6", "Sonnet 4.6", "Opus 4.5"].map((label) => ({ id: label.toLowerCase().replaceAll(" ", "-"), label }));
+
+it.each([
+  ["by the name known for its id", "claude-opus-5-5", "Opus 5.5"],
+  ["by the name the agent lists it by, where the agent spells it with its provider and no name is known for the id", "axwith/gpt-6.1-terra", "GPT-6.1 Terra (axwith)"],
+  ["by its id as received, where the agent lists no such model", "other/model", "other/model"],
+  ["by its id as received, where two providers' models end in that id", "shared-9", "shared-9"],
+] as const)("the pill names a model the conversation reports %s", (_name, id, name) => {
+  const offered = [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "teamproxy/axwith/gpt-6.1-terra", label: "GPT-6.1 Terra (axwith)" }, { id: "one/shared-9", label: "Shared 9 (one)" }, { id: "two/shared-9", label: "Shared 9 (two)" }];
+  expect(reportedModelName(id, offered).text).toBe(name);
+});
 
 describe("the composer's model switch", () => {
   let page: Page;

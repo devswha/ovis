@@ -4453,7 +4453,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     leaves the panel less than it asks for, the models' rows give way first, down to a row and a half, and then the
     levels' rows. A list whose row in force is not whole in its box is shown from that row: as near the box's middle
     as the row stands whole, with the box's lower edge through the middle of a row, so the list reads as going on;
-    as the panel opens, and again whenever a list's box changes size, unless the list has been moved by hand since.
+    as the panel opens, again whenever a list's box changes size unless a hand has moved the list since (a wheel, a
+    finger, the arrows), and again when the field is emptied of what was typed.
     While the field has the focus under a finger, the phone's keyboard is over half the screen and what is typed is
     looked for among the models: there the levels give way first, down to a row and a half under their head, and
     then the models.
@@ -4520,7 +4521,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   canonical one (a leading zero as in `claude-sonnet-5-05`, uppercase, a stray separator or
   space) — is drawn exactly as received in
   `--font-mono` at regular weight (`.composer-model.is-id`), so it reads as an identifier and no
-  suffix is dropped.
+  suffix is dropped. One more name is not a guess: where the pane's agent lists its models (the model switch above)
+  and names exactly one of them that is this id with a provider before it (OmO spells a model `<provider>/<id>`,
+  its conversation the id alone), an id no name is known for takes the name the agent lists that model by
+  (`reportedModelName`, `ComposerModel.tsx`), as the list beside the pill does.
 - What does not fit the row gives way in this order: the task chip's words (icon and count below
   a `640px` card), then the reasoning level and model name according to the measured row. A long
   identifier can shorten inside the pill; the context ring remains visible: a name that would

@@ -68,8 +68,7 @@ import { composerLabelDraw } from "../lib/composerLabelFit.ts";
 import { composerFull, formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
 import { paneStatus } from "../lib/status.ts";
-import { modelLabel } from "../lib/modelName.ts";
-import { ModelSwitch, usePaneModel } from "./ComposerModel.tsx";
+import { ModelSwitch, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
 import { useFacesArrived } from "../lib/fontFaces.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
@@ -1369,7 +1368,7 @@ export function Composer({
   const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
-  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : modelLabel(shownModel);
+  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
   const modelShown = Boolean(shownModel || shownEffort);
   const usageDetail = usageWindows.map((window) => {
     const reset = formatResetIn(window.resets_at, Date.now());
@@ -1409,7 +1408,7 @@ export function Composer({
 
   const modelInner = (
     <>
-      {/* a name only for an id modelLabel can name for certain; any other id is drawn as received, in the identifier face */}
+      {/* a name where one is known for certain, or the agent lists the model by one (reportedModelName); any other id is drawn as received, in the identifier face */}
       <span className={`composer-model${model ? model.named ? "" : " is-id" : " is-none"}`} title={shownModel ?? t("Model not available")}>{model?.text ?? t("Model —")}</span>
       {/* behind a name the id as received is still read; a touch cannot reach the title */}
       {model?.named && <span className="composer-model-id visually-hidden">{shownModel}</span>}
