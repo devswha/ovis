@@ -167,7 +167,12 @@ function Test-Core([string]$Path) {
     $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $info.CreateNoWindow = $true
     try { $process = [Diagnostics.Process]::Start($info) } catch { return $false }
     $first = $process.StandardOutput.ReadLineAsync()
-    if (-not $process.WaitForExit(5000)) { try { $process.Kill() } catch { }; return $false }
+    # one deadline for its exit and its first line both: a child it handed stdout to may hold the line open
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $process.WaitForExit(5000) -or -not $first.Wait([Math]::Max(0, 5000 - [int]$clock.ElapsedMilliseconds))) {
+        try { $process.Kill() } catch { }
+        return $false
+    }
     $process.ExitCode -eq 0 -and "$($first.Result)" -match '^hc \d+\.\d+\.\d+'
 }
 # herdr-core where Ovis looks for it (server/herdr-core/discovery.ts): OVIS_HC_BIN, the one an earlier run saved, the
@@ -194,9 +199,6 @@ if (-not $runtime -and -not (Get-Command herdr -ErrorAction SilentlyContinue)) {
     if ($core) { $runtime = 'herdr-core' }
 }
 if ($runtime -eq 'herdr-core') {
-    if ($env:OVIS_FROM_SOURCE -eq '1' -or ($Ref -and $Ref -cnotmatch '^v\d+\.\d+\.\d+$')) {
-        throw "Ovis on herdr-core installs a release on Windows, not a branch or its sources (OVIS_REF, OVIS_FROM_SOURCE). To install those, run this with OVIS_RUNTIME=herdr, as a herdr plugin."
-    }
     if (-not $core) { $core = Find-Core }
     if (-not $core) { throw "Ovis here runs on herdr-core (OVIS_RUNTIME, or the install in $ovisHome), but no herdr-core (hc) answers on this PC. Install the Herdr app (https://herdr.dev), or set OVIS_HC_BIN to its hc, and run this again." }
 }
@@ -256,6 +258,9 @@ if ($herdrHere -and $runtime -ne 'herdr') {
     }
 }
 if (-not $runtime) { $runtime = 'herdr' }
+if ($runtime -eq 'herdr-core' -and ($env:OVIS_FROM_SOURCE -eq '1' -or ($Ref -and $Ref -cnotmatch '^v\d+\.\d+\.\d+$'))) {
+    throw "Ovis on herdr-core installs a release on Windows, not a branch or its sources (OVIS_REF, OVIS_FROM_SOURCE), so nothing was changed. To install those, run this with OVIS_RUNTIME=herdr, as a herdr plugin."
+}
 if ($runtime -eq 'herdr' -and "$(Get-Content -Raw -LiteralPath $coreMarker -ErrorAction SilentlyContinue)".Trim() -eq 'herdr-core') {
     Write-Host "Ovis also runs on herdr-core from $ovisHome (an earlier install); to keep only the plugin, stop that one (ovis stop), remove the value '$coreSignInName' under HKCU\Software\Microsoft\Windows\CurrentVersion\Run, and delete $coreMarker"
 }
@@ -956,7 +961,11 @@ function Set-CoreSignInStart {
     $kind = Get-CoreSignInStart
     if ($skipService) {
         if ($kind -ne 'ours') { return $kind }
-        Remove-ItemProperty -Path $runKey -Name $coreSignInName -ErrorAction SilentlyContinue
+        try { Remove-ItemProperty -Path $runKey -Name $coreSignInName -ErrorAction Stop }
+        catch {
+            Write-Host "Ovis: could not remove the sign-in start '$coreSignInName' an earlier run set up, so Ovis still starts at your sign-in: $($_.Exception.Message)"
+            return 'ours'
+        }
         return 'removed'
     }
     if ($kind -eq 'other') { return $kind }
@@ -997,18 +1006,22 @@ function Write-CoreSettings([string]$Core) {
     }
 }
 # Before anything changes, the herdr plugin's settings a move to herdr-core carries over: the folder holding them (herdr's
-# config dir of the first id that has any), or refused where Ovis's own settings dir holds other settings, which a move
-# would have to choose between
+# config dir of a plugin id that has any), or refused where two ids, or Ovis's own settings dir, hold other settings (case
+# counts: a token's does), which a move would have to choose between
+function Get-MoveConflict([string]$From, [string]$Other) {
+    "Ovis runs here as a herdr plugin, with its settings in $From, and $Other holds other settings for Ovis, so the plugin was not moved to herdr-core. Keep the settings you want in $coreSettings (env, or .env: the token among them), delete the env and .env files in the other folder, and run this again."
+}
 function Test-CoreMove($Plugins) {
     $from = $null
     foreach ($plugin in $Plugins) {
         $dir = Run-Tool herdr @('plugin', 'config-dir', $plugin.plugin_id)
-        if (Get-SettingsText $dir) { $from = $dir; break }
+        $text = Get-SettingsText $dir
+        if (-not $text) { continue }
+        if ($from -and $text -cne (Get-SettingsText $from)) { throw "$(Get-MoveConflict $from $dir) Nothing was changed." }
+        if (-not $from) { $from = $dir }
     }
     $own = Get-SettingsText $coreSettings
-    if ($from -and $own -and $own -ne (Get-SettingsText $from)) {
-        throw "Ovis runs here as a herdr plugin, with its settings in $from, and $coreSettings holds other settings for Ovis on herdr-core, so the plugin was not moved to herdr-core and nothing was changed. Keep the settings you want in $coreSettings (env, or .env: the token among them), delete the env and .env files in $from, and run this again."
-    }
+    if ($from -and $own -and $own -cne (Get-SettingsText $from)) { throw "$(Get-MoveConflict $from $coreSettings) Nothing was changed." }
     $from
 }
 # The herdr plugin moved to herdr-core: its server stopped, told the state dir herdr gives the plugin as herdr's own stop is
@@ -1025,12 +1038,15 @@ function Move-PluginToCore($Plugins, [string]$From) {
     } finally { $env:HERDR_PLUGIN_STATE_DIR = $givenState }
     $left = @(Get-RecordedServer | Where-Object { -not $_.ByHand -and -not $_.Reused })[0]
     if ($left) { throw "The server of the herdr plugin could not be stopped, so it was not moved to herdr-core: the release is installed in $ovisHome, and the plugin is as it was. $(Get-RecordAdvice $left)" }
-    if ($From -and -not (Get-SettingsText $coreSettings)) {
+    # copied beside the files first and then moved in, so a copy that fails leaves no half of them for the rerun to refuse;
+    # settings that appeared since Test-CoreMove refuse the move, the plugin kept
+    $own = Get-SettingsText $coreSettings
+    if ($From -and $own -and $own -cne (Get-SettingsText $From)) { throw "$(Get-MoveConflict $From $coreSettings) The plugin's server was stopped: start it again with herdr plugin action invoke $pluginId.start-windows." }
+    if ($From -and -not $own) {
         New-Item -ItemType Directory -Force -Path $coreSettings | Out-Null
-        foreach ($name in 'env', '.env') {
-            $file = Join-Path $From $name
-            if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -Force -LiteralPath $file -Destination (Join-Path $coreSettings $name) }
-        }
+        $names = @('env', '.env' | Where-Object { Test-Path -LiteralPath (Join-Path $From $_) -PathType Leaf })
+        foreach ($name in $names) { Copy-Item -Force -LiteralPath (Join-Path $From $name) -Destination (Join-Path $coreSettings "$name.moving") }
+        foreach ($name in $names) { Move-Item -Force -LiteralPath (Join-Path $coreSettings "$name.moving") -Destination (Join-Path $coreSettings $name) }
     }
     foreach ($plugin in $Plugins) { Run-Tool herdr @('plugin', 'uninstall', $plugin.plugin_id) | Out-Null }
     Remove-Item -LiteralPath (Join-Path $ovisHome 'plugin') -Recurse -Force -ErrorAction SilentlyContinue
@@ -1128,7 +1144,8 @@ if (-not $fromSource) {
             $exe = Join-Path $ovisHome 'bin\ovis-server.exe'
             $ovisCli = @($exe, 'plugin')
             # the release's own stop, when it replaces one that runs, finds Ovis on herdr-core by these; a plugin's is
-            # stopped by the move
+            # stopped by the move. The ones this session had come back at the end.
+            $givenDirs = @($env:HERDR_PLUGIN_CONFIG_DIR, $env:HERDR_PLUGIN_STATE_DIR)
             if (-not $corePlugins) { $env:HERDR_PLUGIN_CONFIG_DIR = $coreSettings; $env:HERDR_PLUGIN_STATE_DIR = $coreState }
             $null = Install-OvisBinary $version
             if ($corePlugins) { Move-PluginToCore $corePlugins $moveFrom }
@@ -1152,6 +1169,8 @@ if (-not $fromSource) {
                 if ($newInstall -and $status) { Write-Host "Ovis: open $([regex]::Match($status, '^running (\S+)').Groups[1].Value) in your browser and click Install in the address bar" }
             }
             Write-CoreLines $started $signIn
+            # as the plugin's install fails when the app does not start
+            if ($started -eq 'failed') { throw "Ovis did not start on herdr-core. See $coreState\server.log, or run ovis start to see what it says" }
             Write-Host 'Ovis: for phone access, run: ovis phone'
             $binaryDone = $true
         } elseif ($shipped) {
@@ -1195,6 +1214,9 @@ if (-not $fromSource) {
             $Ref = $wanted
         }
     }
+}
+if (-not $binaryDone -and $runtime -eq 'herdr-core') {
+    throw "No release of Ovis was found at $(Get-ReleasesBase), which Ovis on herdr-core installs, so nothing was installed. Check your connection (or OVIS_RELEASES_URL) and run this again."
 }
 if (-not $binaryDone) {
 $bun = Get-Command bun -ErrorAction SilentlyContinue
@@ -1888,6 +1910,7 @@ if ($joinGiven) {
     Write-Host "Ovis: $joinSaid"
 }
 
+if ($givenDirs) { $env:HERDR_PLUGIN_CONFIG_DIR, $env:HERDR_PLUGIN_STATE_DIR = $givenDirs }
 # Once, on the first install, and not to an account that already starred (204). It asks only when
 # GitHub says the account has not (404), only at a terminal, and stars only on "y".
 if ($newInstall) {

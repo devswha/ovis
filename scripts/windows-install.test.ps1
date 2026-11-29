@@ -1367,7 +1367,10 @@ console.log(key.publicKey);
     # and whose release binary (a stand-in file here) is run as the stand-in bun runs a script: its status and its add
     $binaryCli = '$ovisCli = @($exe, ''plugin'')'
     Assert ($shipped.Contains($binaryCli)) 'control: the release binary is run through one command line'
-    Set-Content -LiteralPath $copy -Encoding UTF8 -Value $shipped.Replace($keyLine, "`$releasePublicKey = '$testKey'").Replace('[int]$WaitSeconds = 600', '[int]$WaitSeconds = 2').Replace($binaryCli, '$ovisCli = @(''bun'', $exe)')
+    # and which writes the ovis command, but not into this account's PATH
+    $pathWrite = "if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return }"
+    Assert ($shipped.Contains($pathWrite)) 'control: the ovis command reaches the user PATH past one line'
+    Set-Content -LiteralPath $copy -Encoding UTF8 -Value $shipped.Replace($keyLine, "`$releasePublicKey = '$testKey'").Replace('[int]$WaitSeconds = 600', '[int]$WaitSeconds = 2').Replace($binaryCli, '$ovisCli = @(''bun'', $exe)').Replace($pathWrite, 'return')
     $env:OVIS_FROM_SOURCE = ''
     $env:OVIS_RELEASES_URL = ([Uri]$releaseDir).AbsoluteUri
     $env:LOCALAPPDATA = Join-Path $binaryScratch 'local app data'
@@ -1553,7 +1556,25 @@ public static class HcStandIn {
     $state.linkedRoot = Join-Path $env:LOCALAPPDATA 'ovis\plugin'; $state.runValue = $herdrStartValue
     $message = ''
     try { & $copy -Ref 'v1.2.3' } catch { $message = $_.Exception.Message }
-    Assert ($message -match 'holds other settings' -and $message -match 'nothing was changed' -and $state.linkedRoot -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ovis\bin')) -and -not $state.coreStops -and $state.runValue) "Other settings must refuse the move before anything changes: $message"
+    Assert ($message -match 'holds other settings' -and $message -match 'Nothing was changed' -and $state.linkedRoot -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ovis\bin')) -and -not $state.coreStops -and $state.runValue) "Other settings must refuse the move before anything changes: $message"
+    # the same token but for its case is another token
+    [IO.File]::WriteAllText((Join-Path $env:USERPROFILE '.config\ovis\env'), "OVIS_TOKEN=KEPT`n")
+    $message = ''
+    try { & $copy -Ref 'v1.2.3' } catch { $message = $_.Exception.Message }
+    Assert ($message -match 'holds other settings' -and $state.linkedRoot) "A token that differs in case must refuse the move: $message"
+    # a plugin on herdr-core asked to install from source is refused, not moved to the release
+    Remove-Item -LiteralPath (Join-Path $env:USERPROFILE '.config\ovis\env')
+    $env:OVIS_FROM_SOURCE = '1'
+    $message = ''
+    try { & $copy -Ref 'v1.2.3' } catch { $message = $_.Exception.Message }
+    Assert ($message -match 'not a branch or its sources' -and $state.linkedRoot -and -not $state.coreStops) "A source install must not move the plugin to herdr-core: $message"
+    $env:OVIS_FROM_SOURCE = ''
+    # a plugin on herdr's terminals stays a plugin where herdr-core answers, and is told how to move
+    & $coreRun 'kept'
+    [IO.File]::WriteAllText((Join-Path $pluginConfig 'env'), "OVIS_TOKEN=kept`n")
+    $state.linkedRoot = Join-Path $env:LOCALAPPDATA 'ovis\plugin'; $state.runValue = $null; $state.running = $true; $state.coreDown = $false
+    $kept = & $copy -Ref 'v1.2.3' 6>&1 | Out-String
+    Assert ($state.linkedRoot -and -not $state.coreStops -and -not $state.coreRunValue -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'ovis\runtime')) -and $kept -match 'switch in Settings > About > Terminals') "A plugin on herdr's terminals must stay a plugin: $kept"
     $state.linkedRoot = ''; $state.running = $true; $state.coreDown = $false; $state.runValue = $null; $state.coreRunValue = $null
     $env:OVIS_RUNTIME = 'herdr'; Remove-Item Env:\OVIS_HC_BIN
     $env:OVIS_FROM_SOURCE = '1'; $env:LOCALAPPDATA = $testLocalAppData; $env:USERPROFILE = $originalUserProfile; Remove-Item Env:\OVIS_RELEASES_URL

@@ -142,8 +142,9 @@ Where the herdr plugin already runs Ovis, it does not add a second one: it says 
 On Windows x64, use `irm https://ovis.sh/install.ps1 | iex` in PowerShell.
 It requires Git for Windows and installs missing herdr and Bun for the user, without Node or WSL.
 It starts the plugin when herdr runs. Phone access stays optional: use the **Phone setup** action.
-Where herdr is installed, it starts on herdr even where herdr-core is installed; **Settings → About →
-Terminals** then switches to the Herdr app's terminals (herdr-core).
+Where herdr is installed, it installs the herdr plugin by default, even where herdr-core is installed;
+**Settings → About → Terminals** then switches to the Herdr app's terminals (herdr-core), and the next
+run moves that plugin to herdr-core as below.
 
 On a Windows PC that has herdr-core and no herdr, or with `OVIS_RUNTIME=herdr-core`, it installs neither
 herdr nor the plugin: the release's server goes to `%LOCALAPPDATA%\ovis\bin` as for the plugin, it
@@ -467,11 +468,16 @@ if ("$((Get-ItemProperty $run -Name Ovis -ErrorAction SilentlyContinue).Ovis)" -
 Remove-Item "$env:LOCALAPPDATA\ovis\start-herdr.ps1" -ErrorAction SilentlyContinue
 ```
 
-On herdr-core (no herdr), stop Ovis and remove its sign-in start and files; `~\.config\ovis` stays:
+On herdr-core (no herdr), stop Ovis with its own settings and state, and remove its sign-in start (only
+the installer's) and its files; `~\.config\ovis` stays. Where `herdr plugin list` still shows
+`devswha.ovis`, the plugin shares `%LOCALAPPDATA%\ovis`: remove only `start-ovis.ps1` and `runtime`
+there, not the folder.
 
 ```powershell
-ovis stop
-Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Ovis on herdr-core' -ErrorAction SilentlyContinue
+$env:HERDR_PLUGIN_CONFIG_DIR = "$HOME\.config\ovis"; $env:HERDR_PLUGIN_STATE_DIR = "$HOME\.local\state\ovis"
+& "$env:LOCALAPPDATA\ovis\bin\ovis-server.exe" plugin stop
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if ("$((Get-ItemProperty $run -Name 'Ovis on herdr-core' -ErrorAction SilentlyContinue).'Ovis on herdr-core')" -like '*\ovis\start-ovis.ps1"') { Remove-ItemProperty $run -Name 'Ovis on herdr-core' }
 Remove-Item -Recurse "$env:LOCALAPPDATA\ovis"
 ```
 
