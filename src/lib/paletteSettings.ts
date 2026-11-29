@@ -43,7 +43,7 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "environments", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
     { id: "chat", section: "openai-key", label: t("OpenAI API key"), aliases: "" },
     { id: "usage", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
-    { id: "agents", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
+    { id: "usage", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
   ];
 }
 

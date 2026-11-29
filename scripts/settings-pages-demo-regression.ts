@@ -221,12 +221,12 @@ try {
                 "dictation selection does not change the display language");
               await dictation.selectOption("auto");
             }
+            if (name === "Usage") assert.deepEqual(await page.locator(".settings-body:not([hidden]) [data-section='other-accounts'] .usage-provider-heading > span:not(.usage-account-count):not(.agent-mark)").allTextContents(), ["Cursor", "OpenCode"]);
             if (name === "Agents") {
               const body = page.locator(".settings-body:not([hidden])");
               await body.locator(".agents-item").first().waitFor();
               assert.equal(await body.locator("[role='alert']").count(), 0, "the Agents page shows no error");
               assert.deepEqual(await body.locator(".agents-item").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-agent"))), ["claude", "codex", "omp", "pi", "hermes"]);
-              assert.deepEqual(await body.locator("[data-section='other-accounts'] .usage-provider-heading > span:not(.usage-account-count):not(.agent-mark)").allTextContents(), ["Cursor", "OpenCode"]);
               assert.deepEqual(await body.locator("h3").allTextContents(), []);
               assert.deepEqual(await body.locator("[data-section='integrations'] .settings-label").allTextContents(), ["opencode"]);
               assert.equal(await body.locator("[data-section='integrations-missing']").count(), 0);

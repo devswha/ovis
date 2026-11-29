@@ -31,6 +31,7 @@ describe("deep links", () => {
 
   it("lands a link to the pages Agents replaced on Agents, keeping the group it names", () => {
     expect(readLink("?settings=usage&section=accounts-claude")).toMatchObject({ settings: "agents", section: "accounts-claude" });
+    expect(readLink("?settings=usage&section=other-accounts")).toMatchObject({ settings: "usage", section: "other-accounts" });
     expect(readLink("?settings=integrations&section=guide")).toMatchObject({ settings: "agents", section: "guide" });
     expect(readLink("?settings=voice&section=openai-key")).toMatchObject({ settings: "chat", section: "openai-key" });
     expect(readLink("?settings=remote&section=sidebar-pcs")).toMatchObject({ settings: "devices", section: "sidebar-pcs" });

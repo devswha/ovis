@@ -68,6 +68,9 @@ export function fileFromLink(link: Pick<AppLink, "file" | "pane">): string | nul
   return link.file && (link.pane || /^(?:\/|[A-Za-z]:[\\/])/.test(link.file)) ? link.file : null;
 }
 
+/** what Settings → Usage itself still holds; any other group a usage link names moved to Agents */
+const USAGE_SECTIONS: ReadonlySet<string> = new Set(["plan-limits", "other-accounts", "usage-connection"]);
+
 export function readLink(search: string): AppLink {
   const query = new URLSearchParams(search);
   const view = query.get("view");
@@ -77,7 +80,7 @@ export function readLink(search: string): AppLink {
   const asked = named(query.get("settings"));
   // Usage, a page of its own again, holds Plan limits alone: a link to any other group it once held stays on Agents
   const askedSection = named(query.get("section"));
-  const settings = asked === "usage" && askedSection !== null && askedSection !== "plan-limits" ? "agents" : currentSettingsPage(asked);
+  const settings = asked === "usage" && askedSection !== null && !USAGE_SECTIONS.has(askedSection) ? "agents" : currentSettingsPage(asked);
   return {
     machine: named(query.get("machine")) ?? LOCAL,
     workspace: ws && cut > 0 ? ws.slice(0, cut) : ws,

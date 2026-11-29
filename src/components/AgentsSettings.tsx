@@ -42,6 +42,8 @@ export interface AgentsSettingsProps {
   onLocalLogin: (paneId: string) => void;
   onOpenPane: (machineId: string, paneId: string) => void;
   onOpenGuide: () => void;
+  /** `accounts`: only the plan accounts no listed agent signs in to, with the hub (Settings → Usage); else the agents */
+  view?: "agents" | "accounts";
 }
 
 /**
@@ -397,7 +399,8 @@ function SectionHead({ children }: { children?: ReactNode }) {
   return <div className="agents-head">{children}</div>;
 }
 
-export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onOpenPane, onOpenGuide }: AgentsSettingsProps) {
+export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onOpenPane, onOpenGuide, view = "agents" }: AgentsSettingsProps) {
+  const accountsView = view === "accounts";
   const t = useT();
   const { settings } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
@@ -479,6 +482,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
     onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn };
   return (
     <SettingsBare.Provider value={true}>
+      {!accountsView && <>
       {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
       {/* the first-run guide again (lib/setupGuide.ts): it sets up this PC, and a watching device is never shown it */}
       {!watching && local && <SettingsGroup section="guide">
@@ -520,14 +524,18 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
           </div>)}
       </details>}
 
-      <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
+      </>}
+
+      {accountsView && <section className="settings-section" data-section="other-accounts" tabIndex={-1} aria-label={t("Other accounts")}>
         <SettingsGroup>
           <SettingsRow icon={Users} label={t("Other accounts")} description={t("Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.")}
             condition={!local ? <span className="settings-condition">{t("Accounts are read on the PC Ovis runs on.")}</span> : undefined}>
             {!watching ? <button ref={addButton} className="btn btn-ghost" type="button" onClick={() => setDialog({ kind: "add", provider: null })}><Plus aria-hidden="true" />{t("Add account")}</button> : <span />}
           </SettingsRow>
         </SettingsGroup>
-        {settings.showUsage && otherProviders.map((id) => <SettingsGroup key={id} className="usage-accounts usage-provider" section={page === null ? undefined : `accounts-${id}`}>
+        {/* which providers no listed agent signs in to is known once the agents are read */}
+        {settings.showUsage && page === null && <p className="settings-note settings-hint" role="status">{t("Loading…")}</p>}
+        {settings.showUsage && page !== null && otherProviders.map((id) => <SettingsGroup key={id} className="usage-accounts usage-provider" section={page === null ? undefined : `accounts-${id}`}>
           <div className="settings-item usage-provider-heading">
             <AgentMark agent={PROVIDER_MARK[id]} size={20} /><span>{PROVIDER_NAME[id]}</span>
             <span className="usage-account-count">{providers.filter((entry) => entry.id === id).length}</span>
@@ -546,9 +554,9 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
             </div>}
           </div>
         </SettingsGroup>}
-      </section>
+      </section>}
 
-      {!watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more" data-section="install">
+      {!accountsView && !watching && page !== null && page.installable.length > 0 && <details className="settings-section agents-more" data-section="install">
         <summary className="agents-more-toggle"><ChevronRight className="agents-more-chevron" aria-hidden="true" />{t("Install another agent ({count})", { count: page.installable.length })}</summary>
         <ul className="setup-found settings-agent-tiles">
           {page.installable.map((agent) => (
