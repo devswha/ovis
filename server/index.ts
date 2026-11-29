@@ -31,6 +31,7 @@ import { useAgentToolHub } from "./agent-tools/launch.ts";
 import { harnessToolSetting } from "../shared/harness-tool.ts";
 
 import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
+import { piApprovalsWanted } from "./approvals/pi.ts";
 import { CodexServers } from "./approvals/codex.ts";
 import { SeenStore } from "./seen.ts";
 import type { SeenFinish } from "../shared/seen.ts";
@@ -459,6 +460,7 @@ export function createServer(
     onTurn: (paneId, kind, turn) => core.hookTurn(paneId, kind, turn),
     onCommand: (paneId, kind, command) => noteHookCommand(paneId, kind, command),
     onContext: (paneId, context) => core.hookContextChanged(paneId, context),
+    wanted: (kind) => kind !== "pi" || piApprovalsWanted(preferences.get().settings.piApprovals),
   });
   const codexServers = new CodexServers(approvals);
   // the agents this server drives over ACP run under keepers in this PC's own herdr-core; the ones an earlier run
