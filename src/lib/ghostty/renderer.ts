@@ -105,7 +105,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   announcer.className = "visually-hidden";
   announcer.setAttribute("aria-live", "polite");
   // the row over the first sits beside the rows, not among them: the grid's rows are the text's children
-  layer.append(below, edge, text, above, cursor, announcer);
+  layer.append(below, text, above, cursor, announcer, edge);
   screen.append(layer);
 
   let cols = 0;
