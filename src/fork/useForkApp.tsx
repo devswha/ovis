@@ -11,8 +11,10 @@ import { PiVoiceView } from "./voice/PiVoiceView.tsx";
 import { useInboxWidget } from "./inboxWidget.ts";
 
 /** The fork's retained desktop, phone voice, friends and desktop-script title contract. */
-export function useForkApp({ machines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, inboxShown, openWebPage }: {
+export function useForkApp({ machines, allMachines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, inboxShown, openWebPage }: {
   machines: Machine[];
+  /** The roster with the hidden agents, for the friends and alerts that must not lose them. */
+  allMachines: Machine[];
   selectedMachine: Machine | undefined;
   selectedMachineId: string;
   selectedPaneId: string | null;
@@ -21,11 +23,11 @@ export function useForkApp({ machines, selectedMachine, selectedMachineId, selec
   openWebPage: Parameters<typeof usePaneLinkOpener>[1];
 }) {
   const notificationState = useNotificationState();
-  useForkNotificationState(notificationState.notifications, notificationState.setNotifications, machines);
+  useForkNotificationState(notificationState.notifications, notificationState.setNotifications, allMachines);
   const [screenMachineId, setScreenMachineId, keptScreenId] = useComputerView();
   const machineName = (id: string) => machines.find((item) => item.id === id)?.name ?? id;
   const openPaneLink = usePaneLinkOpener(machines, openWebPage);
-  useAgentFriends(machines);
+  useAgentFriends(allMachines);
   useInboxWidget();
   const pane = snapshot?.panes.find((item) => item.pane_id === selectedPaneId);
   const tabTitle = pane && !inboxShown ? tabPaneTitle(pane) : null;
