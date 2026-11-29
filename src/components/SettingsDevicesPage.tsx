@@ -386,11 +386,11 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
           <Search aria-hidden="true" />
           <input type="search" className="input" value={query} placeholder={t("Find a PC")} aria-label={t("Find a PC")} autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
         </div>}
-        <ul className="devices-list my-pcs">
+        {(found.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
           {found.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
           {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
-        </ul>
-        {words === "" && others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs yet. Add one with Add PC.")}</p>}
+        </ul>}
+        {words === "" && others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs.")}</p>}
         {words !== "" && found.length === 0 && fromAccount.length === 0 && <p className="settings-item settings-hint">{t("No PC matches.")}</p>}
         {children}
       </div>

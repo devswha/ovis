@@ -276,7 +276,7 @@ function MarkdownStylePicker() {
   const sample = `### ${t("Sample reply")}\n${t("A reply with **bold**, *italic* and `inline code`.")}\n\n- ${t("A list item")}\n- ${t("Another item")}\n\n> ${t("A quoted note")}`;
   return (
     <>
-      <SettingsRow icon={FileText} label={t("Chat Markdown")} description={t("How assistant Markdown replies are styled in Chat, using the active theme's colors. The choice applies on every device.")}
+      <SettingsRow icon={FileText} wide label={t("Chat Markdown")} description={t("How assistant Markdown replies are styled in Chat, using the active theme's colors. The choice applies on every device.")}
         keywords={t("markdown style prose headings inline code colors editorial tinted colorful plain")} reset={["markdownStyle"]}>
         <Segmented label={t("Chat Markdown")} value={settings.markdownStyle} onChange={(markdownStyle) => update({ markdownStyle })}
           options={MARKDOWN_STYLES.map((style) => ({ value: style, label: markdownStyleName(t, style) }))} />
