@@ -403,7 +403,9 @@ function readAgyApproval(screen: string): ParsedAgyApproval | null {
   const question = cleanLine(lines[questionIndex]!);
   if (!question.endsWith("?")) return null;
 
-  const rawBodyLines = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter((line) => line && !AGY_EDIT_TIP_RE.test(line));
+  const shownBody = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  // the edit dialog's tip stands right above its question; the same words inside a command stay in it
+  const rawBodyLines = title === "Pending edit" && AGY_EDIT_TIP_RE.test(shownBody.at(-1) ?? "") ? shownBody.slice(0, -1) : shownBody;
   if (rawBodyLines.length === 0) return null;
   // A command's own lines can draw a title over a rule: the header found is then inside the command, and the rows
   // above it (and any fold marker there) would be missing from the card. Only the dialog's one

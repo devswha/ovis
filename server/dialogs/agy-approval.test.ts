@@ -240,6 +240,12 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
     },
   );
 
+  test("keeps a command line that reads like the edit tip", () => {
+    const tip = "shift+tab to auto-approve file edits";
+    const command = screen("command-review").replace("   touch r1.flag\n", `   cat <<'EOF'\n   ${tip}\n   EOF\n`);
+    expect(parseInteractivePrompt("agy", command)!.body).toBe(`cat <<'EOF'\n${tip}\nEOF`);
+  });
+
   test("reads a file outside the workspace with its third choice and reason", () => {
     const prompt = parseInteractivePrompt("agy", screen("create-outside"))!;
     expect(prompt.options.map((option) => option.label)).toEqual(["Yes, allow creation", "Yes, and always allow non-workspace access", "No, deny creation"]);
