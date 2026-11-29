@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Users } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
@@ -217,7 +217,8 @@ function ProviderAccounts({ id, providers, removed, onLocalLogin, onFollow }: { 
     update({ usageOrder: [...keys, ...settings.usageOrder.filter((known) => !keys.includes(known))] });
   };
   const restorable = onLocalLogin ? removed.filter((usage) => usage.id === id) : [];
-  return <>{ordered.length === 0 ? <p className="settings-item settings-hint">{t("No accounts signed in")}</p> : <ol className="agents-accounts" aria-label={PROVIDER_NAME[id]}>
+  // none signed in: the count beside Accounts says 0, and its Add account is the way on
+  return <>{ordered.length === 0 ? null : <ol className="agents-accounts" aria-label={PROVIDER_NAME[id]}>
     {ordered.map((usage, index) => {
       const name = usageName(usage);
       const hidden = settings.usageHidden.includes(usage.key);
@@ -390,7 +391,6 @@ function AgentRuntimeRows({ agent }: { agent: AgentCatalogRow }) {
   return (
     <div className="settings-card agents-detail-card" data-section={`agent-runtime-${agent.id}`}>
       <SettingsRow icon={SquareTerminal} label={t("Executable")}><code className="settings-fact agents-binary">{agent.state.binary ?? "—"}</code></SettingsRow>
-      <SettingsRow icon={Tag} label={t("Version")}><span className="settings-fact">{agent.state.version ?? "—"}</span></SettingsRow>
     </div>
   );
 }
@@ -485,14 +485,11 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
       {!accountsView && <>
       {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
       {/* the first-run guide again (lib/setupGuide.ts): it sets up this PC, and a watching device is never shown it */}
-      {!watching && local && <SettingsGroup section="guide">
-        <SettingsRow icon={Compass} label={t("Setup guide")} description={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}>
-          <button type="button" className="btn" onClick={() => { onOpenGuide(); openSetupGuide(); }}>{t("Open setup guide")}</button>
-        </SettingsRow>
-      </SettingsGroup>}
 
       <section className="settings-section" data-section="agents-installed" tabIndex={-1} aria-label={t("On this PC")}>
         <SectionHead>
+              {!watching && local && <button type="button" className="btn btn-ghost" data-section="guide" title={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}
+            onClick={() => { onOpenGuide(); openSetupGuide(); }}><Compass aria-hidden="true" />{t("Setup guide")}</button>}
           {/* aria-disabled, not disabled: a press keeps the focus it had instead of dropping it to the page */}
           <button type="button" ref={checkAgain} className="btn btn-ghost agents-check-again" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking) setReads((count) => count + 1); }}><RotateCw aria-hidden="true" />{t(checking ? "Checking…" : "Check again")}</button>
         </SectionHead>
