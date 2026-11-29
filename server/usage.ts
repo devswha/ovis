@@ -1119,8 +1119,12 @@ const promptedServices = new Set<string>();
 async function readKeychain(service: string, account?: string): Promise<KeychainRead> {
   if (process.platform === "win32") {
     // the generic credential go-keyring writes on Windows, named `<service>:<account>`
-    const value = readWindowsCredential(account === undefined ? service : `${service}:${account}`, MAX_READ_BYTES);
-    return value === null ? { status: "missing" } : { status: "found", value: value.trim() };
+    try {
+      const value = readWindowsCredential(account === undefined ? service : `${service}:${account}`, MAX_READ_BYTES);
+      return value === null ? { status: "missing" } : { status: "found", value: value.trim() };
+    } catch {
+      return { status: "missing" };
+    }
   }
   if (promptedServices.has(service)) return { status: "locked" };
   const child = Bun.spawn(["security", "find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], {
