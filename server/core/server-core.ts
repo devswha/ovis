@@ -11,7 +11,7 @@ import { type OmpLookups, OpenCodePromptState, shownPromptText } from "../prompt
 import { attachableIdentity, sidecarAvailable } from "../pty/sidecar.ts";
 import type { UsageLoginService } from "../usage-login.ts";
 import type { UsageService } from "../usage.ts";
-import { claudeBoxReads, createSubmitText, freeClaudeBox } from "./composer.ts";
+import { claudeBoxReads, createSubmitText, freeAgentInput, freeClaudeBox } from "./composer.ts";
 import { claudeInputEmpty } from "../claude-input.ts";
 import { type Client, createConnections, send, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
@@ -135,11 +135,11 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     sidecar, serialize, settleAfterTyping, push, alertWebhook, logPushError, omo, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, machines, broadcastAll, collector, websocket, queueFirstMessage, askFirstMessage, hookTurn,
     chatConnected,
     /**
-     * Readies Claude Code's input box for a send that is not the chat's (a FAP terminal child): `sent` is that sender's
-     * own last message, whose copy Claude put back may be cleared; any other text there throws input_draft.
+     * Readies an agent's input box for a send that is not the chat's (a FAP terminal child): for Claude Code, `sent` is
+     * that sender's own last message, whose copy Claude put back may be cleared; any other text there throws input_draft.
      */
-    freeClaudeInput(paneId: string, sent: string | null, deadline: number): Promise<void> {
-      return freeClaudeBox(paneId, false, () => {}, deadline, false, sent);
+    freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number): Promise<void> {
+      return kind === "claude" ? freeClaudeBox(paneId, false, () => {}, deadline, false, sent) : freeAgentInput(paneId, kind);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);

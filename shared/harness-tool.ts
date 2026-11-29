@@ -1,4 +1,5 @@
 import schema from "./harness-contract.schema.json";
+import { AGENT_DESCRIPTIONS, acpWire, terminalWire } from "./agent-descriptions.ts";
 
 /** The FAP calls: discovery plus the five session calls. */
 export const TOOL_SCHEMAS = schema.tools;
@@ -20,11 +21,18 @@ export interface HarnessToolSetting {
   readonly depth: 1 | 2 | 3;
   readonly harnesses: readonly string[];
 }
-/** Harness kinds with an ACP launch in server/agent-tools/harnesses.ts (resolveHarness). */
-export const ACP_LAUNCH_HARNESSES = ["claude", "codex", "copilot", "opencode", "agy", "gjc", "gemini", "kiro", "kimi", "qwen", "prime-agent"] as const;
-/** Of those, the ones that have no permission modes and run every action without asking: never callable by default. */
-export const UNASKED_HARNESSES: readonly string[] = ["prime-agent"];
-export const HARNESS_TOOL_DEFAULT: HarnessToolSetting = { level: "start", depth: 1, harnesses: ACP_LAUNCH_HARNESSES.filter(id => !UNASKED_HARNESSES.includes(id)) };
+/** Harness kinds with an ACP launch: the description files with an `acp` wire (shared/agents, resolveHarness). */
+export const ACP_LAUNCH_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.filter(d => acpWire(d.id) !== null).map(d => d.id);
+/** Harness kinds an agent may open as their real TUI: the description files with a `terminal` wire. */
+export const TERMINAL_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.filter(d => terminalWire(d.id) !== null).map(d => d.id);
+/** Every kind an agent may be granted, by either wire. */
+export const CALLABLE_HARNESSES: readonly string[] = [...new Set([...ACP_LAUNCH_HARNESSES, ...TERMINAL_HARNESSES])];
+/**
+ * The ones whose first wire has no permission modes and runs every action without asking: never callable by default,
+ * only once a person grants them in Settings.
+ */
+export const UNASKED_HARNESSES: readonly string[] = CALLABLE_HARNESSES.filter(id => (acpWire(id)?.modes.none ?? terminalWire(id)?.mode.none) === true);
+export const HARNESS_TOOL_DEFAULT: HarnessToolSetting = { level: "start", depth: 1, harnesses: CALLABLE_HARNESSES.filter(id => !UNASKED_HARNESSES.includes(id)) };
 export const HARNESS_TOOL_OFF: HarnessToolSetting = { level: "off", depth: 1, harnesses: [] };
 export function parseHarnessSetting(stored: unknown): HarnessToolSetting | null {
   if (!isRecord(stored) || !Object.keys(stored).every(k => ["level","depth","harnesses"].includes(k))) return null;

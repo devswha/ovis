@@ -71,7 +71,7 @@ function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]
   return new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
     approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
     // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
-    freeInput: async (_pane, sent) => {
+    freeInput: async (_pane, _kind, sent) => {
       takeOver?.();
       if (draft === null) return;
       if (draft !== sent) throw Object.assign(new Error("draft"), { code: "input_draft" });

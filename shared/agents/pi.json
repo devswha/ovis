@@ -1,0 +1,44 @@
+{
+  "id": "pi",
+  "wires": [
+    {
+      "wire": "terminal",
+      "screen_end": null,
+      "interrupt": {
+        "only_when": "working"
+      },
+      "launch": {
+        "binary": "pi",
+        "mode_args": []
+      },
+      "mode": {
+        "none": true
+      },
+      "transcript": {
+        "reader": "pi-transcript"
+      },
+      "turn_end": [
+        "reader",
+        "terminal"
+      ],
+      "approvals": {
+        "hook": "pi"
+      },
+      "input": {
+        "refuse_prefixes": [
+          "/",
+          "!"
+        ],
+        "max_chars": 20000,
+        "box": "agent"
+      },
+      "note": "pi 1.x has no permission modes: it runs every tool unasked, and Ovis's hook holds only shell commands. So a person grants it in Settings first, as Prime Agent. Only pi 1.x is this agent: another program named pi (senpi) is not opened.",
+      "tested": {
+        "agent": {
+          "from": "1.4.0",
+          "below": "2.0.0"
+        }
+      }
+    }
+  ]
+}

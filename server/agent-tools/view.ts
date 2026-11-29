@@ -8,7 +8,7 @@ import { paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { Machine } from "../../shared/machines.ts";
 import { readPrompt } from "../prompt.ts";
-import { harnessCapabilities, terminalTier } from "./harnesses.ts";
+import { harnessCapabilities, harnessTier, terminalTier } from "./harnesses.ts";
 import { childState, ChildTurns, untrusted } from "./turns.ts";
 import type { Ledger } from "./ledger.ts";
 
@@ -28,7 +28,8 @@ export class HarnessView {
         if (!this.options.detector) return refuse("unavailable", "No harness catalog.");
         const { agents } = await agentCatalogFor(catalogPlatform(process.platform), this.options.detector);
         return answer("harnesses", { harnesses: agents.map(agent => ({ kind: agent.id, installed: agent.state.installed, version: agent.state.version,
-          signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false) })) });
+          signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false, agent.state.version ?? null),
+          tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null })) });
       }
       case "ls": {
         const { panes } = await sessionSnapshot();

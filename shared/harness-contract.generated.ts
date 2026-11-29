@@ -17,6 +17,7 @@ export interface Harness {
   installed: boolean | null;
   kind: string;
   signed_in: boolean | null;
+  tier?: "A" | "B" | "C" | null | (string & {});
   version: string | null;
 }
 
@@ -172,6 +173,88 @@ export interface MissedSession {
   session: string;
   state: SessionState;
   turn_id: string | null;
+}
+
+export interface AgentDescription {
+  id: string;
+  wires: AgentWire[];
+}
+
+export type AgentWire = AcpWire | TerminalWire;
+
+export interface VersionWindow {
+  below: string;
+  from: string;
+}
+
+export interface AcpWire {
+  command: {
+    adapter?: {
+      agent_path_env: string;
+      binary: string;
+      installed_by: "user";
+    };
+    args: string[];
+    binary: string;
+  };
+  config_options?: Record<string, unknown>[];
+  env?: Record<string, string>;
+  modes: {
+    full_access?: string[];
+    none?: true;
+    ordinary?: string;
+  };
+  note?: string;
+  own_daemon?: {
+    folder_env: string;
+    socket_arg: string;
+    socket_env: string;
+    stop_args: string[];
+  };
+  session_meta?: Record<string, unknown>;
+  set_mode?: string;
+  tested?: {
+    adapter?: VersionWindow;
+    agent?: VersionWindow;
+  };
+  wire: "acp";
+}
+
+export interface TerminalWire {
+  approvals?: {
+    hook?: string;
+    server?: "codex" | (string & {});
+  };
+  input: {
+    box: "agent" | "claude" | (string & {});
+    max_chars: number;
+    refuse_prefixes: string[];
+  };
+  interrupt: null | {
+    only_when: "working";
+  };
+  launch: {
+    binary: string;
+    mode_args: string[];
+    via?: "codex-server" | (string & {});
+  };
+  mode: {
+    none?: true;
+    pinned?: string;
+    told_by?: "hook" | (string & {});
+  };
+  note?: string;
+  screen_end?: null;
+  sdk?: "codex-server" | "opencode-service" | (string & {});
+  tested: {
+    agent: VersionWindow;
+    sdk?: VersionWindow;
+  };
+  transcript: null | {
+    reader: string;
+  };
+  turn_end: EndFrom[];
+  wire: "terminal";
 }
 
 export type InterruptOutcome = "already_ended" | "exited" | "still_working" | "stopped" | "unknown" | (string & {});

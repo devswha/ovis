@@ -22,7 +22,7 @@ import { OVIS_AGENT_LAUNCH_LABEL } from "./launch.ts";
 import { AcpDriver } from "./drivers/acp.ts";
 import { hcFapCore, type FapCore } from "./drivers/core.ts";
 import type { Refusal, SessionDriver } from "./drivers/driver.ts";
-import { FAP_LABEL, TerminalDriver, type TerminalApprovals } from "./drivers/terminal.ts";
+import { FAP_LABEL, TerminalDriver, type AgentServer, type TerminalApprovals } from "./drivers/terminal.ts";
 import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
 
 /** event streams one run may hold open at once */
@@ -48,7 +48,9 @@ interface Options extends ViewOptions {
   readonly which?: (binary: string) => string | null;
   readonly conversation?: (paneId: string) => Promise<readonly ConversationTurn[]>;
   /** readies a terminal child's input box before a send (the core's freeClaudeInput); none in tests that need none */
-  readonly freeInput?: (paneId: string, sent: string | null, deadline: number) => Promise<void>;
+  readonly freeInput?: (paneId: string, kind: string, sent: string | null, deadline: number) => Promise<void>;
+  /** the agents' own servers Ovis runs beside their TUIs, the terminal wire's rank (a) sources */
+  readonly servers?: { readonly codex?: AgentServer };
 }
 const PANE_CALL_FIELDS = new Set(["contract", "id", "principal", "pane_hint", "verb", "args"]);
 const hcPanes: PaneReader = {
@@ -87,7 +89,8 @@ export class AgentToolHub {
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
-      ...(options.freeInput && { freeInput: (pane: string, sent: string | null) => options.freeInput!(pane, sent, Date.now() + FREE_INPUT_MS) }) });
+      ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS) }),
+      ...(options.servers && { servers: options.servers }) });
     this.settingsChanged();
     this.events.listen(event => {
       const row = event.type === "session_closed" ? this.ledger.children.get(event.session) : undefined;
