@@ -256,7 +256,8 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
   return (
     <div className="devices-panel">
       {devices === null ? <p className="settings-hint" role="status">{t("Loading…")}</p> : devices.length === 0 ? (
-        <p className="settings-hint">{t("No devices paired yet.")}</p>
+        // with nothing paired and this browser in by the open gate, its own row below says so
+        auth?.via === "open" ? null : <p className="settings-hint">{t("No devices paired yet.")}</p>
       ) : (
         <>
         {check !== null && <div className="devices-check">{check}</div>}
@@ -309,11 +310,13 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
           {currentAction}
         </div>
       )}
-      {auth?.via === "open" && <>
-        <p className="settings-hint devices-open">{t(VIA.open)}</p>
-        <p className="settings-hint">{t("Pairing a device turns on the app's own sign-in, on top of any proxy sign-in: other browsers then need pairing or the access token. If your proxy already signs people in, set OVIS_TOKEN and have the proxy send it instead.")}</p>
-        <div className="phone-actions"><button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button></div>
-      </>}
+      {/* nothing paired yet: one row for this browser, why it is in kept for its tooltip */}
+      {auth?.via === "open" && (
+        <div className="devices-row devices-self" title={t(VIA.open)}>
+          <div className="devices-name"><span className="settings-label">{t("This device")} · {t("Not paired")}</span></div>
+          <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
+        </div>
+      )}
       {more !== null ? createPortal(elsewhere, more) : elsewhere}
       {confirmingAll && (
         <ConfirmDialog title={t("Revoke every paired device?")}
