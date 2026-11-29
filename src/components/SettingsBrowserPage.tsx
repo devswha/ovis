@@ -16,7 +16,7 @@ import { AgentMark } from "./AgentMark.tsx";
 import { Segmented, SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 import { useMachineId } from "../lib/machineContext.tsx";
 
-const AGENT_NAMES: Readonly<Record<(typeof BROWSER_TOOL_AGENTS)[number], string>> = { claude: "Claude Code", codex: "Codex", copilot: "Copilot" };
+const AGENT_NAMES: Readonly<Record<(typeof BROWSER_TOOL_AGENTS)[number], string>> = { claude: "Claude Code", codex: "Codex", copilot: "GitHub Copilot" };
 
 /** Settings → Browser: where web addresses open, the app's own browser, and the browser each agent can drive (T3 Code's Browser page) */
 export function BrowserPage() {

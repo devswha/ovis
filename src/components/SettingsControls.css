@@ -922,6 +922,11 @@
     justify-content: flex-end;
   }
 
+  /* chips wrapped under their name start where the name does */
+  .settings-row.is-wide > .settings-chips {
+    justify-content: flex-start;
+  }
+
   .settings-row.is-wide > .settings-font-size > .settings-font-field {
     flex: 1 1 100%;
     width: auto;

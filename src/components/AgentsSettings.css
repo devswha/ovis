@@ -391,3 +391,14 @@
   margin: 0;
   padding: 0 var(--space-4);
 }
+
+/* Settings → Permissions: one width for every agent's choice, so the column's edge is straight */
+@media (min-width: 641px) {
+  [data-section="agent-permissions"] .settings-select-wrap {
+    width: 11rem;
+  }
+
+  [data-section="agent-permissions"] .settings-select {
+    width: 100%;
+  }
+}
