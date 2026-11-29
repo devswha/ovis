@@ -250,7 +250,7 @@ function Get-PluginRuntime([string]$Id) {
     if (-not $state) { $state = $coreSettings }
     $port = Get-Setting $dir 'PORT'
     if (-not $port) { $port = "$(Get-Content -Raw -LiteralPath (Join-Path $state 'plugin-port') -ErrorAction SilentlyContinue)".Trim() }
-    if ($port -notmatch '^\d+$') { $port = '7317' }
+    $port = if ($port -match '^\d{1,5}$') { [int]$port } else { 7317 }
     try { "$((Get-Content -Raw -LiteralPath (Join-Path $state "runtime-$port.json") -ErrorAction Stop | ConvertFrom-Json).runtime)" } catch { '' }
 }
 # herdr's plugins of Ovis, under either id, that a run on herdr-core moves

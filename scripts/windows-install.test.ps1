@@ -1580,7 +1580,7 @@ public static class HcStandIn {
     $ownState = Join-Path $env:USERPROFILE 'ovis state'
     New-Item -ItemType Directory -Force -Path $ownState | Out-Null
     [IO.File]::WriteAllText((Join-Path $ownState 'runtime-7400.json'), '{"runtime":"herdr-core","previous":"herdr"}')
-    [IO.File]::WriteAllText((Join-Path $pluginConfig 'env'), "OVIS_TOKEN=kept`nOVIS_STATE_DIR=$ownState`nPORT=7400`n")
+    [IO.File]::WriteAllText((Join-Path $pluginConfig 'env'), "OVIS_TOKEN=kept`nOVIS_STATE_DIR=$ownState`nPORT=07400`n")
     $state.linkedRoot = Join-Path $env:LOCALAPPDATA 'ovis\plugin'; $state.runValue = $null; $state.running = $true; $state.coreDown = $true
     $moved = try { & $copy -Ref 'v1.2.3' 6>&1 | Out-String } catch { "$_" }
     Assert (-not $state.linkedRoot -and $state.coreRunValue -and (Get-Content -Raw (Join-Path $env:LOCALAPPDATA 'ovis\runtime')).Trim() -eq 'herdr-core') "A plugin switched to herdr-core with a state dir of its own must be moved: $moved"
