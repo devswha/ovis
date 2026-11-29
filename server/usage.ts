@@ -32,6 +32,7 @@ import { opencodeDatabasePath } from "./opencode.ts";
 import { kimiUsage } from "./usage-kimi.ts";
 import { recordedUsages, type RecordedReading, type RecordedSource, type RecordedUsage } from "./usage-recorded.ts";
 import { gjcRecorded } from "./usage-recorded-gjc.ts";
+import { readWindowsCredential } from "./windows-credentials.ts";
 import { ompRecorded } from "./usage-recorded-omp.ts";
 
 export const FRESH_MS = 5 * 60_000;
@@ -293,7 +294,7 @@ async function linuxKeyring(ctx: UsageContext, attributes: string[], parse: (val
 }
 
 async function fromKeychain(ctx: UsageContext, service: string, accounts: Array<string | undefined>, parse: (value: string) => SignIn | null): Promise<SignIn | "locked" | null> {
-  if (ctx.platform !== "darwin") return null;
+  if (ctx.platform !== "darwin" && ctx.platform !== "win32") return null;
   for (const account of accounts) {
     const found = await ctx.keychain(service, account);
     if (found.status === "locked") return "locked";
@@ -730,8 +731,8 @@ const grok: UsageProvider = {
   },
 };
 
-// ---- Antigravity (Google's Gemini and third-party model quota): keychain `gemini` / `antigravity`,
-// or the CLI's `antigravity-oauth-token` file where there is no keychain (Linux) ----
+// ---- Antigravity (Google's Gemini and third-party model quota): keychain `gemini` / `antigravity`
+// (macOS keychain, Windows Credential Manager, Linux Secret Service), or the CLI's `antigravity-oauth-token` file ----
 
 function antigravitySignIn(value: string | null): SignIn | null {
   if (value === null) return null;
@@ -1116,6 +1117,11 @@ export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor,
 const promptedServices = new Set<string>();
 
 async function readKeychain(service: string, account?: string): Promise<KeychainRead> {
+  if (process.platform === "win32") {
+    // the generic credential go-keyring writes on Windows, named `<service>:<account>`
+    const value = readWindowsCredential(account === undefined ? service : `${service}:${account}`, MAX_READ_BYTES);
+    return value === null ? { status: "missing" } : { status: "found", value: value.trim() };
+  }
   if (promptedServices.has(service)) return { status: "locked" };
   const child = Bun.spawn(["security", "find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], {
     stdin: "ignore", stdout: "pipe", stderr: "ignore",
