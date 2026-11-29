@@ -63,8 +63,6 @@ export interface DialogFields {
   cwd: string | null;
   name: string | null;
   agent: string | null;
-  /** the first message to start with, over a draft kept for this dialog */
-  prompt?: string;
 }
 
 interface NewSessionDraft {
@@ -210,7 +208,7 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
     setCwd(nextCwd);
     setName(filled?.name ?? saved?.name ?? "");
     setUltracode(false);
-    setPrompt(filled?.prompt ?? saved?.prompt ?? "");
+    setPrompt(saved?.prompt ?? "");
     setGroupPicked(false);
     setSkills(null);
     setError(null);

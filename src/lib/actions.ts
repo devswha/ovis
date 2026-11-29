@@ -25,8 +25,7 @@ export interface AppActions {
   focusInput: () => void;
   scrollPage: (direction: -1 | 1) => void;
   openNewSession: () => void;
-  /** `agent` and `prompt` fill the dialog's agent and first message (the composer's switch to another agent) */
-  openNewTab: (target?: { machineId: string; workspaceId: string; agent?: string; prompt?: string | null }) => void;
+  openNewTab: (target?: { machineId: string; workspaceId: string }) => void;
   renameTab: () => void;
   openTerminalTab: (target?: { machineId: string; workspaceId: string }) => Promise<void>;
   moveTabToWorkspace: (target: { machineId: string; tabId: string; workspaceId: string; notice?: boolean }) => Promise<void>;

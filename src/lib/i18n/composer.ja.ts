@@ -279,8 +279,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Search models…": "モデルを検索…",
   "Show more": "さらに表示",
   "Reasoning": "推論",
-  "Open in new tab…": "新しいタブで開く…",
-  "Pass a summary": "要約を渡す",
   "The agent did not take that choice": "エージェントはその選択を受け付けませんでした",
-  "Change the model or agent": "モデルやエージェントを変更",
+  "Change the model": "モデルを変更",
 };

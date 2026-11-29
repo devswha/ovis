@@ -4378,17 +4378,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   with a `--icon-size-xs` chevron after them. The chevron's slot draws the spinner while a change is out and a
   `--status-blocked` alert when the agent refused one, so the button keeps its size in every state. It opens the model
   panel (`.composer-model-menu`): a `.menu` through a portal, over the drawer as the row menu is, its right edge on the
-  pill's, with no title and no sentence. It follows T3 Code's model picker, whose parts stand side by side with nothing
-  to open first: a rail of marks, the models under a search field, the reasoning levels in a column of their own. T3's
-  bar under them (speed, Ultracode, access) is left out, as are its favourites, its shortcut hints and the mark it
-  repeats before each model: one agent's models are listed here, and its mark is in the rail.
-  - The rail (`.composer-model-rail`, a `tablist`): the pane's own agent's mark on top, then one for each other agent
-    the PC starts, `--icon-size` marks in buttons a row tall, each named by its `aria-label` and `title`. The one whose
-    rows the stage shows has a `--rail-w` accent bar beside its mark, on the stage's side, and no fill: the bar stands
-    free of the mark, so it is no stripe on a box. The rail is as tall as the panel and scrolls its marks where a PC
-    has more than fit, with no scrollbar drawn (the mark cut at the edge says it goes on). It is drawn while the PC's
-    list is still out, with the pane's own mark alone, so the panel does not widen when the list lands; a PC with no
-    other agent, and a pane that opens no new tab, get no rail.
+  pill's, with no title and no sentence. It lists what the pane's own agent runs and nothing else: it picks a model,
+  it is not a way to another agent. It follows T3 Code's model picker, whose lists stand side by side with nothing to
+  open first: the models under a search field, the reasoning levels in a column of their own. T3's rail of providers
+  is left out, since one agent's models are listed here; so are the bar under its lists (speed, Ultracode, access),
+  its favourites, its shortcut hints and the mark it repeats before each model, which the pill already draws.
   - The models (`.composer-model-models`, `--menu-w` wide): a borderless **Search models…** field in a row of its own,
     which draws the focus ring, then a hairline, then `menuitemradio` rows with a check on the model the agent runs.
     The field filters by every word typed, in a model's name or its id, and Enter there takes the first match; **No
@@ -4401,44 +4395,35 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     hairline and `menuitemradio` rows, each level drawn as the pill draws it (the agent's own word, its first letter a
     capital), with a check on the one in force. An agent that reports no efforts gets no such column, and one that
     lists no model gets it alone.
-  - Another agent picked in the rail covers both lists with its own rows (`.composer-model-other`, in the lists' grid
-    cell; the lists stay laid out, `inert` and hidden, so the panel is the same size): its name, the checkbox row
-    **Pass a summary** (on by default) and **Open in new tab…**, which opens the New tab dialog in the pane's folder
-    with that agent chosen and, while the box is checked, the conversation's recap as the first message
-    (`lib/conversationRecap.ts`). The checkbox is drawn nowhere else. The pane's own mark brings the lists back.
   - Rows are `--control-h` less `--space-half` tall with a mouse and `--touch-target` under a finger. The panel hangs
     from its edge at the pill, above a pill in the lower half of the screen and below one in the upper half, told by
     the pill's place alone, and nothing typed or picked in it changes its width or height, so what was pressed never
     moves. A pick of a model or a level closes it, and the pill then shows what the agent answers.
   - At `<=640px` (a phone, and a window as narrow) the same parts stand in one column, `--menu-w-wide` at most: the
-    rail as a row of marks across the top that scrolls sideways, its bar under the mark; the field and the models;
-    then the levels as one line of words that wraps, the one in force on the hover fill with its check, as the
-    header's Chat/Terminal words are drawn from `769px`. A phone gets this popover, not a sheet, and no keyboard until
-    the field is tapped; a mouse finds the field focused as the panel opens. Where the screen leaves the panel less
-    than it asks for, the models' rows give way and scroll.
-  - Tab moves between the rail, the field, the models and the levels; the arrows, Home and End move within one (Down
-    leaves the field for the first model and Up from it comes back; in the rail an arrow picks the mark it reaches).
-    Escape, a press outside, the focus leaving the panel and a phone's Back close it, and the focus returns to the
-    pill. A press in the rail leaves the focus on the panel itself, which draws no ring; a key leaves it on the mark.
+    field and the models, then the levels as one line of words that wraps, the one in force on the hover fill with its
+    check, as the header's Chat/Terminal words are drawn from `769px`. The whole panel fits one phone screen. A phone
+    gets this popover, not a sheet, and no keyboard until the field is tapped; a mouse finds the field focused as the
+    panel opens. Where the screen leaves the panel less than it asks for, the models' rows give way and scroll.
+  - Tab moves between the models and the levels; the arrows, Home and End move within one (Down leaves the field for
+    the first model and Up from it comes back). Escape, a press outside, the focus leaving the panel and a phone's
+    Back close it, and the focus returns to the pill.
 
   | State, and what decides it | Shown | Offered | Requests | Never shown | Leaves by |
   |---|---|---|---|---|---|
-  | Agents unknown: the PC's list is out | the rail with the pane's own mark; the lists as below | a model, a level | `GET /api/agents` | a panel without a rail that widens later | the list lands, or fails |
-  | No other agent: the list is empty or failed, or the pane opens no new tab | the lists, no rail | a model, a level | none | a rail of one mark; an error | closing |
-  | The pane's own lists (the start) | field, models (six over **Show more** when more than seven), levels, checks on what the agent runs | a model, a level, a word to filter by, another agent | none | **Pass a summary**; a check on anything the agent did not report | a pick, another mark |
+  | Not known yet: the pane's first read is out | the model and the level as words | nothing to press | `GET /api/pane/model` | a chevron; a button that opens nothing | the answer |
+  | No change from here: the read answered 404 (`no_model_control`) or failed | the model and the level as words, as before Ovis could change any | nothing to press | the read again when the pane's model, level or status moves | a chevron; a menu; an error | a read that answers |
+  | The lists (the start): the read answered and the button is pressed | field, models (six over **Show more** when more than seven), levels, checks on what the agent runs | a model, a level, a word to filter by | none | another agent; a check on anything the agent did not report | a pick, or closing |
   | Filtered: the field holds a word | every model that matches, levels unchanged | a match, Enter for the first | none | **Show more**; a panel of another size | clearing the field |
   | Filtered to nothing | **No matches** in the rows' place | another word | none | an empty box; an error | typing |
   | Listed whole: **Show more** pressed, or the model in force past the sixth row | every model, scrolling in the same box | a model | none | a taller panel | closing |
-  | Another agent picked | its name, **Pass a summary**, **Open in new tab…** | the new tab, the summary's box, the pane's own mark | on Open with the box checked, the conversation | this agent's models and levels (they are not the picked agent's) | Open, or the pane's own mark |
   | A model or a level picked | the panel is gone; the pill's glyph is the spinner | nothing: the pill is busy | `POST /api/pane/model` | a check moved before the agent answers | the answer: the pill shows what the agent runs, or the alert glyph |
-- Layout: the model panel - a narrow rail that picks what the stage beside it lists, and lists there that must not
-  resize the panel as they are filtered -> `fixed-sidenav-shell`
-  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/viewport-shell/fixed-sidenav-shell.md>); scroll
-  owner: `.composer-model-rows` of the models, the one part that gives way on a short screen; the rail scrolls its
-  marks and the levels their rows only where a PC has more agents, or an agent more levels, than the panel is tall;
-  anti-patterns: a list behind a second press, a rail or a list that sets the panel's height as it is filtered or
-  swapped, a title or a sentence above the parts, a bar of unrelated switches under them, a full-height sheet on a
-  phone.
+- Layout: the model panel - a long list that is searched and picked from, with a short second list beside it that
+  goes under it on a narrow screen -> `main-with-rail`
+  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/split-sidebar/main-with-rail.md>); scroll owner:
+  `.composer-model-rows` of the models, the one part that gives way on a short screen; the levels' rows scroll only
+  beside the models, on a screen too short for them; anti-patterns: a list behind a second press, a list that sets
+  the panel's height as it is filtered, a title or a sentence above the lists, a bar of unrelated switches under
+  them, a rail of other agents beside them, a full-height sheet on a phone.
 - Before a session's first message no transcript names its model, so the pill takes it from the
   agent's own screen (`server/start-screen.ts`), as the Codex and Claude apps show the model in
   their composers before anything is sent: Claude Code's model under its title, and the live

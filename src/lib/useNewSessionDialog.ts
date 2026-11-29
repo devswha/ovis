@@ -7,9 +7,6 @@ import type { CreateDraft } from "./deepLink.ts";
 import { useRecentResumes } from "./useRecentResumes.ts";
 import { forgetSessionHistoryProbesOfPcsAway } from "./useSessionHistoryOffered.ts";
 
-/** what opens the dialog filled: a link's fields, or another agent with this conversation's recap as its first message */
-export type NewSessionPrefill = Omit<CreateDraft, "kind"> & { prompt?: string };
-
 export function useNewSessionMachine() {
   const [newSessionMachineId, setNewSessionMachineId] = useState("local");
   return { newSessionMachineId, setNewSessionMachineId };
@@ -17,7 +14,7 @@ export function useNewSessionMachine() {
 
 export function useNewSessionState({ initialLink, watching = false }: { initialLink: { create?: CreateDraft | null } | null; watching?: boolean }) {
   const [newSessionOpen, setNewSessionOpen] = useState(false);
-  const [newPrefill, setNewPrefill] = useState<NewSessionPrefill | null>(null);
+  const [newPrefill, setNewPrefill] = useState<Omit<CreateDraft, "kind"> | null>(null);
   const [newFields, setNewFields] = useState<Omit<CreateDraft, "kind"> | null>(null);
   const pendingCreate = useRef<CreateDraft | null>(initialLink?.create ?? null);
   const newSessionPending = useRef(false);
@@ -34,7 +31,7 @@ export function useSessionHistoryList({ machines, sessionHistory, setSessionHist
   sessionHistory: { machineId: string; workspaceId: string; agent: SessionHistoryAgent; paneId: string | null; askingPaneId: string | null; selectedPaneId: string | null } | null;
   setSessionHistory: (value: { machineId: string; workspaceId: string; agent: SessionHistoryAgent; paneId: string | null; askingPaneId: string | null; selectedPaneId: string | null } | null) => void;
   setNewSessionOpen: (value: boolean) => void;
-  setNewPrefill: (value: NewSessionPrefill | null) => void;
+  setNewPrefill: (value: Omit<CreateDraft, "kind"> | null) => void;
   setNewFields: (value: Omit<CreateDraft, "kind"> | null) => void;
 }) {
   const closeNewSession = useCallback(() => { setNewSessionOpen(false); setNewPrefill(null); setNewFields(null); }, []);

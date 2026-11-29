@@ -279,8 +279,6 @@ export const COMPOSER_KO: Record<string, string> = {
   "Search models…": "모델 검색…",
   "Show more": "더 보기",
   "Reasoning": "추론",
-  "Open in new tab…": "새 탭에서 열기…",
-  "Pass a summary": "요약 넘기기",
   "The agent did not take that choice": "에이전트가 그 선택을 받지 않았습니다",
-  "Change the model or agent": "모델이나 에이전트 바꾸기",
+  "Change the model": "모델 바꾸기",
 };

@@ -279,8 +279,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Search models…": "搜索模型…",
   "Show more": "显示更多",
   "Reasoning": "推理",
-  "Open in new tab…": "在新标签页中打开…",
-  "Pass a summary": "传递摘要",
   "The agent did not take that choice": "Agent 未接受该选择",
-  "Change the model or agent": "更改模型或 Agent",
+  "Change the model": "更改模型",
 };

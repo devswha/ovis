@@ -85,137 +85,38 @@
 }
 
 /* the panel the switch opens (ModelMenu): a .menu through a portal, over the drawer as the row menu is, its right edge
-   on the pill's. Side by side: the rail of agents, then the stage with the models under their field and the reasoning
-   levels. Every size in it is told by what the agent lists, never by what is typed or picked, so the panel keeps its
-   size while it is open. Its rows are a step under a menu's own */
+   on the pill's. Side by side: the models under their field and, where the agent reports any, the reasoning levels.
+   Every size in it is told by what the agent lists, never by what is typed or picked, so the panel keeps its size
+   while it is open. Its rows are a step under a menu's own */
 .menu.composer-model-menu {
   --model-row: calc(var(--control-h) - var(--space-half));
-  --model-rail: calc(var(--model-row) + var(--space-2) + var(--hairline));
   position: fixed;
   z-index: calc(var(--z-drawer) + 1);
+  flex-direction: row;
   width: max-content;
   min-width: var(--menu-w-sm);
   max-width: calc(100vw - var(--space-4));
   padding: 0;
 }
 
-/* the panel holds the focus itself after a press in the rail, where a ring would say nothing */
-.composer-model-menu:focus-visible {
-  outline: none;
-}
-
 .composer-model-menu .menu-item {
   min-height: var(--model-row);
 }
 
-.composer-model-menu :is(.menu-item, .composer-model-agent):focus-visible {
+.composer-model-menu .menu-item:focus-visible {
   outline: var(--ring);
   outline-offset: var(--ring-inset-offset);
   background: var(--bg-hover);
   color: var(--text-strong);
 }
 
-/* the agents a tab can run, the pane's own first. Out of the flow at the panel's edge, the rail is as tall as the stage
-   makes the panel and adds no height of its own: a PC with more agents than that scrolls them here */
-.composer-model-rail {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-half);
-  width: var(--model-rail);
-  padding: var(--space-1);
-  border-right: var(--hairline) solid var(--border);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-
-.composer-model-agent {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--model-row);
-  height: var(--model-row);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.composer-model-agent .agent-mark {
-  display: flex;
-}
-
-@media (hover: hover) {
-  .composer-model-agent:hover {
-    background: var(--bg-hover);
-  }
-}
-
-.composer-model-agent:active {
-  background: var(--bg-hover);
-}
-
-/* the agent whose rows the stage shows: a bar of its own beside the mark, on the stage's side, and no fill */
-.composer-model-agent[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  top: calc(50% - var(--icon-size) / 2);
-  left: calc(50% + var(--icon-size) / 2 + var(--space-1));
-  width: var(--rail-w);
-  height: var(--icon-size);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-}
-
-/* the stage: the pane's own lists and, over them in the one cell, the rows of another agent picked in the rail. The
-   lists keep their room while they are covered, and beside a rail the stage is never smaller than those rows */
-.composer-model-stage {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  min-height: 0;
-}
-
-.composer-model-rail + .composer-model-stage {
-  min-width: var(--menu-w-sm);
-  min-height: calc(var(--model-row) * 3 + var(--space-4) + var(--hairline));
-  margin-left: var(--model-rail);
-}
-
-.composer-model-own,
-.composer-model-other {
-  grid-area: 1 / 1;
-}
-
-.composer-model-own {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-}
-
-.composer-model-own[inert] {
-  visibility: hidden;
-}
-
-.composer-model-models,
-.composer-model-efforts,
-.composer-model-other {
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-1);
-}
-
 .composer-model-models,
 .composer-model-efforts {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
+  padding: var(--space-1);
 }
 
 .composer-model-models {
@@ -223,7 +124,7 @@
   width: var(--menu-w);
 }
 
-/* the levels take what their words ask for, from half a menu's width to a small menu's: the whole stage where the
+/* the levels take what their words ask for, from half a menu's width to a small menu's: the whole panel where the
    agent lists no model */
 .composer-model-efforts {
   flex: 1 0 auto;
@@ -235,15 +136,8 @@
   border-left: var(--hairline) solid var(--border);
 }
 
-/* another agent's rows take the stage's width and give it none: a long name there widens nothing */
-.composer-model-other {
-  align-self: start;
-  width: 0;
-  min-width: 100%;
-}
-
 /* each part starts with one row of a row's height, so the lists beside each other start on one line: the models'
-   field, the levels' name, the picked agent's name */
+   field and the levels' name */
 .composer-model-menu .composer-model-head,
 .composer-model-search {
   display: flex;
@@ -251,12 +145,6 @@
   align-items: center;
   min-height: var(--model-row);
   padding: 0 var(--space-2);
-}
-
-.composer-model-other > .composer-model-head {
-  color: var(--text-strong);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
 }
 
 .composer-model-search {
@@ -337,47 +225,18 @@
   line-height: var(--model-row);
 }
 
-/* the checked box in the row's own ink: its check says the state, and on the hover fill an accent would be faint */
-.composer-model-recap[aria-checked="true"] svg {
-  color: currentColor;
-}
-
 @media (pointer: coarse) {
   .menu.composer-model-menu {
     --model-row: var(--touch-target);
   }
 }
 
-/* a phone, and a window as narrow: the same parts in one column. The rail lies across the top as a row of marks that
-   scrolls sideways, the models come under it, and the levels under them as one line of words that wraps */
+/* a phone, and a window as narrow: the same parts in one column. The models come first, and the levels under them as
+   one line of words that wraps */
 @media (max-width: 640px) {
   .menu.composer-model-menu {
-    width: min(var(--menu-w-wide), calc(100vw - var(--space-4)));
-  }
-
-  .composer-model-rail {
-    position: static;
-    flex: none;
-    flex-direction: row;
-    width: auto;
-    border-right: 0;
-    border-bottom: var(--hairline) solid var(--border);
-    overflow: auto hidden;
-  }
-
-  .composer-model-rail + .composer-model-stage {
-    margin-left: 0;
-  }
-
-  .composer-model-agent[aria-selected="true"]::after {
-    top: calc(50% + var(--icon-size) / 2 + var(--space-1));
-    left: calc(50% - var(--icon-size) / 2);
-    width: var(--icon-size);
-    height: var(--rail-w);
-  }
-
-  .composer-model-own {
     flex-direction: column;
+    width: min(var(--menu-w-wide), calc(100vw - var(--space-4)));
   }
 
   .composer-model-models {

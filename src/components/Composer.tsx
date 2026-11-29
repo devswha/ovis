@@ -111,8 +111,6 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: () => void;
-  /** a new tab in this pane's folder with another agent, from the model switch; its first message `firstMessage` */
-  onSwitchAgent?: (agent: string, firstMessage: string | null) => void;
   onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
@@ -211,7 +209,6 @@ export function Composer({
   role = "interact",
   inert = false,
   onOpenHistory,
-  onSwitchAgent,
   onSend,
   onClaim,
   onAbort,
@@ -1372,7 +1369,7 @@ export function Composer({
   const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
-  const model = shownModel === null ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : modelLabel(shownModel);
+  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : modelLabel(shownModel);
   const modelShown = Boolean(shownModel || shownEffort);
   const usageDetail = usageWindows.map((window) => {
     const reset = formatResetIn(window.resets_at, Date.now());
@@ -1760,9 +1757,7 @@ export function Composer({
                 (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
             <span className={`composer-pill${shownModel ? "" : " is-bare"}`}>
               {agent && <AgentMark agent={agent} size={14} />}
-              {modelShown && (paneModel.state !== null
-                ? <ModelSwitch paneId={paneId} agent={agent} control={paneModel} onSwitchAgent={onSwitchAgent}>{modelInner}</ModelSwitch>
-                : <span className="composer-model-info" aria-label={t("Model and reasoning")}>{modelInner}</span>)}
+              {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
               {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
                   icon on a phone, where the row has no room for them; every other mode draws nothing */}
               {metadata?.permission_mode === "plan" && (mobile

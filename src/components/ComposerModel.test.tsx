@@ -2,27 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:te
 import { act } from "react";
 
 import type { PaneModelState } from "../../shared/pane-model.ts";
-import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationMetadata } from "../../shared/protocol.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ModelSwitch, usePaneModel } from "./ComposerModel.tsx";
 
 const PANE = "w9:p1";
-const SAID = "make the retries idempotent";
-const TURNS: ConversationTurn[] = [{ role: "user", ts: null, parts: [{ kind: "text", text: SAID }] }];
-const AGENTS = [{ kind: "claude", label: "Claude Code" }, { kind: "codex", label: "Codex" }, { kind: "pi", label: "Pi" }];
 const NINE = ["Opus 5.5", "Sonnet 5", "Haiku 5", "Opus 5", "Sonnet 4.8", "Opus 4.7", "Haiku 4.6", "Sonnet 4.6", "Opus 4.5"].map((label) => ({ id: label.toLowerCase().replaceAll(" ", "-"), label }));
 
 describe("the composer's model switch", () => {
   let page: Page;
   let agent: PaneModelState;
-  let switches: boolean;
-  let switched: Array<[agent: string, firstMessage: string | null]>;
+  let takesChange: boolean;
+  let reports: ConversationMetadata | null;
 
-  function Pill() {
-    const control = usePaneModel(PANE, "claude", null, true, "idle");
-    if (control.state === null) return null;
-    return <ModelSwitch paneId={PANE} agent="claude" control={control} onSwitchAgent={switches ? (kind, firstMessage) => { switched.push([kind, firstMessage]); } : undefined}>{`${control.shown.model} ${control.shown.effort}`}</ModelSwitch>;
+  function Pill({ kind, status }: { kind: string; status: string }) {
+    const control = usePaneModel(PANE, kind, reports, true, status);
+    return <ModelSwitch control={control}>{`${control.shown.model ?? "none"} ${control.shown.effort ?? "none"}`}</ModelSwitch>;
   }
 
   beforeEach(() => {
@@ -38,13 +34,12 @@ describe("the composer's model switch", () => {
       efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }],
       current: { model: "opus", effort: "high" },
     };
-    switches = true;
-    switched = [];
+    takesChange = true;
+    reports = null;
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
-      if (pathname === "/api/agents") return Response.json({ agents: AGENTS });
-      if (pathname === "/api/pane/conversation") return Response.json({ source: "acp", turns: TURNS });
       if (pathname !== "/api/pane/model") return new Response(null, { status: 404 });
+      if (!takesChange) return Response.json({ error: { code: "no_model_control", message: "This pane's agent takes no model change from here" } }, { status: 404 });
       if (init?.method !== "POST") return Response.json(agent);
       const { pane_id: _, ...change } = JSON.parse(String(init.body)) as { pane_id: string; model?: string; effort?: string };
       agent = { ...agent, current: { ...agent.current, ...change } };
@@ -69,24 +64,24 @@ describe("the composer's model switch", () => {
   const menu = () => document.querySelector<HTMLElement>(".composer-model-menu");
   const all = (selector: string) => [...(menu()?.querySelectorAll<HTMLElement>(selector) ?? [])];
   const edges = () => ({ top: menu()?.style.top, bottom: menu()?.style.bottom });
-  const tabs = () => all('[role="tab"]');
   const models = () => all('.composer-model-models [role="menuitemradio"]');
   const efforts = () => all('.composer-model-efforts [role="menuitemradio"]');
   const names = (rows: HTMLElement[]) => rows.map((row) => row.textContent);
   const checks = (rows: HTMLElement[]) => rows.map((row) => [row.textContent, row.getAttribute("aria-checked")]);
   const field = () => all("input")[0] as HTMLInputElement;
   const more = () => all(".composer-model-more")[0];
-  const summary = () => all('[role="checkbox"]')[0];
-  const opensTab = () => all(".composer-model-other > button:not([role])")[0];
-  const covered = () => all(".composer-model-own[inert]").length === 1;
+  const switches = () => page.container.querySelectorAll(".composer-model-switch").length;
   const pill = () => page.one(".composer-model-switch");
 
+  async function show(status = "idle", kind = "claude"): Promise<void> {
+    await page.render(<SettingsProvider><Pill kind={kind} status={status} /></SettingsProvider>);
+    await until(() => switches() === (takesChange ? 1 : 0));
+  }
   async function open(at?: DOMRect): Promise<void> {
-    await page.render(<SettingsProvider><Pill /></SettingsProvider>);
-    await until(() => page.container.querySelector(".composer-model-switch") !== null);
+    await show();
     if (at) pill().getBoundingClientRect = () => at;
     await press(pill());
-    await until(() => menu() !== null && (!switches || tabs().length === AGENTS.length));
+    await until(() => menu() !== null);
   }
 
   it("lists the models and the reasoning levels at once, each with a check on what the agent runs", async () => {
@@ -100,6 +95,26 @@ describe("the composer's model switch", () => {
     await open();
     expect(names(models())).toEqual(["Opus 5.5", "Sonnet 5"]);
     expect(all(".composer-model-efforts").length).toBe(0);
+  });
+
+  it("draws the model as plain words, with nothing to press, once the agent answers that it takes no change from here", async () => {
+    reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
+    await show();
+    takesChange = false;
+    await show("working");
+    const words = page.one(".composer-model-info");
+    expect([words.tagName, words.textContent, page.container.querySelectorAll("button, svg, [aria-haspopup]").length]).toEqual(["SPAN", "claude-opus-5-5 high", 0]);
+    await press(words);
+    expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
+  });
+
+  it("shows nothing of what one agent answered once the pane runs another agent", async () => {
+    await open();
+    await press(models()[1]);
+    await until(() => pill().textContent === "sonnet high");
+    takesChange = false;
+    await show("idle", "codex");
+    expect(page.one(".composer-model-info").textContent).toBe("none none");
   });
 
   it("filters the models by the words typed, in a name or an id, and says when none is left", async () => {
@@ -149,63 +164,26 @@ describe("the composer's model switch", () => {
     await until(() => pill().textContent === "sonnet high");
   });
 
-  it("moves within a part with the arrows and between the parts with Tab, and picks the rail's mark an arrow reaches", async () => {
+  it("moves within a list with the arrows, and between the models and the levels with Tab", async () => {
     await open();
     const key = (name: string, shiftKey = false) => act(async () => {
       document.activeElement?.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: name, shiftKey, bubbles: true, cancelable: true }) as unknown as Event);
     });
-    const at = () => document.activeElement?.tagName === "INPUT" ? "field" : document.activeElement?.textContent || document.activeElement?.getAttribute("aria-label");
+    const at = () => document.activeElement?.tagName === "INPUT" ? "field" : document.activeElement?.textContent;
     field().focus();
     const reached: Array<string | null | undefined> = [];
-    for (const [name, shiftKey] of [["ArrowDown"], ["ArrowDown"], ["Tab"], ["Tab", true], ["ArrowDown"], ["ArrowUp"], ["Tab", true], ["ArrowDown"]] as const) {
+    for (const [name, shiftKey] of [["ArrowDown"], ["ArrowDown"], ["Tab"], ["Tab", true], ["ArrowDown"], ["ArrowUp"]] as const) {
       await key(name, shiftKey);
       reached.push(at());
     }
-    expect(reached).toEqual(["Opus 5.5", "Sonnet 5", "high", "field", "Opus 5.5", "field", "Claude Code", "Codex"]);
-    expect(covered()).toBe(true);
-  });
-
-  it("puts the pane's own agent first in the rail, selected, and the PC's other agents after it", async () => {
-    await open();
-    expect(tabs().map((tab) => [tab.getAttribute("aria-label"), tab.getAttribute("aria-selected")])).toEqual([["Claude Code", "true"], ["Codex", "false"], ["Pi", "false"]]);
-    expect([covered(), all('[role="checkbox"]').length]).toEqual([false, 0]);
-  });
-
-  it("draws no rail where no new tab opens", async () => {
-    switches = false;
-    await open();
-    expect([tabs().length, models().length]).toEqual([0, 2]);
-  });
-
-  it("covers the lists with the picked agent's rows, and shows them again on the pane's own tab", async () => {
-    await open();
-    await press(tabs()[1]);
-    expect(tabs().map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
-    expect([covered(), summary()?.getAttribute("aria-checked")]).toEqual([true, "true"]);
-    await press(tabs()[0]);
-    expect([covered(), all('[role="checkbox"]').length]).toEqual([false, 0]);
-  });
-
-  it.each([
-    ["with this conversation while the summary box is checked", true, expect.stringContaining(SAID)],
-    ["with no first message once the box is cleared", false, null],
-  ] as const)("opens a new tab for the agent picked in the rail, %s", async (_name, passes, firstMessage) => {
-    await open();
-    await press(tabs()[1]);
-    if (!passes) await press(summary());
-    await press(opensTab());
-    await until(() => switched.length > 0);
-    expect(switched).toEqual([["codex", firstMessage]]);
-    expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
+    expect(reached).toEqual(["Opus 5.5", "Sonnet 5", "high", "field", "Opus 5.5", "field"]);
   });
 
   it.each([
     ["above a pill low on the screen", 800, { bottom: "104px", top: "" }],
     ["below a pill high on it", 40, { top: "78px", bottom: "" }],
-  ] as const)("hangs from the pill's edge, %s, so a pick in the rail moves nothing", async (_name, y, edge) => {
+  ] as const)("hangs from the pill's edge, %s", async (_name, y, edge) => {
     await open(new page.window.DOMRect(1000, y, 100, 34));
-    expect(edges()).toEqual(edge);
-    await press(tabs()[1]);
     expect(edges()).toEqual(edge);
   });
 });
