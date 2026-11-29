@@ -260,6 +260,15 @@ describe("the composer's model switch", () => {
     expect(pill().textContent).toBe("claude-opus-5-5 low");
   });
 
+  it("shows the model an OmO agent answers with by the id its conversation will report, without the provider", async () => {
+    agent = { ...agent, via: "omo", models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
+    reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
+    await open();
+    await press(models()[1]);
+    await until(() => pill().getAttribute("aria-busy") === null && changes === 1);
+    expect(pill().textContent).toBe("claude-sonnet-5 high");
+  });
+
   it("names the model as the conversation does when a change comes back to the model it still reports", async () => {
     agent = { ...agent, models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
     reports = { model: "claude-opus-5-5", reasoning_effort: "high" };

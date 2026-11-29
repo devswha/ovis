@@ -4436,9 +4436,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     from its edge at the pill, above a pill in the lower half of the screen and below one in the upper half, told by
     the pill's place alone, and nothing typed or picked in it changes its width or height, so what was pressed never
     moves. A pick of a model or a level closes it, and the pill then shows what the agent answers. One model has one
-    name on the pill: where the agent's answer is of the model the conversation reports (after a change of level, and
-    after a change back to that model), the pill keeps the name the conversation gives it, which the agent may spell
-    with its provider before it.
+    name on the pill: the agent's answer is shown by the id the conversation gives that model (OmO's agent names a
+    model `<provider>/<id>`, its conversation by the id alone), and a change of level answers for the level alone, so
+    the name does not change when the conversation reports what the agent already answered.
   - A change the agent refused, or answered with another value, leaves the alert glyph on the pill and its cause in
     the button's `title`. The alerted pill opens the panel with that cause over both lists (`.composer-model-refused`:
     a `--icon-size-md` lucide `TriangleAlert` and the sentence, `--status-blocked` at `--fs-md` and `--lh-base`,

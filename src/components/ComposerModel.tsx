@@ -10,7 +10,7 @@ import { Check, ChevronDown, LoaderCircle, Search, TriangleAlert } from "lucide-
 import "./ComposerModel.css";
 
 import type { ConversationMetadata } from "../../shared/protocol.ts";
-import type { PaneModelChoice, PaneModelEffort, PaneModelSelection, PaneModelState } from "../../shared/pane-model.ts";
+import type { PaneModelChoice, PaneModelEffort, PaneModelSelection, PaneModelState, PaneModelVia } from "../../shared/pane-model.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { ApiError } from "../lib/api.ts";
@@ -24,15 +24,18 @@ type Change = { model: string } | { effort: string };
 
 /** Whether the id an agent gives a model and the one a conversation reports are one model's: the same, or the agent's `<provider>/<id>` (OmO's) and that id alone. */
 const sameModel = (agents: string | null, conversations: string | null): boolean => agents !== null && conversations !== null && (agents === conversations || agents.endsWith(`/${conversations}`));
+
+/** The id a conversation will give the model an agent answered with: OmO names a model `<provider>/<id>` (server/omo-model.ts) and its conversation reports that id alone; any other agent's id is the same in both. */
+const conversationId = (via: PaneModelVia, id: string | null): string | null => via === "omo" && id !== null && id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
 type Phase = { kind: "idle" } | { kind: "changing" } | { kind: "failed"; reason: string };
 
 /**
  * The model controls of the pane's agent (GET /api/pane/model), read again whenever what the pane reports of it may
  * have moved, and the model and effort the pill shows: what the agent answered a change with, until the conversation
  * reports something else or the pane runs another agent, then the conversation's, else the agent's own answer (an ACP
- * child's conversation names none). The model keeps the id the conversation gives it wherever the agent's answer is of
- * that same model, which the agent may spell another way (OmO's `<provider>/<id>`): after a change of level, and after
- * a change back to the model the conversation still reports. One model then has one name on the pill.
+ * child's conversation names none). What the agent answered is held by the id the conversation gives that model, which
+ * OmO's agent spells another way (`<provider>/<id>`), and a change of level answers for the level alone: one model
+ * then has one name on the pill, before the conversation reports the change and after.
  *
  * An agent that takes no change says so (404 `no_model_control`), and its pill is words alone. A read that failed says
  * nothing of the pane: what this pane's agent listed last stands until a read answers, so the button and an open panel
@@ -64,7 +67,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
     setPhase({ kind: "changing" });
     changePaneModel({ pane_id: paneId, ...wanted }).then((after) => {
       setLists({ pane: paneId, agent, state: after });
-      setAnswered({ current: after.current, of: "model" in wanted ? "model" : "effort", reported });
+      setAnswered({ current: { model: conversationId(after.via, after.current.model), effort: after.current.effort }, of: "model" in wanted ? "model" : "effort", reported });
       setPhase(after.applied ? { kind: "idle" } : { kind: "failed", reason: "" });
     }, (error: unknown) => {
       const { message, detail } = userErrorMessage(error);
