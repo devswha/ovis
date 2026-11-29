@@ -23,6 +23,8 @@ const NODES: Record<string, { id: string; name: string; login: string }> = {
   "100.64.0.9": { id: "nPhone1CNTRL", name: "pixel", login: OWNER },
   "100.64.0.10": { id: "nTablet2CNTRL", name: "ipad", login: OWNER },
   "100.64.0.11": { id: "nLaptop3CNTRL", name: "laptop", login: OWNER },
+  // a node that carries an ACL tag: whois names no user, and Serve sends no Tailscale-User-Login
+  "100.64.0.12": { id: "nTagged4CNTRL", name: "tagged-phone", login: "tagged-devices" },
 };
 const whoisJson = (address: string) => {
   const node = NODES[address];
@@ -30,6 +32,7 @@ const whoisJson = (address: string) => {
 };
 const guard = { "content-type": "application/json", "x-herdr-machine": "1" };
 const over = (address: string, extra: Record<string, string> = {}) => ({ "x-forwarded-for": address, "tailscale-user-login": OWNER, ...extra });
+const tagged = (address: string, extra: Record<string, string> = {}) => ({ "x-forwarded-for": address, ...extra });
 
 const dirs: string[] = [];
 const servers: { stop: () => void }[] = [];
@@ -47,12 +50,12 @@ function start(dir: string) {
   const nodes = async (headers: Record<string, string> = {}) => fetch(`${base}/api/devices/tailnet-nodes`, { headers });
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { method: "POST", headers: { ...guard, ...headers }, body: JSON.stringify(body) });
   /** a device paired with a code from this PC; its own credential then arrives over the tailnet from `address` */
-  const pair = async (address: string) => {
+  const pair = async (address: string, via = over) => {
     const { code } = (await (await post("/api/devices/pair/start", {})).json()) as { code: string };
     const paired = await fetch(`${base}/api/devices/pair`, { method: "POST", headers: { ...guard, accept: "application/json" }, body: JSON.stringify({ code, label: "Phone" }) });
     const { token } = (await paired.json()) as { token: string };
     const credential = { authorization: `Device ${token}` };
-    expect(await auth(over(address, credential))).toMatchObject({ authenticated: true, via: "device" });
+    expect(await auth(via(address, credential))).toMatchObject({ authenticated: true, via: "device" });
     const list = (await (await fetch(`${base}/api/devices`)).json()) as { devices: { id: string }[] };
     return { id: list.devices.at(-1)!.id, credential };
   };
@@ -129,6 +132,37 @@ describe("owner decision #13: a device removed on the PC stays out over Tailscal
       expect([event.code, event.reason]).toEqual([1008, "Device access revoked"]);
       expect(laptop.readyState).toBe(WebSocket.OPEN);
     } finally { tablet.close(); laptop.close(); }
+  });
+
+  it.each([["by the owner's login", over], ["tagged", tagged]] as const)("pairing a removed device again with a code lets its node (%s) back in, journalled as an Allow (#5022)", async (_, via) => {
+    const dir = stateDir("repair");
+    const pc = start(dir);
+    const address = via === over ? "100.64.0.9" : "100.64.0.12";
+    const id = NODES[address]!.id;
+    const removed = await pc.pair(address, via);
+    const earlier = await pc.pair(address, via);
+    expect((await fetch(`${pc.base}/api/devices/${removed.id}`, { method: "DELETE", headers: guard })).status).toBe(204);
+
+    // a row of that node paired before the removal stays out, on HTTP and on its stream alike, and the card asks
+    expect(await pc.auth(via(address, earlier.credential))).toMatchObject({ authenticated: false, reason: "tailnet_blocked" });
+    expect((await fetch(`${pc.base}/ws`, { headers: via(address, earlier.credential) })).status).toBe(401);
+    expect(((await (await pc.nodes()).json()) as TailnetNodesAnswer).pending).toMatchObject({ id });
+
+    // paired again with a code: the node's block is lifted and its stream stays open
+    const again = await pc.pair(address, via);
+    const socket = new WebSocket(`${pc.base.replace("http", "ws")}/ws`, { headers: via(address, again.credential) } as unknown as string[]);
+    try {
+      const first = await bounded(new Promise<string>((resolve) => {
+        socket.addEventListener("message", () => resolve("message"), { once: true });
+        socket.addEventListener("close", (event) => resolve(`closed ${event.code}`), { once: true });
+      }), 5000);
+      expect(first).toBe("message");
+    } finally { socket.close(); }
+    const view = (await (await pc.nodes()).json()) as TailnetNodesAnswer;
+    expect([view.pending, view.nodes.find((node) => node.id === id)?.blocked]).toEqual([null, false]);
+    expect(await pc.auth(via(address, earlier.credential))).toMatchObject({ authenticated: true, via: "device" });
+    const journal = DeviceJournal.open(dir).entries().filter((entry) => entry.kind === "tailnet").map(({ how, row }) => [how, row]);
+    expect(journal).toEqual([["block", removed.id], ["allow", null]]);
   });
 
   it("the removal dialog blocks a node that never had a row, and only a node this PC has seen", async () => {
