@@ -408,6 +408,9 @@ export function createServer(
   const tailnetNodes = new TailnetNodes(stateDir, tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
   // the journal's first entry makes the safety log too, so a journal never stands without its log (P24)
   const journal = opensAll ? DeviceJournal.open(stateDir, () => safetyLog?.ensureFile()) : null;
+  try { journal?.closeUnanswerable(); } catch (error) {
+    console.warn(`[devices] notices nobody can answer stay open this run: ${error instanceof Error ? error.message : String(error)}`);
+  }
   // Step 2 (S2-24): with the release flag on, each pull is followed by a whole read applied to this PC's log and rows
   // Step 2 (S2-25): the rows the account's list admits, kept apart from devices.json and judged by the device store
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
