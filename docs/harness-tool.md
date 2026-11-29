@@ -100,7 +100,7 @@ takes new work for 60 minutes; an ongoing turn is not interrupted. Each run can 
 in a sliding minute. There is no PC-wide cap. Replies use `fap/1`; a request sent as
 `ovis-harness/0` gets an `ovis-harness/0` reply.
 
-Every answer that changed something (`open`, `send`, an answer, `close`) carries a `receipt`: the
+Every answer that changed something (`open`, `send`, an answer, an `interrupt` that sent or pressed something, `close`) carries a `receipt`: the
 id of its row in Ovis's agent-tool audit log (`audit.jsonl`), the turn, the key, and `delivery: "confirmed"` when the
 child's own channel acknowledged it. A repeated key changes nothing and carries none. A call this
 child can never do here (another wire, another place) answers

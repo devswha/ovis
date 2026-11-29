@@ -309,6 +309,8 @@ export class AgentToolHub {
       if (!allowed()) return deny();
       const out = await driver.interrupt(row, args.turn);
       if (isRefusal(out)) return out;
+      // nothing was sent or pressed: nothing changed, so no audit row and no receipt
+      if (out.outcome === "already_ended") return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome });
       const record = this.ledger.audit(row, "interrupt", row.turns.at(-1)?.n ?? null, out.outcome);
       return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome,
         receipt: receiptOf(record, "interrupt", null, false, out.outcome === "stopped" || out.outcome === "exited" ? "confirmed" : "typed") });

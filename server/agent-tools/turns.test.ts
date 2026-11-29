@@ -76,7 +76,9 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     expect(sent).toMatchObject({ kind: "accepted", duplicate: false, receipt: { verb: "send", turn_id: sent.turn_id, key: "k2", delivery: "confirmed" } });
     expect(await fap("send", { session, task: "echo B", key: "k2" })).not.toHaveProperty("receipt");
     expect(await fap("read", { session, what: "result", wait_s: 5 })).toMatchObject({ kind: "result", turn_id: sent.turn_id, turn_end: "strong" });
-    expect(await fap("interrupt", { session })).toMatchObject({ error: { code: "unsupported" } });
+    const idle = await fap("interrupt", { session });
+    expect(idle).toMatchObject({ kind: "interrupted", outcome: "already_ended", turn_id: sent.turn_id });
+    expect(idle).not.toHaveProperty("receipt");
     const closed = await fap("close", { session });
     expect(closed).toMatchObject({ kind: "closed", closed: true, receipt: { verb: "close", session } });
     const audit = readFileSync(join(dir, "tools/audit.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s));
