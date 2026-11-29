@@ -28,7 +28,7 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "usage", label: t("Usage"), aliases: [t("Plan limits"), t("Subscription usage"), t("plan limits quota meters")].join(" ") },
     { id: "browser", label: t("Browser"), aliases: [t("Web links"), t("Built-in browser"), t("Blocked sites"), t("Browser tool")].join(" ") },
     { id: "runtime", label: t("Runtime"), aliases: [t("Terminal runtime"), t("In use")].join(" ") },
-    { id: "environments", label: t("Environments"), aliases: [t("Connect devices"), t("Other PCs"), t("Add PC"), t("Show in sidebar"), t("phone install keep screen on app")].join(" ") },
+    { id: "environments", label: t("PCs & devices"), aliases: [t("Connect devices"), t("Other PCs"), t("Add PC"), t("Show in sidebar"), t("phone install keep screen on app")].join(" ") },
     { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")} ${t("Memory|notes")}` },
     { id: "about", label: t("About"), aliases: t("version update release herdr") },
     { id: "chat", section: "voice", label: t("Voice input"), aliases: t("dictation microphone speech openai") },

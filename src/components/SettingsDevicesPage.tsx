@@ -401,7 +401,7 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
 }
 
 /**
- * A PC this one reaches (Settings → Environments): its state dot, its name with the way it is reached beside it, its
+ * A PC this one reaches (Settings → PCs & devices): its state dot, its name with the way it is reached beside it, its
  * terminal runtime once connected. `outside`: an SSH PC the signed-in account does not list, which a press on its tag
  * says how to bring in. Its `items` are in its menu: a right click or a held press on the row, or its menu button,
  * drawn only while the keyboard is on it (a screen reader reads it as any button). `rename`: its name is being edited.
@@ -454,7 +454,7 @@ function pcDot(machine: Machine): StatusDotState {
 }
 
 /**
- * One PC of Settings → Environments with the actions the sidebar's Manage PC offers (manageActions): rename, connect
+ * One PC of Settings → PCs & devices with the actions the sidebar's Manage PC offers (manageActions): rename, connect
  * or disconnect, set up or update its bridge, hide it on this device, remove it. A watching device only hides.
  */
 function ManagedPcRow({ machine, machines, outside, watching, onSetup, onRemove }: { machine: Machine; machines: readonly Machine[]; outside: boolean; watching: boolean; onSetup: (machine: Machine, update: boolean) => void; onRemove: () => void }) {

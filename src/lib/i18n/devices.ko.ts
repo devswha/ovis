@@ -182,7 +182,7 @@ export const DEVICES_KO: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "알림을 받으려면 {glyph} 공유 → 홈 화면에 추가",
   "Install the app for alerts.": "알림을 받으려면 앱을 설치하세요.",
   "Install the app for alerts: Menu → Install app": "알림을 받으려면 메뉴 → 앱 설치",
-  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Environments to use the relay again.": "차단됨: 이 PC의 릴레이 신원을 읽을 수 없습니다. 환경의 설정 더 보기에서 재설정하면 다시 사용할 수 있습니다.",
+  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in PCs & devices to use the relay again.": "차단됨: 이 PC의 릴레이 신원을 읽을 수 없습니다. PC와 기기의 설정 더 보기에서 재설정하면 다시 사용할 수 있습니다.",
   "Relay connections stay on the relay.": "릴레이 연결은 릴레이로만 이어집니다.",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "같은 Wi-Fi나 Tailscale로 이 PC에 닿는 휴대폰의 Ovis 앱은 직접 연결로 바뀝니다. 더 빠르고, 이 PC가 그 주소에서 연결을 받습니다.",
   "Same Wi-Fi, home network, local network": "같은 Wi-Fi, 집 네트워크, 로컬 네트워크",

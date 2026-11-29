@@ -201,7 +201,7 @@ export interface ConnectPhoneDialogProps {
   onClose: () => void;
   /**
    * Drawn in a page instead of over it, where nothing closes it: `all` is every way as the sheet's tabs (Settings →
-   * Environments), `first` the first way alone and `others` the other ways in one fold
+   * PCs & devices), `first` the first way alone and `others` the other ways in one fold
    */
   inline?: "first" | "others" | "all";
 }
@@ -251,7 +251,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   const primary = inline === "first" ? firstWay : null;
   const others = inline === "others" ? tabs.filter((way) => way !== firstWay) : inline === "first" ? [] : tabs;
   const [othersOpen, setOthersOpen] = useState(asked !== null && asked !== firstWay);
-  // the picked way's panel shows: in the sheet and on Environments always, in the fold only while it is open
+  // the picked way's panel shows: in the sheet and on PCs & devices always, in the fold only while it is open
   const unfolded = !inPage || inline === "all" || othersOpen;
   const tab = chosen !== null && others.includes(chosen) ? chosen : inPage ? (asked !== null && others.includes(asked) ? asked : others[0] ?? null) : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
   // until the relay's state comes, which tab opens is not known: nothing is mounted, so no pairing code is made unasked
@@ -311,7 +311,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
     </div>
   );
 
-  // every way at once, as the sheet shows them, on a page: Settings → Environments
+  // every way at once, as the sheet shows them, on a page: Settings → PCs & devices
   if (inline === "all") return (
     <section className="settings-section connect-inline" data-section="connect" aria-label={t("Add a connection")}>
       <div className="settings-card connect-phone-body">

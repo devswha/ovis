@@ -676,7 +676,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
       // an old sign-in with no registered key to prove (docs/account.md, "In one press"): a new sign-in lists it
       const stale = error instanceof AccountServiceError && error.code === "session_not_fresh";
       const shown: AddThisPcState = { kind: "error", message: left ? t("Sign in on this PC to add it again") : stale ? t("Sign in again to add it: your sign-in is more than ten minutes old.") : relayOff
-        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → Environments first.")
+        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → PCs & devices first.")
         // its entry was already on the way to the directory when the screen gave up: it may be listed all the same
         : writing ? t("This PC may not have been listed in your account. Try again.") : t("This PC could not be listed in your account. Try again.") };
       setState(shown);
@@ -985,7 +985,7 @@ export interface AccountState {
 
 /**
  * The account this device is signed in to and its PCs, read and read again (`recheck`) as AccountSection shows them:
- * a page that needs only the account's state (Settings → Environments' relay card) reads it here, without drawing
+ * a page that needs only the account's state (Settings → PCs & devices' relay card) reads it here, without drawing
  * the account. `enabled` false reads nothing: the page draws AccountSection, which reads it.
  */
 export function useAccountReading(recheck = 0, enabled = true) {
