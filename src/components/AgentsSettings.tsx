@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Terminal, Users, Variable, Zap } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users, Zap } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, isBrowserToolAgent, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
@@ -365,25 +365,13 @@ function PlanLimits({ watching }: { watching: boolean }) {
   );
 }
 
-/**
- * The agent's runtime, as T3 Code's provider page shows it: the binary and version this PC found, then the arguments
- * and environment Ovis would add when it launches the agent (never written to the agent's own files). Ovis keeps
- * neither yet: the demo draws those two rows inert and says so.
- */
+/** the agent's binary and version as this PC found them, read only (T3 Code's provider page) */
 function AgentRuntimeRows({ agent }: { agent: AgentCatalogRow }) {
   const t = useT();
-  const demo = <span className="settings-condition">{t("Demo: not saved yet")}</span>;
   return (
     <div className="settings-card agents-detail-card" data-section={`agent-runtime-${agent.id}`}>
-      <p className="agents-detail-subhead">{t("Runtime")}</p>
       <SettingsRow icon={SquareTerminal} label={t("Executable")}><code className="settings-fact agents-binary">{agent.state.binary ?? "—"}</code></SettingsRow>
       <SettingsRow icon={Tag} label={t("Version")}><span className="settings-fact">{agent.state.version ?? "—"}</span></SettingsRow>
-      <SettingsRow icon={Terminal} label={t("Extra launch arguments")} condition={demo} wide>
-        <input className="input" disabled placeholder="--flag value" aria-label={t("Extra launch arguments")} />
-      </SettingsRow>
-      <SettingsRow icon={Variable} label={t("Environment variables")} condition={demo}>
-        <button type="button" className="btn btn-ghost" disabled><Plus aria-hidden="true" />{t("Add variable")}</button>
-      </SettingsRow>
     </div>
   );
 }

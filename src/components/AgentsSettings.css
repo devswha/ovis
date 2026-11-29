@@ -345,14 +345,6 @@
   padding-left: var(--space-4);
 }
 
-.agents-detail-subhead {
-  margin: 0;
-  padding-top: var(--space-3);
-  color: var(--text-dim);
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-semibold);
-}
-
 .agents-binary {
   max-width: 100%;
   overflow: hidden;

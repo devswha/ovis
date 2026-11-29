@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowLeft, Bell, Bot, NotebookPen, ChevronRight, FlaskConical, Globe, Info, Keyboard, MessageSquare, Monitor, Palette, Search, Smartphone, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bell, Bot, NotebookPen, ChevronRight, Cpu, FlaskConical, Globe, Info, Keyboard, MessageSquare, Monitor, Palette, Search, Smartphone, SquareTerminal, X, type LucideIcon } from "lucide-react";
 
 import "./SettingsDialog.css";
 
@@ -8,7 +8,7 @@ import { useT } from "../lib/i18n.ts";
 import { focusInOtherModal, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { KeyBarSettings } from "./KeyBarSettings.tsx";
 import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
-import { SettingsBare, SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsControls.tsx";
+import { SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsControls.tsx";
 import { useSettings } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
@@ -26,7 +26,8 @@ import { AlertsPage } from "./SettingsAlertsPage.tsx";
 import { ExperimentalPage } from "./SettingsExperimentalPage.tsx";
 import { ShortcutsPage } from "./SettingsShortcutsPage.tsx";
 import { DevicesPage } from "./SettingsDevicesPage.tsx";
-import { AboutPage, RuntimeFacts } from "./SettingsAboutPage.tsx";
+import { AboutPage } from "./SettingsAboutPage.tsx";
+import { RuntimePage } from "./SettingsRuntimePage.tsx";
 import { BrowserPage } from "./SettingsBrowserPage.tsx";
 import type { MemoryView } from "../../shared/memory.ts";
 import { waitingNotes } from "../lib/memory.ts";
@@ -100,6 +101,7 @@ const PAGES: readonly { id: SettingsPage; icon: LucideIcon; group: PageGroup }[]
   { id: "browser", icon: Globe, group: "agents" },
   { id: "devices", icon: Smartphone, group: "connections" },
   { id: "pcs", icon: Monitor, group: "connections" },
+  { id: "runtime", icon: Cpu, group: "connections" },
   { id: "experimental", icon: FlaskConical, group: "more" },
   { id: "about", icon: Info, group: "more" },
 ];
@@ -135,11 +137,11 @@ function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyB
 const MOVED_GROUPS: Readonly<Record<string, string>> = { phone: "devices", remote: "pcs", portal: "connect-others", "chat-more": "conversation" };
 
 /** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { runtime: "pcs", account: "pcs", pcs: "pcs", remote: "pcs", portal: "pcs", "connect-others": "pcs", "sidebar-pcs": "pcs", "remote-more": "pcs", links: "browser", "agent-browser-tools": "browser" };
+const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { runtime: "runtime", account: "pcs", pcs: "pcs", remote: "pcs", portal: "pcs", "connect-others": "pcs", "sidebar-pcs": "pcs", "remote-more": "pcs", links: "browser", "agent-browser-tools": "browser" };
 
 function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
   const moved = section ? MOVED_TO_PAGE[section] : undefined;
-  return moved !== undefined && (page === "devices" || page === "chat" || page === "about") ? moved : page;
+  return moved !== undefined && (page === "devices" || page === "chat" || page === "about" || page === "pcs") ? moved : page;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -224,7 +226,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const shown = useRef<{ page: SettingsPage | null; keyBar: boolean } | null>(null);
   const following = useRef<{ group: HTMLElement; page: SettingsPage | null } | null>(null);
   const awaited = useRef<{ named: string; page: SettingsPage | null } | null>(null);
-  const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Connect devices" : id === "pcs" ? "PCs" : id === "browser" ? "Browser" : id === "experimental" ? "Experimental" : "About");
+  const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Connect devices" : id === "pcs" ? "PCs" : id === "runtime" ? "Runtime" : id === "browser" ? "Browser" : id === "experimental" ? "Experimental" : "About");
   const openPage = (id: SettingsPage): void => { setKeyBarOpen(false); setChosen(id); };
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -393,8 +395,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       // after every device went, its own pairing included, a browser asks the server where it stands: the roster answers, or the gate does
       case "devices": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
         machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="devices" onOpenPage={(to, group) => openFromSearch(to, [group])} />;
+      case "runtime": return <RuntimePage machines={machines} version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} />;
       case "pcs": return <>
-        <SettingsBare.Provider value="rows"><RuntimeFacts version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} /></SettingsBare.Provider>
         <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
         machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="pcs" onOpenPage={(to, group) => openFromSearch(to, [group])} />
       </>;

@@ -4,13 +4,8 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
-  "Runtime": "运行时",
   "Executable": "可执行文件",
   "Version": "版本",
-  "Extra launch arguments": "额外启动参数",
-  "Environment variables": "环境变量",
-  "Add variable": "添加变量",
-  "Demo: not saved yet": "演示：尚未保存",
   "Using a Gemini API key": "正在使用 Gemini API 密钥",
   "Agents you can install": "可安装的代理",
   "No other agents to install here.": "这里没有其他可安装的代理。",
