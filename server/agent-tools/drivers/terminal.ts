@@ -63,6 +63,37 @@ export interface AgentServer {
   /** `input` as a new turn of the pane's own thread: the turn it became, the turn running instead, or nothing sent */
   startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
 }
+/**
+ * What the terminal wire saw of one child, one entry per fact as it came (`at`, epoch ms): what herdr-core said of its
+ * terminal, the hook's turns, the transcript's turns, the agent server's turn ends. Recorded into a fixture per agent
+ * version, it is what drivers/contract.test.ts replays (FAP design 8, "How tiers stay honest").
+ */
+export type TraceEntry = { readonly at: number; readonly pane: string } & (
+  | { readonly kind: "hc"; readonly terminal: Pick<Terminal, "reported" | "status" | "turn" | "finished_ms"> | null }
+  | { readonly kind: "sent"; readonly result: { turn: number; started?: boolean | null } }
+  | { readonly kind: "hook"; readonly turn: TurnEvent }
+  | { readonly kind: "conversation"; readonly turns: readonly ConversationTurn[] }
+  | { readonly kind: "sdk"; readonly told: boolean }
+);
+/** The options with every source the driver reads wrapped so that what it gives is told to `trace` too. */
+function traced(options: TerminalDriverOptions, trace: (entry: TraceEntry) => void): TerminalDriverOptions {
+  const core = options.core, codex = options.servers?.codex;
+  type Fact = TraceEntry extends infer E ? E extends TraceEntry ? Omit<E, "at"> : never : never;
+  const note = (entry: Fact) => trace({ ...entry, at: Date.now() } as TraceEntry);
+  return {
+    ...options,
+    core: { ...core,
+      get: async pane => { const t = await core.get(pane); note({ pane, kind: "hc", terminal: t && { reported: t.reported, status: t.status, turn: t.turn, finished_ms: t.finished_ms } }); return t; },
+      send: async (pane, text) => { const result = await core.send(pane, text); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
+      events: core.events.bind(core), run: core.run.bind(core), interrupt: core.interrupt.bind(core), kill: core.kill.bind(core) },
+    conversation: async pane => { const turns = await options.conversation(pane); note({ pane, kind: "conversation", turns }); return turns; },
+    ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may) => {
+      const served = await codex.startTurn(pane, input, id, may);
+      if (typeof served === "object") void served.over.then(told => note({ pane, kind: "sdk", told }));
+      return served;
+    } } } }),
+  };
+}
 interface TerminalDriverOptions {
   readonly core: FapCore;
   readonly ledger: Ledger;
@@ -77,6 +108,8 @@ interface TerminalDriverOptions {
   readonly answerGraceMs?: number;
   readonly events?: FapEvents;
   readonly servers?: { readonly codex?: AgentServer };
+  /** records what the driver sees (TraceEntry), for a fixture */
+  readonly trace?: (entry: TraceEntry) => void;
   /**
    * Readies the TUI's input box before a send (server/core/composer.ts freeClaudeBox): `sent` is the task our own interrupt
    * just cancelled, which Claude puts back and which may then be cleared; any other text there throws. Tests give their own.
@@ -148,11 +181,13 @@ export const INTERRUPT_GUARDS: readonly Guard<InterruptCheck>[] = [
 export class TerminalDriver implements SessionDriver {
   readonly wire = "terminal" as const;
   private readonly told = new Map<string, string>();
-  constructor(private readonly options: TerminalDriverOptions) {}
+  private readonly options: TerminalDriverOptions;
+  constructor(options: TerminalDriverOptions) { this.options = options.trace ? traced(options, options.trace) : options; }
   opens(kind: string): boolean { const wire = wireOf(kind); return wire !== null && this.options.which(wire.launch.binary) !== null; }
 
   /** A turn the agent's hook told of, for the terminal it runs in. */
   hookTurn(paneId: string, turn: TurnEvent): void {
+    this.options.trace?.({ at: Date.now(), pane: paneId, kind: "hook", turn });
     const row = this.options.ledger.children.get(paneId);
     const open = row?.drive === "terminal" ? row.turns.at(-1) : undefined;
     const term = open?.term;

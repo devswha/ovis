@@ -8,7 +8,7 @@ import { paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { Machine } from "../../shared/machines.ts";
 import { readPrompt } from "../prompt.ts";
-import { harnessCapabilities, harnessTier, terminalTier } from "./harnesses.ts";
+import { childTier, harnessCapabilities, harnessTier, terminalTier } from "./harnesses.ts";
 import { childState, ChildTurns, untrusted } from "./turns.ts";
 import type { Ledger } from "./ledger.ts";
 
@@ -16,6 +16,8 @@ export interface ViewOptions {
   readonly detector?: AgentDetector;
   readonly machines?: () => readonly Machine[];
   readonly hasHook?: (kind: string) => boolean;
+  /** whether the pane's TUI runs on its own server Ovis is connected to (its description's `sdk`): such a session is tier A */
+  readonly servedBy?: (paneId: string, kind: string) => boolean;
 }
 const eligible = (pane: { pane_id: string; agent?: string | null }) => !!pane.agent && !pane.pane_id.includes("/");
 export class HarnessView {
@@ -36,7 +38,7 @@ export class HarnessView {
         return answer("sessions", { sessions: panes.filter(eligible).map(p => {
           const child = this.acp.forPane(p.pane_id), row = this.ledger.children.get(p.pane_id);
           const own = !!row && (row.drive === "terminal" || row.id === child?.id);
-          return { address: p.pane_id, uid: own ? row.id : child?.id ?? null, drive: child ? "acp" : "terminal", tier: child ? "A" : terminalTier(p.agent ?? ""), real_tui: child ? "handoff" : "attached",
+          return { address: p.pane_id, uid: own ? row.id : child?.id ?? null, drive: child ? "acp" : "terminal", tier: child ? childTier(p.agent ?? "", "acp", own ? row?.version ?? null : null) : this.options.servedBy?.(p.pane_id, p.agent ?? "") ? "A" : terminalTier(p.agent ?? ""), real_tui: child ? "handoff" : "attached",
             owner: own ? "agent" : null, place: { workspace_id: p.workspace_id, tab_id: p.tab_id }, harness: p.agent, machine: "local", parent: panes.some(parent => parent.pane_id === p.parent_pane_id) ? p.parent_pane_id : null, agent_session_id: child?.client.session ?? p.agent_session?.value ?? null,
             ...(own && row?.version && { version: row.version }),
             started_by: own ? "agent" : "human", state: child ? childState(child, row) : { state: p.agent_status === "blocked" ? "waiting_human" : p.agent_status, turn: null } };

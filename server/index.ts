@@ -31,6 +31,7 @@ import { useAgentToolHub } from "./agent-tools/launch.ts";
 import { harnessToolSetting } from "../shared/harness-tool.ts";
 
 import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
+import { terminalWire } from "../shared/agent-descriptions.ts";
 import { CodexServers, servedStatus, servedTurn } from "./approvals/codex.ts";
 import { SeenStore } from "./seen.ts";
 import type { SeenFinish } from "../shared/seen.ts";
@@ -105,7 +106,7 @@ import { loopbackRelay, registerBridge, relayTarget } from "./bridge.ts";
 import { PiSessionReader } from "./pi-session-metadata.ts";
 import { HerdrSidebarConfig, herdrConfigPath, snapshotWithoutHiddenTokens } from "./herdr-sidebar.ts";
 import { closeCodexDaemonSources } from "./codex-daemon.ts";
-import { holdOpenCodeNative } from "./opencode-native.ts";
+import { holdOpenCodeNative , openCodeNativeState } from "./opencode-native.ts";
 import { holdCommandHistory } from "./claude-command-history.ts";
 import { holdFilePool } from "./file-pool.ts";
 import type { MachineHc } from "./herdr-core/machine-files.ts";
@@ -867,6 +868,10 @@ export function createServer(
   if (acp && process.platform !== "win32" && hcMachine() === null) {
     try {
       agentTools = new AgentToolHub({ dir: join(stateDir, "agent-tools"), acp, detector: agentDetector, machines: () => machines?.list() ?? [], hasHook: kind => approvals.answers(kind), approvals, freeInput: (pane, kind, sent, deadline) => core.freeAgentInput(pane, kind, sent, deadline),
+        servedBy: (pane, kind) => {
+          const sdk = terminalWire(kind)?.sdk;
+          return sdk === "codex-server" ? servedStatus(pane) !== null : sdk === "opencode-service" ? openCodeNativeState().panes.includes(pane) : false;
+        },
         servers: { codex: {
           launch: (pane, args, version) => codexServers.launch(pane, args, version), rebind: (from, to) => codexServers.rebind(from, to), forget: pane => codexServers.forget(pane),
           serving: pane => servedStatus(pane) !== null,

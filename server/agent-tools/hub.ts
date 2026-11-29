@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, rmSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, rmSync, statSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections, LineStream } from "./connections.ts";
@@ -22,7 +22,7 @@ import { OVIS_AGENT_LAUNCH_LABEL } from "./launch.ts";
 import { AcpDriver } from "./drivers/acp.ts";
 import { hcFapCore, type FapCore } from "./drivers/core.ts";
 import type { Refusal, SessionDriver } from "./drivers/driver.ts";
-import { FAP_LABEL, TerminalDriver, type AgentServer, type TerminalApprovals } from "./drivers/terminal.ts";
+import { FAP_LABEL, TerminalDriver, type AgentServer, type TerminalApprovals, type TraceEntry } from "./drivers/terminal.ts";
 import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
 
 /** event streams one run may hold open at once */
@@ -90,7 +90,9 @@ export class AgentToolHub {
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
       ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS) }),
-      ...(options.servers && { servers: options.servers }) });
+      ...(options.servers && { servers: options.servers }),
+      // a fixture recording run (drivers/contract.test.ts): every fact the terminal wire sees, one JSON line each
+      ...(process.env["OVIS_FAP_TRACE"] && { trace: (entry: TraceEntry) => appendFileSync(process.env["OVIS_FAP_TRACE"]!, `${JSON.stringify(entry)}\n`) }) });
     this.settingsChanged();
     this.events.listen(event => {
       const row = event.type === "session_closed" ? this.ledger.children.get(event.session) : undefined;
