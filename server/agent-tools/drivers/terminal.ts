@@ -292,14 +292,16 @@ export class TerminalDriver implements SessionDriver {
     if (typeof args.key === "string") this.options.runs.rememberStart(run.id, args.key, key.id);
     this.options.ledger.children.set(row.terminal, row); this.options.ledger.save();
     const deadline = this.options.now() + READY_MS;
-    for (;;) {
-      const now = await this.options.core.get(terminal.address);
-      if (!now || now.finished_ms != null) break;
-      if (now.reported && now.status && now.status.state !== "working") return row;
-      if (row.sdk && this.server(row)?.serving(terminal.address)) return row;
-      if (this.options.now() > deadline) break;
-      await Bun.sleep(TICK_MS);
-    }
+    try {
+      for (;;) {
+        const now = await this.options.core.get(terminal.address);
+        if (!now || now.finished_ms != null) break;
+        if (now.reported && now.status && now.status.state !== "working") return row;
+        if (row.sdk && this.server(row)?.serving(terminal.address)) return row;
+        if (this.options.now() > deadline) break;
+        await Bun.sleep(TICK_MS);
+      }
+    } catch { /* hc did not answer while the TUI came up: the open fails and what it made goes, as below */ }
     await this.options.core.kill(terminal.address).catch(() => undefined);
     this.options.ledger.children.delete(row.terminal); this.options.ledger.save();
     key.cancel(); this.options.runs.forgetFailedStart(run.id, key.id);
@@ -442,11 +444,14 @@ export class TerminalDriver implements SessionDriver {
     const last = row.turns.at(-1);
     const turn_id = last ? `${row.id}.${last.n}` : null;
     if (turn !== undefined && turn !== turn_id) return row.turns.some(x => `${row.id}.${x.n}` === turn) ? { outcome: "already_ended", turn_id: String(turn) } : refuse("unknown_session", "Unknown turn.");
-    const t = await this.options.core.get(row.terminal);
-    if (!t || t.finished_ms != null) { await this.state(row); return { outcome: "exited", turn_id }; }
-    const c: InterruptCheck = { row, t, last, turn_id, approvals: this.options.approvals, settled: () => last !== undefined && this.settle(row, last, t) };
-    for (const guard of this.options.guards?.interrupt ?? INTERRUPT_GUARDS) { const stopped = await guard.check(c); if (stopped) return stopped; }
-    if (row.held) return refuse("taken_over", "A person took this session over while the interrupt was being checked.");
+    // the checks run on what hc says, and once more on a fresh read right before the key: the turn may have ended, or a
+    // dialog opened, while the first ran (hc has no compare-and-press of its own, so this narrows the window; it cannot close it)
+    for (let pass = 0; pass < 2; pass++) {
+      const t = await this.options.core.get(row.terminal);
+      if (!t || t.finished_ms != null) { await this.state(row); return { outcome: "exited", turn_id }; }
+      const c: InterruptCheck = { row, t, last, turn_id, approvals: this.options.approvals, settled: () => last !== undefined && this.settle(row, last, t) };
+      for (const guard of this.options.guards?.interrupt ?? INTERRUPT_GUARDS) { const stopped = await guard.check(c); if (stopped) return stopped; }
+    }
     let outcome: string;
     try { outcome = (await this.options.core.interrupt(row.terminal, INTERRUPT_S)).outcome; }
     catch { return refuse("unavailable", "herdr-core did not answer. Read the child before trying again."); }

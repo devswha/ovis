@@ -47,10 +47,16 @@ function isLaunch(v: unknown): v is Launch {
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
+/** A terminal turn as saved: every fact its end is decided from, so that one missing is never read as one that came. */
+function isTermTurn(term: unknown): boolean {
+  return isRecord(term) && typeof term.text === "string" && typeof term.base === "number" && typeof term.at === "number"
+    && (term.began === null || typeof term.began === "string") && (term.hook === null || term.hook === "ended" || term.hook === "failed")
+    && (term.ended_at === null || typeof term.ended_at === "number");
+}
 function isChild(row: unknown): row is ToolChild {
   return isRecord(row) && typeof row.id === "string" && typeof row.terminal === "string" && typeof row.held === "boolean"
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
-      && (t.term === undefined || isRecord(t.term) && typeof t.term.text === "string" && typeof t.term.base === "number"))
+      && (t.term === undefined || isTermTurn(t.term)))
     && isLaunch(row);
 }
 /** What an answer that changed something carries: its audit row, named by the row's id (G6). */

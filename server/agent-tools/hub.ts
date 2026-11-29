@@ -289,6 +289,7 @@ export class AgentToolHub {
       if (!allowed()) return deny();
       if (!("state" in waiting) || !isRecord(waiting.state)) return waiting;
       const result = waiting.state.state === "done" ? await this.driverOf(row).result(row, turnId) : null;
+      if (!allowed()) return deny();
       const payload = result && "kind" in result && result.kind === "result" ? (({ contract: _contract, kind: _kind, session: _session, ...body }) => body)(result as Record<string, unknown>) : null;
       return { ...started, state: waiting.state, ...(payload && { result: payload }) };
     }
@@ -324,6 +325,7 @@ export class AgentToolHub {
     return this.serial(run.id, async () => {
       if (!allowed()) return deny();
       if (this.ledger.children.get(session) !== row || !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
+      if (verb === "send" && !allowed()) return deny();
       if (verb === "send") return isRecord(args.answer) ? driver.answer(row, args.answer) : driver.send(row, args);
       const refused = await driver.close(row, signal);
       if (refused) return refused;
@@ -456,6 +458,10 @@ export class AgentToolHub {
     key.bind({ self: row.terminal, depth: run.depth + 1, root: run.root, harness: kind, started_by: run.id });
     if (row.drive === "terminal") this.watchCore();
     this.events.emit({ session: row.terminal, type: "session_opened", state: await driver.state(row, false) });
+    // the grant is read again before the first task goes: it may have changed while the state was read
+    if (args.task && (!allowed() || !this.setting.harnesses.includes(kind))) {
+      return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: refuse("not_granted", "The grant changed while starting.").error, receipt });
+    }
     const accepted: Record<string, unknown> | null = args.task ? await driver.send(row, args) as Record<string, unknown> : null;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt });
     const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;

@@ -109,6 +109,7 @@ export class AcpDriver implements SessionDriver {
     const command = (this.options.resolve ?? resolveHarness)(kind);
     if (!command) return refuse("start_failed", "This harness has no supported ACP adapter.");
     const launch = { ...command, cwd, env: { ...command.env, OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile } };
+    let started: { id: string } | null = null;
     try {
       const executable = harnessVersionExecutable(kind, command);
       const output = executable === undefined ? null : await acp.versionOutput(executable, launch);
@@ -119,6 +120,7 @@ export class AcpDriver implements SessionDriver {
       if (typeof args.key === "string") runs.rememberStart(run.id, args.key, key.id);
       ledger.begin(intent);
       const child = await acp.start({ ...launch, harness: kind, parentPane: run.self, runId: key.id, mcpServers: [this.options.tools(key.tokenFile)], askEveryTime: true });
+      started = child;
       this.options.signInNeeded.delete(kind);
       const modeSet = command.setMode === undefined || await child.client.request("session/set_mode", { sessionId: child.client.session, modeId: command.setMode }, AbortSignal.timeout(5000))
         .then(() => true, (error: unknown) => {
@@ -144,6 +146,12 @@ export class AcpDriver implements SessionDriver {
       ledger.finish(key.id);
       return row;
     } catch (error) {
+      // a keeper that started but whose permissions were never confirmed goes, with its intent: nothing may adopt it
+      if (started) {
+        await acp.stop(started.id).catch(() => undefined);
+        ledger.finish(key.id); runs.forgetFailedStart(run.id, key.id);
+        key.cancel(); return refuse("start_failed", "The child's starting permissions could not be confirmed.");
+      }
       if (error instanceof AcpStartFailed && error.agentCode === -32000) this.options.signInNeeded.add(kind);
       const live = await acp.terminals().catch(() => null);
       if (live && !live.some(t => t.state === "live" && t.labels["ovis.run"] === key.id)) {
