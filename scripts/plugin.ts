@@ -29,6 +29,7 @@ import { fleetPreview } from "../server/preview.ts";
 import { stateDirRefusal } from "../server/machine-profile.ts";
 import { COMPILED, ENTRIES, entryCommand, ROOT as SERVER_ROOT } from "../server/entries.ts";
 import { launcherPaths, ovisLauncherBin } from "../server/launcher-bin.ts";
+import { compareVersions } from "../server/release-notes.ts";
 import { version as builtVersion } from "../package.json";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -742,14 +743,22 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
   // this release's own launcher: the checkout's (plugin start's launcherPaths) is that version's, which had none
   const launcher = ovisLauncherBin(env, launcherPaths(SERVER_ROOT));
   if (launcher === null) return 1;
+  // a Windows stop before 0.5.4 knows the server only as Bun running managed.ts, not by the birth recorded here
+  const checkout = env["OVIS_SOURCE_ROOT"] ?? ROOT;
+  if (process.platform === "win32") {
+    let version = "";
+    try { version = String((JSON.parse(readFileSync(join(checkout, "package.json"), "utf8")) as { version?: unknown }).version); } catch {}
+    if ((compareVersions(version, "0.5.4") ?? -1) < 0) return 1;
+  }
   settleStateDir();
   // a launcher nothing records could not be stopped: it only ever takes a recorded server's place
   if (recordedPid() !== former || recordedServer(former) !== "ours") {
     process.stderr.write(`The Rust launcher was not started: pid ${former} is not the Ovis server ${PID_FILE} records.\n`);
     return 1;
   }
+  // OVIS_LAUNCHER_RELEASE: the launcher and its launch plan run from this release, which its updates must keep
   const child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
-    cwd: env["OVIS_SOURCE_ROOT"] ?? ROOT, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env },
+    cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
   });
   child.unref();
   child.once("error", () => {});
@@ -758,7 +767,12 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
   // a stop of the old launcher before the new one is recorded ends this process with it: the new one goes too, since
   // that stop cannot find it
   let recorded = false;
-  const abandon = () => { if (!recorded) void stopSpawned(child).finally(() => process.exit(1)); };
+  let abandoned = false;
+  const abandon = () => {
+    if (recorded || abandoned) return;
+    abandoned = true;
+    void stopSpawned(child).finally(() => process.exit(1));
+  };
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.once(signal, abandon);
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   const deadline = Date.now() + READY_TIMEOUT_MS;
@@ -776,14 +790,23 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
   // the start that ran the old launcher holds the turn until Ovis answers: recorded after it, never under it
   const turn = await takeTurn();
   if (typeof turn === "string") return await giveUp(turn);
+  let owner: string | null = null;
   try {
     settleStateDir();
     if (recordedPid() !== former) return await giveUp("a stop or a start replaced the old launcher's record meanwhile");
+    // a signal's cleanup is stopping it already: never record what it stops
+    if (abandoned) return 1;
     const birth = readProcessBirth(launcherPid);
-    writeRecord(OWNER_FILE, `${JSON.stringify({ pid: launcherPid, ...(birth.state === "identified" ? { birth: birth.birth } : { birth_unknown: true }) })}\n`);
+    if (ended() || birth.state === "absent") return await giveUp(`it stopped (exit ${child.exitCode ?? child.signalCode}) while this waited for its turn`);
+    // the old stop signals only a server whose recorded birth it can match
+    if (birth.state !== "identified") return await giveUp("its start time could not be read");
+    owner = readFileSync(OWNER_FILE, "utf8");
+    writeRecord(OWNER_FILE, `${JSON.stringify({ pid: launcherPid, birth: birth.birth })}\n`);
     writeRecord(PID_FILE, `${launcherPid}\n`);
     recorded = true;
   } catch (error) {
+    // the pid file still names the old launcher: its owner record must name it again, or its stop refuses
+    if (owner !== null) try { writeRecord(OWNER_FILE, owner); } catch {}
     return await giveUp(`it could not be recorded: ${(error as Error).message}`);
   } finally {
     turn.release();
