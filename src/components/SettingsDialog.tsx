@@ -140,7 +140,7 @@ function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyB
 const MOVED_GROUPS: Readonly<Record<string, string>> = { "agent-claude": "agent-models", "agent-codex": "agent-models", phone: "devices", remote: "environments", portal: "connect-others", "chat-more": "conversation" };
 
 /** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { "plan-limits": "usage", "agent-claude": "models", "agent-codex": "models", runtime: "environments", account: "environments", pcs: "environments", remote: "environments", portal: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments", links: "browser", "agent-browser-tools": "browser" };
+const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { connect: "environments", "plan-limits": "usage", "agent-claude": "models", "agent-codex": "models", runtime: "environments", account: "environments", pcs: "environments", remote: "environments", portal: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments", links: "browser", "agent-browser-tools": "browser" };
 
 function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
   const moved = section ? MOVED_TO_PAGE[section] : undefined;

@@ -200,10 +200,10 @@ export interface ConnectPhoneDialogProps {
   onRevokedAll?: () => void;
   onClose: () => void;
   /**
-   * Drawn in a page instead of over it, where nothing closes it: `first` is the first way alone (the relay where it
-   * has a tab: Settings → Connect devices), `others` the other ways in one fold (Settings → PCs)
+   * Drawn in a page instead of over it, where nothing closes it: `all` is every way as the sheet's tabs (Settings →
+   * Environments), `first` the first way alone and `others` the other ways in one fold
    */
-  inline?: "first" | "others";
+  inline?: "first" | "others" | "all";
 }
 
 export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: givenTailscale = givenPlan, platform: givenPlatform, pairUrl, relay, readOnly, closesGate, canPair, signedIn, accountId = null, provider = null, joinBySignIn, account, onAddPc, machines, onConnectMachine, addsOverSsh = false, accountPcs, pcAddFromAccount, onAccountSetup, onPairingHeld, onRevokedAll, onClose, inline }: ConnectPhoneDialogProps) {
@@ -251,13 +251,15 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   const primary = inline === "first" ? firstWay : null;
   const others = inline === "others" ? tabs.filter((way) => way !== firstWay) : inline === "first" ? [] : tabs;
   const [othersOpen, setOthersOpen] = useState(asked !== null && asked !== firstWay);
+  // the picked way's panel shows: in the sheet and on Environments always, in the fold only while it is open
+  const unfolded = !inPage || inline === "all" || othersOpen;
   const tab = chosen !== null && others.includes(chosen) ? chosen : inPage ? (asked !== null && others.includes(asked) ? asked : others[0] ?? null) : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
   // until the relay's state comes, which tab opens is not known: nothing is mounted, so no pairing code is made unasked
   const waiting = !readOnly && relayPending(relay);
   const opened = useRef(new Set<ConnectTab>());
   if (primary !== null && !waiting) opened.current.add(primary);
-  if (tab !== null && !waiting && (!inPage || othersOpen)) opened.current.add(tab);
-  const shownWay = (way: ConnectTab): boolean => way === primary || (tab === way && (!inPage || othersOpen));
+  if (tab !== null && !waiting && unfolded) opened.current.add(tab);
+  const shownWay = (way: ConnectTab): boolean => way === primary || (tab === way && unfolded);
   const label: Record<ConnectTab, string> = { relay: t("Ovis relay"), tailscale: "Tailscale", ssh: "SSH" };
   const { status: portal } = usePortal();
   const local = localWays({ plan, readOnly, canPair, portal });
@@ -307,6 +309,17 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
         {others.map((way) => <button key={way} type="button" aria-pressed={tab === way} data-tab={way} onClick={() => setChosen(way)}>{label[way]}</button>)}
       </div>
     </div>
+  );
+
+  // every way at once, as the sheet shows them, on a page: Settings → Environments
+  if (inline === "all") return (
+    <section className="settings-section connect-inline" data-section="connect" aria-label={t("Add a connection")}>
+      <div className="settings-card connect-phone-body">
+        {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
+        {noWay && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
+        {!waiting && tab !== null && <>{others.length > 1 && tabsBar}{panel(tab)}</>}
+      </div>
+    </section>
   );
 
   if (inPage) return (

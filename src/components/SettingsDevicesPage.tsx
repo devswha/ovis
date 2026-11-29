@@ -226,6 +226,8 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
 
   if (view === "pcs") return (
     <>
+      {/* how this PC is reached, every way as Add a connection's tabs: the Ovis relay, Tailscale, SSH */}
+      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="all" onClose={closeConnect} />}
       {/* the other PCs, each with how it is reached, and the account's PCs not on this one yet; adding one is the ways folded under them */}
       <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
         relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onAddPc={() => openAddPc()} onSetup={connectPc}>
@@ -233,7 +235,6 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
         <DamagedPcFiles pcSettings={pcSettings} />
       </MyPcRows>
       {accountGroups}
-      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="others" onClose={closeConnect} />}
       <SettingsFold kind="more" keys={["pcLoad"]}>
         <SidebarPcsGroup machines={machines} />
         <RemotePcsMore machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={onPcSettings} />
@@ -243,7 +244,6 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
 
   return (
     <>
-      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="first" onClose={closeConnect} />}
 
       {/* what is connected to this PC: its phones and browsers, the one in use first */}
       <SettingsGroup section="devices">
