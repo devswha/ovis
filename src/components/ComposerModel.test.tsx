@@ -3,6 +3,7 @@ import { act } from "react";
 
 import type { PaneModelState } from "../../shared/pane-model.ts";
 import type { ConversationMetadata } from "../../shared/protocol.ts";
+import * as api from "../lib/api.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ModelSwitch, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
@@ -197,10 +198,11 @@ describe("the composer's model switch", () => {
   it("keeps the button when a later read fails without the agent saying it takes no change", async () => {
     await show();
     breaks = true;
-    const before = reads;
+    const read = spyOn(api, "fetchPaneModel");
     await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
-    await until(() => reads > before);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await until(() => read.mock.results.length > 0);
+    // the pill handles the failed read on the very promise it was handed, before this catch runs
+    await act(async () => { await (read.mock.results[0]!.value as Promise<unknown>).catch(() => {}); });
     expect(switches()).toBe(1);
   });
 
