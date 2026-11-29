@@ -12,6 +12,7 @@ import { browserBlockedSites } from "../../shared/browser-policy.ts";
 import { BROWSER_TOOL_AGENTS } from "../../shared/browser-tools.ts";
 import { LinkBrowserRow } from "./LinkBrowserRow.tsx";
 import { BrowserToolRow } from "./AgentsSettings.tsx";
+import { AgentMark } from "./AgentMark.tsx";
 import { Segmented, SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { useMachineId } from "../lib/machineContext.tsx";
 
@@ -36,7 +37,7 @@ export function BrowserPage() {
       </SettingsRow>}
     </SettingsGroup>
     {local && <SettingsGroup title={t("Browser tool")} section="agent-browser-tools">
-      {BROWSER_TOOL_AGENTS.map((agent) => <BrowserToolRow key={agent} agent={agent} label={AGENT_NAMES[agent]} />)}
+      {BROWSER_TOOL_AGENTS.map((agent) => <BrowserToolRow key={agent} agent={agent} label={AGENT_NAMES[agent]} mark={<AgentMark agent={agent} size={16} />} />)}
     </SettingsGroup>}
   </SettingsBare.Provider>;
 }

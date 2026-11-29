@@ -88,7 +88,7 @@ export function LaunchDefaultRows({ agent, model, effort, efforts, onModel, onEf
  * the PC whose page this is, so another PC's agents are not offered it here.
  */
 /** the browser tool an agent drives; Settings → Browser lists it for every agent by the agent's name */
-export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; label?: string }) {
+export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent; label?: string; mark?: ReactNode }) {
   const { settings, update } = useSettings();
   const t = useT();
   const local = useMachineId() === "local";
@@ -100,7 +100,7 @@ export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; labe
     update({ agentBrowserTools: next === "" ? rest : { ...rest, [agent]: next } });
   };
   return (
-    <SettingsRow icon={Globe} label={label ?? t("Browser tool")} htmlFor={id} wide
+    <SettingsRow icon={Globe} mark={mark} label={label ?? t("Browser tool")} htmlFor={id} wide
       description={t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
       condition={tool === undefined ? undefined : <code className="settings-integration-command">{browserToolCommand(tool, "").join(" ")}</code>}>
       <SettingsSelect id={id} value={tool ?? ""} onChange={(event) => choose(BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
@@ -112,13 +112,13 @@ export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; labe
 }
 
 /** Whether a pi this PC's server starts asks before each shell command (server/approvals/pi.ts). Kept on this PC, as the browser tool is. */
-export function PiApprovalsRow({ name }: { name?: string }) {
+export function PiApprovalsRow({ name, mark }: { name?: string; mark?: ReactNode }) {
   const { settings, update } = useSettings();
   const t = useT();
   if (useMachineId() !== "local") return null;
   const label = name ?? t("Ask before shell commands");
   return (
-    <SettingsRow icon={ShieldCheck} label={label} reset={["piApprovals"]}
+    <SettingsRow icon={ShieldCheck} mark={mark} label={label} reset={["piApprovals"]}
       description={t("pi asks before each command it runs, here and in its terminal. Off: pi runs them without asking. Applies from the next start.")}>
       <Toggle label={label} checked={settings.piApprovals} onChange={(piApprovals) => update({ piApprovals })} />
     </SettingsRow>
@@ -126,11 +126,11 @@ export function PiApprovalsRow({ name }: { name?: string }) {
 }
 
 /** Claude Code's permission mode a launch from Ovis adds (--permission-mode): Settings → Permissions, one row per agent */
-export function ClaudePermissionRow({ name }: { name?: string }) {
+export function ClaudePermissionRow({ name, mark }: { name?: string; mark?: ReactNode }) {
   const { settings, update } = useSettings();
   const t = useT();
   return <>
-    <SettingsRow icon={ShieldCheck} label={name ?? t("Permission mode")} description={t("The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.")} htmlFor="settings-claude-launch-mode" reset={["claudeLaunchMode"]}>
+    <SettingsRow icon={ShieldCheck} mark={mark} label={name ?? t("Permission mode")} description={t("The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.")} htmlFor="settings-claude-launch-mode" reset={["claudeLaunchMode"]}>
       <SettingsSelect id="settings-claude-launch-mode" value={settings.claudeLaunchMode} onChange={(event) => update({ claudeLaunchMode: event.target.value as ClaudeLaunchMode })}>
         {CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)}
       </SettingsSelect>
@@ -139,11 +139,11 @@ export function ClaudePermissionRow({ name }: { name?: string }) {
 }
 
 /** Codex's sandbox and approvals a launch from Ovis adds (--sandbox, --ask-for-approval) */
-export function CodexPermissionRow({ name }: { name?: string }) {
+export function CodexPermissionRow({ name, mark }: { name?: string; mark?: ReactNode }) {
   const { settings, update } = useSettings();
   const t = useT();
   return <>
-    <SettingsRow icon={Shield} label={name ?? t("Sandbox and approvals")} description={t("The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.")} htmlFor="settings-codex-launch-mode" reset={["codexLaunchMode"]}>
+    <SettingsRow icon={Shield} mark={mark} label={name ?? t("Sandbox and approvals")} description={t("The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.")} htmlFor="settings-codex-launch-mode" reset={["codexLaunchMode"]}>
       <SettingsSelect id="settings-codex-launch-mode" value={settings.codexLaunchMode} onChange={(event) => update({ codexLaunchMode: event.target.value as CodexLaunchMode })}>
         {CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
       </SettingsSelect>

@@ -351,3 +351,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Settings → Permissions: an agent whose launch takes no permission flag, or one this PC could not check */
+.permissions-none .settings-label,
+.permissions-none .settings-fact {
+  color: var(--text-dim);
+}
+
+.permissions-none .settings-row-mark {
+  opacity: 0.7;
+}

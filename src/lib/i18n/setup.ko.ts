@@ -4,6 +4,9 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETUP_KO: Record<string, string> = {
+  "Demo: not saved yet": "데모: 아직 저장 안 됨",
+  "This agent's permissions can't be set by a launch option": "이 에이전트는 실행 옵션으로 권한을 정할 수 없음",
+  "Not checked: not installed on this PC": "확인하지 못함: 이 PC에 설치되지 않음",
   "Apply": "적용",
   "Executable": "실행 파일",
   "Version": "버전",

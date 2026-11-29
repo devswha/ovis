@@ -559,6 +559,19 @@
   color: var(--text-dim);
 }
 
+/* an agent's own mark sits where a row's icon would */
+.settings-row-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-title-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: var(--space-2);
+}
+
 .settings-row-preview {
   display: inline-flex;
   flex: 0 0 auto;

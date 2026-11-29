@@ -4,6 +4,9 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
+  "Demo: not saved yet": "演示：尚未保存",
+  "This agent's permissions can't be set by a launch option": "此代理无法通过启动选项设置权限",
+  "Not checked: not installed on this PC": "未检查：此 PC 未安装",
   "Apply": "应用",
   "Executable": "可执行文件",
   "Version": "版本",

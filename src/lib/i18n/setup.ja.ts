@@ -4,6 +4,9 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
+  "Demo: not saved yet": "デモ: まだ保存されません",
+  "This agent's permissions can't be set by a launch option": "このエージェントは起動オプションで権限を設定できません",
+  "Not checked: not installed on this PC": "未確認: この PC にインストールされていません",
   "Apply": "適用",
   "Executable": "実行ファイル",
   "Version": "バージョン",
