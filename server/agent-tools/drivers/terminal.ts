@@ -146,7 +146,7 @@ export class TerminalDriver implements SessionDriver {
   }
   ref(row: ToolChild): SessionRef {
     return { address: row.terminal, uid: row.id, drive: "terminal", tier: "B", real_tui: "attached", owner: "agent", place: row.place ?? null, machine: "local", harness: row.harness,
-      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? null, parent: row.parent, started_by: "agent" };
+      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.parent, started_by: "agent" };
   }
 
   async state(row: ToolChild): Promise<SessionState> {

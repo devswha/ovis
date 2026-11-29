@@ -381,6 +381,27 @@ The calling agent uses the same verbs either way and reads `drive` on the `Sessi
 fallback applies when the ACP start fails, for example a missing adapter or an `initialize` with no
 answer.
 
+Built in `fap/1` for Claude Code only (`server/agent-tools/drivers/terminal.ts`; owner decision 4
+of the FAP design: only an agent whose ordinary mode is pinned at launch). An `open` without `wire`
+takes ACP where it works here and otherwise this wire; a `/0` `start` stays ACP only. What it does:
+
+- `open` runs `claude --permission-mode default` with the approval hook, under the caller's pane
+  (`parent`, with `no_notify` so hc types no note into the parent), labelled `ovis.fap=<uid>` and
+  `ovis.owner=agent`, under the parent's tab or in a new tab of the caller's own workspace. It
+  answers once the TUI reported its first status. That the flag outranks a default mode the person
+  saved was recorded on 2.1.330 (`server/agent-tools/fixtures/claude-2.1.330-permission-mode.json`).
+- `send` types one line through hc's own input path (never `force`, never `caller`) and refuses,
+  typing nothing: Claude's command characters (`/`, `!`, `#`) at the start, more than one line, a
+  control character, a dialog on screen (`waiting_human`), a running turn (`busy`), and a session
+  whose hook reports a mode other than `default` (`not_granted`). The receipt's `delivery` is
+  `started` when hc saw the TUI start working, else `typed`.
+- A turn ends `strong` only when Claude's Stop hook for the prompt that began after our send agrees
+  with a second source (hc's OSC 7501 status left `working`, or the transcript holds the answer);
+  one source alone is `weak`; hc alone ends it only after the hook had 15 s. A dialog never ends a
+  turn. `final_message` is the transcript text after our own entry and before the next one.
+- Not built yet: `interrupt`, answering the child's questions (`unsupported`; a person answers in
+  Ovis), multi-line tasks, and any other agent on this wire.
+
 ## Three harnesses
 
 Claude Code and Codex because they are the two largest readers (plan 8.22); OpenCode as the third

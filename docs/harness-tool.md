@@ -197,6 +197,13 @@ A driving device can cancel with agent tools off.
 
 The token travels only over the private Unix socket, not HTTP. A same-account program can read
 the token file: this is run attribution, not isolation from other programs of the same OS user.
+Claude Code with no `claude-agent-acp` installed (a Claude subscription, for one) opens as its real
+TUI instead: `drive: "terminal"`, `tier: "B"`, `real_tui: "attached"`, started with
+`--permission-mode default`. A `place` of `{"workspace": "<your workspace>"}` puts it in a new tab
+there; another workspace answers `not_granted`. Its tasks are one line, and its results say
+`end_from: "hook"` with `turn_end: "strong"` when Claude's Stop hook and a second fact agree.
+See [the terminal wire](harness-contract.md#capability-flags) for every rule.
+
 Starts elsewhere return `approval_required` and start nothing. Cross-machine approval cards,
-a depth setting in Settings, Windows transport, `interrupt` and terminal-drive fallback are not
-implemented here.
+a depth setting in Settings, Windows transport, `interrupt` and the terminal wire for agents other
+than Claude Code are not implemented here.
