@@ -129,9 +129,11 @@ const gone = (pid: number) => { try { process.kill(pid, 0); return false; } catc
 
 afterEach(async () => {
   for (const run of runs.splice(0)) {
-    // asked first where there is a signal to ask with: the launcher then stops its server and a held-up plan itself
-    if (process.platform !== "win32") run.launcher.kill("SIGTERM");
-    if (await Promise.race([run.launcher.exited.then(() => true), Bun.sleep(10_000).then(() => false)]) === false) run.launcher.kill("SIGKILL");
+    // asked first where there is a signal to ask with: the launcher then stops its server and a held-up plan itself;
+    // Windows has none, and one that does not end in time is killed
+    const asked = process.platform !== "win32";
+    if (asked) run.launcher.kill("SIGTERM");
+    if (!asked || await Promise.race([run.launcher.exited.then(() => true), Bun.sleep(8_000).then(() => false)]) === false) run.launcher.kill("SIGKILL");
     await run.launcher.exited;
     // every server but the last one started has exited already (each was stopped, or crashed, before the next ran):
     // only that one may still be running, and no older pid, which the OS may have handed to another process since
@@ -144,7 +146,7 @@ afterEach(async () => {
       catch (error) { if ((error as NodeJS.ErrnoException).code === "EBUSY" || (error as NodeJS.ErrnoException).code === "EPERM") return false; throw error; }
     }, `the removal of ${run.dir}`);
   }
-});
+}, LIMIT_MS * 3);
 
 describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
   it("answers its identity probe as the installers check it", () => {
