@@ -417,6 +417,7 @@ export class TerminalInput {
     this._sendTextKey();
     this._keyDownSeen = false;
     this._digitAwaitsKeyPress = false;
+    this._composition.keyup(ev);
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(ev) === false) {
       return;
