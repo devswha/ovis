@@ -259,6 +259,8 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Through the Ovis relay": "经由 Ovis 中继",
   "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "此浏览器的请求来自通过 Ovis 中继配对的手机，端到端加密：中继无法读取内容。",
   "Terminal runtime": "终端运行时",
+  "Permissions": "权限",
+  "Models": "模型",
   "Environments": "环境",
   "Find a PC": "查找 PC",
   "Direct": "直连",

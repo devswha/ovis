@@ -5,9 +5,6 @@
  */
 export const SETUP_KO: Record<string, string> = {
   "Apply": "적용",
-  "Ask before shell commands": "셸 명령 전에 묻기",
-  "Skip confirmations for every agent": "모든 에이전트를 확인 건너뛰기로",
-  "Demo: not saved yet": "데모: 아직 저장 안 됨",
   "Executable": "실행 파일",
   "Version": "버전",
   "Using a Gemini API key": "Gemini API 키 사용 중",
@@ -15,7 +12,6 @@ export const SETUP_KO: Record<string, string> = {
   "No other agents to install here.": "여기 더 설치할 에이전트가 없어요.",
   "An agent your shell's startup file (.zshrc) puts on PATH may be missing here: Ovis could not read that PATH. Check again reads it once more.": "셸 시작 파일(.zshrc)이 PATH에 넣는 에이전트가 여기 없을 수 있어요. Ovis가 그 PATH를 읽지 못했습니다. 다시 확인을 누르면 한 번 더 읽어요.",
   "None on this PC yet.": "이 PC에는 아직 없어요.",
-  "Not installed on this PC. These settings apply once it is installed here.": "이 PC에는 설치되지 않았어요. 여기에 설치하면 이 설정이 적용돼요.",
   "Ovis cannot tell which agents this PC has. Install them from a terminal on it.": "Ovis는 이 PC에 어떤 에이전트가 있는지 알 수 없어요. 이 PC의 터미널에서 설치하세요.",
   "Ovis needs {version} or later.": "Ovis에는 {version} 이상이 필요해요.",
   "This PC's Ovis cannot install agents yet. Update it, then try again.": "이 PC의 Ovis는 아직 에이전트를 설치할 수 없어요. 업데이트한 뒤 다시 시도하세요.",

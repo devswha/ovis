@@ -18,7 +18,8 @@ import { useT } from "../lib/i18n.ts";
 import { homeRelative } from "../lib/paletteFolders.ts";
 import { latestRead, READ_AGAIN_MS, READ_AGAIN_TIMES, readAgainUntil } from "../lib/latestRead.ts";
 import { useSettings } from "../lib/settings.ts";
-import { launchAgent, launchDefaults } from "../lib/agentLaunchMode.ts";
+import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, launchAgent, launchDefaults, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
+import { claudeModeName, codexModeName } from "./AgentsSettings.tsx";
 import { suggestWorktreeBranch, worktreeLabel } from "../lib/worktreeName.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -91,6 +92,13 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   const { createWorktree, fetchAgentKinds, fetchDirectories, listWorktrees, openWorktree } = useMachineApi();
   const [agents, setAgents] = useState<AgentKind[]>([]);
   const [agentKind, setAgentKind] = useState(() => initialDraft?.agentKind ?? rememberedAgent());
+  // this launch's permission mode: the agent's saved one (Settings → Permissions) until one is picked here
+  const [permission, setPermission] = useState<string | null>(null);
+  useEffect(() => { setPermission(null); }, [agentKind]);
+  const modes = {
+    claudeLaunchMode: agentKind === "claude" && permission !== null ? permission as ClaudeLaunchMode : settings.claudeLaunchMode,
+    codexLaunchMode: agentKind === "codex" && permission !== null ? permission as CodexLaunchMode : settings.codexLaunchMode,
+  };
   const [made, setMade] = useState<WorktreeOpened | null>(null);
   const [branch, setBranch] = useState(() => initialDraft?.branch ?? suggestWorktreeBranch());
   const [base, setBase] = useState(() => initialDraft?.base ?? "");
@@ -226,7 +234,7 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
     const name = branch.trim();
     if (!name) return;
     void run(t("Creating the checkout…"), async () => {
-      const result = await createWorktree({ workspace_id: workspace.workspace_id, branch: name, base: base.trim() || null, label: label.trim() || null, agent: launchAgent(agentKind, settings, launchDefaults(agentKind, settings)) });
+      const result = await createWorktree({ workspace_id: workspace.workspace_id, branch: name, base: base.trim() || null, label: label.trim() || null, agent: launchAgent(agentKind, modes, launchDefaults(agentKind, settings)) });
       if (!agentKind || result.agent_started === true) rememberAgent(agentKind);
       return result;
     });
@@ -294,6 +302,15 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
                 <span className="field-label" id={`${id}-agent`}>{t("Agent")}</span>
                 <AgentPicker ref={picker} agents={agents} value={agentKind} disabled={locked} labelledBy={`${id}-agent`} addAgent={{ label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={setAgentKind} />
               </div>
+              {(agentKind === "claude" || agentKind === "codex") && <label className="field">
+                <span className="field-label">{agentKind === "claude" ? t("Permission mode") : t("Sandbox and approvals")}</span>
+                <select className="select" value={agentKind === "claude" ? modes.claudeLaunchMode : modes.codexLaunchMode} disabled={locked} onChange={(event) => setPermission(event.target.value)}>
+                  {agentKind === "claude"
+                    ? CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)
+                    : CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
+                </select>
+                <span className="field-hint">{t("This launch only")}</span>
+              </label>}
             </>
           ) : others === null && !error ? (
             <p className="field-hint" role="status">{t("Reading worktrees…")}</p>

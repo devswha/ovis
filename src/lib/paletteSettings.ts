@@ -1,6 +1,6 @@
 import type { Translate } from "./i18n.ts";
 
-export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "memory" | "shortcuts" | "browser" | "environments" | "devices" | "experimental" | "about";
+export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "memory" | "shortcuts" | "permissions" | "models" | "browser" | "environments" | "devices" | "experimental" | "about";
 
 export interface SettingsPageEntry {
   id: SettingsPageId;
@@ -20,9 +20,11 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "chat", label: t("Chat"), aliases: `${t("chat message width composer enter send thinking code")} ${t("Expand thinking")} ${t("Collapse work")}` },
     { id: "terminal", label: t("Terminal"), aliases: t("terminal key bar keyboard clipboard") },
     { id: "alerts", label: t("Alerts"), aliases: t("notifications sound push bell needs input finished") },
-    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("plan limits quota meters"), t("Subscription usage"), t("Agent integrations"), t("Permission mode"), t("Sandbox and approvals"), t("Browser tool"), t("Ask before shell commands")].join(" ") },
+    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("plan limits quota meters"), t("Subscription usage"), t("Agent integrations")].join(" ") },
     { id: "memory", label: t("Memory|notes"), aliases: t("notes remember agents confirm") },
     { id: "shortcuts", label: t("Shortcuts"), aliases: t("keyboard keys bindings hotkeys") },
+    { id: "permissions", label: t("Permissions"), aliases: [t("Permission mode"), t("Sandbox and approvals"), t("Ask before shell commands"), t("Skip confirmations for every agent")].join(" ") },
+    { id: "models", label: t("Models"), aliases: [t("Model"), t("Effort")].join(" ") },
     { id: "browser", label: t("Browser"), aliases: [t("Web links"), t("Built-in browser"), t("Blocked sites"), t("Browser tool")].join(" ") },
     { id: "devices", label: t("Connect devices"), aliases: t("phone install keep screen on app") },
     { id: "environments", label: t("Environments"), aliases: [t("Terminal runtime"), t("In use"), t("Other PCs"), t("Add PC"), t("Show in sidebar")].join(" ") },

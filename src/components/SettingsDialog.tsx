@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowLeft, Bell, Bot, NotebookPen, ChevronRight, FlaskConical, Globe, Info, Keyboard, MessageSquare, Palette, Server, Search, Smartphone, SquareTerminal, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bell, Bot, NotebookPen, ChevronRight, Cpu, FlaskConical, Globe, Info, Keyboard, MessageSquare, Palette, Server, ShieldCheck, Search, Smartphone, SquareTerminal, X, type LucideIcon } from "lucide-react";
 
 import "./SettingsDialog.css";
 
@@ -29,6 +29,7 @@ import { DevicesPage } from "./SettingsDevicesPage.tsx";
 import { AboutPage } from "./SettingsAboutPage.tsx";
 import { EnvironmentsPage } from "./SettingsEnvironmentsPage.tsx";
 import { BrowserPage } from "./SettingsBrowserPage.tsx";
+import { ModelsPage, PermissionsPage } from "./SettingsAgentTopics.tsx";
 import type { MemoryView } from "../../shared/memory.ts";
 import { waitingNotes } from "../lib/memory.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
@@ -97,6 +98,8 @@ const PAGES: readonly { id: SettingsPage; icon: LucideIcon; group: PageGroup }[]
   { id: "alerts", icon: Bell, group: "general" },
   { id: "shortcuts", icon: Keyboard, group: "general" },
   { id: "agents", icon: Bot, group: "agents" },
+  { id: "permissions", icon: ShieldCheck, group: "agents" },
+  { id: "models", icon: Cpu, group: "agents" },
   { id: "memory", icon: NotebookPen, group: "agents" },
   { id: "browser", icon: Globe, group: "agents" },
   { id: "environments", icon: Server, group: "connections" },
@@ -136,11 +139,11 @@ function shownBy(entry: SettingsLevel | null): { page: SettingsPage | null; keyB
 const MOVED_GROUPS: Readonly<Record<string, string>> = { phone: "devices", remote: "environments", portal: "connect-others", "chat-more": "conversation" };
 
 /** the groups that left a page for one of their own: a link or a request for the old page lands on the new one */
-const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { runtime: "environments", account: "environments", pcs: "environments", remote: "environments", portal: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments", links: "browser", "agent-browser-tools": "browser" };
+const MOVED_TO_PAGE: Readonly<Record<string, SettingsPage>> = { "agent-claude": "models", "agent-codex": "models", runtime: "environments", account: "environments", pcs: "environments", remote: "environments", portal: "environments", "connect-others": "environments", "sidebar-pcs": "environments", "remote-more": "environments", links: "browser", "agent-browser-tools": "browser" };
 
 function pageOf(page: SettingsPage | null, section: string | null | undefined): SettingsPage | null {
   const moved = section ? MOVED_TO_PAGE[section] : undefined;
-  return moved !== undefined && (page === "devices" || page === "chat" || page === "about") ? moved : page;
+  return moved !== undefined && (page === "devices" || page === "chat" || page === "about" || page === "agents") ? moved : page;
 }
 
 export function SettingsDialog(props: SettingsDialogProps) {
@@ -225,7 +228,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const shown = useRef<{ page: SettingsPage | null; keyBar: boolean } | null>(null);
   const following = useRef<{ group: HTMLElement; page: SettingsPage | null } | null>(null);
   const awaited = useRef<{ named: string; page: SettingsPage | null } | null>(null);
-  const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Connect devices" : id === "environments" ? "Environments" : id === "browser" ? "Browser" : id === "experimental" ? "Experimental" : "About");
+  const label = (id: SettingsPage): string => t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Connect devices" : id === "environments" ? "Environments" : id === "permissions" ? "Permissions" : id === "models" ? "Models" : id === "browser" ? "Browser" : id === "experimental" ? "Experimental" : "About");
   const openPage = (id: SettingsPage): void => { setKeyBarOpen(false); setChosen(id); };
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -400,6 +403,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
           machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} view="pcs" onOpenPage={(to, group) => openFromSearch(to, [group])} />
       </>;
       case "browser": return <BrowserPage />;
+      case "permissions": return <PermissionsPage watching={auth?.role === "watch"} />;
+      case "models": return <ModelsPage />;
       case "experimental": return <ExperimentalPage />;
       case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrRuntimeFacts={herdrRuntimeFacts} bridgesFollow={pcSettings?.auto_update_bridges === true} />;
       default: return null;

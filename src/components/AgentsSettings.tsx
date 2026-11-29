@@ -1,14 +1,14 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, ShieldOff, SquareTerminal, Tag, Users, Zap } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users, Zap } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
-import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, isBrowserToolAgent, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../shared/protocol.ts";
 import type { UsageLoginRequest } from "../../shared/usage-login.ts";
 
 type FollowedSignIn = Extract<UsageLoginRequest, { provider: "claude" | "codex" }>;
 import { agentsPage, signInState, type AgentsPageRow } from "../lib/agentsPage.ts";
-import { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES, launchChoiceFault, modelDraftAfterSync, modelSuggestions, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
+import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, launchChoiceFault, modelDraftAfterSync, modelSuggestions, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
 import { ApiError, cliProxyRequest, fetchAgentCatalog } from "../lib/api.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { useT } from "../lib/i18n.ts";
@@ -52,7 +52,7 @@ export function codexModeName(mode: CodexLaunchMode, t: Translate): string {
   return mode === "readOnly" ? t("Read only") : mode === "auto" ? t("Auto") : mode === "fullAccess" ? t("Full access") : t("Agent default");
 }
 
-function LaunchDefaultRows({ agent, model, effort, efforts, onModel, onEffort }: { agent: "claude" | "codex"; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void }) {
+export function LaunchDefaultRows({ agent, model, effort, efforts, onModel, onEffort }: { agent: "claude" | "codex"; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void }) {
   const t = useT();
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
@@ -112,11 +112,11 @@ export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; labe
 }
 
 /** Whether a pi this PC's server starts asks before each shell command (server/approvals/pi.ts). Kept on this PC, as the browser tool is. */
-function PiApprovalsRow() {
+export function PiApprovalsRow({ name }: { name?: string }) {
   const { settings, update } = useSettings();
   const t = useT();
   if (useMachineId() !== "local") return null;
-  const label = t("Ask before shell commands");
+  const label = name ?? t("Ask before shell commands");
   return (
     <SettingsRow icon={ShieldCheck} label={label} reset={["piApprovals"]}
       description={t("pi asks before each command it runs, here and in its terminal. Off: pi runs them without asking. Applies from the next start.")}>
@@ -125,38 +125,32 @@ function PiApprovalsRow() {
   );
 }
 
-function AgentOwnRows({ agentId }: { agentId: string }) {
+/** Claude Code's permission mode a launch from Ovis adds (--permission-mode): Settings → Permissions, one row per agent */
+export function ClaudePermissionRow({ name }: { name?: string }) {
   const { settings, update } = useSettings();
   const t = useT();
-  switch (agentId) {
-    case "claude": return <>
-      <SettingsRow icon={ShieldCheck} label={t("Permission mode")} description={t("The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.")} htmlFor="settings-claude-launch-mode" reset={["claudeLaunchMode"]}>
-        <SettingsSelect id="settings-claude-launch-mode" value={settings.claudeLaunchMode} onChange={(event) => update({ claudeLaunchMode: event.target.value as ClaudeLaunchMode })}>
-          {CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)}
-        </SettingsSelect>
-      </SettingsRow>
-      <LaunchDefaultRows agent="claude" model={settings.claudeLaunchModel} effort={settings.claudeLaunchEffort} efforts={CLAUDE_EFFORTS}
-        onModel={(claudeLaunchModel) => update({ claudeLaunchModel })} onEffort={(effort) => update({ claudeLaunchEffort: CLAUDE_EFFORTS.find((level) => level === effort) ?? "" })} />
-      <BrowserToolRow agent="claude" />
-    </>;
-    case "codex": return <>
-      <SettingsRow icon={Shield} label={t("Sandbox and approvals")} description={t("The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.")} htmlFor="settings-codex-launch-mode" reset={["codexLaunchMode"]}>
-        <SettingsSelect id="settings-codex-launch-mode" value={settings.codexLaunchMode} onChange={(event) => update({ codexLaunchMode: event.target.value as CodexLaunchMode })}>
-          {CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
-        </SettingsSelect>
-      </SettingsRow>
-      <LaunchDefaultRows agent="codex" model={settings.codexLaunchModel} effort={settings.codexLaunchEffort} efforts={CODEX_EFFORTS}
-        onModel={(codexLaunchModel) => update({ codexLaunchModel })} onEffort={(effort) => update({ codexLaunchEffort: CODEX_EFFORTS.find((level) => level === effort) ?? "" })} />
-      <BrowserToolRow agent="codex" />
-    </>;
-    case "copilot": return <BrowserToolRow agent="copilot" />;
-    case "pi": return <PiApprovalsRow />;
-    default: return null;
-  }
+  return <>
+    <SettingsRow icon={ShieldCheck} label={name ?? t("Permission mode")} description={t("The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.")} htmlFor="settings-claude-launch-mode" reset={["claudeLaunchMode"]}>
+      <SettingsSelect id="settings-claude-launch-mode" value={settings.claudeLaunchMode} onChange={(event) => update({ claudeLaunchMode: event.target.value as ClaudeLaunchMode })}>
+        {CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)}
+      </SettingsSelect>
+    </SettingsRow>
+  </>;
 }
 
-const OWN_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex" };
-const OWN_ROWS = new Set(Object.keys(OWN_NAMES));
+/** Codex's sandbox and approvals a launch from Ovis adds (--sandbox, --ask-for-approval) */
+export function CodexPermissionRow({ name }: { name?: string }) {
+  const { settings, update } = useSettings();
+  const t = useT();
+  return <>
+    <SettingsRow icon={Shield} label={name ?? t("Sandbox and approvals")} description={t("The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.")} htmlFor="settings-codex-launch-mode" reset={["codexLaunchMode"]}>
+      <SettingsSelect id="settings-codex-launch-mode" value={settings.codexLaunchMode} onChange={(event) => update({ codexLaunchMode: event.target.value as CodexLaunchMode })}>
+        {CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
+      </SettingsSelect>
+    </SettingsRow>
+  </>;
+}
+
 
 /**
  * herdr's integration for one agent (`integration.list`), read only: installing one writes into the
@@ -268,10 +262,8 @@ function stateLine(entry: AgentsPageRow, read: boolean, usesGeminiApiKey: boolea
  * One agent: a row that opens its details under it (`accordion`, a phone or a search), or, on a wide page as T3 Code's
  * Providers, a row of the list (`pick`, `open` its being chosen) beside the chosen one's details (`detail`)
  */
-function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow, piAsk, onPiAsk }: {
+function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, removed, read, limitsOn, local, watching, integrationsRead, onLocalLogin, onAddAccount, onFollow }: {
   mode?: "accordion" | "pick" | "detail";
-  piAsk: boolean;
-  onPiAsk: (ask: boolean) => void;
   entry: AgentsPageRow;
   open: boolean;
   onToggle: () => void;
@@ -299,9 +291,6 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
       : signedIn.length === 0 ? <button type="button" className="btn agents-row-action" aria-label={t("Sign in to {agent}", { agent: agent.name })} onClick={() => provider === "claude" || provider === "codex" ? onFollow({ provider, default: true }) : onAddAccount(provider)}><KeyRound aria-hidden="true" /><span className="agents-row-action-label">{t("Sign in")}</span></button>
         : null;
   const signIn = agent.sign_in;
-  const { settings } = useSettings();
-  const launch = agent.id === "claude" ? [settings.claudeLaunchModel, settings.claudeLaunchEffort] : agent.id === "codex" ? [settings.codexLaunchModel, settings.codexLaunchEffort] : null;
-  const defaults = launch === null ? null : launch.some((value) => value !== "") ? launch.map((value) => value || t("Agent default")).join(" · ") : t("Agent default");
   const details = <>
       {agent.state.meets_min_version === false && agent.min_version !== null && <p className="agents-detail-note settings-condition">{t("Ovis needs {version} or later.", { version: agent.min_version.version })}</p>}
       {!usesGeminiApiKey && provider !== null && (read ? <>
@@ -315,8 +304,6 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
       {!usesGeminiApiKey && provider === null && signIn !== null && (local && signIn.provider === null
         ? <p className="agents-detail-note">{signIn.in_agent !== null ? t("{agent} signs in inside the agent ({how}). Ovis cannot read that sign-in, so it shows none here.", { agent: agent.name, how: signIn.in_agent }) : t("Ovis cannot read {agent}'s sign-in, so it shows none here.", { agent: agent.name })}</p>
         : !local && signIn.provider !== null ? <p className="agents-detail-note">{t("Accounts are read on the PC Ovis runs on: they are under Other accounts.")}</p> : null)}
-      {(OWN_ROWS.has(agent.id) || (isBrowserToolAgent(agent.id) && local)) && <div className="settings-card agents-detail-card"><AgentOwnRows agentId={agent.id} /></div>}
-      {agent.id === "pi" && <PiApprovalRow ask={piAsk} onAsk={onPiAsk} />}
       {local && <AgentRuntimeRows agent={agent} />}
       {entry.integration !== null
         ? <div className="settings-card agents-detail-card"><IntegrationRow integration={entry.integration} label={t("Session resume")} /></div>
@@ -331,7 +318,6 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
             <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
             {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
           </span>
-          {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
         </span>
         {action}
       </div>
@@ -347,7 +333,6 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
             <span className="agents-summary-name"><span className="settings-label">{agent.name}</span>{agent.state.version !== null && <span className="agents-version">{agent.state.version}</span>}</span>
             {line !== null && <span className={`agents-state is-${line.tone}`}>{line.text}</span>}
           </span>
-          {defaults !== null && <span className="agents-defaults" title={defaults}>{defaults}</span>}
           {mode === "accordion" && <ChevronDown className="agents-chevron" aria-hidden="true" />}
         </button>
         {mode === "accordion" && action}
@@ -383,20 +368,6 @@ function PlanLimits({ watching }: { watching: boolean }) {
   );
 }
 
-/**
- * pi's ask before a shell command (#5029, not merged yet): the demo keeps the switch on this page only, said by its mark
- */
-function PiApprovalRow({ ask, onAsk }: { ask: boolean; onAsk: (ask: boolean) => void }) {
-  const t = useT();
-  return (
-    <div className="settings-card agents-detail-card">
-      <SettingsRow icon={ShieldCheck} label={t("Ask before shell commands")} condition={<span className="settings-condition">{t("Demo: not saved yet")}</span>}>
-        <Toggle label={t("Ask before shell commands")} checked={ask} onChange={onAsk} />
-      </SettingsRow>
-    </div>
-  );
-}
-
 /** the agent's binary and version as this PC found them, read only (T3 Code's provider page) */
 function AgentRuntimeRows({ agent }: { agent: AgentCatalogRow }) {
   const t = useT();
@@ -414,7 +385,7 @@ function SectionHead({ children }: { children?: ReactNode }) {
 
 export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onOpenPane, onOpenGuide }: AgentsSettingsProps) {
   const t = useT();
-  const { settings, update } = useSettings();
+  const { settings } = useSettings();
   const searching = useContext(SettingsQuery).length > 0;
   const api = useMachineApi();
   const machineId = useMachineId();
@@ -472,7 +443,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
   // a wide page lists the agents beside the chosen one's details; a phone or a search opens each under its row
   const split = useMediaQuery("(min-width: 900px)") && !searching;
   const [picked, setPicked] = useState<string | null>(null);
-  const [piAsk, setPiAsk] = useState(true);
   const toggle = (id: string): void => setOpen((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -483,9 +453,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
   const providers = settings.showUsage ? usage.report?.providers ?? [] : [];
   const page = agents === null && catalogError === null ? null : agentsPage({ agents: agents ?? [], providers, missing: settings.showUsage ? usage.report?.missing_commands ?? [] : [], integrations: integrationOutcome?.kind === "list" ? integrationOutcome.integrations : [], accountsHere: local });
   const removed = settings.showUsage ? usage.report?.removed ?? [] : [];
-  const ownGroups = searching ? [...OWN_ROWS]
-    : page === null ? (catalogError === null ? [] : [...OWN_ROWS])
-      : [...OWN_ROWS].filter((id) => !page.rows.some((entry) => entry.agent.id === id));
   const otherProviders = [...new Set([...(page?.otherProviders ?? providers.map((entry) => entry.id)),
     ...removed.map((entry) => entry.id).filter((id) => !page?.rows.some((row) => row.provider === id))])];
   const failed = Object.values(failures);
@@ -495,7 +462,7 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
 
   const otherIntegrations = page?.otherIntegrations ?? [];
   const itemProps = { allProviders: providers, removed, read: settings.showUsage && usage.report !== null, limitsOn: settings.showUsage, local, watching, integrationsRead: integrationOutcome?.kind === "list",
-    onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn, piAsk, onPiAsk: setPiAsk };
+    onLocalLogin, onAddAccount: (provider: UsageProviderId) => setDialog({ kind: "add", provider }), onFollow: setSigningIn };
   return (
     <SettingsBare.Provider value={true}>
       {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
@@ -503,12 +470,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
       {!watching && local && <SettingsGroup section="guide">
         <SettingsRow icon={Compass} label={t("Setup guide")} description={t("Opens the first-run guide again, from its first step, to install coding agents on this PC and connect them. What was set up before stays as it is.")}>
           <button type="button" className="btn" onClick={() => { onOpenGuide(); openSetupGuide(); }}>{t("Open setup guide")}</button>
-        </SettingsRow>
-      </SettingsGroup>}
-
-      {!watching && <SettingsGroup section="skip-all">
-        <SettingsRow icon={ShieldOff} label={t("Skip confirmations for every agent")}>
-          <button type="button" className="btn" onClick={() => { update({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess" }); setPiAsk(false); }}>{t("Apply")}</button>
         </SettingsRow>
       </SettingsGroup>}
 
@@ -536,16 +497,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
               </ul>}
         {integrationNote}
       </section>
-
-      <SettingsBare.Provider value="rows">
-        {ownGroups.map((id) => {
-          const notInstalled = !checking && catalogError === null && catalog?.pathProblem === null && agents?.find((agent) => agent.id === id)?.state.installed === false;
-          return <SettingsGroup key={id} title={OWN_NAMES[id]!} section={`agent-${id}`} keepNote
-            note={notInstalled ? t("Not installed on this PC. These settings apply once it is installed here.") : undefined}>
-            <AgentOwnRows agentId={id} />
-          </SettingsGroup>;
-        })}
-      </SettingsBare.Provider>
 
       {otherIntegrations.length > 0 && <details className="settings-section agents-more" data-section="integrations" tabIndex={-1} open={searching || undefined}>
         <summary className="agents-more-toggle"><ChevronRight className="agents-more-chevron" aria-hidden="true" />{t("Other agents herdr knows ({count})", { count: otherIntegrations.length })}</summary>

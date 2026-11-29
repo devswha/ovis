@@ -259,6 +259,8 @@ export const SETTINGS_JA: Record<string, string> = {
   "Through the Ovis relay": "Ovis リレー経由",
   "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "このブラウザーのリクエストは、Ovis リレー経由でペアリングしたスマートフォンから端末間暗号化で届きました。リレーは内容を読めません。",
   "Terminal runtime": "ターミナルランタイム",
+  "Permissions": "権限",
+  "Models": "モデル",
   "Environments": "環境",
   "Find a PC": "PC を探す",
   "Direct": "直接",

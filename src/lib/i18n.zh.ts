@@ -36,6 +36,7 @@ import { MEMORY_ZH } from "./i18n/memory.zh.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Skip confirmations for every agent": "所有代理都跳过确认",
   "No PC matches.": "没有匹配的电脑。",
   "Reconnect / setup": "重新连接 / 设置",
   "Hide on this device": "在此设备上隐藏",

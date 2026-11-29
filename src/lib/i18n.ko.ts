@@ -32,6 +32,7 @@ import { MEMORY_KO } from "./i18n/memory.ko.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Skip confirmations for every agent": "모든 에이전트를 확인 건너뛰기로",
   "No PC matches.": "맞는 PC가 없어요.",
   "Reconnect / setup": "연결 설정…",
   "Hide on this device": "이 기기에서 숨기기",
