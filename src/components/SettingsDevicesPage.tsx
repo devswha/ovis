@@ -27,7 +27,7 @@ import { StrictModeSection } from "./StrictModePanel.tsx";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { SignOutRow } from "./SignOutRow.tsx";
-import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
+import { failureText, openOwnOffer, RelayDirectRow } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
@@ -221,16 +221,21 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   // T3 Code's Connections: how this PC is reached and the PCs it reaches, then the devices connected to it
   return (
     <>
-      {/* how this PC is reached, every way as Add a connection's tabs: the Ovis relay, Tailscale, SSH */}
-      {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="all" onClose={closeConnect} />}
+      {/* how this PC is reached: the relay (its switch and pairing code), else the first way there is */}
+      <section className="settings-section" aria-label={t("This PC")}>
+        <div className="environments-head"><h3>{t("This PC")}</h3></div>
+        {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="first" onClose={closeConnect} />}
+      </section>
       {/* the other PCs, each with how it is reached, and the account's PCs not on this one yet; adding one is the ways folded under them */}
       <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
         relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onAddPc={() => openAddPc()} onSetup={connectPc}>
         {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         <DamagedPcFiles pcSettings={pcSettings} />
       </MyPcRows>
+      {/* the other ways a PC is added (Tailscale, SSH), folded under the PCs they add */}
+      {connectInline && <ConnectPhoneDialog key={`others:${connectAsked ?? ""}`} {...connectProps} inline="others" onClose={closeConnect} />}
       {/* what is connected to this PC: its phones and browsers, the one in use first */}
-      <SettingsGroup section="devices">
+      <SettingsGroup title={t("Connected to this PC")} section="devices">
         <ListReason />
         <OwnJoins />
         <div className="settings-item my-devices">
@@ -289,7 +294,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
             {!installPrompt.installed && installPrompt.canInstall && <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>}
           </SettingsRow>
         </SettingsGroup>
-        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} onReset={() => setIdentityResets((count) => count + 1)} />}
+        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} onReset={() => setIdentityResets((count) => count + 1)} />}
         <AccessFacts facts={security} />
       </SettingsFold>
 
@@ -314,29 +319,17 @@ function UseRelayHere() {
   );
 }
 
-function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; closesGate: boolean; onReset: () => void }) {
+/** the relay's own upkeep under More settings; its switch is This PC's, at the top of the page */
+function RelayControls({ relay, onReset }: { relay: RelayState; onReset: () => void }) {
   const t = useT();
-  // the English name stays the one the scripts know
-  const switchLabel = t("Ovis relay|relay switch");
   const { status, pending, request } = relay;
-  const [error, setError] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const resetButton = useRef<HTMLButtonElement>(null);
-  if (status === null) return null;
-  const on = status.blocked === null && status.phase !== "off";
-  const run = async (action: "start" | "stop") => {
-    setError(null);
-    try { await request(action); } catch (reason) { setError(failureText(reason)); }
-  };
+  // a serve-only install refuses the reset too; an unreadable identity is what the reset mends
+  if (status === null || status.blocked === "serve_only") return null;
   return (
     <SettingsGroup title={t("Ovis relay")} section="relay">
-      <SettingsRow label={switchLabel} keywords={t("Ovis relay")} description={statusText(t, status)}>
-        {status.blocked === null && <Toggle label={switchLabel} checked={on} onChange={(next) => { if (!pending) void run(next ? "start" : "stop"); }} />}
-      </SettingsRow>
-      {closesGate && !on && status.blocked === null && <p className="settings-item settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
-      {error !== null && <p className="settings-item settings-hint relay-error" role="alert">{error}</p>}
-      {/* a serve-only install refuses the reset too; an unreadable identity is what the reset mends */}
-      {status.blocked !== "serve_only" && (
+      {(
         <SettingsRow label={t("Reset relay identity")} description={t("Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.")}>
           <button ref={resetButton} type="button" className="btn" title={t("Reset relay identity")} disabled={pending} onClick={() => setConfirmingReset(true)}>{t("Reset")}</button>
         </SettingsRow>
@@ -383,9 +376,9 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
   const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id) && (words === "" || pc.name.toLowerCase().includes(words)));
   const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);
   return (
-    <section className="settings-section environments" data-section="environments" aria-label={t("Environments")}>
+    <section className="settings-section environments" data-section="environments" aria-label={t("Other PCs")}>
       <div className="environments-head">
-        <h3>{t("Environments")}</h3>
+        <h3>{t("Other PCs")}</h3>
         {!watching && <button type="button" className="btn btn-ghost" onClick={onAddPc}><Plus aria-hidden="true" />{t("Add PC")}</button>}
       </div>
       <div className="settings-card my-devices">

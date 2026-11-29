@@ -333,7 +333,8 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
         <details className="settings-fold connect-others" open={othersOpen} onToggle={(event) => setOthersOpen(event.currentTarget.open)}>
           <summary>
             <ChevronRight className="settings-fold-chevron" aria-hidden="true" />
-            <span className="settings-fold-title">{t("Other ways to connect")}</span>
+            {/* named by the ways it holds, as the PCs they add sit above it: Add PC · Tailscale · SSH */}
+            <span className="settings-fold-title">{[t("Add PC"), ...others.map((way) => label[way])].join(" · ")}</span>
           </summary>
           <div className="settings-fold-body">
             {tabsBar}
