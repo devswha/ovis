@@ -15,7 +15,7 @@ export function ThisPcRuntime(facts: ComponentProps<typeof RuntimeFacts>) {
     <SettingsBare.Provider value="rows"><RuntimeFacts {...facts} title={t("This PC")} /></SettingsBare.Provider>
     <SettingsGroup section="runtime-kinds">
       <SettingsRow icon={SquareTerminal} label="herdr TUI" description={t("herdr's own terminal app: Ovis shows the terminals it runs.")}>{null}</SettingsRow>
-      <SettingsRow icon={Box} label="herdr-core" description={t("The Herdr app's core: terminals run with no herdr window open.")}>{null}</SettingsRow>
+      <SettingsRow icon={Box} label="herdr-core" description={t("The Herdr app's core: terminals run with no herdr window open.")}><span className="settings-fact">{t("Default")}</span></SettingsRow>
     </SettingsGroup>
   </>;
 }
