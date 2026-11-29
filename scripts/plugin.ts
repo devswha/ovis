@@ -750,24 +750,25 @@ async function launcherHandover(args: readonly string[]): Promise<number> {
     try { version = String((JSON.parse(readFileSync(join(checkout, "package.json"), "utf8")) as { version?: unknown }).version); } catch {}
     if ((compareVersions(version, "0.5.4") ?? -1) < 0) return 1;
   }
-  // OVIS_LAUNCHER_RELEASE: the launcher and its launch plan run from this release, which its updates must keep
-  const child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
-    cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
-  });
-  child.unref();
-  child.once("error", () => {});
-  if (child.pid === undefined) return 1;
-  const launcherPid = child.pid;
   // a stop of the old launcher before the new one is recorded ends this process with it: the new one goes too, since
-  // that stop cannot find it
+  // that stop cannot find it. Listened for before the spawn: a signal with no listener would end this process at once
+  let child: ReturnType<typeof spawn> | undefined;
   let recorded = false;
   let abandoned = false;
   const abandon = () => {
     if (recorded || abandoned) return;
     abandoned = true;
-    void stopSpawned(child).finally(() => process.exit(1));
+    void (child ? stopSpawned(child) : Promise.resolve()).finally(() => process.exit(1));
   };
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.once(signal, abandon);
+  // OVIS_LAUNCHER_RELEASE: the launcher runs this release only (server/launch-plan.ts), and its updates keep it
+  child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
+    cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
+  });
+  child.unref();
+  child.once("error", () => {});
+  if (child.pid === undefined || abandoned) return 1;
+  const launcherPid = child.pid;
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   const deadline = Date.now() + READY_TIMEOUT_MS;
   let answered = false;
