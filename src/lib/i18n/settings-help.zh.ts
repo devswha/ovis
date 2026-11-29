@@ -11,7 +11,7 @@ export const SETTINGS_HELP_ZH: Record<string, string> = {
   "On this device, a tap on the terminal no longer brings up the keyboard; the key bar's keyboard key shows and hides it.": "在此设备上，点按终端不再弹出键盘，改用按键栏上的键盘键显示和隐藏。",
   "On this device, with Input line chosen, the key bar stays folded under the line until its Terminal keys button opens it.": "在此设备上，选择输入框模式时，按键栏折叠在输入框下方，按“终端按键”按钮才展开。",
   "Adds a button that picks files on this device, uploads them to the PC and puts their paths in the terminal. It sits in the input line, or in the key bar while you type directly.": "添加一个按钮：从此设备选择文件，上传到 PC，并把路径填入终端。使用输入框时它在输入框里，直接输入时在按键栏上。",
-  "The colors used in dark mode and in light mode, one theme for each. Dark and Light on this row only switch which themes you are choosing from; Theme, above, sets the mode.": "分别为深色模式和浅色模式各选一个配色主题。这一行的“深色”“浅色”只切换可选的主题列表，模式本身由上方的“主题”决定。",
+  "The colors used in dark mode and in light mode, one theme for each. The strip shows the mode in use; the link at the right shows the other mode's themes.": "深色模式和浅色模式使用的颜色，每种模式各选一个主题。条带显示当前模式的主题，右侧链接可显示另一模式的主题。",
   "The font of menus, lists, dialogs and the sidebar; chat text follows it until Chat font names one. System is this device's own interface font, and the terminal and code keep theirs.": "菜单、列表、对话框和侧边栏的字体；在为聊天字体指定字体之前，聊天正文也使用它。“跟随系统”即此设备自带的界面字体，终端和代码保留各自的字体。",
   "Font names separated by commas: the first one this device has is used. If it has none of them, the default font is used.": "用逗号分隔字体名称，会使用其中此设备上有的第一个。如果都没有，则使用默认字体。",
   "Dark and Light keep one look; System follows each device's own dark or light mode. The choice applies on every device.": "“深色”和“浅色”固定为该外观；“跟随系统”让每台设备跟随它自己的深色或浅色模式。这个选择对所有设备生效。",
