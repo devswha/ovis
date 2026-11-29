@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
@@ -53,6 +53,29 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     if (!isRecord(value.session) || typeof value.session.address !== "string") throw new Error(JSON.stringify(value));
     return value.session.address;
   }
+  it("fap/1: open, send, read and close answer with receipts named by their audit rows", async () => {
+    const fap = async (verb: string, args: object) => {
+      const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 8000);
+      if (!isRecord(value)) throw new Error("invalid answer");
+      return value as Record<string, any>;
+    };
+    const opened = await fap("open", { harness: "test", cwd: dir, task: "echo A", key: "k1", wait_s: 5 });
+    expect(opened).toMatchObject({ contract: "fap/1", kind: "session", session: { drive: "acp", tier: "A", owner: "agent", real_tui: "handoff" },
+      receipt: { verb: "open", via: "acp", delivery: "confirmed", key: "k1", duplicate: false },
+      result: { end_from: "acp", turn_end: "strong", fidelity: "exact", final_message: { text: "echo bytes=6" } } });
+    const session = opened.session.address;
+    const sent = await fap("send", { session, task: "echo B", key: "k2" });
+    expect(sent).toMatchObject({ kind: "accepted", duplicate: false, receipt: { verb: "send", turn_id: sent.turn_id, key: "k2", delivery: "confirmed" } });
+    expect(await fap("send", { session, task: "echo B", key: "k2" })).not.toHaveProperty("receipt");
+    expect(await fap("read", { session, what: "result", wait_s: 5 })).toMatchObject({ kind: "result", turn_id: sent.turn_id, turn_end: "strong" });
+    expect(await fap("interrupt", { session })).toMatchObject({ error: { code: "unsupported" } });
+    const closed = await fap("close", { session });
+    expect(closed).toMatchObject({ kind: "closed", closed: true, receipt: { verb: "close", session } });
+    const audit = readFileSync(join(dir, "tools/audit.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s));
+    for (const receipt of [opened.receipt, sent.receipt, closed.receipt]) {
+      expect(audit.find(row => row.id === receipt.id)).toMatchObject({ verb: receipt.verb, child: session, at: receipt.at, turn_id: receipt.turn_id });
+    }
+  });
   it("the same key sends one prompt; the second send does not change mode", async () => {
     const session = await start();
     const first = await call("send", { session, task: "echo A", key: "one" });
@@ -68,8 +91,10 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     expect(messages.map(m => m.method)).toEqual(["initialize", "session/new", "session/prompt", "session/prompt"]);
     for (const msg of messages.slice(2)) expect(Object.keys(msg.params).sort()).toEqual(["prompt", "sessionId"]);
     expect(await call("stop", { session })).toMatchObject({ stopped: true });
-    const verbs = readFileSync(join(dir, "tools/audit.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s).verb);
-    expect(verbs.sort()).toEqual(["send", "send", "start", "stop", "turn", "turn"]);
+    const audit = readFileSync(join(dir, "tools/audit.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s));
+    expect(audit.map(row => row.verb).sort()).toEqual(["close", "open", "send", "send", "turn", "turn"]);
+    expect(new Set(audit.map(row => row.id)).size).toBe(audit.length);
+    expect(audit.every(row => row.via === "acp" && row.principal === "agent")).toBeTrue();
   });
   it("a tool child past its lifetime cannot start a grandchild", async () => {
     const session = await start();

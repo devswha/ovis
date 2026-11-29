@@ -437,6 +437,16 @@ export class ApprovalHub {
     return hooked;
   }
 
+  /**
+   * Moves the launches made for `from` to the terminal `to`: FAP's terminal wire adds the hook before hc has run the
+   * agent, so it names the pane only once hc answered (server/agent-tools/drivers/terminal.ts).
+   */
+  rebind(from: string, to: string): void {
+    for (const launch of this.launches.values()) if (launch.paneId === from) launch.paneId = to;
+    const context = this.contexts.get(from);
+    if (context !== undefined) { this.contexts.delete(from); this.contexts.set(to, context); }
+  }
+
   private receive(socket: Socket): void {
     let received = "";
     let read = false;

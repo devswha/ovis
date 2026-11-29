@@ -101,7 +101,7 @@ in a sliding minute. There is no PC-wide cap. Replies use `fap/1`; a request sen
 `ovis-harness/0` gets an `ovis-harness/0` reply.
 
 Every answer that changed something (`open`, `send`, an answer, `close`) carries a `receipt`: the
-id of its row in the run's audit log, the turn, the key, and `delivery: "confirmed"` when the
+id of its row in Ovis's agent-tool audit log (`audit.jsonl`), the turn, the key, and `delivery: "confirmed"` when the
 child's own channel acknowledged it. A repeated key changes nothing and carries none. A call this
 child can never do here (another wire, another place, an interrupt for now) answers
 `unsupported`: open the terminal instead. Results say how far to trust them: `turn_end`

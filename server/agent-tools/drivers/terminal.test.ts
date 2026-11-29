@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ConversationTurn } from "../../../shared/protocol.ts";
+import type { SendResult, Terminal, TerminalRunParams } from "../../herdr-core/hc-api.generated.ts";
+import { Ledger, type ToolChild } from "../ledger.ts";
+import { RunStore, type Run } from "../runs.ts";
+import type { FapCore } from "./core.ts";
+import { TerminalDriver, type TerminalApprovals } from "./terminal.ts";
+
+/** An hc core that keeps terminals in memory: the test sets each one's status and turn number as the TUI would report them. */
+class FakeCore implements FapCore {
+  readonly terminals = new Map<string, Terminal>();
+  readonly runs: TerminalRunParams[] = [];
+  readonly sent: { terminal: string; text: string }[] = [];
+  next = 2;
+  sendAnswer: SendResult | Error = { turn: 0, status: "idle", started: true };
+  constructor() { this.terminals.set("t1", this.make("t1", { [SPACE]: "w1", [TAB]: "tab1", "ovis.workspace": "Repo" })); }
+  private make(address: string, labels: Record<string, string>): Terminal {
+    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40 } as unknown as Terminal;
+  }
+  report(address: string, state: string | null, turn?: number, kind?: string) {
+    const t = this.terminals.get(address)!;
+    this.terminals.set(address, { ...t, reported: true, status: state === null ? null : { state, ...(kind && { kind }) }, ...(turn !== undefined && { turn }) });
+  }
+  async run(spec: TerminalRunParams) {
+    this.runs.push(spec);
+    const t = this.make(`t${this.next++}`, spec.labels ?? {});
+    this.terminals.set(t.address, t);
+    queueMicrotask(() => this.report(t.address, "idle"));
+    return t;
+  }
+  async get(terminal: string) { return this.terminals.get(terminal) ?? null; }
+  async send(terminal: string, text: string) {
+    this.sent.push({ terminal, text });
+    if (this.sendAnswer instanceof Error) throw this.sendAnswer;
+    return this.sendAnswer;
+  }
+  async interrupt() { return { key: "esc", outcome: "stopped" }; }
+  async kill(terminal: string) { const t = this.terminals.get(terminal); if (t) this.terminals.set(terminal, { ...t, finished_ms: 1 }); }
+}
+const SPACE = "herdr.space", TAB = "herdr.tab";
+
+let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
+let driver: TerminalDriver, run: Run;
+const approvals: TerminalApprovals = {
+  launchArgs: (_kind, _pane, args) => ["--settings", "/hooks.json", ...(args ?? [])],
+  rebind: (from, to) => { rebound.push([from, to]); },
+  toldMode: () => mode === null ? null : { mode, session: "s1" },
+  toldSession: () => ({ session: "s1" }),
+};
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "fap-term-"));
+  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = [];
+  driver = new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
+    approvals, conversation: async () => turns, answerGraceMs: 0 });
+  run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+const open = async (args: Record<string, unknown> = {}) => {
+  const key = runs.reserve(1);
+  return driver.open({ run, kind: "claude", cwd: dir, key, args, regranted: () => null });
+};
+const opened = async () => {
+  const row = await open();
+  if ("error" in row) throw new Error(JSON.stringify(row));
+  return row;
+};
+const user = (text: string, at: number): ConversationTurn => ({ role: "user", ts: new Date(at).toISOString(), parts: [{ kind: "text", text }] });
+const said = (text: string): ConversationTurn => ({ role: "assistant", ts: null, parts: [{ kind: "text", text }] });
+
+describe("open", () => {
+  it("runs the real TUI under its parent, pinned to its ordinary mode, with no note typed into the parent", async () => {
+    const row = await opened();
+    expect(core.runs[0]).toMatchObject({ argv: ["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "default"], parent: "t1", no_notify: true,
+      labels: { "ovis.fap": row.id, "ovis.owner": "agent" } });
+    expect(rebound).toEqual([[`fap-${row.id}`, row.terminal]]);
+    expect(driver.ref(row)).toMatchObject({ drive: "terminal", tier: "B", real_tui: "attached", owner: "agent", place: { workspace_id: "w1", tab_id: "tab1" }, version: "2.1.330", agent_session_id: "s1" });
+  });
+  it("places a child in a new tab of the caller's own workspace, and nowhere else", async () => {
+    const row = await open({ place: { workspace: "w1", name: "reviewer" } });
+    if ("error" in row) throw new Error("refused");
+    expect(core.runs[0]!.labels).toMatchObject({ [SPACE]: "w1", "ovis.workspace": "Repo", "ovis.tab": "reviewer" });
+    expect(row.place).toEqual({ workspace_id: "w1", tab_id: core.runs[0]!.labels![TAB]! });
+    expect(await open({ place: { workspace: "w2" } })).toMatchObject({ error: { code: "not_granted" } });
+    expect(await open({ place: { in: "other" } })).toMatchObject({ error: { code: "not_granted" } });
+    expect(await open({ place: { workspace: "w1", tab: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
+    expect(core.runs).toHaveLength(1);
+  });
+  it("opens only an agent whose mode it can pin", async () => {
+    expect(driver.opens("claude")).toBeTrue();
+    expect(driver.opens("gemini")).toBeFalse();
+  });
+});
+
+describe("send", () => {
+  it("types nothing the TUI would read as its own command or as more than one message", async () => {
+    const row = await opened();
+    for (const task of ["!rm -rf x", "  # remember this", "two\nlines", "bell\u0007"]) expect(await driver.send(row, { task })).toMatchObject({ error: { code: "bad_request" } });
+    expect(core.sent).toEqual([]);
+  });
+  it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
+    const row = await opened();
+    core.report(row.terminal, "blocked", 0, "permission");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "waiting_human" } });
+    core.report(row.terminal, "working");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "busy" } });
+    core.report(row.terminal, "idle"); mode = "acceptEdits";
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "not_granted" } });
+    expect(core.sent).toEqual([]);
+  });
+  it("answers received with a receipt that says how far delivery was proved, and a repeated key types nothing", async () => {
+    const row = await opened();
+    const first = await driver.send(row, { task: "hi", key: "k" });
+    expect(first).toMatchObject({ kind: "accepted", turn_id: `${row.id}.1`, duplicate: false, receipt: { verb: "send", via: "terminal", delivery: "started", key: "k" } });
+    expect(await driver.send(row, { task: "hi", key: "k" })).toMatchObject({ duplicate: true, turn_id: `${row.id}.1` });
+    expect(core.sent).toHaveLength(1);
+    expect(await driver.send(row, { task: "again" })).toMatchObject({ error: { code: "busy" } });
+  });
+  it("forgets a turn hc refused because a dialog opened, and reports a typed but unproved start", async () => {
+    const row = await opened();
+    core.sendAnswer = new Error("t2 is blocked (permission)");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "waiting_human" } });
+    expect(row.turns).toEqual([]);
+    core.sendAnswer = { turn: 0, status: "idle", started: null };
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ receipt: { delivery: "typed" } });
+  });
+});
+
+describe("a turn's end and answer", () => {
+  const sent = async () => {
+    const row = await opened();
+    await driver.send(row, { task: "what is 2+2?" });
+    core.report(row.terminal, "working", 0);
+    return row;
+  };
+  const end = (row: ToolChild) => driver.result(row, undefined) as Promise<Record<string, any>>;
+  it("is strong from the hook for our prompt with hc agreeing, and the answer is the one after our own entry", async () => {
+    const row = await sent();
+    turns = [user("what is 2+2?", now - 60_000), said("an old answer"), user("what is 2+2?", now + 10), said("4")];
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p7" });
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p6" });
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p7" });
+    core.report(row.terminal, "done", 1);
+    expect(await end(row)).toMatchObject({ kind: "result", turn_id: `${row.id}.1`, stop_reason: "end_turn", end_from: "hook", turn_end: "strong", fidelity: "derived",
+      answer_from: "reader", final_message: { untrusted: true, text: "4" } });
+  });
+  it("is weak from the hook alone, and never ends from hc alone before the hook had its grace", async () => {
+    const row = await sent();
+    core.report(row.terminal, "idle", 1);
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });
+    now += 14_000;
+    expect(await end(row)).toMatchObject({ kind: "state" });
+    now += 2_000;
+    expect(await end(row)).toMatchObject({ kind: "result", end_from: "terminal", turn_end: "weak", final_message: null });
+  });
+  it("does not count hc's turn for a dialog as the end", async () => {
+    const row = await sent();
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" });
+    core.report(row.terminal, "blocked", 1, "permission");
+    now += 60_000;
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "waiting_human", on: "approval" } });
+  });
+  it("a hook end with no second source is weak", async () => {
+    const row = await sent();
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p1" });
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: "p1" });
+    const result = await end(row);
+    expect(result).toMatchObject({ end_from: "hook", turn_end: "weak", final_message: null });
+  });
+});

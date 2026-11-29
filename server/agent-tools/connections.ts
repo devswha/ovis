@@ -1,5 +1,11 @@
 import type { Socket } from "node:net";
-import { HARNESS_LIMITS, refuse } from "../../shared/harness-tool.ts";
+import { HARNESS_LIMITS, LEGACY_CONTRACT, isRecord, refuse } from "../../shared/harness-tool.ts";
+
+/** A refusal in the envelope of the request it answers: an ovis-harness/0 caller drops any other as unanswered. */
+const refuseIn = (request: unknown, code: string, message: string) => {
+  const reply = refuse(code, message);
+  return isRecord(request) && request.contract === LEGACY_CONTRACT ? { ...reply, contract: LEGACY_CONTRACT } : reply;
+};
 
 /** A connection and an operation have separate lifetimes: an accepted launch may finish
  * after disconnect. It retains its work slot until it actually settles. */
@@ -25,14 +31,14 @@ export class HubConnections {
       const at = buffer.indexOf("\n");
       if (at < 0) return;
       clearTimeout(header); s.off("data", data);
-      if (this.active >= 32) { s.end(`${JSON.stringify(refuse("rate_limited", "Too many active calls."))}\n`); return; }
       let request: unknown;
       try { request = JSON.parse(buffer.slice(0, at)); } catch { s.end(`${JSON.stringify(refuse("bad_request", "Invalid JSON."))}\n`); return; }
+      if (this.active >= 32) { s.end(`${JSON.stringify(refuseIn(request, "rate_limited", "Too many active calls."))}\n`); return; }
       buffer = ""; this.active++;
-      void call(request, controller.signal, s).catch(() => refuse("unavailable", "The requested session is unavailable.")).then(reply => {
+      void call(request, controller.signal, s).catch(() => refuseIn(request, "unavailable", "The requested session is unavailable.")).then(reply => {
         if (controller.signal.aborted) return;
         const text = JSON.stringify(reply);
-        s.end(`${Buffer.byteLength(text) <= 262144 ? text : JSON.stringify(refuse("unavailable", "This response is too large."))}\n`);
+        s.end(`${Buffer.byteLength(text) <= 262144 ? text : JSON.stringify(refuseIn(request, "unavailable", "This response is too large."))}\n`);
       }).finally(() => this.active--);
     };
     s.on("data", data);

@@ -10,7 +10,7 @@ import { privateDir, writePrivate } from "./runs.ts";
  * that run only (as the approval hooks do, server/approvals/extension.ts): it registers the relay as an MCP server of
  * the session (`pi.registerMcpServer`; measured on OmO 5.1.81 / senpi 2026.11.19-5 and pi 1.6.0). Nothing the user
  * set is edited. An agent without the call loads the extension and gets no tool; the shell's `ovis agent` still has
- * the run's token. The tools are few, so they are declared to the model (`direct`), and `agent_wait` holds a call up
+ * the run's token. The tools are few, so they are declared to the model (`direct`), and `agent_read` with `wait_s` holds a call up
  * to 95 s (server/agent-tools/mcp.ts), longer than either agent's default request timeout; each names it its own way
  * and senpi refuses a field it does not know.
  */

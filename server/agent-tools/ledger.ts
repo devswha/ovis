@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isRecord } from "../../shared/harness-tool.ts";
 import { writePrivate } from "./runs.ts";
 import type { AcpChildren } from "../acp/children.ts";
-import type { AuditRecord, Receipt, Wire } from "../../shared/harness-contract.generated.ts";
+import type { AuditRecord, Receipt, SessionRef, Wire } from "../../shared/harness-contract.generated.ts";
 
 export interface ToolChild {
   id: string;
@@ -19,17 +19,31 @@ export interface ToolChild {
   /** Absent on rows written before fap/1: those are ACP children started by an agent run. */
   readonly drive?: Wire;
   readonly principal?: AuditRecord["principal"];
-  turns: { key: string | null; n: number; seq: number | null; end: string | null }[];
+  /** where a terminal child shows; an ACP child follows its parent's tab */
+  readonly place?: SessionRef["place"];
+  /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
+  turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
 }
-type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal">;
+/**
+ * What the terminal driver keeps of one of its turns (drivers/terminal.ts): hc's turn number before the send, when it
+ * was sent and what, the prompt id the hook said began after it, and the end once known.
+ */
+export interface TermTurn {
+  base: number; at: number; text: string;
+  began: string | null; hook: "ended" | "failed" | null; ended_at: number | null;
+  end_from?: "hook" | "terminal"; turn_end?: "strong" | "weak";
+}
+type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
-    && (v.drive === undefined || v.drive === "acp" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane");
+    && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane")
+    && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
 function isChild(row: unknown): row is ToolChild {
   return isRecord(row) && typeof row.id === "string" && typeof row.terminal === "string" && typeof row.held === "boolean"
-    && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string"))
+    && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
+      && (t.term === undefined || isRecord(t.term) && typeof t.term.text === "string" && typeof t.term.base === "number"))
     && isLaunch(row);
 }
 /** What an answer that changed something carries: its audit row, named by the row's id (G6). */
