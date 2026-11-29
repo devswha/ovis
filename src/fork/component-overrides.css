@@ -97,11 +97,11 @@
   background: transparent;
   border: 0;
 }
-/* With Agent friends on, the inbox's avatar column is half again as wide, so a friend nearly fills its row; the row
+/* With Agent friends on, the inbox's avatar column is wider (a quarter on a phone, 44px on a wide screen); the row
    keeps its height (a wide row's avatar reaches into its padding) and the tree line and fold face follow the column */
-[data-fork-agent-friends="true"] .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.5); }
+[data-fork-agent-friends="true"] .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.25); }
 [data-fork-agent-friends="true"] .mode-inbox:not(.is-wide) .inbox-row { min-height: calc(var(--touch-target) + var(--inbox-gutter) * 2); }
-[data-fork-agent-friends="true"] .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.5); }
+[data-fork-agent-friends="true"] .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.375); }
 [data-fork-agent-friends="true"] .mode-inbox.is-wide .inbox-item:not([data-depth]) .inbox-avatar { margin-block: calc(var(--space-1) * -1); }
 
 /* a helper reads under its agent as in the sidebar: one line, its mark and title, stepped in past the sidebar's own
