@@ -111,6 +111,20 @@ export function BrowserToolRow({ agent, label }: { agent: BrowserToolAgent; labe
   );
 }
 
+/** Whether a pi this PC's server starts asks before each shell command (server/approvals/pi.ts). Kept on this PC, as the browser tool is. */
+function PiApprovalsRow() {
+  const { settings, update } = useSettings();
+  const t = useT();
+  if (useMachineId() !== "local") return null;
+  const label = t("Ask before shell commands");
+  return (
+    <SettingsRow icon={ShieldCheck} label={label} reset={["piApprovals"]}
+      description={t("pi asks before each command it runs, here and in its terminal. Off: pi runs them without asking. Applies from the next start.")}>
+      <Toggle label={label} checked={settings.piApprovals} onChange={(piApprovals) => update({ piApprovals })} />
+    </SettingsRow>
+  );
+}
+
 function AgentOwnRows({ agentId }: { agentId: string }) {
   const { settings, update } = useSettings();
   const t = useT();
@@ -136,6 +150,7 @@ function AgentOwnRows({ agentId }: { agentId: string }) {
       <BrowserToolRow agent="codex" />
     </>;
     case "copilot": return <BrowserToolRow agent="copilot" />;
+    case "pi": return <PiApprovalsRow />;
     default: return null;
   }
 }

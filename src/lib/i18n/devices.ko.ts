@@ -186,7 +186,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Install the app for alerts.": "알림을 받으려면 앱을 설치하세요.",
   "Install the app for alerts: Menu → Install app": "알림을 받으려면 메뉴 → 앱 설치",
   "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Devices and PCs to use the relay again.": "차단됨: 이 PC의 릴레이 신원을 읽을 수 없습니다. 기기와 PC의 설정 더 보기에서 재설정하면 다시 사용할 수 있습니다.",
-  "Direct connection": "직접 연결",
   "Relay connections stay on the relay.": "릴레이 연결은 릴레이로만 이어집니다.",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "같은 Wi-Fi나 Tailscale로 이 PC에 닿는 휴대폰의 Ovis 앱은 직접 연결로 바뀝니다. 더 빠르고, 이 PC가 그 주소에서 연결을 받습니다.",
   "Same Wi-Fi, home network, local network": "같은 Wi-Fi, 집 네트워크, 로컬 네트워크",
@@ -358,4 +357,5 @@ export const DEVICES_KO: Record<string, string> = {
   "This PC is still listed in {account}; remove it there if you don't want it.": "{account} 계정의 PC 목록에 이 PC가 남아 있어요. 필요 없으면 거기서 삭제하세요.",
   "This PC is in another account. Sign in the way you used when you first added this PC.": "이 PC는 다른 계정에 있어요. 처음 이 PC를 추가할 때 쓴 방법으로 로그인하세요.",
   "Revoke": "폐기",
+  "This PC did not take the request. Try again.": "이 PC가 요청을 받지 않았어요. 다시 해 보세요.",
 };

@@ -186,7 +186,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Install the app for alerts.": "安装应用即可接收提醒。",
   "Install the app for alerts: Menu → Install app": "接收提醒：菜单 → 安装应用",
   "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Devices and PCs to use the relay again.": "已阻止：无法读取此电脑的中继身份。在“设备和电脑”的“更多设置”中重置后即可再次使用中继。",
-  "Direct connection": "直接连接",
   "Relay connections stay on the relay.": "中继连接始终经由中继。",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "通过同一 Wi-Fi 或 Tailscale 能连到这台电脑的手机 Ovis 应用会改为直接连接：更快，这台电脑会在这些地址上监听连接。",
   "Same Wi-Fi, home network, local network": "同一 Wi-Fi、家庭网络、局域网",
@@ -358,4 +357,5 @@ export const DEVICES_ZH: Record<string, string> = {
   "This PC is still listed in {account}; remove it there if you don't want it.": "这台 PC 仍在 {account} 的 PC 列表中。如果不需要，请在该列表中移除。",
   "This PC is in another account. Sign in the way you used when you first added this PC.": "这台 PC 在另一个账号中。请使用首次添加这台 PC 时的方式登录。",
   "Revoke": "撤销",
+  "This PC did not take the request. Try again.": "这台 PC 没有接受该请求。请重试。",
 };
