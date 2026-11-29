@@ -9,6 +9,7 @@
 import { connect } from "node:net";
 
 const address = process.env["OVIS_LAUNCHER_CHANNEL"];
+const LAUNCHER_GONE_EXIT_MS = 30_000;
 const token = process.env["OVIS_LAUNCHER_TOKEN"];
 
 /** Whether the Rust launcher started this server: it then runs its own updater (server/launcher-updates.ts). */
@@ -42,6 +43,9 @@ if (LAUNCHED_BY_RUST) {
     if (gone) return;
     gone = true;
     process.emit("disconnect");
+    // the server stops on `disconnect` once it listens (server/index.ts); one the launcher left before then, or whose
+    // stop never ends, must not run on with nothing to restart or stop it
+    setTimeout(() => process.exit(1), LAUNCHER_GONE_EXIT_MS).unref();
   });
   process.send = (message: unknown): boolean => {
     if (gone) return false;

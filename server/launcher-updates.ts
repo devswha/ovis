@@ -6,7 +6,7 @@
  * current.json once it answers, and otherwise starts this release again, told why (OVIS_UPDATE_NOTICE)
  * with the revision in failed.json. This server is stopped either way, so nothing after the hand-over runs here.
  */
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_PORT } from "../shared/protocol.ts";
 import { readUpdateIpcRequest } from "../shared/update.ts";
@@ -42,10 +42,16 @@ export function handOver(release: Recorded): Promise<void> {
  * supervisor's updater keeps it): one an update failed to start, and older ones.
  */
 export function dropOtherReleases(stateDir: string, keep: (string | undefined)[]): void {
+  // compared by real path: macOS's /tmp is /private/tmp, and the folder a process runs in is reported by the latter
+  const real = (path: string): string | null => { try { return realpathSync(path); } catch { return null; } };
+  const kept = new Set<string>();
+  for (const path of keep) { const found = path === undefined ? null : real(path); if (found !== null) kept.add(found); }
   try {
     for (const entry of readdirSync(stateDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("release-")) continue;
       const directory = join(stateDir, entry.name);
-      if (entry.isDirectory() && entry.name.startsWith("release-") && !keep.includes(directory)) rmSync(directory, { recursive: true, force: true });
+      const found = real(directory);
+      if (found !== null && !kept.has(found)) rmSync(directory, { recursive: true, force: true });
     }
   } catch (error) { console.error("Old update folders were not removed:", error); }
 }
@@ -76,11 +82,14 @@ export function launcherUpdates(env: Env = process.env): SupervisorChannel {
     if ((message as { type?: unknown } | null)?.type === "bridge-accepted") accepted.resolve();
   });
   const rustHost = new AbortController();
-  process.once("SIGTERM", () => { updater.stop(); rustHost.abort(); });
+  // the server stops on each of these (server/index.ts): the updater's commands run in groups of their own and would outlive it
+  const stop = () => { if (rustHost.signal.aborted) return; updater.stop(); rustHost.abort(); };
+  for (const event of ["SIGTERM", "SIGINT", "disconnect"] as const) process.once(event, stop);
   // read only once accepted: an update's current.json is written then (crates/ovis-launcher activate), and before it
   // this server would take the release it runs for an old one and remove it
   const ready = accepted.promise.then(() => updater.initialize()).then((active) => {
-    if (updater.status.managed) dropOtherReleases(stateDir, [active?.directory, (active as Recorded | null)?.previous_directory]);
+    // the folder this server runs from is kept whatever current.json says now (the checkout may have moved since the plan)
+    if (updater.status.managed) dropOtherReleases(stateDir, [resolve(process.cwd()), active?.directory, (active as Recorded | null)?.previous_directory]);
     // started again after an update failed to start: the status says so as the supervisor's failed install did
     if (env["OVIS_UPDATE_NOTICE"]) { updater.status = { ...updater.status, phase: "error" }; publish(); }
     updater.start();

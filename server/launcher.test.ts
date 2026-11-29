@@ -129,11 +129,15 @@ const gone = (pid: number) => { try { process.kill(pid, 0); return false; } catc
 
 afterEach(async () => {
   for (const run of runs.splice(0)) {
-    run.launcher.kill("SIGKILL");
+    // asked first where there is a signal to ask with: the launcher then stops its server and a held-up plan itself
+    if (process.platform !== "win32") run.launcher.kill("SIGTERM");
+    if (await Promise.race([run.launcher.exited.then(() => true), Bun.sleep(10_000).then(() => false)]) === false) run.launcher.kill("SIGKILL");
     await run.launcher.exited;
-    const pids = [...new Set(seen(run).flatMap((event) => event.pid ? [event.pid] : []))];
-    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
-    await until(() => pids.every(gone), "the run's servers to exit");
+    // every server but the last one started has exited already (each was stopped, or crashed, before the next ran):
+    // only that one may still be running, and no older pid, which the OS may have handed to another process since
+    const last = seen(run).filter((event) => event.what === "start" && event.pid).at(-1)?.pid;
+    if (last !== undefined && !gone(last)) try { process.kill(last, "SIGKILL"); } catch {}
+    if (last !== undefined) await until(() => gone(last), "the run's server to exit");
     // Windows keeps a folder busy for a moment after the last process that ran in it has gone
     await until(() => {
       try { rmSync(run.dir, { recursive: true, force: true }); return true; }

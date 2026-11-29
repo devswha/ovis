@@ -52,7 +52,9 @@ jobs:
           fi
       - name: Rust unit tests
         run: cargo test --locked --manifest-path crates/pty-sidecar/Cargo.toml
+      # a release from before the launcher (the attach workflow's repair of an older tag) has no launcher crate
       - name: Ovis launcher unit tests
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         run: cargo test --locked --manifest-path crates/ovis-launcher/Cargo.toml
       - name: Build ${{ matrix.asset }}
         run: bun scripts/pty-sidecar.ts build ${{ matrix.asset }} pty-sidecar
@@ -70,7 +72,7 @@ jobs:
           OVIS_PTY_SIDECAR_BIN: ${{ github.workspace }}/pty-sidecar/ovis-pty-sidecar-${{ matrix.asset }}
         run: bun test ./server/pty/host.test.ts ./server/pty/session.test.ts
       - name: The Ovis launcher's start, crash restart, update and rollback on the built binary
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         env:
           HERDR_TEST_MODE: unit
           OVIS_LAUNCHER_BIN: ${{ github.workspace }}/pty-sidecar/ovis-launcher-${{ matrix.asset }}
@@ -91,20 +93,26 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         with:
           bun-version: 1.4.4
           no-cache: true
       - name: Ovis launcher unit tests
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         run: cargo test --locked --manifest-path crates/ovis-launcher/Cargo.toml
       - name: Build windows-x64
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         run: bun scripts/pty-sidecar.ts build windows-x64 pty-sidecar
       - run: bun install --frozen-lockfile
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
       - name: The Ovis launcher's start, crash restart, update and rollback on the built binary
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         env:
           HERDR_TEST_MODE: unit
           OVIS_LAUNCHER_BIN: ${{ github.workspace }}\pty-sidecar\ovis-launcher-windows-x64.exe
         run: bun test ./server/launcher.test.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: hashFiles('crates/ovis-launcher/Cargo.toml') != ''
         with:
           name: pty-sidecar-windows-x64
           path: pty-sidecar/*

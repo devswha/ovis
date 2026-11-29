@@ -502,6 +502,8 @@ impl Launcher {
     fn activate(&mut self, mut bridge: Bridge, next: Release, record: Value) -> Bridge {
         let replaced = bridge.generation;
         self.stop(&mut bridge);
+        // the new release starts without the reason an earlier update failed: it is not the release that failure restored
+        self.notice = None;
         // an update that is not recorded is not taken: the next start would run the previous release, and the new
         // server's updater would remove the one it runs (the supervisor rolled back when its commit failed)
         let outcome = self.launch(&next).and_then(|mut started| match write_private(&self.plan.state_dir.join("current.json"), &record.to_string()) {
@@ -526,7 +528,6 @@ impl Launcher {
                 let _ = fs::remove_file(self.plan.state_dir.join("failed.json"));
                 accept(&mut started, &next);
                 self.active = next;
-                self.notice = None;
                 started
             }
             Err(_) if stopping() => exit(0),
@@ -577,10 +578,11 @@ fn run_plan(command: &[String], extra: &[&str]) -> (i32, Vec<u8>) {
         }
     };
     let mut stdout = child.stdout.take().expect("piped stdout");
-    let reader = thread::spawn(move || {
+    let (sender, collected) = mpsc::channel();
+    thread::spawn(move || {
         let mut output = Vec::new();
         let _ = (&mut stdout).take(LINE_LIMIT).read_to_end(&mut output);
-        output
+        let _ = sender.send(output);
     });
     let deadline = Instant::now() + PLAN_WITHIN;
     let status = loop {
@@ -600,7 +602,19 @@ fn run_plan(command: &[String], extra: &[&str]) -> (i32, Vec<u8>) {
         }
         thread::sleep(Duration::from_millis(20));
     };
-    let output = reader.join().unwrap_or_default();
+    // a helper of the plan that kept its stdout would hold the read open past the plan: it is bounded the same way
+    let output = loop {
+        match collected.recv_timeout(Duration::from_millis(20)) {
+            Ok(output) => break output,
+            Err(RecvTimeoutError::Disconnected) => break Vec::new(),
+            Err(RecvTimeoutError::Timeout) if stopping() => return (1, Vec::new()),
+            Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                eprintln!("The launch plan's output did not end within {} s.", PLAN_WITHIN.as_secs());
+                return (1, Vec::new());
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    };
     match status {
         Some(status) => (status.code().unwrap_or(1), output),
         None => {

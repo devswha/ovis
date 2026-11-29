@@ -90,6 +90,12 @@ export function crateTree(cwd = root, crate = PTY_HOST.crate): { tree: string } 
   return { tree: tree.stdout.toString().trim() };
 }
 
+/** The crate's git tree in HEAD, whether or not it was edited since: null outside a checkout that has it. */
+function committedTree(cwd: string, crate: string): string | null {
+  const tree = Bun.spawnSync(["git", "rev-parse", `HEAD:${crate}`], { cwd, stdout: "pipe", stderr: "ignore", timeout: 10_000, killSignal: "SIGKILL" });
+  return tree.exitCode === 0 ? tree.stdout.toString().trim() : null;
+}
+
 export function runsHere(path: string, part: Part = PTY_HOST, timeout = 5000): boolean {
   try {
     const env: Record<string, string> = process.platform === "win32" ? { SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows" } : { PATH: "/usr/bin:/bin" };
@@ -226,9 +232,10 @@ export async function install(options: { releases?: string; target?: string; pla
         // a beta's prerelease names every part's tree; older ones named only the parts there were then
         const trees: string[] = [];
         for (const each of PARTS) {
-          const tree = each === part ? sources : crateTree(root, each.crate);
-          if (!("tree" in tree)) break;
-          trees.push(tree.tree);
+          // the part installed must be these very sources; the others count as committed, which is what the tag names
+          const tree = each === part ? sources.tree : committedTree(root, each.crate);
+          if (tree === null) break;
+          trees.push(tree);
         }
         const tags = trees.map((_, i) => `${TREE_RELEASE}${trees.slice(0, trees.length - i).join("-")}`);
         for (const tag of tags) {
