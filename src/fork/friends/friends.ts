@@ -8,6 +8,7 @@ import type { Machine } from "../../../shared/machines.ts";
 let friends: Record<string, Friend> = {};
 const listeners = new Set<() => void>();
 let asked = "";
+let lastRequest = "";
 let requestGeneration = 0;
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -42,16 +43,26 @@ export function useAgentFriends(machines: readonly Machine[]): Record<string, Fr
   useEffect(() => {
     if (!enabled || refreshKey === asked || ids.length === 0) return;
     asked = refreshKey;
-    const generation = ++requestGeneration;
-    void fetch("/api/friends", { method: "POST", headers: { "content-type": "application/json" }, body: request })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const next = ((await response.json()) as FriendsResponse).friends;
-        if (generation !== requestGeneration) return;
-        friends = next;
-        for (const listener of [...listeners]) listener();
-      })
-      .catch(() => { if (generation === requestGeneration) asked = ""; });
+    lastRequest = request;
+    ask(request);
   }, [enabled, request, refreshKey, ids.length]);
   return useFriends();
+}
+
+function ask(request: string): void {
+  const generation = ++requestGeneration;
+  void fetch("/api/friends", { method: "POST", headers: { "content-type": "application/json" }, body: request })
+    .then(async (response) => {
+      if (!response.ok) return;
+      const next = ((await response.json()) as FriendsResponse).friends;
+      if (generation !== requestGeneration) return;
+      friends = next;
+      for (const listener of [...listeners]) listener();
+    })
+    .catch(() => { if (generation === requestGeneration) asked = ""; });
+}
+
+/** Asks again for what this browser last asked: a repository's friend was just chosen (RepoFriends.tsx). */
+export function refreshFriends(): void {
+  if (lastRequest) ask(lastRequest);
 }

@@ -92,12 +92,10 @@
 
 /* Slots: where a friend stands, and the largest square each has from its own row or glyph geometry. */
 
-/* a sidebar row's picture: its column wide, its row high; a two-line agent row is taller than the column is wide */
-.sidebar-mark { --friend-box: min(var(--side-box), var(--side-row)); }
-/* a two-line Agents row has its whole column; a one-line row's friend is a pointer row's height on every device, so a
-   phone's taller touch row does not draw it larger */
+/* a sidebar row's picture: a little larger than the row's icons and the same on every device, so a phone's taller
+   touch row does not draw it larger; a two-line Agents row, taller than its column is wide, has its whole column */
+.sidebar-mark { --friend-box: calc(var(--control-h) - var(--space-2) - var(--hairline) * 2); }
 .agents-sidebar:not(.is-one-line) .agent-row > .sidebar-mark { --friend-box: var(--side-box); }
-.agents-sidebar.is-one-line .agent-row > .sidebar-mark { --friend-box: calc(var(--control-h) - var(--space-1) - var(--hairline) * 2); }
 
 /* a round or square avatar box is the friend's whole box */
 :is(.inbox-avatar-face, .droplet-mark, .palette-mark) > .agent-friend { width: 100%; height: 100%; }

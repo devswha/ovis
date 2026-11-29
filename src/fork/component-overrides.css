@@ -16,7 +16,7 @@
 }
 
 /* An agent folds its helpers as a workspace folds its worktrees (fork HelpersFace.tsx): its picture is the fold, a
-   button over it that shows the caret under a pointer or the keyboard, and its title says +N. No line under it. */
+   button over it that leaves the picture as it is (the keyboard sees the focus ring), and its title says +N. No line under it. */
 [data-fork-fold-sub-agents="true"] .agent-helpers { display: none; }
 .fork-helpers-face {
   position: absolute;
@@ -33,13 +33,6 @@
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-}
-.fork-helpers-face > svg { display: none; width: var(--icon-size); height: var(--icon-size); }
-.fork-helpers-face:focus-visible > svg { display: block; }
-:is(.agent-item, .inbox-item, .workspace-agent):has(> .fork-helpers-face:focus-visible) :is(.agent-row > .sidebar-mark, .inbox-avatar, .workspace-agent-select > .sidebar-mark) { visibility: hidden; }
-@media (hover: hover) {
-  .fork-helpers-face:hover > svg { display: block; }
-  :is(.agent-item, .inbox-item, .workspace-agent):has(> .fork-helpers-face:hover) :is(.agent-row > .sidebar-mark, .inbox-avatar, .workspace-agent-select > .sidebar-mark) { visibility: hidden; }
 }
 .mode-inbox .inbox-item:has(> .fork-helpers-face) {
   position: relative;

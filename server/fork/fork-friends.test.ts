@@ -45,3 +45,24 @@ test("migrates the first pane's old pick without rewriting legacy files on const
   writeFileSync(join(dir, "friends.json"), JSON.stringify({ "local:p2": "neko" }));
   expect(new FriendStore(dir).friendOf("local", "p2", machines)).toBe("kuma");
 });
+
+test("a repository's workspaces, worktrees and PCs wear one friend, and the user's pick wins", () => {
+  const repo = (name: string) => ({ repo_name: name, repo_key: `/src/${name}/.git`, repo_root: `/src/${name}`, checkout_path: `/src/${name}`, is_linked_worktree: false });
+  const pc = (id: string) => ({ id, snapshot: {
+    panes: [{ pane_id: "a", workspace_id: "w1" }, { pane_id: "b", workspace_id: "w2" }, { pane_id: "c", workspace_id: "w3" }, { pane_id: "d", workspace_id: "w4" }],
+    workspaces: [{ workspace_id: "w1", worktree: repo("ovis") }, { workspace_id: "w2", worktree: { ...repo("ovis"), is_linked_worktree: true } }, { workspace_id: "w3", worktree: repo("banx") }, { workspace_id: "w4", worktree: null }],
+  } });
+  const dir = directory();
+  const store = new FriendStore(dir, () => 0);
+  const sources = [pc("local"), pc("remote")];
+  const seen = store.see(["local:a", "local:b", "local:c", "local:d", "remote:a"], ["local", "remote"], sources).friends;
+  expect(seen["local:b"]).toBe(seen["local:a"]);
+  expect(seen["remote:a"]).toBe(seen["local:a"]);
+  expect(seen["local:c"]).not.toBe(seen["local:a"]);
+  expect(store.repoFriends().repos).toEqual({ ovis: seen["local:a"]!, banx: seen["local:c"]! });
+  const chosen = seen["local:a"] === "usagi" ? "neko" : "usagi";
+  store.chooseRepoFriend("ovis", chosen);
+  const again = new FriendStore(dir, () => 0).see(["local:a", "local:b"], ["local"], sources).friends;
+  expect(again["local:a"]).toBe(chosen);
+  expect(again["local:b"]).toBe(chosen);
+});

@@ -1,12 +1,15 @@
 import { join } from "node:path";
-import type { HerdrPane } from "../../shared/protocol.ts";
-import { FRIENDS, friendKey, type Friend, type FriendsResponse } from "../../shared/friends.ts";
+import type { HerdrPane, HerdrWorkspace } from "../../shared/protocol.ts";
+import { FRIENDS, friendKey, type Friend, type FriendRepos, type FriendsResponse } from "../../shared/friends.ts";
 import { badRequest, isJsonObject, jsonResponse } from "../http.ts";
 import { readStateDocument, writeStateDocument } from "../state-document.ts";
 
 const MAX_KEYS = 2000;
 const isFriend = (value: unknown): value is Friend => (FRIENDS as readonly unknown[]).includes(value);
-type FriendSource = { id: string; snapshot: { panes: readonly Pick<HerdrPane, "pane_id" | "workspace_id" | "parent_pane_id">[] } | null };
+type FriendSource = { id: string; snapshot: { panes: readonly Pick<HerdrPane, "pane_id" | "workspace_id" | "parent_pane_id">[]; workspaces?: readonly Pick<HerdrWorkspace, "workspace_id" | "worktree">[] } | null };
+
+/** A repository's key in project-friends.json: by name, so its worktrees and the same repository on another PC share it. */
+const repoKey = (name: string): string => `repo:${name}`;
 export type FriendLookup = FriendStore["friendOf"];
 
 /** Alert metadata comes from the collector, before the machine manager publishes its roster. */
@@ -40,7 +43,9 @@ export function forkAlertFriends(lookup?: FriendLookup) {
  * Which friend each agent pane wears (shared/friends.ts), kept beside preferences.json so every
  * browser of this server shows the same one. A damaged or unreadable file starts over: the picks
  * are only looks. Project picks live separately so an older server can still rewrite its pane
- * cache without erasing them. Missing snapshot metadata keeps the legacy per-pane behavior.
+ * cache without erasing them. An agent wears its repository's friend (`repo:<name>`, the same for
+ * every worktree and PC, and the user can choose it), else its workspace's: also while no snapshot
+ * has named the workspace's repository yet (an alert first), whose friend the repository then takes.
  */
 export class FriendStore {
   private friends: Record<string, Friend> = {};
@@ -48,6 +53,8 @@ export class FriendStore {
   private readonly projectPath: string;
   private projects: Record<string, Friend> = {};
   private projectsWritable = true;
+  /** each workspace's repository name, as the last snapshot that listed its workspaces said ("" for none) */
+  private readonly repos = new Map<string, string>();
 
   constructor(stateDir: string, private readonly random = Math.random) {
     this.path = join(stateDir, "friends.json");
@@ -107,15 +114,36 @@ export class FriendStore {
       pane = parent;
     }
     if (!pane.workspace_id) return undefined;
-    const key = friendKey(machineId, pane.workspace_id);
+    const workspace = friendKey(machineId, pane.workspace_id);
+    const workspaces = sources.find((machine) => machine.id === machineId)?.snapshot?.workspaces;
+    if (workspaces) this.repos.set(workspace, workspaces.find((candidate) => candidate.workspace_id === pane!.workspace_id)?.worktree?.repo_name ?? "");
+    const repo = this.repos.get(workspace);
+    const key = repo ? repoKey(repo) : workspace;
     if (!this.projects[key]) {
       this.projects[key] = this.friends[friendKey(machineId, pane.pane_id)] ?? this.friends[friendKey(machineId, paneId)] ?? this.pick(Object.values(this.projects));
-      if (this.projectsWritable) {
-        try { writeStateDocument(this.projectPath, `${JSON.stringify(this.projects, null, 2)}\n`, false); }
-        catch (error) { console.error(`Cannot write ${this.projectPath}: ${error instanceof Error ? error.message : String(error)}`); }
-      }
+      this.saveProjects();
     }
     return this.projects[key];
+  }
+
+  /** The repositories that have a friend, and theirs. */
+  repoFriends(): FriendRepos {
+    const repos: Record<string, Friend> = {};
+    for (const [key, friend] of Object.entries(this.projects)) if (key.startsWith("repo:")) repos[key.slice("repo:".length)] = friend;
+    return { repos };
+  }
+
+  /** The user's own pick for a repository: its agents wear it from their next look. */
+  chooseRepoFriend(repo: string, friend: Friend): FriendRepos {
+    this.projects[repoKey(repo)] = friend;
+    this.saveProjects();
+    return this.repoFriends();
+  }
+
+  private saveProjects(): void {
+    if (!this.projectsWritable) return;
+    try { writeStateDocument(this.projectPath, `${JSON.stringify(this.projects, null, 2)}\n`, false); }
+    catch (error) { console.error(`Cannot write ${this.projectPath}: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   // a pane (`machine:workspace:pane`) takes its workspace's friend from an older file, else a new one
@@ -149,4 +177,15 @@ export async function handleFriendsRequest(request: Request, store: FriendStore,
   const strings = (value: unknown): value is string[] => Array.isArray(value) && value.length <= MAX_KEYS && value.every((item) => typeof item === "string" && item.length <= 300);
   if (!isJsonObject(body) || !strings(body.live) || !strings(body.machines)) return badRequest("invalid_body", "Send { live: string[], machines: string[] }");
   return jsonResponse(store.see(body.live, body.machines, await sources()), 200, { "cache-control": "no-store" });
+}
+
+/** /api/friends/repos: GET each repository's friend; PUT `{ repo, friend }` chooses one. */
+export async function handleFriendReposRequest(request: Request, store: FriendStore, readOnly: boolean): Promise<Response> {
+  if (request.method === "GET") return jsonResponse(store.repoFriends(), 200, { "cache-control": "no-store" });
+  if (request.method !== "PUT") return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET or PUT /api/friends/repos" } }, 405);
+  if (readOnly) return jsonResponse({ error: { code: "read_only", message: "This device only watches" } }, 403);
+  let body: unknown;
+  try { body = await request.json(); } catch { return badRequest("invalid_json", "The body is not JSON"); }
+  if (!isJsonObject(body) || typeof body.repo !== "string" || !body.repo || body.repo.length > 300 || !isFriend(body.friend)) return badRequest("invalid_body", "Send { repo: string, friend: Friend }");
+  return jsonResponse(store.chooseRepoFriend(body.repo, body.friend), 200, { "cache-control": "no-store" });
 }

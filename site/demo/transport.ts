@@ -8,7 +8,7 @@ import type { SystemReport } from "../../shared/system.ts";
 import { VOICE_DEFAULTS, type VoiceStatus } from "../../shared/voice.ts";
 import { ALERT_WEBHOOK_PRESETS, type AlertWebhookSave, type AlertWebhookView } from "../../shared/alert-webhook.ts";
 import { DEFAULT_ALERTS } from "../../shared/notify-policy.ts";
-import { FRIENDS, type FriendsResponse } from "../../shared/friends.ts";
+import { FRIENDS, type Friend, type FriendRepos, type FriendsResponse } from "../../shared/friends.ts";
 import { isAgentName } from "../../shared/agent-name.ts";
 import { skillSyntax } from "../../shared/skill-syntax.ts";
 import { firstMessageFault } from "../../shared/launch-rules.ts";
@@ -33,6 +33,9 @@ import agentsFixture from "./fixtures/agents.json";
 import commandsFixture from "./fixtures/commands.json";
 import panesFixture from "./fixtures/panes.json";
 import terminalFixture from "./fixtures/terminal.json";
+
+// the repositories' friends, chosen in Settings → Fork (/api/friends/repos)
+const demoRepoFriends: Record<string, Friend> = { "checkout-api": "hoshi", "cli-tools": "kuma" };
 
 // the client reads this to know it is the demo (src/lib/demo.ts)
 Reflect.set(window, "__ovisDemo", true);
@@ -2102,6 +2105,14 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
   }
   if (path === "/api/voice") return json({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus, 200, { "cache-control": "no-store" });
   // the demo has no Kokoro: a reply's speaker button shows that it could not read aloud
+  // the repositories' friends (server/fork/friends.ts): kept until the demo reloads
+  if (path === "/api/friends/repos") {
+    if ((init?.method ?? "GET") === "PUT") {
+      const { repo, friend } = await bodyOf(init, input);
+      if (typeof repo === "string" && (FRIENDS as readonly unknown[]).includes(friend)) demoRepoFriends[repo] = friend as Friend;
+    }
+    return json({ repos: { ...demoRepoFriends } } satisfies FriendRepos);
+  }
   if (path === "/api/friends") {
     const live = (await bodyOf(init, input))["live"];
     const keys = Array.isArray(live) ? live.filter((key): key is string => typeof key === "string") : [];

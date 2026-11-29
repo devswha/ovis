@@ -87,7 +87,7 @@ await withDemoBrowser({
           await menu.waitFor();
         }
         const job = menu.getByRole(width < 768 ? "button" : "menuitem", { name: /^QA implementer/ });
-        assert.equal(await job.locator(".lucide-bot").count(), 1);
+        assert.equal(await job.locator("svg").count(), 0, "a job agent is its title alone, no picture");
         assert.equal(await menu.getByRole(width < 768 ? "button" : "menuitem", { name: /^Rename tab/ }).count(), 1, "the tab's own items stay");
         await job.click();
         await menu.waitFor({ state: "detached" });
@@ -101,7 +101,7 @@ await withDemoBrowser({
           const sheet = page.locator(".row-sheet");
           const review = sheet.getByRole("button", { name: /^QA reviewer/ });
           await review.waitFor();
-          assert.equal(await review.locator(".lucide-bot").count(), 1);
+          assert.equal(await review.locator("svg").count(), 0, "a job agent is its title alone, no picture");
           await review.click();
           await sheet.waitFor({ state: "detached" });
           await page.locator(`[data-layout-pane=${JSON.stringify(panes.flaky)}]`).waitFor({ state: "visible" });

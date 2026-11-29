@@ -9,6 +9,8 @@ export type Friend = (typeof FRIENDS)[number];
  */
 export interface FriendsRequest { live: string[]; machines: string[] }
 export interface FriendsResponse { friends: Record<string, Friend> }
+/** GET/PUT /api/friends/repos: each repository's friend by its name; PUT `{ repo, friend }` chooses one. */
+export interface FriendRepos { repos: Record<string, Friend> }
 
 export const friendKey = (machineId: string, paneId: string): string => `${machineId}:${paneId}`;
 

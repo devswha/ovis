@@ -1,0 +1,52 @@
+/* Settings → Fork → Agents: each repository's name and its nine friends in a row, its own one ringed (RepoFriends.tsx) */
+/* the list stands under the row's name and description at every width, as a narrow screen's wide row does */
+.settings-row:has(> .repo-friends-list) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+.repo-friends-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+.repo-friends-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+.repo-friends-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-friends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.repo-friend {
+  display: grid;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  padding: var(--space-1);
+  border: var(--hairline) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  --friend-box: 100%;
+}
+.repo-friend > .agent-friend { width: 100%; height: 100%; }
+.repo-friend[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+@media (hover: hover) {
+  .repo-friend:hover:not([aria-checked="true"]) { background: var(--bg-hover); }
+}
