@@ -408,9 +408,6 @@ export function createServer(
   const tailnetNodes = new TailnetNodes(stateDir, tailnetMerge, Date.now, sibling && !untouched ? sibling : null);
   // the journal's first entry makes the safety log too, so a journal never stands without its log (P24)
   const journal = opensAll ? DeviceJournal.open(stateDir, () => safetyLog?.ensureFile()) : null;
-  try { journal?.closeUnanswerable(); } catch (error) {
-    console.warn(`[devices] notices nobody can answer stay open this run: ${error instanceof Error ? error.message : String(error)}`);
-  }
   // Step 2 (S2-24): with the release flag on, each pull is followed by a whole read applied to this PC's log and rows
   // Step 2 (S2-25): the rows the account's list admits, kept apart from devices.json and judged by the device store
   const opened: { rows: ReturnType<typeof deviceStoreRows> | null } = { rows: null };
@@ -449,6 +446,9 @@ export function createServer(
   // Device migration creates the journal's companions. Recover interrupted notices before their whole records fold.
   if (devices.error === null && devices.accountError === null && safetyLog && journal) {
     journal.recordSnapshotLifts(safetyLog);
+    try { journal.closeUnanswerable(); } catch (error) {
+      console.warn(`[devices] notices nobody can answer stay open this run: ${error instanceof Error ? error.message : String(error)}`);
+    }
     try { safetyLog.fold(); } catch (error) { console.error(`[account] the safety log could not be folded: ${error instanceof Error ? error.message : String(error)}`); }
   }
   for (const strict of [safetyLog?.strict, pcAccount?.strict, removals?.strict, journal?.strict]) if (strict) console.error(strict);
