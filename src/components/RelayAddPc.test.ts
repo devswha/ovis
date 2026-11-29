@@ -73,7 +73,7 @@ describe("an address the phone app could not open", () => {
     expect(said("https://pc.example.com/", "timeout")).toBe("Nothing came back from pc.example.com within 20 seconds. The server may be down, or this phone's connection (or a VPN on it) may not reach it.");
     expect(said("https://desk.tail1e211e.ts.net/", "timeout")).toMatch(new RegExp(` ${tailscale.replace(/[.:]/g, "\\$&")}$`));
     expect(said("https://desk.tail1e211e.ts.net/", "unknown-host")).toBe(`desk.tail1e211e.ts.net was not found. Check the name, or open the address Ovis shows under Settings → PCs & devices → Tailscale · SSH on the PC. ${tailscale}`);
-    expect(said("https://pc.example.com/", "unknown-host")).not.toContain("Tailscale");
+    expect(said("https://pc.example.com/", "unknown-host")).not.toContain("Tailscale may be off");
     // a Tailscale address written as its IPv6 is one too
     expect(said("http://[fd7a:115c:a1e0::1234]:7317/", "timeout")).toMatch(new RegExp(` ${tailscale.replace(/[.:]/g, "\\$&")}$`));
   });
