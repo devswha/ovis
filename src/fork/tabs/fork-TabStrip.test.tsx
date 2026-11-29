@@ -24,7 +24,7 @@ const snapshotOf = (panes: PaneInfo[], parentPanes = 1): SessionSnapshot => ({
   tabs: [tabOf("w1:t1", 1, parentPanes), tabOf("w1:t2", 2)], panes,
 });
 
-describe("the tab strip folds job agents into their parent's tab (Agent friends)", () => {
+describe("the tab strip folds job agents into their parent's tab (Fold sub-agents)", () => {
   let page: Page;
   const browserGlobals = ["HTMLElement", "Element", "Node", "Event", "CustomEvent", "CSS", "localStorage", "requestAnimationFrame", "cancelAnimationFrame"] as const;
   const savedBrowserGlobals = new Map(browserGlobals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -45,7 +45,7 @@ describe("the tab strip folds job agents into their parent's tab (Agent friends)
     Object.defineProperty(page.window.navigator, "platform", { configurable: true, value: "Linux" });
     Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
     for (const key of browserGlobals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: page.window[key] });
-    localStorage.setItem("ovis:settings", JSON.stringify({ agentFriends: true }));
+    localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: true, agentFriends: false }));
   });
 
   afterEach(async () => {
@@ -86,6 +86,19 @@ describe("the tab strip folds job agents into their parent's tab (Agent friends)
     expect(job.textContent).toContain("review");
     await act(async () => job.click());
     expect(selected).toBe(child.pane_id);
+  });
+
+  it("folds with Fold sub-agents on and Agent friends off", async () => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: true, agentFriends: false }));
+    await draw(OVIS_CORE);
+    expect(page.container.querySelectorAll(".tab-strip-label")).toHaveLength(1);
+    expect(page.one(".workspace-fold-count").textContent).toBe("+1");
+  });
+
+  it("keeps both tabs with Agent friends on and Fold sub-agents off", async () => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: false, agentFriends: true }));
+    await draw(OVIS_CORE);
+    expect(page.container.querySelectorAll(".tab-strip-label")).toHaveLength(2);
   });
 
   it("offers to move the visible parent in the tabs sheet while its hidden job is selected", async () => {

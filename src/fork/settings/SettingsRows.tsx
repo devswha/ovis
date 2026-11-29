@@ -3,7 +3,7 @@ import { isPiVoice, PI_VOICES } from "../../../shared/pi-voice.ts";
 import { SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BellOff, Cpu, GitPullRequest, ListCollapse, Monitor, Notebook, PanelLeft, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { NAVIGATIONS, type ForkSettings } from "./settings.ts";
@@ -38,11 +38,13 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
     </SettingsGroup>
     <SettingsGroup title={t("Agents")} section="fork-agents">
       {toggle("agentFriends", t("Agent friends"), Smile, t("Each agent has a friend's face and name in the lists and its alerts."))}
+      {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show a sub-agent icon."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>
     <SettingsGroup title={t("Look|fork")} section="fork-look">
       {toggle("squareCorners", t("Square corners"), Square, t("Buttons, cards and panels with square corners."))}
       {toggle("moreViewToggle", t("View toggle in More"), SquareTerminal, t("Chat and terminal switch from the More menu, not from a button in the header."))}
+      {toggle("hideBrand", t("Hide logo"), PanelTopClose, t("The Ovis logo leaves the sidebar and the inbox header; the inbox has a back arrow instead."))}
       {toggle("computerView", t("Computer view"), Monitor, t("A PC's desktop in Ovis, opened from its screen button in the sidebar."))}
     </SettingsGroup>
   </>;

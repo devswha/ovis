@@ -213,11 +213,14 @@ const BACKGROUND_FOLD_KEY = "ovis:agents-background-collapsed";
 
 export const HELPERS_OPEN_KEY = "ovis:agents-helpers-open";
 
-function foldControlAbove(item: Element): HTMLButtonElement | null {
+// with Fold sub-agents on, the Helpers line is hidden by CSS and the parent's picture carries the fold control
+function foldControlAbove(item: Element, onParent: boolean): HTMLButtonElement | null {
   for (let above = item.previousElementSibling; above; above = above.previousElementSibling) {
     if (above.hasAttribute("hidden")) continue;
     if (!above.matches(".agent-helpers, .agent-named-group-label, .agent-group-label, .agent-background-label")) continue;
-    const button = above.querySelector("button");
+    const button = onParent && above.matches(".agent-helpers")
+      ? above.previousElementSibling?.querySelector<HTMLButtonElement>(".fork-helpers-face") ?? null
+      : above.querySelector("button");
     if (button?.getAttribute("aria-expanded") !== "true") return button;
   }
   return null;
@@ -434,7 +437,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     refocusPin.current = null;
     const control = sectionRef.current?.querySelector<HTMLButtonElement>(`.agent-item[data-pin-key="${CSS.escape(target.key)}"] .${target.control}`);
     const item = control?.closest("li");
-    (item?.hidden ? foldControlAbove(item) : control)?.focus({ preventScroll: true });
+    (item?.hidden ? foldControlAbove(item, settings.foldSubAgents) : control)?.focus({ preventScroll: true });
   }, [pinned]);
   const [menu, setMenu] = useState<PinMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -488,7 +491,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     const lines = treeLines(list.map((row) => Math.min(2, listDepths.get(row) ?? 0)));
     return new Map(list.map((row, index) => [row, lines[index]!]));
   };
-  const foldHelpers = settings.foldHelpers && !filter.active;
+  const foldHelpers = (settings.foldHelpers || settings.foldSubAgents) && !filter.active;
   const [openHelpers, setOpenHelpers] = useState(loadOpenHelpers);
   const { restDepths, restLines, helpersOf, foldedHelpers } = useMemo(() => {
     const restDepths = new Map<AgentRow, number>();
@@ -521,8 +524,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     if (!inList) heldFocus.current = null;
     const focused = inList ? active : !active || active === document.body ? held : null;
     const item = focused?.closest("li") ?? null;
-    if (item?.hidden) foldControlAbove(item)?.focus({ preventScroll: true });
-  }, [foldedHelpers, groups, stateFolds]);
+    if (item?.hidden) foldControlAbove(item, settings.foldSubAgents)?.focus({ preventScroll: true });
+  }, [foldedHelpers, groups, stateFolds, settings.foldSubAgents]);
   const toggleHelpers = (key: string): void => {
     const stored = loadOpenHelpers();
     const live = new Set(machines.flatMap((machine) => machine.snapshot?.panes.map((pane) => sidebarPinKey(machine.id, pane.pane_id)) ?? []));
@@ -578,7 +581,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     const pinKey = sidebarPinKey(machine.id, pane.pane_id);
     // the fork folds an agent's helpers as a workspace folds its worktrees: its picture is the fold, its row says +N
     const forkHelpers = helpersOf.get(row) ?? [];
-    const forkFace = settings.agentFriends && forkHelpers.length > 0;
+    const forkFace = settings.foldSubAgents && forkHelpers.length > 0;
     const menuOpen = menu?.key === pinKey;
     const toggleMenu = (anchor: HTMLElement, point?: { x: number; y: number }, previousFocus?: HTMLElement | null): void =>
       setMenu(menuOpen ? null : { key: pinKey, anchor, point, previousFocus });

@@ -45,10 +45,10 @@ await withDemoBrowser({
     if (overflow && width < 768) continue;
     const context = await newContext({ viewport: { width, height: 844 }, isMobile: width < 768, hasTouch: width < 768 });
     try {
-      await context.addInitScript(({ enabled: agentFriends, children: count, overflow: more }) => {
+      await context.addInitScript(({ enabled: folded, children: count, overflow: more }) => {
         localStorage.setItem("qa:children", String(count));
         localStorage.setItem("qa:overflow", String(more));
-        localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", agentFriends, alertsOn: false }));
+        localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", foldSubAgents: folded, alertsOn: false }));
         localStorage.setItem("ovis:phone-tabs", JSON.stringify("header"));
         Reflect.set(window, "__ovisDemoHoldTurn", true);
       }, { enabled, children, overflow });
@@ -110,7 +110,7 @@ await withDemoBrowser({
       }
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      console.log(`PASS grouped tabs: width=${width}, agentFriends=${enabled}, children=${children}, overflow=${overflow}`);
+      console.log(`PASS grouped tabs: width=${width}, foldSubAgents=${enabled}, children=${children}, overflow=${overflow}`);
     } finally { await context.close(); }
   }
 });

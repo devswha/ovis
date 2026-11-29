@@ -17,7 +17,7 @@
 
 /* An agent folds its helpers as a workspace folds its worktrees (fork HelpersFace.tsx): its picture is the fold, a
    button over it that shows the caret under a pointer or the keyboard, and its title says +N. No line under it. */
-[data-fork-agent-friends="true"] .agent-helpers { display: none; }
+[data-fork-fold-sub-agents="true"] .agent-helpers { display: none; }
 .fork-helpers-face {
   position: absolute;
   z-index: 1;
@@ -293,7 +293,7 @@
 }
 
 /* src/App.tsx: removing the brand removes its flex gap too; the remaining header controls stay. */
-[data-fork-agent-friends="true"] .sidebar-brand {
+[data-fork-hide-brand="true"] .sidebar-brand {
   display: none;
 }
 

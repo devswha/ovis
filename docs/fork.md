@@ -4,7 +4,7 @@ This fork is `ricardofelixb/ovis`; upstream is `devswha/ovis`. The current upstr
 
 ## Grouped sub-agent tabs
 
-Upstream candidate (A), behind **Agent friends** (off by default; no setting of its own).
+Upstream candidate (A), behind **Fold sub-agents** (off by default), which also folds the sidebar's and inbox's helper rows.
 `src/fork/tabs/groupAgentTabs.ts` hides a job agent's tab (an hc pane whose `parent_pane_id` is in
 another tab of the same workspace, descendants included) from the strip and counts it on its visible
 parent, without changing real tabs or order; missing parents and cycles remain ordinary tabs. The
@@ -81,7 +81,7 @@ introducing a competing agent-group interaction.
 `src/fork/inbox/InboxBack.tsx` replaces inbox branding with an accessible, fork-translated Back arrow on
 wide windows only. Both App's header slot and the inbox's actual desktop rail use the existing exit
 action. The classic shell never mounts an arrow; a phone's inbox home mounts neither arrow nor brand.
-When Agent friends is off both slots keep their upstream contents. Fork CSS alone hides the classic
+When Hide logo is off both slots keep their upstream contents. Fork CSS alone hides the classic
 sidebar brand (no App hook), removing its flex gap while keeping New workspace and Collapse sidebar.
 The footer's Open agent inbox entry and the menu remain reachable.
 
@@ -109,7 +109,7 @@ Hooks added/changed by this task (upstream files only):
 - `src/components/Markdown.tsx`: one `openPullLink` call in the link click handler (`src/fork/github/pullLinks.ts`): a
   plain click on a github.com pull request link opens its page in the Pull requests view (`GithubInbox.tsx`).
 - `src/components/InboxRail.tsx`: one import plus a one-line `ForkInboxBack` mount at the top
-  of the rail. Upstream's rail has no exit there now (its monitor button sits in the lower group), so with Agent friends on the
+  of the rail. Upstream's rail has no exit there now (its monitor button sits in the lower group), so with Hide logo on the
   fork's Back arrow is drawn there, and Navigation → Rail draws its Workspaces place there. Upstream hides App's header in
   inbox mode, so this additional mount is needed for the requested desktop exit to actually appear.
 - `src/lib/agentRoster.ts`: export the already-generic `nestRows` helper (one changed line, no
@@ -293,6 +293,8 @@ A file can contain more than one pile. The inventory below lists every upstream-
 | Pi model picker | `src/fork/chat/ComposerPill.tsx`, `src/fork/chat/modelMark.ts` | Settings: Pi model picker. On a pi pane with the ovis-model extension, the composer pill opens a model and thinking menu while pi is idle; every other pane, and the pill's mark, model and ring, stay upstream's. |
 | Live previews, word fade and send motion | `src/fork/chat/liveTurn.ts`, `src/fork/chat/streamReveal.ts`, `src/fork/chat/wordFade.ts`, `src/fork/chat/chatPresentation.ts`; the `MarkdownTextContext` hook in `src/components/Markdown.tsx` | Settings: Animated replies. The last reply's new words fade in as they arrive, Streamdown's way (a span and CSS fade per word, 350ms, staggered 100ms, an update's words started within 1000ms; slower than Streamdown's 150/40/320); bullets, code, quotes, rules, tables and images fade too, each in its turn among the words, so none shows before the words ahead of it; a half-written word or markdown mark is held back. Upstream accepted-send follow remains the default. `MarkdownTextContext` is a small extension point worth offering upstream. |
 | Agent friends | `src/fork/friends/AgentFriend.tsx`, `src/fork/friends/AgentAvatar.tsx`, `src/fork/friends/TabFriends.tsx`, `src/fork/friends/friends.ts`, `src/fork/friends/worktreeMark.ts`, `server/fork/friends.ts` | Settings: Agent friends. With Agent friends on, every place that shows a running agent (inbox, sidebar, tabs, palette, header, chat) shows its friend alone, no harness logo, through `AgentAvatar`; the harness `AgentMark` stays where it names a harness (picker, settings, usage, setup) and where a pane has no friend. A linked worktree row in the sidebar shows upstream's branch icon instead of its agent's friend, so it reads as a worktree (`forkWorktreeMark`, hooked once in `rowMark` in `src/components/Sidebar.tsx`); with Agent friends off it keeps upstream's agent mark. Fork-only. |
+| Fold sub-agents | `src/fork/tabs/groupAgentTabs.ts`, `src/fork/inbox/inboxRows.ts`, `src/fork/friends/AgentRole.tsx`, `src/fork/inbox/HelpersFace.tsx` | Settings: Fold sub-agents. Job agents fold under their parent in the tab strip, sidebar and inbox, and wear the sub-agent icon. Works with or without Agent friends, and folds the sidebar and inbox helpers by itself: upstream's Fold helpers setting is not needed (it still folds the Agents list alone and drives the workspace tree). Fork-only. |
+| Hide logo | `src/fork/inbox/InboxBack.tsx`, `src/fork/component-overrides.css` | Settings: Hide logo. The Ovis logo leaves the sidebar and the inbox header (a back arrow takes its place in the inbox). Fork-only. |
 | Generic runtime fixes | Conversation deltas, receipt whitespace, hidden-page throttling, independent machine reconnect, source bridges, favicon discovery, terminal/IME fixes | These fix transport or data interpretation, not personal layout. Their coupled upstream integrations and tests are retained; see limits below. |
 | Copilot partial-log truncation within one timestamp tick | `server/copilot-store.ts`; existing regression in `server/copilot.test.ts` | Compare truncations against both complete-line and observed sizes. Coarse file timestamps can stay unchanged when a partial line is appended and removed. Generic upstream bug fix, no setting or test exclusion. |
 | This PC's runtime in the machines list | `server/machines.ts` `list()`; regression in `server/machines.test.ts` | Generic upstream bug fix, no setting. `GET /api/machines` named the runtime of every connected remote PC but none for this PC, whose entry never went through that loop, so a check on `Machine.runtime` (here `forkHideItem`'s herdr-core test) never passed for this PC's agents. `list()` now names the runtime this server serves (`capabilities().runtime`) on this PC's entry while it is connected, absent otherwise, as for a remote PC; the PC menu's Runtime note now shows for this PC too. Hook: one import and one line in `server/machines.ts`, the field's comment in `shared/machines.ts`. |

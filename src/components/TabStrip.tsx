@@ -170,7 +170,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
   const panes = rosterPanes(snapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id), selectedPane.pane_id);
   // The snapshot order is authoritative; number identifies a tab and does not change on a move.
   const tabs = snapshot.tabs.filter((tab) => tab.workspace_id === workspace.workspace_id);
-  const forkTabs = groupAgentTabs(tabs, panes, settings.agentFriends, editing?.tabId);
+  const forkTabs = groupAgentTabs(tabs, panes, settings.foldSubAgents, editing?.tabId);
   const stripTabs = forkTabs.tabs;
   // a hidden job agent's pane shows its parent's tab as the open one
   const openTabId = forkTabs.parentOf.get(selectedPane.tab_id) ?? selectedPane.tab_id;

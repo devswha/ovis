@@ -912,6 +912,25 @@ describe("AgentSidebar fold memory", () => {
     expect(focusHeading).toHaveBeenCalledTimes(1);
   });
 
+  it("with Fold sub-agents on, a focused blocked helper that folds hands its focus to its parent's fold control, not the hidden Helpers line", async () => {
+    stored.set("ovis:fork-settings", JSON.stringify({ foldSubAgents: true }));
+    const helperIs = (status: AgentStatus) => roster().map((machine) => ({ ...machine, snapshot: machine.snapshot && {
+      ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === "w1E:p1" ? { ...pane, agent_status: status, parent_pane_id: "w1D:p1", acp_child: true as const } : pane),
+    } }));
+    const list = (machines: Machine[]) => <SettingsProvider>
+      <SidebarFilterProvider value={{ filter: inactive, reportBranches: () => {} }}>
+        <AgentSidebar machines={machines} selectedMachineId="local" selectedPaneId={null} stateWord={(machine) => machine.state} onSelect={() => {}} />
+      </SidebarFilterProvider>
+    </SettingsProvider>;
+    await page.render(list(helperIs("blocked")));
+    const face = one('[data-pane="w1D:p1"] .fork-helpers-face');
+    const focusFace = spyOn(face, "focus");
+    await act(async () => { rowOf("w1E:p1").querySelector<HTMLButtonElement>(".agent-select")!.focus(); });
+    await page.render(list(helperIs("idle")));
+    expect(rowOf("w1E:p1").hidden).toBe(true);
+    expect(focusFace).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a background row's element when it becomes blocked and moves up, so its focus and open menu stay", async () => {
     stored.set("ovis:agents-background-collapsed", "0");
     const tagged = (blocked: boolean) => roster().map((machine) => ({

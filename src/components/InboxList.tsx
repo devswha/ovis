@@ -119,7 +119,7 @@ export function InboxList({ ref, machines: roster, allMachines, activity, watchi
   };
   // the tab title a row draws is found too, a learned one included (no snapshot label holds it)
   const searchedWords = (row: AgentRow): string | null => [inboxRowTopic(row, autoLabels), wordsOf(row)].filter((part) => part !== null).join("\n") || null;
-  const found = forkInboxRows(inboxSearched(inboxFiltered(all, filter, activity), query, machines, t, searchedWords), settings.agentFriends);
+  const found = forkInboxRows(inboxSearched(inboxFiltered(all, filter, activity), query, machines, t, searchedWords), settings.foldSubAgents);
 
   // a state change never moves a row under a finger or the keyboard's focus (AgentSidebar.tsx): while either is in
   // the list, rows keep the order last drawn; the reader's own doing (a filter, a query) draws them as they are at
@@ -174,8 +174,8 @@ export function InboxList({ ref, machines: roster, allMachines, activity, watchi
 
   // Settings → Fold helpers under their agent, as the sidebar folds them; a query shows what it found, folding nothing
   const helperFolds = useForkOpenHelpers();
-  const rows = forkInboxFolded(shown, settings.agentFriends, {
-    on: settings.foldHelpers && query === "", open: helperFolds.open,
+  const rows = forkInboxFolded(shown, settings.foldSubAgents, {
+    on: (settings.foldHelpers || settings.foldSubAgents) && query === "", open: helperFolds.open,
     stateOf: (row) => agentGroup(inboxStatus(row, activity)), shown: (row) => wide && inboxKey(row) === current,
   }).map((row) => {
     const { machine, entry, forkTree, forkFold } = row;

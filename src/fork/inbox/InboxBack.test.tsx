@@ -8,12 +8,12 @@ import { ForkInboxBack } from "./InboxBack.tsx";
 let page: Page;
 beforeEach(() => { page = openPage(); });
 afterEach(() => page.close());
-function settings(agentFriends: boolean, language = "en") {
-  page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentFriends, language }));
+function settings(hideBrand: boolean, language = "en") {
+  page.window.localStorage.setItem("ovis:settings", JSON.stringify({ hideBrand, language }));
 }
 const draw = (wide: boolean) => renderToStaticMarkup(<SettingsProvider><ForkInboxBack wide={wide} onBack={() => {}}><span>Upstream brand</span></ForkInboxBack></SettingsProvider>);
 
-test("keeps upstream branding with Agent friends off", () => {
+test("keeps upstream branding with Hide logo off", () => {
   settings(false);
   expect(draw(true)).toBe("<span>Upstream brand</span>");
   expect(draw(false)).toBe("<span>Upstream brand</span>");
