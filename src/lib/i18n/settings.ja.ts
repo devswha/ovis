@@ -176,7 +176,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Add reply": "返信を追加",
   "Show above the message box": "入力欄の上に表示",
   "Show above the message box|quick replies switch": "入力欄の上に表示",
-  "Ovis relay|relay switch": "Ovis リレー",
   "Restore defaults": "デフォルトに戻す",
   "Button use and other anonymous usage counts are sent to improve Ovis.": "Ovis は改善のために、ボタンの使用などの匿名の利用集計を送信します。",
   "Couldn't turn the counts off. Open Settings to use the switch.": "集計をオフにできませんでした。設定のスイッチを使ってください。",
@@ -334,4 +333,5 @@ export const SETTINGS_JA: Record<string, string> = {
   "{path} comes first on your terminal's PATH, so ovis runs that one.": "ターミナルの PATH で {path} が先にあるため、ovis はそちらを実行します。",
   "{dir} is not on your terminal's PATH: add it there to run ovis.": "{dir} はターミナルの PATH にありません。ovis を実行するには PATH に追加してください。",
   "Added ~/.local/bin to your PATH in {path}: open a new terminal window to run ovis.": "{path} で ~/.local/bin を PATH に追加しました。新しいターミナルウィンドウを開いて ovis を実行してください。",
+  "Ask before shell commands": "シェルコマンドの前に確認",
 };

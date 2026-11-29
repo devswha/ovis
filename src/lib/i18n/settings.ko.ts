@@ -176,7 +176,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Add reply": "답장 추가",
   "Show above the message box": "입력창 위에 표시",
   "Show above the message box|quick replies switch": "빠른 답장 표시",
-  "Ovis relay|relay switch": "외부에서 이 PC에 연결 허용",
   "Restore defaults": "기본값으로 되돌리기",
   "Button use and other anonymous usage counts are sent to improve Ovis.": "Ovis는 더 나아지기 위해 버튼 사용 등 익명 사용 집계를 보냅니다.",
   "Couldn't turn the counts off. Open Settings to use the switch.": "사용 집계를 끄지 못했습니다. 설정에서 스위치로 꺼 주세요.",
@@ -334,4 +333,5 @@ export const SETTINGS_KO: Record<string, string> = {
   "{path} comes first on your terminal's PATH, so ovis runs that one.": "터미널 PATH에서 {path}이 먼저 나오므로 ovis는 그것을 실행합니다.",
   "{dir} is not on your terminal's PATH: add it there to run ovis.": "{dir} 폴더가 터미널 PATH에 없습니다. PATH에 추가해야 ovis를 실행할 수 있습니다.",
   "Added ~/.local/bin to your PATH in {path}: open a new terminal window to run ovis.": "{path}에서 ~/.local/bin을 PATH에 추가했습니다. 새 터미널 창을 열어 ovis를 실행하세요.",
+  "Ask before shell commands": "셸 명령 전에 묻기",
 };

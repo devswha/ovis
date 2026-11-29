@@ -39,7 +39,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "You are in with the access token.": "你已通过访问 Token 访问。",
   "You are in through Portal's sign-in.": "你已通过 Portal 的登录访问。",
   "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "此浏览器能够访问，仅因为尚未配对任何设备：任何能访问此地址的人都同样可以进入。",
-  "Pairing a device turns on the app's own sign-in, on top of any proxy sign-in: other browsers then need pairing or the access token. If your proxy already signs people in, set OVIS_TOKEN and have the proxy send it instead.": "配对设备后，除了代理登录之外，应用自身的登录也会开启：之后其他浏览器需要配对或使用访问令牌。如果代理已经负责登录，请设置 OVIS_TOKEN，并让代理代为发送。",
   "Pair this device now": "立即配对此设备",
   "A paired device gets in on its own until you revoke it here.": "已配对的设备在你于此处解除连接之前，无需再次验证即可访问。",
   "It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.": "它可从任何能访问此服务器的地方进入。代码可从 PC 或已配对设备上的此界面获取，也可在 PC 终端中运行 pair 命令获取。",
@@ -355,4 +354,5 @@ export const DEVICES_ZH: Record<string, string> = {
   "This PC is in another account. Sign in the way you used when you first added this PC.": "这台 PC 在另一个账号中。请使用首次添加这台 PC 时的方式登录。",
   "Revoke": "撤销",
   "This PC did not take the request. Try again.": "这台 PC 没有接受该请求。请重试。",
+  "Not paired": "未配对",
 };

@@ -67,7 +67,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
     const id = agent.id;
     if (id === "claude") return <ClaudePermissionRow key={id} name={agent.name} mark={mark(id)} />;
     if (id === "codex") return <CodexPermissionRow key={id} name={agent.name} mark={mark(id)} />;
-    if (id === "pi") return <PiApprovalsRow key={id} name={`${agent.name} · ${t("Ask before shell commands")}`} mark={mark(id)} />;
+    if (id === "pi") return <PiApprovalsRow key={id} name={`${agent.name} · ${t("Run without asking")}`} mark={mark(id)} />;
     const permission = Object.hasOwn(AGENT_PERMISSIONS, id) ? AGENT_PERMISSIONS[id]! : null;
     const value = settings.agentPermissions[id] ?? "";
     const reset = { changed: value !== "", restore: () => choose(id, "") };
@@ -97,11 +97,10 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
   const ordered = agents === null ? own : [...own, ...agents.filter((agent) => !SAVED.has(agent.id))].sort((a, b) => rank(a.id) - rank(b.id));
   return (
     <SettingsBare.Provider value="rows">
-      {!watching && <SettingsGroup section="skip-all">
-        <SettingsRow icon={ShieldOff} label={t("Skip confirmations for every agent")}>
-          <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>{t("Apply")}</button>
-        </SettingsRow>
-      </SettingsGroup>}
+      {/* the one action for every agent, small at the list's head: the riskiest choice is not the page's first control */}
+      {!watching && <div className="agents-head" data-section="skip-all">
+        <button type="button" className="btn btn-ghost" onClick={() => setConfirming(true)}><ShieldOff aria-hidden="true" />{t("Skip confirmations for every agent")}…</button>
+      </div>}
       <SettingsGroup section="agent-permissions">
         {ordered.filter((agent) => rank(agent.id) < 2).map(row)}
         {failed ? <CatalogFailed retry={retry} /> : agents === null && <p className="settings-item settings-hint" role="status">{t("Loading…")}</p>}

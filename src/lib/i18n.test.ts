@@ -246,9 +246,9 @@ describe("translate", () => {
   });
 
   it("looks a key with a |context up as it is, and shows English or a missing entry as the part before the |", () => {
-    expect(translate("en", "Ovis relay|relay switch")).toBe("Ovis relay");
-    expect(translate("ko", "Ovis relay|relay switch")).toBe(KO["Ovis relay|relay switch"]!);
-    expect(KO["Ovis relay|relay switch"]).not.toBe(KO["Ovis relay"]);
+    expect(translate("en", "Off|pc state")).toBe("Off");
+    expect(translate("ko", "Off|pc state")).toBe(KO["Off|pc state"]!);
+    expect(KO["Off|pc state"]).not.toBe(KO["Off"]);
     expect(translate("ko", "not a key|somewhere")).toBe("not a key");
     expect(translate("en", "Remove {name}|somewhere", { name: "GitHub" })).toBe("Remove GitHub");
   });

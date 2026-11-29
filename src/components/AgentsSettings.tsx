@@ -132,11 +132,12 @@ export function PiApprovalsRow({ name, mark }: { name?: string; mark?: ReactNode
   const { settings, update } = useSettings();
   const t = useT();
   if (useMachineId() !== "local") return null;
-  const label = name ?? t("Ask before shell commands");
+  // on as the other agents' "Run without asking" switches are: on skips asking
+  const label = name ?? t("Run without asking");
   return (
     <SettingsRow icon={ShieldCheck} mark={mark} label={label} reset={["piApprovals"]}
-      description={t("pi asks before each command it runs, here and in its terminal. Off: pi runs them without asking. Applies from the next start.")}>
-      <Toggle label={label} checked={settings.piApprovals} onChange={(piApprovals) => update({ piApprovals })} />
+      description={t("On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.")}>
+      <Toggle label={label} checked={!settings.piApprovals} onChange={(skip) => update({ piApprovals: !skip })} />
     </SettingsRow>
   );
 }

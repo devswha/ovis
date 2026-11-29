@@ -39,7 +39,6 @@ export const DEVICES_JA: Record<string, string> = {
   "You are in with the access token.": "アクセストークンでアクセスしています。",
   "You are in through Portal's sign-in.": "Portal のサインインでアクセスしています。",
   "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "まだ何もペアリングされていないため、このブラウザーはアクセスできています。このアドレスに到達できる場所からなら、誰でも同様にアクセスできます。",
-  "Pairing a device turns on the app's own sign-in, on top of any proxy sign-in: other browsers then need pairing or the access token. If your proxy already signs people in, set OVIS_TOKEN and have the proxy send it instead.": "デバイスをペアリングすると、プロキシのサインインとは別にアプリ自身のサインインが有効になり、他のブラウザーではペアリングかアクセストークンが必要になります。プロキシですでにサインインさせている場合は、OVIS_TOKEN を設定してプロキシに代わりに送らせてください。",
   "Pair this device now": "今すぐこのデバイスをペアリング",
   "A paired device gets in on its own until you revoke it here.": "ペアリングされたデバイスは、ここで接続を解除するまで再認証なしでアクセスできます。",
   "It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.": "このサーバーに到達できる場所ならどこからでもアクセスできます。コードは PC やペアリング済みデバイスのこの画面、または PC のターミナルの pair コマンドで取得できます。",
@@ -355,4 +354,5 @@ export const DEVICES_JA: Record<string, string> = {
   "This PC is in another account. Sign in the way you used when you first added this PC.": "この PC は別のアカウントに接続されています。この PC を最初に追加したときと同じ方法でサインインしてください。",
   "Revoke": "取り消す",
   "This PC did not take the request. Try again.": "この PC は要求を受け付けませんでした。もう一度お試しください。",
+  "Not paired": "未ペアリング",
 };
