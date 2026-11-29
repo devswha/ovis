@@ -71,6 +71,10 @@ export class AgentToolHub {
   private closed = false;
   readonly events = new FapEvents();
   private readonly streams = new Map<string, number>();
+  /** each open stream's recheck, run at once when grants change, so a revoked caller hears nothing more */
+  private readonly wakes = new Set<() => void>();
+  /** who owned each recently closed session: a stream (or its replay) still tells that run its session_closed */
+  private readonly closedBy = new Map<string, string>();
   private watching: (() => void) | null = null;
   constructor(private readonly options: Options) {
     this.address = join(options.dir, "hub.sock");
@@ -85,6 +89,12 @@ export class AgentToolHub {
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
       ...(options.freeInput && { freeInput: (pane: string, sent: string | null) => options.freeInput!(pane, sent, Date.now() + FREE_INPUT_MS) }) });
     this.settingsChanged();
+    this.events.listen(event => {
+      const row = event.type === "session_closed" ? this.ledger.children.get(event.session) : undefined;
+      if (!row) return;
+      this.closedBy.set(event.session, row.starter);
+      if (this.closedBy.size > 4096) this.closedBy.delete(this.closedBy.keys().next().value!);
+    });
     if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
   }
   /** hc's reports on terminal children feed their state and turn-end events; opened with the first terminal child. */
@@ -129,6 +139,7 @@ export class AgentToolHub {
   settingsChanged(): void {
     if (this.setting.level === "off") this.runs.revokeAll();
     else if (this.setting.level === "view") this.runs.clearPaneRuns();
+    for (const wake of this.wakes) wake();
   }
   /** Drops runs of panes that closed or changed root while Ovis was away. */
   async reconcilePanes(): Promise<void> {
@@ -283,7 +294,8 @@ export class AgentToolHub {
     if (!row) return this.notAChild(run, session, verb);
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
     const driver = this.driverOf(row);
-    if (!(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
+    // a child that ended by itself is still closed by its parent: its row, token and events end with it
+    if (!(await driver.ready(row, signal))) return verb === "close" ? this.drop(row) : refuse("unknown_session", "The child has ended.");
     if (!allowed()) return deny();
     if (verb === "read") {
       if (args.what === "state" || args.wait_s !== undefined) {
@@ -307,11 +319,17 @@ export class AgentToolHub {
       if (verb === "send") return isRecord(args.answer) ? driver.answer(row, args.answer) : driver.send(row, args);
       const refused = await driver.close(row, signal);
       if (refused) return refused;
-      const record = this.ledger.audit(row, "close", null);
-      this.ledger.children.delete(session); this.ledger.save(); this.runs.revoke(row.run);
-      this.events.emit({ session, type: "session_closed" });
-      return answer("closed", { session, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
+      return this.drop(row);
     });
+  }
+  /** Drops a closed child: its audit row, its row and token, and its session_closed unless its end already told it. */
+  private drop(row: ToolChild) {
+    const record = this.ledger.audit(row, "close", null);
+    if (!this.closedBy.has(row.terminal)) this.events.emit({ session: row.terminal, type: "session_closed" });
+    this.ledger.children.delete(row.terminal); this.ledger.save(); this.runs.revoke(row.run);
+    this.terminal.forget(row.terminal);
+    for (const wake of this.wakes) wake();
+    return answer("closed", { session: row.terminal, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
   }
   /**
    * A session that is not one of this run's children. On a terminal a person opened (`ovis.owner=user`, design 5.2 L2)
@@ -330,23 +348,21 @@ export class AgentToolHub {
    * child's state and last turn, then live events follow, with a heartbeat every 15 s.
    */
   private stream(run: Run, auth: () => unknown, args: Record<string, unknown>): object {
-    const open = this.streams.get(run.id) ?? 0;
-    if (open >= STREAMS_PER_RUN) return refuse("rate_limited", "Too many open event streams.");
-    this.streams.set(run.id, open + 1);
+    if ((this.streams.get(run.id) ?? 0) >= STREAMS_PER_RUN) return refuse("rate_limited", "Too many open event streams.");
     const only = typeof args.session === "string" ? args.session : null;
-    const mine = (session: string) => this.ledger.children.get(session)?.starter === run.id && (only === null || session === only);
+    const mine = (session: string) => (this.ledger.children.get(session)?.starter ?? this.closedBy.get(session)) === run.id && (only === null || session === only);
     const after = isRecord(args.after) ? { epoch: String(args.after.epoch), seq: Number(args.after.seq) } : undefined;
     return new LineStream(async (write, signal) => {
+      // counted only while it runs: a caller that left before it began holds none of the run's streams
+      this.streams.set(run.id, (this.streams.get(run.id) ?? 0) + 1);
       const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+      const wake = () => { if (!auth()) end(); };
+      this.wakes.add(wake);
       let sent = after?.seq ?? 0, live = false;
       const queued: FapEvent[] = [];
-      // a child's row is gone by its session_closed, so the close goes to the streams that knew it as theirs
-      const known = new Set([...this.ledger.children.values()].filter(row => mine(row.terminal)).map(row => row.terminal));
       const deliver = (event: FapEvent) => {
         if (!auth()) { end(); return; }
-        if (mine(event.session)) known.add(event.session);
-        if (event.seq > sent && known.has(event.session)) write(answer("event", event));
-        if (event.type === "session_closed") known.delete(event.session);
+        if (event.seq > sent && mine(event.session)) write(answer("event", event));
         sent = Math.max(sent, event.seq);
       };
       const off = this.events.listen(event => { if (live) deliver(event); else queued.push(event); });
@@ -370,7 +386,7 @@ export class AgentToolHub {
         if (signal.aborted || !auth()) end();
         await ended;
       } finally {
-        off(); clearInterval(beat);
+        off(); clearInterval(beat); this.wakes.delete(wake);
         this.streams.set(run.id, (this.streams.get(run.id) ?? 1) - 1);
       }
     });

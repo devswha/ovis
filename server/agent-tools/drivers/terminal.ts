@@ -93,29 +93,29 @@ const waitsOnPerson = (t: Terminal | null, approvals: TerminalApprovals | null, 
  */
 export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
   { id: "taken_over", stage: "before", check: c => c.row.held ? refuse("taken_over", "A person holds this session.") : null },
+  { id: "ended", stage: "before", check: c => !c.t || c.t.finished_ms != null ? refuse("unknown_session", "The child has ended.") : null },
+  { id: "waiting_human", stage: "before", check: c => waitsOnPerson(c.t, c.approvals, c.row) ? refuse("waiting_human", "A person must answer the child first.") : null },
   // what the TUI would read as its own command, or as more than one message, is never typed
   { id: "command_prefix", stage: "before", check: c => c.agent.refusePrefixes.some(p => c.task.trimStart().startsWith(p)) ? refuse("bad_request", "A task may not begin with one of the agent's command characters.") : null },
   { id: "one_line", stage: "before", check: c => !hasNoControlCharacters(c.task) || /[\r\n]/.test(c.task) || c.task.length > MAX_FIRST_MESSAGE_CHARS
     ? refuse("bad_request", "A terminal task is one line of at most 20000 characters with no control characters.") : null },
-  { id: "ended", stage: "before", check: c => !c.t || c.t.finished_ms != null ? refuse("unknown_session", "The child has ended.") : null },
-  { id: "waiting_human", stage: "before", check: c => waitsOnPerson(c.t, c.approvals, c.row) ? refuse("waiting_human", "A person must answer the child first.") : null },
   { id: "key_reused", stage: "before", check: c => c.duplicate?.term && c.duplicate.term.text !== c.task ? refuse("bad_request", "This key was used for another task.") : null },
   { id: "time_limit", stage: "after", check: c => c.now - c.row.created >= HARNESS_LIMITS.child_minutes * 60_000 ? refuse("time_limit", "This child no longer takes new work.") : null },
   { id: "turn_running", stage: "after", check: async c => c.last && c.last.end === null && !(await c.settled()) ? refuse("busy", "The child's turn is still running.") : null },
   { id: "not_at_prompt", stage: "after", check: c => c.t?.status?.state !== "idle" && c.t?.status?.state !== "done" ? refuse("busy", "The child is not at its prompt.") : null },
   { id: "mode_changed", stage: "after", check: c => { const told = c.approvals?.toldMode(c.row.terminal); return told && told.mode !== c.agent.mode ? refuse("not_granted", "Child permission mode changed.") : null; } },
-  // last: Claude puts an interrupted task back into its input box, and anything left there would join what is typed next
-  { id: "input_draft", stage: "after", check: c => c.freeInput() },
   // a hook tells the mode with every prompt; once one began, a mode no hook tells (the hub restarted) is not a known one
   { id: "mode_unknown", stage: "after", check: c => c.approvals && !c.approvals.toldMode(c.row.terminal) && c.row.turns.some(x => x.term?.began != null)
     ? refuse("not_granted", "The child's permission mode can no longer be confirmed.") : null },
+  // last: Claude puts an interrupted task back into its input box, and anything left there would join what is typed next
+  { id: "input_draft", stage: "after", check: c => c.freeInput() },
 ];
 /** Every check an interrupt passes before hc presses a key (FAP design 4.3), in order, named as SEND_GUARDS are. */
 export const INTERRUPT_GUARDS: readonly Guard<InterruptCheck>[] = [
   { id: "taken_over", check: c => c.row.held ? refuse("taken_over", "A person holds this session.") : null },
+  { id: "waiting_human", check: c => waitsOnPerson(c.t, c.approvals, c.row) ? refuse("waiting_human", "A person must answer the child first.") : null },
   { id: "no_turn", check: async c => !c.last || c.last.end !== null || c.last.seq === null || !c.last.term || await c.settled() ? { outcome: "already_ended", turn_id: c.turn_id } : null },
   { id: "no_status", check: c => !c.t.reported || !c.t.status ? refuse("unsupported", "This agent reports no status, so no key is known to stop it safely: open its terminal.") : null },
-  { id: "waiting_human", check: c => waitsOnPerson(c.t, c.approvals, c.row) ? refuse("waiting_human", "A person must answer the child first.") : null },
   { id: "not_working", check: c => c.t.status?.state !== "working" ? { outcome: "already_ended", turn_id: c.turn_id } : null },
 ];
 
@@ -156,10 +156,14 @@ export class TerminalDriver implements SessionDriver {
   /** Something hc reported about a child's terminal: tells a changed state and ends a turn the facts now end. */
   async observe(row: ToolChild): Promise<void> {
     const state = await this.state(row);
+    const open = row.turns.at(-1);
+    if (state.state === "working" && open && open.end === null && open.seq !== null) this.started(row, open);
     const word = JSON.stringify({ state: state.state, turn: state.turn, on: state.on });
     if (this.told.get(row.terminal) === word) return;
     this.told.set(row.terminal, word);
     this.options.events?.emit({ session: row.terminal, type: "state", state });
+    // the agent's program ended by itself: the session is over, as a close would end it
+    if (state.state === "gone") this.options.events?.emit({ session: row.terminal, type: "session_closed" });
   }
 
   private async freeInput(row: ToolChild, last: ToolChild["turns"][number] | undefined): Promise<Refusal | null> {
@@ -172,6 +176,15 @@ export class TerminalDriver implements SessionDriver {
       return refuse("unavailable", "The agent's input box could not be read. Read the child before sending again.");
     }
   }
+
+  /** The turn_started event, once per turn. */
+  private started(row: ToolChild, turn: ToolChild["turns"][number]): void {
+    if (!turn.term || turn.term.told_start) return;
+    turn.term.told_start = true; this.options.ledger.save();
+    this.options.events?.emit({ session: row.terminal, type: "turn_started", turn_id: `${row.id}.${turn.n}` });
+  }
+  /** Drops what was told of a session that closed. */
+  forget(session: string): void { this.told.delete(session); }
 
   /** Writes a turn's end once, with its audit row and event. */
   private ended(row: ToolChild, turn: ToolChild["turns"][number], stop: string, from: "hook" | "terminal", strong: boolean): void {
@@ -284,6 +297,8 @@ export class TerminalDriver implements SessionDriver {
       : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true });
     for (const guard of guards) if (guard.stage === "after") { const refused = await guard.check(c); if (refused) return refused; }
     const n = (last?.n ?? 0) + 1;
+    // the checks awaited: a person may have taken the child over meanwhile
+    if (row.held) return refuse("taken_over", "A person took this session over while the send was being checked.");
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
     let sent;
@@ -297,7 +312,8 @@ export class TerminalDriver implements SessionDriver {
     }
     turn.seq = sent.turn; this.options.ledger.save();
     const record = this.options.ledger.audit(row, "send", n);
-    this.options.events?.emit({ session: row.terminal, type: "turn_started", turn_id: `${row.id}.${n}` });
+    // a start hc saw; one only typed is told once hc reports the TUI working (observe)
+    if (sent.started === true) this.started(row, turn);
     return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
       receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") });
   }
@@ -341,6 +357,7 @@ export class TerminalDriver implements SessionDriver {
     if (!t || t.finished_ms != null) { await this.state(row); return { outcome: "exited", turn_id }; }
     const c: InterruptCheck = { row, t, last, turn_id, approvals: this.options.approvals, settled: () => last !== undefined && this.settle(row, last, t) };
     for (const guard of this.options.guards?.interrupt ?? INTERRUPT_GUARDS) { const stopped = await guard.check(c); if (stopped) return stopped; }
+    if (row.held) return refuse("taken_over", "A person took this session over while the interrupt was being checked.");
     let outcome: string;
     try { outcome = (await this.options.core.interrupt(row.terminal, INTERRUPT_S)).outcome; }
     catch { return refuse("unavailable", "herdr-core did not answer. Read the child before trying again."); }

@@ -15,6 +15,9 @@ export class LineStream {
   constructor(readonly run: (write: (line: object) => void, signal: AbortSignal) => Promise<void>) {}
 }
 
+/** what a stream may have waiting for a slow reader before the connection is ended */
+const STREAM_BUFFER_BYTES = 1024 * 1024;
+
 /** A connection and an operation have separate lifetimes: an accepted launch may finish
  * after disconnect. It retains its work slot until it actually settles. */
 export class HubConnections {
@@ -49,7 +52,8 @@ export class HubConnections {
         if (controller.signal.aborted) return;
         if (reply instanceof LineStream) {
           clearTimeout(deadline); release();
-          await reply.run(line => { if (!s.destroyed) s.write(`${JSON.stringify(line)}\n`); }, controller.signal);
+          // a reader that stopped reading is let go, rather than buffered for without end
+          await reply.run(line => { if (!s.destroyed) s.write(`${JSON.stringify(line)}\n`); if (s.writableLength > STREAM_BUFFER_BYTES) end(); }, controller.signal);
           s.end();
           return;
         }

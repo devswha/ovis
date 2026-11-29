@@ -85,7 +85,8 @@ export class AcpDriver implements SessionDriver {
     const timer = setTimeout(resolve, INTERRUPT_MS);
     try { this.options.acp.cancelTurn(row.id); await promise; }
     finally { off(); clearTimeout(timer); }
-    return { outcome: client.agentGone ? "exited" : client.turn?.running ? "still_working" : "stopped", turn_id };
+    // a turn that ended by itself meanwhile was not stopped by this cancel
+    return { outcome: client.agentGone ? "exited" : client.turn?.running ? "still_working" : client.turn?.stopReason === "cancelled" ? "stopped" : "already_ended", turn_id };
   }
   async close(row: ToolChild, signal: AbortSignal): Promise<Refusal | null> {
     const child = this.child(row);

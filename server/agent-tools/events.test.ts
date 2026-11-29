@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import * as herdr from "../herdr/client.ts";
+import * as prompts from "../prompt.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +75,32 @@ it("a caller that reconnects with its last epoch and seq gets the events it miss
   expect(replay).toEqual([expect.objectContaining({ kind: "event", seq: 2, type: "turn_ended", turn_end: "strong" })]);
   const stale = await stream({ after: { epoch: "another-start", seq: 1 } }, 1);
   expect(stale).toEqual([expect.objectContaining({ kind: "missed", seq: 2 })]);
+});
+it("while a terminal child waits on a person's dialog, its reads give the state only and nothing is typed (G8)", async () => {
+  terminals.set("t5", { ...terminals.get("t5"), status: { state: "blocked", kind: "permission", msg: "approve Bash: rm -rf build" } });
+  const pane = { pane_id: "t5", terminal_id: "t5", agent: "claude", tab_id: "tab", workspace_id: "ws", focused: false, revision: 1, agent_status: "blocked" as const };
+  const snapshot = { protocol: 22, version: "fixture", agents: [], workspaces: [], tabs: [], layouts: [], panes: [pane] };
+  const snap = spyOn(herdr, "sessionSnapshot").mockResolvedValue(snapshot);
+  const prompt = spyOn(prompts, "readPrompt").mockResolvedValue({ agent: "claude", status: "blocked", prompt: { question: "Allow rm -rf build?" }, pane, panes: [pane], snapshot } as never);
+  const screen = spyOn(herdr, "paneRead").mockRejectedValue(new Error("the screen must not be read"));
+  const call = (verb: string, args: object) => lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 2000);
+  try {
+    for (const what of ["screen", "transcript", "result", "state"]) {
+      const reply = await call("read", { session: "t5", what });
+      expect(reply).toMatchObject({ kind: "state", state: { state: "waiting_human" } });
+      expect(JSON.stringify(reply)).not.toContain("rm -rf");
+    }
+    expect(await call("send", { session: "t5", task: "hi" })).toMatchObject({ error: { code: "waiting_human" } });
+    expect(screen).not.toHaveBeenCalled();
+  } finally { snap.mockRestore(); prompt.mockRestore(); screen.mockRestore(); }
+});
+it("a child that ended by itself is still closed by its parent, and a reconnect is told the close", async () => {
+  terminals.set("t5", { ...terminals.get("t5"), finished_ms: 1 });
+  const call = (verb: string, args: object) => lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 2000);
+  expect(await call("close", { session: "t5" })).toMatchObject({ kind: "closed", closed: true, receipt: { verb: "close" } });
+  expect(await call("close", { session: "t5" })).toMatchObject({ error: { code: "unknown_session" } });
+  const replay = await stream({ after: { epoch: hub.events.epoch, seq: 0 } }, 1);
+  expect(replay).toEqual([expect.objectContaining({ kind: "event", type: "session_closed", session: "t5" })]);
 });
 it("refuses an agent on a terminal a person opened, says why, and audits it; another session stays unknown", async () => {
   const call = (verb: string, args: object) => lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 2000);

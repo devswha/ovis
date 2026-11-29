@@ -42,9 +42,10 @@ export class ChildTurns {
   private readonly watches = new Map<AcpChild, () => void>();
   private readonly closing = new AbortController();
   private readonly told = new Map<string, string>();
+  private readonly closed = new Set<string>();
   constructor(private readonly ledger: Ledger, private readonly acp: AcpChildren, private readonly now: () => number, private readonly events?: FapEvents) {}
   close(): void { this.closing.abort(); for (const off of this.watches.values()) off(); this.watches.clear(); }
-  forget(child: AcpChild): void { this.watches.get(child)?.(); this.watches.delete(child); }
+  forget(child: AcpChild): void { this.watches.get(child)?.(); this.watches.delete(child); this.told.delete(child.terminal); this.closed.delete(child.terminal); }
   watch(child: AcpChild): void {
     if (this.watches.has(child)) return;
     const change = () => {
@@ -57,6 +58,11 @@ export class ChildTurns {
       }
       // with the keeper gone the state reads "working" for want of facts: no event says so
       if (row && row.id === child.id && client.connected) this.tell(row, childState(child, row));
+      // the agent or its keeper ended by itself: the session is over, as a close would end it
+      if (row && row.id === child.id && (client.agentGone || client.keeperGone) && !this.closed.has(row.terminal)) {
+        this.closed.add(row.terminal);
+        this.events?.emit({ session: row.terminal, type: "session_closed" });
+      }
       if (!row || row.id !== child.id || !turn || turn.end !== null || turn.seq === null || turn.seq !== client.turnSequence || !client.connected || !client.turn || client.turn.running) return;
       turn.end = harnessStopReason(client.turn.stopReason ?? (client.agentGone ? "gone" : "unknown"));
       this.ledger.audit(row, "turn", turn.n, turn.end);

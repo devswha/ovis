@@ -34,7 +34,8 @@ class FakeCore implements FapCore {
     queueMicrotask(() => this.report(t.address, "idle"));
     return t;
   }
-  async get(terminal: string) { return this.terminals.get(terminal) ?? null; }
+  down = false;
+  async get(terminal: string) { if (this.down) throw new Error("hc did not answer"); return this.terminals.get(terminal) ?? null; }
   async send(terminal: string, text: string) {
     this.sent.push({ terminal, text });
     this.duringSend();
@@ -50,7 +51,7 @@ class FakeCore implements FapCore {
 const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
-let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[];
+let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[], takeOver: (() => void) | null;
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
   held: () => held,
@@ -60,7 +61,7 @@ const approvals: TerminalApprovals = {
 };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-term-"));
-  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = []; draft = null; cleared = [];
+  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = []; draft = null; cleared = []; takeOver = null;
   events = new FapEvents();
   driver = make();
   run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
@@ -71,6 +72,7 @@ function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]
     approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
     // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
     freeInput: async (_pane, sent) => {
+      takeOver?.();
       if (draft === null) return;
       if (draft !== sent) throw Object.assign(new Error("draft"), { code: "input_draft" });
       cleared.push(draft); draft = null;
@@ -300,6 +302,43 @@ describe("the input box", () => {
     mode = "default";
     expect(await driver.send(row, { task: "third" })).toMatchObject({ error: { code: "taken_over" } });
     expect(core.sent.map(s => s.text)).toEqual(["count to a million", "next"]);
+  });
+});
+
+describe("review round", () => {
+  it("types nothing when a person takes over while the send's checks run", async () => {
+    const row = await opened();
+    takeOver = () => driver.personTyped(row.terminal);
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "taken_over" } });
+    expect([core.sent, row.turns]).toEqual([[], []]);
+  });
+  it("a dialog is told before what the text is, and an interrupt with no turn of ours on a dialog says so too", async () => {
+    const row = await opened();
+    core.report(row.terminal, "blocked", 0, "permission");
+    expect(await driver.send(row, { task: "!ls" })).toMatchObject({ error: { code: "waiting_human" } });
+    expect(await driver.interrupt(row, undefined)).toMatchObject({ error: { code: "waiting_human" } });
+  });
+  it("an hc that does not answer ends nothing: no turn reads as gone", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "hi" });
+    core.down = true;
+    await expect(driver.observe(row)).rejects.toThrow();
+    core.down = false;
+    expect(row.turns[0]!.end).toBeNull();
+  });
+  it("tells turn_started only once hc saw the turn start, and session_closed when the program ended by itself", async () => {
+    const seen: string[] = [];
+    events.listen(event => seen.push(event.type));
+    const row = await opened();
+    core.sendAnswer = { turn: 0, status: "idle", started: null };
+    await driver.send(row, { task: "hi" });
+    expect(seen).not.toContain("turn_started");
+    core.report(row.terminal, "working", 0);
+    await driver.observe(row);
+    expect(seen.filter(type => type === "turn_started")).toHaveLength(1);
+    await core.kill(row.terminal);
+    await driver.observe(row); await driver.observe(row);
+    expect(seen.slice(-3)).toEqual(["turn_ended", "state", "session_closed"]);
   });
 });
 

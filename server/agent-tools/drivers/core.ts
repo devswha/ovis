@@ -1,5 +1,6 @@
 import { coreConnection } from "../../herdr-core/runtime.ts";
 import { openEventStream } from "../../herdr-core/event-stream.ts";
+import { HcError } from "../../herdr-core/connection.ts";
 import type { HcMethods, SendResult, Terminal, TerminalRunParams } from "../../herdr-core/hc-api.generated.ts";
 
 /**
@@ -8,6 +9,7 @@ import type { HcMethods, SendResult, Terminal, TerminalRunParams } from "../../h
  */
 export interface FapCore {
   run(spec: TerminalRunParams): Promise<Terminal>;
+  /** null only when hc says there is no such terminal; a core that does not answer throws, so nothing reads as gone */
   get(terminal: string): Promise<Terminal | null>;
   send(terminal: string, text: string): Promise<SendResult>;
   interrupt(terminal: string, seconds: number): Promise<HcMethods["terminal.interrupt"]["result"]>;
@@ -21,7 +23,10 @@ const REOPEN_MS = 2_000;
 /** The server's hc connection as a FapCore. No call passes `force` or `caller`: hc refuses a blocked program and tags nothing. */
 export const hcFapCore: FapCore = {
   run: spec => coreConnection().call("terminal.run", spec),
-  get: terminal => coreConnection().call("terminal.get", { terminal }).catch(() => null),
+  get: terminal => coreConnection().call("terminal.get", { terminal }).catch((error: unknown) => {
+    if (error instanceof HcError && error.kind === "not_found") return null;
+    throw error;
+  }),
   send: (terminal, text) => coreConnection().call("terminal.send", { terminal, text }),
   interrupt: (terminal, seconds) => coreConnection().call("terminal.interrupt", { terminal, timeout: seconds }),
   kill: async terminal => { await coreConnection().call("terminal.kill", { terminal }); },

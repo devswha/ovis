@@ -33,7 +33,7 @@ export interface ToolChild {
 export interface TermTurn {
   base: number; at: number; text: string;
   began: string | null; hook: "ended" | "failed" | null; hook_at?: number; ended_at: number | null;
-  end_from?: "hook" | "terminal"; turn_end?: "strong" | "weak";
+  end_from?: "hook" | "terminal"; turn_end?: "strong" | "weak"; told_start?: boolean;
 }
 type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked">;
 function isLaunch(v: unknown): v is Launch {

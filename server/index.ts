@@ -58,7 +58,7 @@ import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./
 import { mergeTailnetNodes, TailnetNodes } from "./tailnet-nodes.ts";
 import { moveLegacyStateDir } from "./update-state.ts";
 import { sweepSshDirs } from "./ssh.ts";
-import { noteHookCommand, OpenCodePromptState, readHeldApprovals } from "./prompt.ts";
+import { noteHookCommand, onChatSubmitted, OpenCodePromptState, readHeldApprovals } from "./prompt.ts";
 import { readToldModes, readToldSessions } from "./conversation.ts";
 import { connectUpdater, type UpdateService } from "./update-api.ts";
 import { HerdrUpdater } from "./herdr-update.ts";
@@ -877,6 +877,8 @@ export function createServer(
         if (agentTools !== hub) return;
         hub.listen();
         useAgentToolHub(hub);
+        // a message a person sends from the chat is their input too: a FAP terminal child there becomes theirs (G9)
+        onChatSubmitted(pane => agentTools?.personTyped(pane));
       }).catch(() => { hub.close(); if (agentTools === hub) agentTools = null; });
       preferences.subscribe(() => agentTools?.settingsChanged());
     } catch { console.warn("Agent tools unavailable for this state directory."); }
