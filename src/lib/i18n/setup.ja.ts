@@ -4,10 +4,14 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
+  "Chosen in the agent": "エージェント内で選択",
+  "resets in {time}": "{time}後にリセット",
+  "Ovis can't read this agent's usage": "Ovis はこのエージェントの使用量を読めません",
+  "Plan limits are off": "使用量表示はオフです",
+  "No account signed in": "ログイン中のアカウントなし",
   "Demo: not saved yet": "デモ: まだ保存されません",
   "This agent's permissions can't be set by a launch option": "このエージェントは起動オプションで権限を設定できません",
   "Not checked: not installed on this PC": "未確認: この PC にインストールされていません",
-  "Apply": "適用",
   "Executable": "実行ファイル",
   "Version": "バージョン",
   "Using a Gemini API key": "Gemini API キーを使用中",
@@ -62,8 +66,6 @@ export const SETUP_JA: Record<string, string> = {
   "Show {name}": "{name} を表示",
   "Cannot check": "確認できません",
   "Manual install": "手動でインストール",
-  "The model a new agent starts with: New workspace and New tab fill it in, still changeable there, and New worktree uses it as is. Empty leaves the choice to the agent, and an agent already running is not changed.": "新しく始めるエージェントが使うモデルで、新しいワークスペースと新しいタブでは入力済みになってその場で変更でき、新しいワークツリーはそのまま使います。空欄ならエージェントに任せ、実行中のエージェントは変わりません。",
-  "How much effort a new agent puts into reasoning, filled in the same way as Model. Agent default leaves it to the agent; which levels work depends on the model.": "新しく始めるエージェントが推論にかける強さで、モデルと同じように入力されます。「エージェントの既定」はエージェントに任せ、使えるレベルはモデルによって異なります。",
   "The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.": "新しいワークスペース、新しいタブ、新しいワークツリーから始める Claude Code の権限モードです。「エージェントの既定」は Claude Code 自身の設定に任せ、実行中のエージェントは変わりません。",
   "The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.": "新しいワークスペース、新しいタブ、新しいワークツリーから始める Codex のサンドボックスと承認の組み合わせです。「エージェントの既定」は Codex 自身の設定に任せ、実行中のエージェントは変わりません。",
   "herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.": "このエージェントのセッションを再開するための、herdr の連携機能です。インストールするとエージェントの設定が変わるため、Ovis は代わりにインストールせず、実行するコマンドを表示します。",
@@ -74,7 +76,6 @@ export const SETUP_JA: Record<string, string> = {
   "Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.": "上の一覧のどのエージェントもサインインしていないサービスのアカウントです。たとえば Cursor や、この PC にないエージェントのアカウントです。",
   "Old record": "古い記録",
   "Install another agent ({count})": "別のエージェントをインストール ({count})",
-  "None": "なし",
   "A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.": "エージェントが操作できるブラウザです。Ovis がこのエージェントを起動するときに、バージョンを固定した MCP サーバーを追加します。そのブラウザは専用のプロフィールを使うため、あなたのログインは使われません。Ovis はそのブラウザを監視も制限もしません。次の起動から適用され、ターミナルから直接起動したエージェントは変わりません。",
   "Let agents call other agents": "ほかのエージェントを呼び出す",
   "On this PC only. Only you can approve requests.": "この PC でのみ。承認はご自身で行います。",

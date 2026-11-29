@@ -4,10 +4,14 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETUP_KO: Record<string, string> = {
+  "Chosen in the agent": "에이전트 안에서 고름",
+  "resets in {time}": "{time} 뒤 초기화",
+  "Ovis can't read this agent's usage": "Ovis가 이 에이전트의 사용량을 읽지 못함",
+  "Plan limits are off": "사용량 표시가 꺼져 있음",
+  "No account signed in": "로그인한 계정 없음",
   "Demo: not saved yet": "데모: 아직 저장 안 됨",
   "This agent's permissions can't be set by a launch option": "이 에이전트는 실행 옵션으로 권한을 정할 수 없음",
   "Not checked: not installed on this PC": "확인하지 못함: 이 PC에 설치되지 않음",
-  "Apply": "적용",
   "Executable": "실행 파일",
   "Version": "버전",
   "Using a Gemini API key": "Gemini API 키 사용 중",
@@ -62,8 +66,6 @@ export const SETUP_KO: Record<string, string> = {
   "Show {name}": "{name} 표시",
   "Cannot check": "확인 불가",
   "Manual install": "직접 설치",
-  "The model a new agent starts with: New workspace and New tab fill it in, still changeable there, and New worktree uses it as is. Empty leaves the choice to the agent, and an agent already running is not changed.": "새로 시작하는 에이전트가 쓸 모델로, 새 워크스페이스와 새 탭에는 채워져 있어 거기서 바꿀 수 있고 새 워크트리는 그대로 씁니다. 비워 두면 에이전트에 맡기며, 이미 실행 중인 에이전트는 바뀌지 않습니다.",
-  "How much effort a new agent puts into reasoning, filled in the same way as Model. Agent default leaves it to the agent; which levels work depends on the model.": "새로 시작하는 에이전트가 추론에 들이는 노력 수준으로, 모델과 같은 방식으로 채워집니다. 에이전트 기본값은 에이전트에 맡기며, 쓸 수 있는 단계는 모델에 따라 다릅니다.",
   "The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.": "새 워크스페이스, 새 탭, 새 워크트리에서 새로 시작하는 Claude Code의 권한 모드입니다. 에이전트 기본값은 Claude Code 자체 설정에 맡기며, 이미 실행 중인 에이전트는 바뀌지 않습니다.",
   "The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.": "새 워크스페이스, 새 탭, 새 워크트리에서 새로 시작하는 Codex의 샌드박스와 승인 방식입니다. 에이전트 기본값은 Codex 자체 설정에 맡기며, 이미 실행 중인 에이전트는 바뀌지 않습니다.",
   "herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.": "이 에이전트의 세션 재개를 위한 herdr의 통합 기능입니다. 설치하면 에이전트의 설정이 바뀌므로 Ovis가 대신 설치하지 않고, 실행할 명령만 보여 줍니다.",
@@ -74,7 +76,6 @@ export const SETUP_KO: Record<string, string> = {
   "Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.": "위 목록의 어느 에이전트도 로그인하지 않는 서비스의 계정입니다. 예를 들어 Cursor나 이 PC에 없는 에이전트의 계정입니다.",
   "Old record": "오래된 기록",
   "Install another agent ({count})": "다른 에이전트 설치 ({count})",
-  "None": "없음",
   "A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.": "에이전트가 다룰 수 있는 브라우저입니다. Ovis가 이 에이전트를 띄울 때 버전을 고정한 MCP 서버를 붙입니다. 그 브라우저는 따로 만든 프로필을 써서 내 로그인은 쓰지 않고, Ovis가 지켜보거나 막지 않습니다. 다음에 띄울 때부터 적용되고, 터미널에서 직접 띄운 에이전트는 바뀌지 않습니다.",
   "Let agents call other agents": "다른 에이전트 부르기",
   "On this PC only. Only you can approve requests.": "이 PC에서만. 승인은 직접 해요.",

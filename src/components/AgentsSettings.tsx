@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Cpu, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users, Zap } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Tag, Users } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
@@ -52,35 +52,37 @@ export function codexModeName(mode: CodexLaunchMode, t: Translate): string {
   return mode === "readOnly" ? t("Read only") : mode === "auto" ? t("Auto") : mode === "fullAccess" ? t("Full access") : t("Agent default");
 }
 
-export function LaunchDefaultRows({ agent, model, effort, efforts, onModel, onEffort }: { agent: "claude" | "codex"; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void }) {
+/**
+ * One agent's launch defaults on one row, as Settings → Models lists them: the model a new agent starts with and its
+ * effort. New workspace and New tab fill them in, still changeable there; empty leaves them to the agent.
+ */
+export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, onModel, onEffort, onReset }: { agent: "claude" | "codex"; name: string; mark: ReactNode; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void; onReset: () => void }) {
   const t = useT();
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
   const invalid = launchChoiceFault(agent, { model: draft }) === "model";
   const suggestions = modelSuggestions(agent);
   const modelId = `settings-${agent}-launch-model`;
-  const effortId = `settings-${agent}-launch-effort`;
-  return <>
-    <SettingsRow icon={Cpu} label={t("Model")} htmlFor={modelId} wide reset={agent === "claude" ? ["claudeLaunchModel"] : ["codexLaunchModel"]} resetAlso={{ changed: false, restore: () => setDraft("") }}
-      description={t("The model a new agent starts with: New workspace and New tab fill it in, still changeable there, and New worktree uses it as is. Empty leaves the choice to the agent, and an agent already running is not changed.")}
+  return (
+    <SettingsRow mark={mark} label={name} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span> : undefined}>
-      <input id={modelId} className="input settings-font-input" value={draft} placeholder={t("Agent default")}
-        list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
-        spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
-        onChange={(event) => {
-          const next = event.target.value;
-          setDraft(next);
-          if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
-        }} />
-      {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
+      <span className="models-controls">
+        <input id={modelId} className="input models-input" value={draft} placeholder={t("Model")} aria-label={`${name} · ${t("Model")}`}
+          list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
+          spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+          onChange={(event) => {
+            const next = event.target.value;
+            setDraft(next);
+            if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
+          }} />
+        {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
+        <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
+          <option value="">{t("Effort")}: {t("Agent default")}</option>
+          {efforts.map((level) => <option key={level} value={level}>{t("Effort")}: {level}</option>)}
+        </SettingsSelect>
+      </span>
     </SettingsRow>
-    <SettingsRow icon={Zap} label={t("Effort")} htmlFor={effortId} reset={agent === "claude" ? ["claudeLaunchEffort"] : ["codexLaunchEffort"]} description={t("How much effort a new agent puts into reasoning, filled in the same way as Model. Agent default leaves it to the agent; which levels work depends on the model.")}>
-      <SettingsSelect id={effortId} value={effort} onChange={(event) => onEffort(event.target.value)}>
-        <option value="">{t("Agent default")}</option>
-        {efforts.map((level) => <option key={level} value={level}>{level}</option>)}
-      </SettingsSelect>
-    </SettingsRow>
-  </>;
+  );
 }
 
 /**
@@ -100,7 +102,7 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
     update({ agentBrowserTools: next === "" ? rest : { ...rest, [agent]: next } });
   };
   return (
-    <SettingsRow icon={Globe} mark={mark} label={label ?? t("Browser tool")} htmlFor={id} wide
+    <SettingsRow icon={Globe} mark={mark} label={label ?? t("Browser tool")} htmlFor={id} wide resetAlso={{ changed: tool !== undefined, restore: () => choose("") }}
       description={t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
       condition={tool === undefined ? undefined : <code className="settings-integration-command">{browserToolCommand(tool, "").join(" ")}</code>}>
       <SettingsSelect id={id} value={tool ?? ""} onChange={(event) => choose(BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
@@ -343,7 +345,7 @@ function AgentItem({ mode = "accordion", entry, open, onToggle, allProviders, re
 }
 
 /** The status-line switch is Claude's, for networks that refuse its usage API. */
-function PlanLimits({ watching }: { watching: boolean }) {
+export function PlanLimits({ watching }: { watching: boolean }) {
   const { settings, update } = useSettings();
   const t = useT();
   const statusline = useStatuslineSwitch(settings.showUsage);
@@ -550,7 +552,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
         {failed.length > 0 && <p className="settings-hint settings-agent-error" role="alert">{failed.join(" ")}</p>}
       </details>}
 
-      <PlanLimits watching={watching} />
 
       {confirmRemoval && <ConfirmDialog title={t("Remove hub?")}
         body={t("Its accounts disappear from this list. The hub itself is not changed.")}

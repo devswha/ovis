@@ -1,6 +1,6 @@
 import type { Translate } from "./i18n.ts";
 
-export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "memory" | "shortcuts" | "permissions" | "models" | "browser" | "environments" | "devices" | "experimental" | "about";
+export type SettingsPageId = "appearance" | "chat" | "terminal" | "alerts" | "agents" | "memory" | "shortcuts" | "permissions" | "models" | "usage" | "browser" | "environments" | "devices" | "experimental" | "about";
 
 export interface SettingsPageEntry {
   id: SettingsPageId;
@@ -20,11 +20,12 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "chat", label: t("Chat"), aliases: `${t("chat message width composer enter send thinking code")} ${t("Expand thinking")} ${t("Collapse work")}` },
     { id: "terminal", label: t("Terminal"), aliases: t("terminal key bar keyboard clipboard") },
     { id: "alerts", label: t("Alerts"), aliases: t("notifications sound push bell needs input finished") },
-    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("plan limits quota meters"), t("Subscription usage"), t("Agent integrations")].join(" ") },
+    { id: "agents", label: t("Agents"), aliases: [t("agents hooks claude codex install"), t("Agent integrations")].join(" ") },
     { id: "memory", label: t("Memory|notes"), aliases: t("notes remember agents confirm") },
     { id: "shortcuts", label: t("Shortcuts"), aliases: t("keyboard keys bindings hotkeys") },
     { id: "permissions", label: t("Permissions"), aliases: [t("Permission mode"), t("Sandbox and approvals"), t("Ask before shell commands"), t("Skip confirmations for every agent")].join(" ") },
     { id: "models", label: t("Models"), aliases: [t("Model"), t("Effort")].join(" ") },
+    { id: "usage", label: t("Usage"), aliases: [t("Plan limits"), t("Subscription usage"), t("plan limits quota meters")].join(" ") },
     { id: "browser", label: t("Browser"), aliases: [t("Web links"), t("Built-in browser"), t("Blocked sites"), t("Browser tool")].join(" ") },
     { id: "devices", label: t("Connect devices"), aliases: t("phone install keep screen on app") },
     { id: "environments", label: t("Environments"), aliases: [t("Terminal runtime"), t("In use"), t("Other PCs"), t("Add PC"), t("Show in sidebar")].join(" ") },
@@ -41,7 +42,7 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "chat", section: "quick-replies", label: t("Quick replies"), aliases: t("Show above the message box") },
     { id: "environments", section: "sidebar-pcs", label: t("Show in sidebar"), aliases: t("hide PCs on this device") },
     { id: "chat", section: "openai-key", label: t("OpenAI API key"), aliases: "" },
-    { id: "agents", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
+    { id: "usage", section: "plan-limits", label: t("Plan limits"), aliases: [t("Show plan limits"), t("Meters show"), t("Limit shown")].join(" ") },
     { id: "agents", section: "other-accounts", label: t("Other accounts"), aliases: [t("Add account"), t("Hub")].join(" ") },
   ];
 }

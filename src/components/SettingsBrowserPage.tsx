@@ -1,5 +1,5 @@
-import { useCallback, useRef } from "react";
-import { AppWindow, Ban, ExternalLink as ExternalLinkIcon, Globe } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { AppWindow, Ban, ExternalLink as ExternalLinkIcon, Globe, Wrench } from "lucide-react";
 
 import { WEB_LINK_TARGETS } from "../lib/webPanel.ts";
 import { useSettings } from "../lib/settings.ts";
@@ -9,11 +9,11 @@ import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
 import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
 import { hasDesktopBrowser } from "../lib/desktopBrowser.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
-import { BROWSER_TOOL_AGENTS } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOL_AGENTS, BROWSER_TOOL_IDS, BROWSER_TOOLS, type BrowserToolId } from "../../shared/browser-tools.ts";
 import { LinkBrowserRow } from "./LinkBrowserRow.tsx";
 import { BrowserToolRow } from "./AgentsSettings.tsx";
 import { AgentMark } from "./AgentMark.tsx";
-import { Segmented, SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
+import { Segmented, SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 import { useMachineId } from "../lib/machineContext.tsx";
 
 const AGENT_NAMES: Readonly<Record<(typeof BROWSER_TOOL_AGENTS)[number], string>> = { claude: "Claude Code", codex: "Codex", copilot: "Copilot" };
@@ -24,6 +24,8 @@ export function BrowserPage() {
   const { settings, update } = useSettings();
   const filePanelAvailable = useMediaQuery(FILE_PANEL_DOCK_QUERY);
   const local = useMachineId() === "local";
+  // the tool Apply gives every agent at once (each row still changes and resets alone)
+  const [every, setEvery] = useState<BrowserToolId | "">("");
   return <SettingsBare.Provider value="rows">
     <SettingsGroup section="links">
       <SettingsRow icon={Globe} label={t("Web links")} description={t(filePanelAvailable ? "Where a web address opens when you click it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open beside the pane: any other site opens in a new tab." : "Where a web address opens when you press it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open in the app: any other site opens in a new tab.")} wide reset={["webLinks"]}>
@@ -36,6 +38,17 @@ export function BrowserPage() {
         <Toggle label={t("Reuse tab for external links")} checked={settings.reuseExternalLinkTab} onChange={(reuseExternalLinkTab) => update({ reuseExternalLinkTab })} />
       </SettingsRow>}
     </SettingsGroup>
+    {local && <SettingsGroup section="browser-tool-all">
+      <SettingsRow icon={Wrench} label={t("Browser tool for every agent")}>
+        <span className="models-controls">
+          <SettingsSelect aria-label={t("Browser tool for every agent")} value={every} onChange={(event) => setEvery(BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
+            <option value="">{t("None")}</option>
+            {BROWSER_TOOL_IDS.map((known) => <option key={known} value={known}>{BROWSER_TOOLS[known].name}</option>)}
+          </SettingsSelect>
+          <button type="button" className="btn" onClick={() => update({ agentBrowserTools: every === "" ? {} : Object.fromEntries(BROWSER_TOOL_AGENTS.map((agent) => [agent, every])) })}>{t("Apply")}</button>
+        </span>
+      </SettingsRow>
+    </SettingsGroup>}
     {local && <SettingsGroup title={t("Browser tool")} section="agent-browser-tools">
       {BROWSER_TOOL_AGENTS.map((agent) => <BrowserToolRow key={agent} agent={agent} label={AGENT_NAMES[agent]} mark={<AgentMark agent={agent} size={16} />} />)}
     </SettingsGroup>}

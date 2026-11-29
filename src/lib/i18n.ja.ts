@@ -34,6 +34,9 @@ import { MEMORY_JA } from "./i18n/memory.ja.ts";
  * in English. Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Apply": "適用",
+  "None": "なし",
+  "this PC": "このPC",
   "Skip confirmations for every agent": "すべてのエージェントで確認をスキップ",
   "No PC matches.": "一致する PC はありません。",
   "Reconnect / setup": "再接続 / セットアップ",

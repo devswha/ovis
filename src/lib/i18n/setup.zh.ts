@@ -4,10 +4,14 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
+  "Chosen in the agent": "在代理内选择",
+  "resets in {time}": "{time}后重置",
+  "Ovis can't read this agent's usage": "Ovis 无法读取此代理的用量",
+  "Plan limits are off": "用量显示已关闭",
+  "No account signed in": "没有已登录的账号",
   "Demo: not saved yet": "演示：尚未保存",
   "This agent's permissions can't be set by a launch option": "此代理无法通过启动选项设置权限",
   "Not checked: not installed on this PC": "未检查：此 PC 未安装",
-  "Apply": "应用",
   "Executable": "可执行文件",
   "Version": "版本",
   "Using a Gemini API key": "正在使用 Gemini API 密钥",
@@ -62,8 +66,6 @@ export const SETUP_ZH: Record<string, string> = {
   "Show {name}": "显示 {name}",
   "Cannot check": "无法检查",
   "Manual install": "需手动安装",
-  "The model a new agent starts with: New workspace and New tab fill it in, still changeable there, and New worktree uses it as is. Empty leaves the choice to the agent, and an agent already running is not changed.": "新启动的 Agent 所用的模型：新建工作区和新建标签页会预先填入它并可当场修改，新建工作树则直接使用。留空则交给 Agent 自行决定，已在运行的 Agent 不受影响。",
-  "How much effort a new agent puts into reasoning, filled in the same way as Model. Agent default leaves it to the agent; which levels work depends on the model.": "新启动的 Agent 在推理上投入的强度，填入方式与模型相同。“Agent 默认”交给 Agent 自行决定；可用的级别取决于模型。",
   "The permission mode a new Claude Code starts in when you open it from New workspace, New tab or New worktree. Agent default leaves it to Claude Code's own settings, and a running agent is not changed.": "从新建工作区、新建标签页或新建工作树启动的 Claude Code 所用的权限模式。“Agent 默认”交给 Claude Code 自己的设置决定，已在运行的 Agent 不受影响。",
   "The sandbox and approval preset a new Codex starts with when you open it from New workspace, New tab or New worktree. Agent default leaves it to Codex's own settings, and a running agent is not changed.": "从新建工作区、新建标签页或新建工作树启动的 Codex 所用的沙箱与审批预设。“Agent 默认”交给 Codex 自己的设置决定，已在运行的 Agent 不受影响。",
   "herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.": "herdr 为恢复此 Agent 的会话而提供的集成。安装会改动 Agent 的设置，因此 Ovis 不会代为安装，只显示需要运行的命令。",
@@ -74,7 +76,6 @@ export const SETUP_ZH: Record<string, string> = {
   "Accounts of providers that none of the agents listed above signs in to, such as Cursor or an agent this PC does not have.": "上方列出的 Agent 都不登录的服务的账号，例如 Cursor，或此 PC 上没有的 Agent 的账号。",
   "Old record": "旧记录",
   "Install another agent ({count})": "安装其他代理（{count}）",
-  "None": "无",
   "A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.": "代理可以操作的浏览器：Ovis 启动该代理时会加上固定版本的 MCP 服务器。该浏览器使用单独的配置文件，不会用到你的登录信息，Ovis 也不会查看或限制它。从下次启动起生效；从终端直接启动的代理不受影响。",
   "Let agents call other agents": "允许 Agent 调用其他 Agent",
   "On this PC only. Only you can approve requests.": "仅限此电脑。只有你能批准权限请求。",

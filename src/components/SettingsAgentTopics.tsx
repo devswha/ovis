@@ -8,7 +8,9 @@ import { fetchAgentCatalog } from "../lib/api.ts";
 import { CLAUDE_EFFORTS, CODEX_EFFORTS } from "../lib/agentLaunchMode.ts";
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRows, PiApprovalsRow } from "./AgentsSettings.tsx";
+import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
+import { formatResetIn, glanceWindow, meterText, PROVIDER_MARK, providerForAgent, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
+import { PROVIDER_NAME } from "../lib/usage-provider-names.ts";
 import { SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 
 /**
@@ -32,6 +34,18 @@ const LAUNCH_PERMISSIONS: Readonly<Record<string, LaunchPermission>> = {
   muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never" }, // 1.4.25
   qwen: { kind: "modes", flag: "--approval-mode", modes: ["default"], skip: "default" }, // server/agent-tools/harnesses.ts
 };
+/** the coding agents Ovis supports, as this PC's catalog lists them (null until it answers) */
+function useHarnesses(): AgentCatalogRow[] | null {
+  const machineId = useMachineId();
+  const [agents, setAgents] = useState<AgentCatalogRow[] | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    fetchAgentCatalog(machineId, abort.signal).then((answer) => setAgents(answer.agents.filter((agent) => agent.kind === "harness")), () => setAgents([]));
+    return () => abort.abort();
+  }, [machineId]);
+  return agents;
+}
+
 /** checked and found to take no permission flag */
 const NO_FLAG = new Set(["gjc", "letta", "dsh-tui"]);
 /** Ovis's own saved settings: Claude Code's mode, Codex's sandbox and approvals, pi's ask before shell commands */
@@ -44,16 +58,10 @@ const SAVED = new Set(["claude", "codex", "pi"]);
 export function PermissionsPage({ watching }: { watching: boolean }) {
   const t = useT();
   const { update } = useSettings();
-  const machineId = useMachineId();
-  const local = machineId === "local";
-  const [agents, setAgents] = useState<AgentCatalogRow[] | null>(null);
+  const local = useMachineId() === "local";
+  const agents = useHarnesses();
   // the demo's choices for the agents Ovis keeps nothing for yet: on this page only
   const [demo, setDemo] = useState<Readonly<Record<string, string>>>({});
-  useEffect(() => {
-    const abort = new AbortController();
-    fetchAgentCatalog(machineId, abort.signal).then((answer) => setAgents(answer.agents.filter((agent) => agent.kind === "harness")), () => setAgents([]));
-    return () => abort.abort();
-  }, [machineId]);
   const mark = (id: string): ReactNode => <AgentMark agent={id} size={16} />;
   const demoMark = <span className="settings-condition">{t("Demo: not saved yet")}</span>;
   const skipAll = (): void => {
@@ -108,19 +116,77 @@ function rank(id: string): number {
   return SAVED.has(id) ? 0 : LAUNCH_PERMISSIONS[id] !== undefined ? 1 : NO_FLAG.has(id) ? 2 : 3;
 }
 
-/** Settings → Models: the model and effort a new agent starts with, for each agent that takes them on its command line */
+/** Settings → Models: the model and effort a new agent starts with, one row per agent whose launch takes them */
 export function ModelsPage() {
+  const t = useT();
   const { settings, update } = useSettings();
+  const agents = useHarnesses();
+  const name = (id: string, fallback: string): string => agents?.find((agent) => agent.id === id)?.name ?? fallback;
+  const others = agents?.filter((agent) => agent.id !== "claude" && agent.id !== "codex" && agent.state.installed === true) ?? [];
   return (
     <SettingsBare.Provider value="rows">
-      <SettingsGroup title="Claude Code" titleMark={<AgentMark agent="claude" size={16} />} heading section="agent-claude">
-        <LaunchDefaultRows agent="claude" model={settings.claudeLaunchModel} effort={settings.claudeLaunchEffort} efforts={CLAUDE_EFFORTS}
-          onModel={(claudeLaunchModel) => update({ claudeLaunchModel })} onEffort={(effort) => update({ claudeLaunchEffort: CLAUDE_EFFORTS.find((level) => level === effort) ?? "" })} />
+      <SettingsGroup section="agent-models">
+        <LaunchDefaultRow agent="claude" name={name("claude", "Claude Code")} mark={<AgentMark agent="claude" size={16} />} model={settings.claudeLaunchModel} effort={settings.claudeLaunchEffort} efforts={CLAUDE_EFFORTS}
+          onModel={(claudeLaunchModel) => update({ claudeLaunchModel })} onEffort={(effort) => update({ claudeLaunchEffort: CLAUDE_EFFORTS.find((level) => level === effort) ?? "" })}
+          onReset={() => update({ claudeLaunchModel: "", claudeLaunchEffort: "" })} />
+        <LaunchDefaultRow agent="codex" name={name("codex", "Codex")} mark={<AgentMark agent="codex" size={16} />} model={settings.codexLaunchModel} effort={settings.codexLaunchEffort} efforts={CODEX_EFFORTS}
+          onModel={(codexLaunchModel) => update({ codexLaunchModel })} onEffort={(effort) => update({ codexLaunchEffort: CODEX_EFFORTS.find((level) => level === effort) ?? "" })}
+          onReset={() => update({ codexLaunchModel: "", codexLaunchEffort: "" })} />
       </SettingsGroup>
-      <SettingsGroup title="Codex" titleMark={<AgentMark agent="codex" size={16} />} heading section="agent-codex">
-        <LaunchDefaultRows agent="codex" model={settings.codexLaunchModel} effort={settings.codexLaunchEffort} efforts={CODEX_EFFORTS}
-          onModel={(codexLaunchModel) => update({ codexLaunchModel })} onEffort={(effort) => update({ codexLaunchEffort: CODEX_EFFORTS.find((level) => level === effort) ?? "" })} />
-      </SettingsGroup>
+      {others.length > 0 && <SettingsGroup className="permissions-none" section="agent-models-none">
+        {others.map((agent) => (
+          <SettingsRow key={agent.id} mark={<AgentMark agent={agent.id} size={16} />} label={agent.name}>
+            <span className="settings-fact">{t("Chosen in the agent")}</span>
+          </SettingsRow>
+        ))}
+      </SettingsGroup>}
+    </SettingsBare.Provider>
+  );
+}
+
+/**
+ * Settings → Usage: each plan account Ovis reads, with its plan, how much of its limit is used, when it resets and the
+ * PC that read it (the device keeps every PC's latest reading of an account, #4997), then each agent Ovis has no usage
+ * source for, greyed. The meters' own settings (Plan limits) head the page.
+ */
+export function UsagePage({ watching }: { watching: boolean }) {
+  const t = useT();
+  const { settings } = useSettings();
+  const usage = useUsage(settings.showUsage);
+  const agents = useHarnesses();
+  const providers: readonly ShownUsage[] = settings.showUsage ? usage.report?.providers ?? [] : [];
+  const read = new Set(providers.map((entry) => entry.id));
+  const now = Date.now();
+  const line = (entry: ShownUsage): string => {
+    const limit = glanceWindow(entry, settings.usageGlance);
+    const parts = [
+      entry.plan,
+      limit === null ? null : `${windowLabel(limit)} ${meterText(limit, settings.usageCount)}`,
+      limit === null ? null : formatResetIn(limit.resets_at, now) === null ? null : t("resets in {time}", { time: formatResetIn(limit.resets_at, now)! }),
+      entry.readOn === undefined ? t("this PC") : entry.readOn.pc,
+    ];
+    return parts.filter((part): part is string => part !== null && part !== "").join(" · ");
+  };
+  const unread = agents?.filter((agent) => { const provider = providerForAgent(agent.id); return provider === null || !read.has(provider); }) ?? [];
+  return (
+    <SettingsBare.Provider value="rows">
+      <PlanLimits watching={watching} />
+      {settings.showUsage && <SettingsGroup section="usage-accounts">
+        {providers.length === 0
+          ? <p className="settings-item settings-hint" role="status">{usage.loading ? t("Loading…") : t("No accounts yet.")}</p>
+          : providers.map((entry) => (
+            <SettingsRow key={entry.key} mark={<AgentMark agent={PROVIDER_MARK[entry.id]} size={16} />} label={entry.account ?? PROVIDER_NAME[entry.id]}>
+              <span className="settings-fact usage-line">{line(entry)}</span>
+            </SettingsRow>
+          ))}
+      </SettingsGroup>}
+      {agents !== null && unread.length > 0 && <SettingsGroup className="permissions-none" section="usage-none">
+        {unread.map((agent) => (
+          <SettingsRow key={agent.id} mark={<AgentMark agent={agent.id} size={16} />} label={agent.name}>
+            <span className="settings-fact">{providerForAgent(agent.id) === null ? t("Ovis can't read this agent's usage") : !settings.showUsage ? t("Plan limits are off") : t("No account signed in")}</span>
+          </SettingsRow>
+        ))}
+      </SettingsGroup>}
     </SettingsBare.Provider>
   );
 }

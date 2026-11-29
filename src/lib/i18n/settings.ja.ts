@@ -5,6 +5,8 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_JA: Record<string, string> = {
+  "Usage": "使用量",
+  "Browser tool for every agent": "すべてのエージェントのブラウザツール",
   "Chat Markdown": "チャットの Markdown",
   "Outside the account": "アカウント外",
   "Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.": "その PC の Ovis でこのアカウントにサインインすると、リレー経由で接続されます。",

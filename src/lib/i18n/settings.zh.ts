@@ -5,6 +5,8 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETTINGS_ZH: Record<string, string> = {
+  "Usage": "用量",
+  "Browser tool for every agent": "所有代理的浏览器工具",
   "Chat Markdown": "聊天 Markdown",
   "Outside the account": "账户外",
   "Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.": "在该 PC 的 Ovis 中登录此账户后，将改为通过中继连接。",
