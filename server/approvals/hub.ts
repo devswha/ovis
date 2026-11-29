@@ -353,10 +353,10 @@ export class ApprovalHub {
     return this.adapters.has(kind);
   }
 
-  /** Whether the hook of an agent of this kind can answer an approval, not only tell. */
+  /** Whether the hook of an agent of this kind started now can answer an approval, not only tell: none while it is turned off (`wanted`). */
   answers(kind: string): boolean {
     const adapter = this.adapters.get(kind);
-    return adapter !== undefined && adapter.toldOnly !== true;
+    return adapter !== undefined && adapter.toldOnly !== true && this.options.wanted?.(kind) !== false;
   }
 
   /**

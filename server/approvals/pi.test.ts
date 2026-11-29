@@ -8,7 +8,7 @@ import { parsedByPublicPrompt } from "../dialogs/shared.ts";
 import { parseInteractivePrompt } from "../prompt.ts";
 import { permissionDecision } from "./extension.ts";
 import { ApprovalHub } from "./hub.ts";
-import { ALLOW_SESSION_LABEL, piApprovals, piApprovalsWanted } from "./pi.ts";
+import { ALLOW_SESSION_LABEL, piApprovals } from "./pi.ts";
 
 const posix = process.platform !== "win32";
 const roots: string[] = [];
@@ -168,20 +168,17 @@ describe.skipIf(!posix)("pi's approval hook", () => {
     expect(await againAsked).toMatchObject({ block: true });
   });
 
-  it("adds no extension while pi approvals are turned off, by the setting or the server's environment", () => {
+  it("adds no extension while pi approvals are turned off", () => {
     let on = false;
     const hub = new ApprovalHub(join(tempRoot(), "h"), [piApprovals], { wanted: () => on });
     started.push(hub);
     expect(hub.launchArgs("pi", "p1", ["--x"], "1.4.0")).toEqual(["--x"]);
     expect(hub.launchArgs("pi", "p1", undefined, "1.4.0")).toBeUndefined();
+    // nor does Ovis tell another agent a pi it starts answers approvals through a hook
+    expect(hub.answers("pi")).toBe(false);
     on = true;
     expect(hub.launchArgs("pi", "p1", ["--x"], "1.4.0")![0]).toBe("-e");
-    // the shared setting: on until a browser turns it off
-    expect(piApprovalsWanted(undefined, {})).toBe(true);
-    expect(piApprovalsWanted(true, {})).toBe(true);
-    expect(piApprovalsWanted(false, {})).toBe(false);
-    expect(piApprovalsWanted(true, { OVIS_PI_APPROVALS: "0" })).toBe(false);
-    expect(piApprovalsWanted(true, { OVIS_PI_APPROVALS: "1" })).toBe(true);
+    expect(hub.answers("pi")).toBe(true);
   });
 
   it("leaves the dialog alone to answer once the hub gives no decision", async () => {
