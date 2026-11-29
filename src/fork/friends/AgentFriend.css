@@ -38,9 +38,9 @@
 .agent-friend-badge .agent-mark.omp svg > rect { display: none; }
 .agent-friend-badge .agent-mark.claude .agent-mark-glyph { fill: var(--mark-claude); }
 
-/* the mark fills the badge; the max-size keeps a list's own size for its marks (the inbox's tile) from outgrowing it */
-.agent-friend .agent-friend-badge > .agent-mark,
-.agent-friend .agent-friend-badge svg {
+/* the mark fills the badge, over a list's own size for its marks (the inbox's avatar sizes every svg in it) */
+.agent-friend > .agent-friend-badge > .agent-mark,
+.agent-friend > .agent-friend-badge > .agent-mark > svg {
   display: block;
   width: 100%;
   height: 100%;
