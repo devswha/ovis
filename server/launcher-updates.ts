@@ -74,6 +74,8 @@ export function launcherUpdates(env: Env = process.env): SupervisorChannel {
   process.once("SIGTERM", () => { updater.stop(); rustHost.abort(); });
   const ready = updater.initialize().then(async (active) => {
     if (updater.status.managed) dropOtherReleases(stateDir, active?.directory === root ? null : active);
+    // started again after an update failed to start: the status says so as the supervisor's failed install did
+    if (env["OVIS_UPDATE_NOTICE"]) { updater.status = { ...updater.status, phase: "error" }; publish(); }
     await accepted.promise;
     updater.start();
     if (active && active.directory !== root) void installMissingRustHost(active.directory, rustHost.signal);
