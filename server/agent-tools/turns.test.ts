@@ -103,7 +103,9 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     for (const msg of messages.slice(2)) expect(Object.keys(msg.params).sort()).toEqual(["prompt", "sessionId"]);
     expect(await call("stop", { session })).toMatchObject({ stopped: true });
     const audit = readFileSync(join(dir, "tools/audit.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s));
-    expect(audit.map(row => row.verb).sort()).toEqual(["close", "open", "send", "send", "turn", "turn"]);
+    // an ovis-harness/0 caller's rows keep its own verbs, as before fap/1
+    expect(audit.map(row => row.verb).sort()).toEqual(["send", "send", "start", "stop", "turn", "turn"]);
+    expect(await call("stop", { session })).toMatchObject({ error: { code: "unknown_session" } });
     expect(new Set(audit.map(row => row.id)).size).toBe(audit.length);
     expect(audit.every(row => row.via === "acp" && row.principal === "agent")).toBeTrue();
   });

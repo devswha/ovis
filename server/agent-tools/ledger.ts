@@ -96,7 +96,8 @@ export class Ledger {
   begin(intent: Launch): void { this.launches.set(intent.run, intent); this.saveLaunches(); }
   finish(run: string): void { if (this.launches.delete(run)) this.saveLaunches(); }
   private saveLaunches(): void { writePrivate(join(this.dir, "launches.json"), JSON.stringify([...this.launches.values()])); }
-  audit(row: ToolChild, verb: "open" | "close" | "send" | "answer" | "interrupt" | "turn", turn: number | null, end: string | null = null): AuditRecord {
+  /** `start` and `stop` are an ovis-harness/0 caller's own names for open and close, kept in its rows as before */
+  audit(row: ToolChild, verb: "open" | "close" | "start" | "stop" | "send" | "answer" | "interrupt" | "turn", turn: number | null, end: string | null = null): AuditRecord {
     return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
       run: row.starter, parent: row.parent, child: row.terminal, machine: "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end });
   }

@@ -3,7 +3,7 @@ import { HARNESS_LIMITS, answer, isRecord, refuse } from "../../../shared/harnes
 import { parseVersion } from "../../../shared/agent-catalog.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared/launch-rules.ts";
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
-import { terminalWire } from "../../../shared/agent-descriptions.ts";
+import { modeHeld, terminalWire } from "../../../shared/agent-descriptions.ts";
 import { childTier } from "../harnesses.ts";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
@@ -23,17 +23,12 @@ export const FAP_LABEL = "ovis.fap";
 /** the child's own run, which RunStore.reconcile finds again after a restart */
 export const FAP_RUN_LABEL = "ovis.fap-run";
 /**
- * What the terminal wire knows of each agent it may open for an agent caller (FAP design 1.10, open decision 4: only an
- * agent whose ordinary mode is pinned at launch). Claude Code: `--permission-mode default`, which its hook reports back
- * on every event, so a send is refused once the session's mode is another; `/`, `!` and `#` begin its own commands.
- */
-/**
  * The terminal wire of `kind` from its description file (shared/agents), where an agent caller may have it: its
  * ordinary mode pinned by its launch, told by its hook, or absent (FAP open decision 4); null for any other agent.
  */
 function wireOf(kind: string): TerminalWire | null {
   const wire = terminalWire(kind);
-  return wire && (wire.mode.pinned !== undefined || wire.mode.told_by !== undefined || wire.mode.none === true) ? wire : null;
+  return wire && modeHeld(wire) ? wire : null;
 }
 /** how long an opened TUI has to report its first status before the open fails */
 const READY_MS = 45_000;
@@ -116,7 +111,7 @@ interface TerminalDriverOptions {
    * Readies the TUI's input box before a send (server/core/composer.ts freeClaudeBox): `sent` is the task our own interrupt
    * just cancelled, which Claude puts back and which may then be cleared; any other text there throws. Tests give their own.
    */
-  readonly freeInput?: (paneId: string, kind: string, sent: string | null) => Promise<void>;
+  readonly freeInput?: (paneId: string, kind: string, sent: string | null, mayType: () => boolean) => Promise<void>;
   /** the guards a send and an interrupt pass; tests take one out at a time (G12) */
   readonly guards?: { readonly send?: readonly Guard<SendCheck>[]; readonly interrupt?: readonly Guard<InterruptCheck>[] };
 }
@@ -226,10 +221,10 @@ export class TerminalDriver implements SessionDriver {
 
   private async freeInput(row: ToolChild, last: ToolChild["turns"][number] | undefined): Promise<Refusal | null> {
     if (!this.options.freeInput) return null;
-    try { await this.options.freeInput(row.terminal, row.harness, last?.end === "cancelled" ? last.term?.text ?? null : null); return null; }
+    try { await this.options.freeInput(row.terminal, row.harness, last?.end === "cancelled" ? last.term?.text ?? null : null, () => !row.held); return null; }
     catch (error) {
       const code = error instanceof Error && "code" in error ? String(error.code) : "";
-      if (code === "input_draft") return refuse("taken_over", "The agent's input box holds text a person typed: it is theirs until they send or clear it.");
+      if (code === "taken_over" || code === "input_draft") return refuse("taken_over", "The agent's input box holds text a person typed: it is theirs until they send or clear it.");
       if (code === "rewind_dialog_open" || code === "agent_blocked") return refuse("waiting_human", "A person must answer the child first.");
       return refuse("unavailable", "The agent's input box could not be read. Read the child before sending again.");
     }
@@ -244,11 +239,11 @@ export class TerminalDriver implements SessionDriver {
   /** Drops what was told of a session that closed. */
   forget(session: string): void { this.told.delete(session); }
 
-  /** Writes a turn's end once, with its audit row and event. */
   private server(row: ToolChild): AgentServer | null {
     return row.sdk && terminalWire(row.harness)?.sdk === "codex-server" ? this.options.servers?.codex ?? null : null;
   }
 
+  /** Writes a turn's end once, with its audit row and event. */
   private ended(row: ToolChild, turn: ToolChild["turns"][number], stop: string, from: "sdk" | "hook" | "terminal", strong: boolean): void {
     const term = turn.term!;
     turn.end = stop; term.end_from = from; term.turn_end = strong ? "strong" : "weak";
@@ -475,7 +470,15 @@ export class TerminalDriver implements SessionDriver {
   private async settle(row: ToolChild, turn: ToolChild["turns"][number], t: Terminal): Promise<boolean> {
     const term = turn.term;
     if (turn.end !== null) return true;
-    if (!term || turn.seq === null) return false;
+    if (!term) return false;
+    // a send hc never confirmed (it failed, or no answer came): once hc moved past it and rests, or nothing came of it
+    // within the hook's grace, the turn is over as far as anyone can tell, so the next task is not refused for ever
+    if (turn.seq === null) {
+      const resting = t.status?.state === "idle" || t.status?.state === "done";
+      if (!resting || this.options.now() - term.at < HOOK_GRACE_MS) return false;
+      this.ended(row, turn, "unknown", "terminal", false);
+      return true;
+    }
     // a turn sent as data ends by the server's word for that turn while it is connected; lower sources only once it went
     if (term.sdk && !term.sdk_lost && this.server(row)?.serving(row.terminal)) return false;
     const state = t.status?.state ?? null;

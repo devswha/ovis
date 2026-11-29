@@ -494,3 +494,16 @@ describe("a Codex child on its own server", () => {
     expect(plain.ref(row)).toMatchObject({ tier: "B" });
   });
 });
+
+describe("a send hc never confirmed", () => {
+  it("leaves the session busy only until hc rests past the hook's grace, then the next task goes", async () => {
+    const row = await opened();
+    core.sendAnswer = new Error("hc did not answer");
+    expect(await driver.send(row, { task: "one" })).toMatchObject({ error: { code: "unavailable" } });
+    core.sendAnswer = { turn: 0, status: "idle", started: true };
+    expect(await driver.send(row, { task: "two" })).toMatchObject({ error: { code: "busy" } });
+    now += 15_000;
+    expect(await driver.send(row, { task: "two" })).toMatchObject({ kind: "accepted", turn_id: `${row.id}.2` });
+    expect(row.turns[0]).toMatchObject({ end: "unknown", term: { end_from: "terminal", turn_end: "weak" } });
+  });
+});

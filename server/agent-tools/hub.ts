@@ -48,7 +48,7 @@ interface Options extends ViewOptions {
   readonly which?: (binary: string) => string | null;
   readonly conversation?: (paneId: string) => Promise<readonly ConversationTurn[]>;
   /** readies a terminal child's input box before a send (the core's freeClaudeInput); none in tests that need none */
-  readonly freeInput?: (paneId: string, kind: string, sent: string | null, deadline: number) => Promise<void>;
+  readonly freeInput?: (paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean) => Promise<void>;
   /** the agents' own servers Ovis runs beside their TUIs, the terminal wire's rank (a) sources */
   readonly servers?: { readonly codex?: AgentServer };
 }
@@ -89,7 +89,7 @@ export class AgentToolHub {
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
-      ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS) }),
+      ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null, mayType: () => boolean) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS, mayType) }),
       ...(options.servers && { servers: options.servers }),
       // a fixture recording run (drivers/contract.test.ts): every fact the terminal wire sees, one JSON line each
       ...(process.env["OVIS_FAP_TRACE"] && { trace: (entry: TraceEntry) => appendFileSync(process.env["OVIS_FAP_TRACE"]!, `${JSON.stringify(entry)}\n`, { mode: 0o600 }) }) });
@@ -300,7 +300,8 @@ export class AgentToolHub {
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
     const driver = this.driverOf(row);
     // a child that ended by itself is still closed by its parent: its row, token and events end with it
-    if (!(await driver.ready(row, signal))) return verb === "close" ? this.drop(row) : refuse("unknown_session", "The child has ended.");
+    // (an ovis-harness/0 stop answered unknown_session there, and still does)
+    if (!(await driver.ready(row, signal))) return verb === "close" && !call.legacy ? this.drop(row) : refuse("unknown_session", "The child has ended.");
     if (!allowed()) return deny();
     if (verb === "read") {
       if (args.what === "state" || args.wait_s !== undefined) {
@@ -326,12 +327,12 @@ export class AgentToolHub {
       if (verb === "send") return isRecord(args.answer) ? driver.answer(row, args.answer) : driver.send(row, args);
       const refused = await driver.close(row, signal);
       if (refused) return refused;
-      return this.drop(row);
+      return this.drop(row, call.legacy === "stop" ? "stop" : "close");
     });
   }
   /** Drops a closed child: its audit row, its row and token, and its session_closed unless its end already told it. */
-  private drop(row: ToolChild) {
-    const record = this.ledger.audit(row, "close", null);
+  private drop(row: ToolChild, verb: "close" | "stop" = "close") {
+    const record = this.ledger.audit(row, verb, null);
     if (!this.closedBy.has(row.terminal)) this.events.emit({ session: row.terminal, type: "session_closed" });
     this.ledger.children.delete(row.terminal); this.ledger.save(); this.runs.revoke(row.run);
     this.terminal.forget(row.terminal);
@@ -373,7 +374,7 @@ export class AgentToolHub {
         sent = Math.max(sent, event.seq);
       };
       const off = this.events.listen(event => { if (live) deliver(event); else queued.push(event); });
-      const beat = setInterval(() => { if (!auth()) end(); else write(answer("heartbeat", { epoch: this.events.epoch, seq: this.events.seq })); }, HEARTBEAT_MS);
+      let beat: ReturnType<typeof setInterval> | undefined;
       signal.addEventListener("abort", () => end(), { once: true });
       try {
         const missed = this.events.since(after);
@@ -390,6 +391,8 @@ export class AgentToolHub {
         }
         live = true;
         for (const event of queued.splice(0)) deliver(event);
+        // only once the stream began with missed or its replay: a heartbeat is never the first line
+        beat = setInterval(() => { if (!auth()) end(); else write(answer("heartbeat", { epoch: this.events.epoch, seq: this.events.seq })); }, HEARTBEAT_MS);
         if (signal.aborted || !auth()) end();
         await ended;
       } finally {
@@ -443,11 +446,11 @@ export class AgentToolHub {
     }
     if (isRefusal(opened)) return opened;
     const row = opened;
-    const receipt = receiptOf(this.ledger.audit(row, "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
+    const receipt = receiptOf(this.ledger.audit(row, legacy ? "start" : "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
     if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) {
       key.cancel();
       // nothing may outlive a grant that changed while it started
-      if (!(await driver.close(row, signal).catch(() => refuse("unavailable", "")))) { this.ledger.audit(row, "close", null); this.ledger.children.delete(row.terminal); this.ledger.save(); }
+      if (!(await driver.close(row, signal).catch(() => refuse("unavailable", "")))) { this.ledger.audit(row, legacy ? "stop" : "close", null); this.ledger.children.delete(row.terminal); this.ledger.save(); }
       return refuse("not_granted", "The grant changed while starting.");
     }
     key.bind({ self: row.terminal, depth: run.depth + 1, root: run.root, harness: kind, started_by: run.id });

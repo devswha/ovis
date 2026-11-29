@@ -7,7 +7,7 @@ import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
 import { Ledger } from "../ledger.ts";
 import { RunStore, type Run } from "../runs.ts";
 import { TerminalDriver, type TraceEntry } from "./terminal.ts";
-import { AGENT_DESCRIPTIONS, terminalWire } from "../../../shared/agent-descriptions.ts";
+import { AGENT_DESCRIPTIONS, modeHeld, terminalWire } from "../../../shared/agent-descriptions.ts";
 
 /**
  * One contract script against the terminal wire, per recorded agent version (fixtures/terminal, FAP design 8): the
@@ -34,7 +34,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "fap-contract-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 it("has a recorded fixture for every agent with a terminal wire an agent may open", () => {
-  const openable = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => { const mode = terminalWire(id)?.mode; return mode && (mode.pinned ?? mode.told_by ?? mode.none) !== undefined; });
+  const openable = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => { const wire = terminalWire(id); return wire !== null && modeHeld(wire); });
   expect(FIXTURES.map(fixture => fixture.harness).sort()).toEqual(openable.sort());
 });
 

@@ -36,7 +36,8 @@ export class AcpDriver implements SessionDriver {
       const row = options.ledger.children.get(child.terminal);
       if (row?.id === child.id && (child.client.keeperGone || child.client.agentGone)) {
         options.runs.revoke(row.run);
-        if (child.client.keeperGone) { this.turns.forget(child); return; }
+        // the keeper went: its watch goes too, after the session's end is told
+        if (child.client.keeperGone) { this.turns.tellClosed(row); this.turns.forget(child); return; }
       }
       this.turns.watch(child);
     });

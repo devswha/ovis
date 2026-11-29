@@ -3,7 +3,7 @@ import type { PaneContext, SessionSnapshot } from "../../shared/protocol.ts";
 import type { DeviceStore } from "../devices.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import { acpPrompt } from "../approvals/acp.ts";
-import { ping } from "../herdr/client.ts";
+import { ping, HerdrError } from "../herdr/client.ts";
 import { windowsControlBinary } from "../windows-control.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import type { PreferenceStore } from "../preferences.ts";
@@ -138,8 +138,10 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
      * Readies an agent's input box for a send that is not the chat's (a FAP terminal child): for Claude Code, `sent` is
      * that sender's own last message, whose copy Claude put back may be cleared; any other text there throws input_draft.
      */
-    freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number): Promise<void> {
-      return kind === "claude" ? freeClaudeBox(paneId, false, () => {}, deadline, false, sent) : freeAgentInput(paneId, kind);
+    freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
+      // asked before each key it presses: a person who took the child over meanwhile stops it
+      const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
+      return kind === "claude" ? freeClaudeBox(paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);

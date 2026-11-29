@@ -59,10 +59,7 @@ export class ChildTurns {
       // with the keeper gone the state reads "working" for want of facts: no event says so
       if (row && row.id === child.id && client.connected) this.tell(row, childState(child, row));
       // the agent or its keeper ended by itself: the session is over, as a close would end it
-      if (row && row.id === child.id && (client.agentGone || client.keeperGone) && !this.closed.has(row.terminal)) {
-        this.closed.add(row.terminal);
-        this.events?.emit({ session: row.terminal, type: "session_closed" });
-      }
+      if (row && row.id === child.id && (client.agentGone || client.keeperGone)) this.tellClosed(row);
       if (!row || row.id !== child.id || !turn || turn.end !== null || turn.seq === null || turn.seq !== client.turnSequence || !client.connected || !client.turn || client.turn.running) return;
       turn.end = harnessStopReason(client.turn.stopReason ?? (client.agentGone ? "gone" : "unknown"));
       this.ledger.audit(row, "turn", turn.n, turn.end);
@@ -71,6 +68,12 @@ export class ChildTurns {
     };
     this.watches.set(child, child.client.onChange(change));
     change();
+  }
+  /** The session_closed of a child whose agent or keeper ended by itself, once. */
+  tellClosed(row: ToolChild): void {
+    if (this.closed.has(row.terminal)) return;
+    this.closed.add(row.terminal);
+    this.events?.emit({ session: row.terminal, type: "session_closed" });
   }
   /** A state event, once per change of the state a parent would read (no question text: events carry facts only). */
   private tell(row: ToolChild, state: SessionState): void {

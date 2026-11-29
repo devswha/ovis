@@ -445,8 +445,11 @@ export class ApprovalHub {
    */
   rebind(from: string, to: string): void {
     for (const launch of this.launches.values()) if (launch.paneId === from) launch.paneId = to;
-    const context = this.contexts.get(from);
-    if (context !== undefined) { this.contexts.delete(from); this.contexts.set(to, context); }
+    // what the hook told before the address was known (its mode, its session) is the terminal's too
+    for (const told of [this.contexts, this.modes, this.sessions] as Map<string, unknown>[]) {
+      const value = told.get(from);
+      if (value !== undefined) { told.delete(from); told.set(to, value); }
+    }
     // a request held before the terminal's address was known (a Codex server comes up beside its TUI) shows there now
     const held = this.pending.get(from);
     if (held !== undefined) {

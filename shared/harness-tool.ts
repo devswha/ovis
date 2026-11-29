@@ -1,5 +1,5 @@
 import schema from "./harness-contract.schema.json";
-import { AGENT_DESCRIPTIONS, acpWire, terminalWire } from "./agent-descriptions.ts";
+import { AGENT_DESCRIPTIONS, acpWire, modeHeld, terminalWire } from "./agent-descriptions.ts";
 
 /** The FAP calls: discovery plus the five session calls. */
 export const TOOL_SCHEMAS = schema.tools;
@@ -27,10 +27,7 @@ export const ACP_LAUNCH_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.filter
  * Harness kinds an agent may open as their real TUI: the description files with a `terminal` wire whose ordinary mode
  * the launch pins, a hook tells, or which has none (FAP open decision 4). A wire with neither is a person's TUI only.
  */
-export const TERMINAL_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => {
-  const mode = terminalWire(id)?.mode;
-  return mode !== undefined && (mode.pinned !== undefined || mode.told_by !== undefined || mode.none === true);
-});
+export const TERMINAL_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => { const wire = terminalWire(id); return wire !== null && modeHeld(wire); });
 /** Every kind an agent may be granted, by either wire. */
 export const CALLABLE_HARNESSES: readonly string[] = [...new Set([...ACP_LAUNCH_HARNESSES, ...TERMINAL_HARNESSES])];
 /**

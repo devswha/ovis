@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { isBrowserToolAgent } from "../../shared/browser-tools.ts";
 import { UNASKED_HARNESSES } from "../../shared/harness-tool.ts";
-import { acpWire, terminalWire } from "../../shared/agent-descriptions.ts";
+import { acpWire, modeHeld, terminalWire } from "../../shared/agent-descriptions.ts";
 import { meetsMinVersion } from "../../shared/agent-catalog.ts";
 import type { Capabilities, SessionRef, VersionWindow } from "../../shared/harness-contract.generated.ts";
 import type { ConversationResponse } from "../../shared/protocol.ts";
@@ -106,7 +106,7 @@ export function childTier(kind: string, drive: "acp" | "terminal", version: stri
 /** Whether Ovis can open `kind` as its real TUI for an agent here: a terminal wire whose mode is pinned, told or absent, and its binary. */
 export function terminalOpens(kind: string): boolean {
   const wire = terminalWire(kind);
-  return wire !== null && (wire.mode.pinned !== undefined || wire.mode.told_by !== undefined || wire.mode.none === true) && onPath(wire.launch.binary) !== null;
+  return wire !== null && modeHeld(wire) && onPath(wire.launch.binary) !== null;
 }
 
 /**
