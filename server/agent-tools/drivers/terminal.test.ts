@@ -50,7 +50,7 @@ class FakeCore implements FapCore {
 const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
-let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents;
+let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[];
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
   held: () => held,
@@ -60,7 +60,7 @@ const approvals: TerminalApprovals = {
 };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-term-"));
-  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = [];
+  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = []; draft = null; cleared = [];
   events = new FapEvents();
   driver = make();
   run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
@@ -68,7 +68,13 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]) {
   return new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
-    approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }) });
+    approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
+    // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
+    freeInput: async (_pane, sent) => {
+      if (draft === null) return;
+      if (draft !== sent) throw Object.assign(new Error("draft"), { code: "input_draft" });
+      cleared.push(draft); draft = null;
+    } });
 }
 const open = async (args: Record<string, unknown> = {}) => {
   const key = runs.reserve(1);
@@ -278,6 +284,25 @@ describe("interrupt", () => {
   });
 });
 
+describe("the input box", () => {
+  it("is emptied of the task our own interrupt put back, and a person's draft there is theirs", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "count to a million" });
+    core.report(row.terminal, "working", 0);
+    await driver.interrupt(row, undefined);
+    core.report(row.terminal, "idle", 1);
+    draft = "count to a million";
+    expect(await driver.send(row, { task: "next" })).toMatchObject({ kind: "accepted" });
+    expect(cleared).toEqual(["count to a million"]);
+    draft = "count to a million";
+    core.report(row.terminal, "done", 2);
+    driver.hookTurn(row.terminal, { turn: "began", prompt: "p2" }); driver.hookTurn(row.terminal, { turn: "ended", prompt: "p2" });
+    mode = "default";
+    expect(await driver.send(row, { task: "third" })).toMatchObject({ error: { code: "taken_over" } });
+    expect(core.sent.map(s => s.text)).toEqual(["count to a million", "next"]);
+  });
+});
+
 describe("a person takes over (G9)", () => {
   it("once a person typed into the child, the parent can neither send, interrupt nor close", async () => {
     const row = await opened();
@@ -325,6 +350,7 @@ describe("every guard of the terminal wire is needed (G12)", () => {
     turn_running: async () => { const row = await opened(); await driver.send(row, { task: "hi" }); return { row, args: { task: "next" } }; },
     not_at_prompt: async () => { const row = await opened(); core.report(row.terminal, "working", 0); return { row, args: { task: "hi" } }; },
     mode_changed: async () => { const row = await opened(); mode = "acceptEdits"; return { row, args: { task: "hi" } }; },
+    input_draft: async () => { const row = await opened(); draft = "a person's half-typed words"; return { row, args: { task: "hi" } }; },
     mode_unknown: async () => {
       const row = await opened();
       await driver.send(row, { task: "hi" });

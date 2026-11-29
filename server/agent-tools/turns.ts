@@ -55,7 +55,8 @@ export class ChildTurns {
         row.held = client.holdGeneration !== null;
         this.ledger.save();
       }
-      if (row && row.id === child.id) this.tell(row, childState(child, row));
+      // with the keeper gone the state reads "working" for want of facts: no event says so
+      if (row && row.id === child.id && client.connected) this.tell(row, childState(child, row));
       if (!row || row.id !== child.id || !turn || turn.end !== null || turn.seq === null || turn.seq !== client.turnSequence || !client.connected || !client.turn || client.turn.running) return;
       turn.end = harnessStopReason(client.turn.stopReason ?? (client.agentGone ? "gone" : "unknown"));
       this.ledger.audit(row, "turn", turn.n, turn.end);

@@ -11,6 +11,7 @@ import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
+import { freeClaudeBox } from "../core/composer.ts";
 import type { HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, RunStore, type Run } from "./runs.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
@@ -27,6 +28,8 @@ import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
 
 /** event streams one run may hold open at once */
 const STREAMS_PER_RUN = 4;
+/** how long a terminal send may spend readying the TUI's input box */
+const FREE_INPUT_MS = 20_000;
 /** a line on an open stream that says it is alive, as hc's own stream does */
 const HEARTBEAT_MS = 15_000;
 
@@ -45,6 +48,7 @@ interface Options extends ViewOptions {
   /** where the terminal wire finds an agent's program; tests give their own */
   readonly which?: (binary: string) => string | null;
   readonly conversation?: (paneId: string) => Promise<readonly ConversationTurn[]>;
+  readonly freeInput?: (paneId: string, sent: string | null) => Promise<void>;
 }
 const PANE_CALL_FIELDS = new Set(["contract", "id", "principal", "pane_hint", "verb", "args"]);
 const hcPanes: PaneReader = {
@@ -78,7 +82,8 @@ export class AgentToolHub {
       tools: tokenFile => this.command(tokenFile), address: this.address, signInNeeded: this.view.signInNeeded, events: this.events });
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
-      approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events });
+      approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
+      freeInput: options.freeInput ?? ((pane, sent) => freeClaudeBox(pane, false, () => {}, Date.now() + FREE_INPUT_MS, false, sent)) });
     this.settingsChanged();
     if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
   }
@@ -182,13 +187,15 @@ export class AgentToolHub {
   private async paneCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
     const { verb, args, pane_hint: hint } = input;
     if (input.principal !== "pane" || Object.keys(input).some(k => !PANE_CALL_FIELDS.has(k)) || (hint !== undefined && (typeof hint !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(hint)))) return refuse("bad_request", "Invalid pane call.");
-    if (verb !== "scope" && !this.parse(contract, verb, args)) return refuse("bad_request", "Invalid or unexpected argument.");
+    const stream = contract === FAP_CONTRACT && verb === "events";
+    if (verb !== "scope" && !(stream ? validArgs(STREAM_SCHEMAS.events, args) : this.parse(contract, verb, args))) return refuse("bad_request", "Invalid or unexpected argument.");
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
     if (this.setting.level === "off") return refuse("tools_off", "Agent tools are off.");
     if (this.setting.level !== "start") return refuse("not_granted", "Let agents call other agents is off in Ovis.");
     const began = this.now();
     const peer = socketPeer(socket);
     if (!peer) return refuse("not_granted", "This process could not be traced to a pane.");
+    let kept = false;
     try {
       const before = this.runs.knownPaneRuns();
       const proof = await provePane(peer, hint, this.options.panes ?? hcPanes);
@@ -200,8 +207,12 @@ export class AgentToolHub {
       if (signal.aborted || this.closed || this.setting.level !== "start") return refuse("not_granted", "The grant changed.");
       const run = this.runs.bindPane(key);
       const auth = () => !signal.aborted && !this.closed && this.setting.level === "start" && stillIn(peer, key) && this.runs.hasPaneRun(run.id);
-      return await this.act(run, auth, () => refuse("not_granted", "This pane's run has ended."), contract, verb, args, signal, began);
-    } finally { peer.close(); }
+      const reply = await this.act(run, auth, () => refuse("not_granted", "This pane's run has ended."), contract, verb, args, signal, began);
+      if (!(reply instanceof LineStream)) return reply;
+      // a stream checks the caller's process before every line, so the pinned process lives as long as the stream
+      kept = true;
+      return new LineStream(async (write, ended) => { try { await reply.run(write, ended); } finally { peer.close(); } });
+    } finally { if (!kept) peer.close(); }
   }
   private async act(run: Run, auth: () => unknown, deny: () => Refusal, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
     if (!this.runs.takeCall(run.id, this.now())) return refuse("rate_limited", "Too many calls in the past minute.");

@@ -58,6 +58,11 @@ interface TerminalDriverOptions {
   readonly conversation: (paneId: string) => Promise<readonly ConversationTurn[]>;
   readonly answerGraceMs?: number;
   readonly events?: FapEvents;
+  /**
+   * Readies the TUI's input box before a send (server/core/composer.ts freeClaudeBox): `sent` is the task our own interrupt
+   * just cancelled, which Claude puts back and which may then be cleared; any other text there throws. Tests give their own.
+   */
+  readonly freeInput?: (paneId: string, sent: string | null) => Promise<void>;
   /** the guards a send and an interrupt pass; tests take one out at a time (G12) */
   readonly guards?: { readonly send?: readonly Guard<SendCheck>[]; readonly interrupt?: readonly Guard<InterruptCheck>[] };
 }
@@ -73,6 +78,8 @@ interface SendCheck {
   readonly row: ToolChild; readonly task: string; readonly agent: typeof AGENTS[string] & object; readonly t: Terminal | null;
   readonly last: ToolChild["turns"][number] | undefined; readonly duplicate: ToolChild["turns"][number] | undefined; readonly now: number;
   readonly approvals: TerminalApprovals | null; readonly settled: () => boolean | Promise<boolean>;
+  /** empties the TUI's input box of the task our own interrupt put back, or refuses over any other text there */
+  readonly freeInput: () => Promise<Refusal | null>;
 }
 interface InterruptCheck {
   readonly row: ToolChild; readonly t: Terminal; readonly last: ToolChild["turns"][number] | undefined; readonly turn_id: string | null;
@@ -97,6 +104,8 @@ export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
   { id: "turn_running", stage: "after", check: async c => c.last && c.last.end === null && !(await c.settled()) ? refuse("busy", "The child's turn is still running.") : null },
   { id: "not_at_prompt", stage: "after", check: c => c.t?.status?.state !== "idle" && c.t?.status?.state !== "done" ? refuse("busy", "The child is not at its prompt.") : null },
   { id: "mode_changed", stage: "after", check: c => { const told = c.approvals?.toldMode(c.row.terminal); return told && told.mode !== c.agent.mode ? refuse("not_granted", "Child permission mode changed.") : null; } },
+  // last: Claude puts an interrupted task back into its input box, and anything left there would join what is typed next
+  { id: "input_draft", stage: "after", check: c => c.freeInput() },
   // a hook tells the mode with every prompt; once one began, a mode no hook tells (the hub restarted) is not a known one
   { id: "mode_unknown", stage: "after", check: c => c.approvals && !c.approvals.toldMode(c.row.terminal) && c.row.turns.some(x => x.term?.began != null)
     ? refuse("not_granted", "The child's permission mode can no longer be confirmed.") : null },
@@ -151,6 +160,17 @@ export class TerminalDriver implements SessionDriver {
     if (this.told.get(row.terminal) === word) return;
     this.told.set(row.terminal, word);
     this.options.events?.emit({ session: row.terminal, type: "state", state });
+  }
+
+  private async freeInput(row: ToolChild, last: ToolChild["turns"][number] | undefined): Promise<Refusal | null> {
+    if (!this.options.freeInput) return null;
+    try { await this.options.freeInput(row.terminal, last?.end === "cancelled" ? last.term?.text ?? null : null); return null; }
+    catch (error) {
+      const code = error instanceof Error && "code" in error ? String(error.code) : "";
+      if (code === "input_draft") return refuse("taken_over", "The agent's input box holds text a person typed: it is theirs until they send or clear it.");
+      if (code === "rewind_dialog_open" || code === "agent_blocked") return refuse("waiting_human", "A person must answer the child first.");
+      return refuse("unavailable", "The agent's input box could not be read. Read the child before sending again.");
+    }
   }
 
   /** Writes a turn's end once, with its audit row and event. */
@@ -256,7 +276,8 @@ export class TerminalDriver implements SessionDriver {
     const t = await this.options.core.get(row.terminal);
     const last = row.turns.at(-1);
     const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
-      approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t) };
+      approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
+      freeInput: () => this.freeInput(row, last) };
     const guards = this.options.guards?.send ?? SEND_GUARDS;
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
