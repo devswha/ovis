@@ -1,5 +1,5 @@
 /**
- * Read aloud: one agent reply at a time is spoken by the server's Kokoro (shared/speech.ts). The reply loses what
+ * Read aloud: one agent reply at a time is spoken by the server's Pocket TTS (shared/speech.ts). The reply loses what
  * a voice should not read (code, tables, links' addresses, markdown marks) and is cut into stretches that grow from
  * one sentence. The server makes a few stretches ahead while earlier ones play, and each is scheduled to start the
  * moment the one before ends, so speech starts after the first sentence and runs without breaks. Pausing freezes

@@ -1,77 +1,146 @@
 /**
- * Read aloud (shared/speech.ts): Kokoro-82M turns a stretch of an agent's reply into WAV on this machine, free and
- * offline. Nothing is installed or loaded until the first request: kokoro-js (about 400 MB with ONNX Runtime) goes
- * into the state directory then, and its model (about 330 MB) beside it, so a server nobody listens to never pays
- * for either. The model leaves memory after a quiet spell and requests take turns, sparing a small machine's CPU.
+ * Read aloud (shared/speech.ts): Kyutai's Pocket TTS turns a stretch of an agent's reply into WAV on this machine,
+ * free and offline. Nothing is downloaded or started until the first request: the engine is one standalone binary
+ * (no Python) that goes into the state directory then, with its model weights beside it (HF_HOME points there, so
+ * removing the folder removes everything). It runs as `pocket-tts serve` on a loopback port while read aloud is in
+ * use, so the model loads once, and is stopped after a quiet spell; requests take turns, sparing a small machine's CPU.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { SPEECH_MAX_CHARS, SPEECH_VOICES, type SpeechVoice } from "../../shared/speech.ts";
 import { errorResponse, isJsonObject, jsonResponse, setRequestRoute } from "../http.ts";
 
-const KOKORO_VERSION = "1.2.1";
-const MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
-// fp32 speaks about half again as fast as q8 on a CPU, for 300 MB more memory while loaded
-const DTYPE = "fp32";
-const SPEED = 1.15;
+const RELEASE = "v4.0.1";
+const VERSION = "3.3.0";
+const LANGUAGE = "english_drifting_26-09";
 const IDLE_MS = 10 * 60_000;
+// the first start downloads the model weights (about 200 MB) before it listens
+const START_TIMEOUT_MS = 10 * 60_000;
 
-/** What reading aloud needs from Kokoro; tests pass their own. */
+/** Release archives by `platform-arch`, with the sha256 each must have (x86 builds need AVX2). */
+const ARCHIVES: Record<string, { triple: string; ext: string; sha256: string }> = {
+  "linux-x64": { triple: "x86_64-unknown-linux-gnu", ext: "tar.gz", sha256: "9abff0aa138a804e44052952d8c3bdaae247fb267ca8f4b83fe178897d1a0559" },
+  "linux-arm64": { triple: "aarch64-unknown-linux-gnu", ext: "tar.gz", sha256: "2b9a727bffd86ea6d73370d675cbd91a7db118f11b7f5a60343c2d5da12b187a" },
+  "darwin-x64": { triple: "x86_64-apple-darwin", ext: "tar.gz", sha256: "f04baa94d4fc47a689cc9f11ca2b0ba869dc002f9e78e15d387c6ecaeb1d654b" },
+  "darwin-arm64": { triple: "aarch64-apple-darwin", ext: "tar.gz", sha256: "ee9ca6c7c000ee72c5846e3a8ba01d08f56636d94a614d2259c3f12b8fd69afa" },
+  "win32-x64": { triple: "x86_64-pc-windows-msvc", ext: "zip", sha256: "98753041f2e65744b989776f87bccb93f1f574a08afe1890c5427ec94cd6309c" },
+};
+
+/** What reading aloud needs from the engine; tests pass their own. */
 export interface SpeechEngine {
   wav(text: string, voice: SpeechVoice): Promise<ArrayBuffer>;
   dispose(): Promise<void>;
 }
 
-interface KokoroModule {
-  KokoroTTS: { from_pretrained(model: string, options: { dtype: string; device: string }): Promise<{
-    generate(text: string, options: { voice: string; speed: number }): Promise<{ audio: Float32Array; sampling_rate: number }>;
-    model: { dispose(): Promise<unknown> };
-  }> };
+/** The server streams its WAV with placeholder sizes (2 GB) in the header; write the real ones so any decoder accepts it. */
+export function sizedWav(wav: ArrayBuffer): ArrayBuffer {
+  if (wav.byteLength < 44) throw new Error("the speech engine answered with no audio");
+  const view = new DataView(wav);
+  view.setUint32(4, wav.byteLength - 8, true);
+  view.setUint32(40, wav.byteLength - 44, true);
+  return wav;
 }
 
-/** 16-bit PCM WAV, which every browser decodes; Kokoro's own toWav() writes 32-bit float, twice the bytes. */
-export function pcmWav(samples: Float32Array, rate: number): ArrayBuffer {
-  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
-  const ascii = (at: number, text: string) => { for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i)); };
-  ascii(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); ascii(8, "WAVE");
-  ascii(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  ascii(36, "data"); view.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i]!)) * 0x7fff, true);
-  return view.buffer;
+/** Downloads the pinned release into `<dir>/<release name>` once, checking its sha256, and returns the binary's path. */
+async function installBinary(dir: string): Promise<string> {
+  const archive = ARCHIVES[`${process.platform}-${process.arch}`];
+  if (!archive) throw new Error(`read aloud has no Pocket TTS build for ${process.platform} ${process.arch}`);
+  const name = `pocket-tts-${VERSION}-${archive.triple}`;
+  const binary = join(dir, name, name, process.platform === "win32" ? "pocket-tts.exe" : "pocket-tts");
+  if (existsSync(binary)) return binary;
+  const response = await fetch(`https://github.com/kyutai-labs/pocket-tts/releases/download/${RELEASE}/${name}.${archive.ext}`);
+  if (!response.ok) throw new Error(`downloading Pocket TTS failed: HTTP ${response.status}`);
+  const bytes = await response.arrayBuffer();
+  const sha256 = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+  if (sha256 !== archive.sha256) throw new Error(`Pocket TTS download does not match its pinned sha256 (got ${sha256})`);
+  // unpacked beside the final folder and renamed into place, so a half-unpacked install is never mistaken for a whole one
+  const partial = join(dir, `${name}.partial`);
+  rmSync(partial, { recursive: true, force: true });
+  mkdirSync(partial, { recursive: true });
+  const file = join(partial, `archive.${archive.ext}`);
+  writeFileSync(file, new Uint8Array(bytes));
+  const unpack = Bun.spawn(["tar", "-xf", file, "-C", partial], { stdout: "ignore", stderr: "pipe" });
+  if (await unpack.exited !== 0) throw new Error(`unpacking Pocket TTS failed: ${(await new Response(unpack.stderr).text()).trim().slice(-300)}`);
+  rmSync(file);
+  renameSync(partial, join(dir, name));
+  return binary;
 }
 
-/** Installs kokoro-js under `dir` on first use (with the bun running this server), then loads the model. */
-async function loadKokoro(dir: string): Promise<SpeechEngine> {
-  const entry = join(dir, "node_modules/kokoro-js/dist/kokoro.js");
-  if (!existsSync(entry)) {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ private: true, dependencies: { "kokoro-js": KOKORO_VERSION } }));
-    const install = Bun.spawn([process.execPath, "install", "--production"], { cwd: dir, stdout: "ignore", stderr: "pipe" });
-    if (await install.exited !== 0) throw new Error(`installing kokoro-js failed: ${(await new Response(install.stderr).text()).trim().slice(-300)}`);
+/** A port nothing listens on right now. */
+function freePort(): number {
+  const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = probe;
+  void probe.stop(true);
+  return port!;
+}
+
+/** The engine's environment: every Hugging Face cache lands under `home`, whatever the server inherited, so removing the folder removes it all. */
+export function engineEnv(inherited: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const hub = join(home, "hub");
+  return { ...inherited, HF_HOME: home, HF_HUB_CACHE: hub, HUGGINGFACE_HUB_CACHE: hub, HF_XET_CACHE: join(home, "xet"), HF_ASSETS_CACHE: join(home, "assets") };
+}
+
+/** Runs `pocket-tts serve` and returns the child with a getter for the tail of its log (an unread stderr pipe would stall it). */
+function spawnServe(binary: string, port: number, home: string) {
+  const child = Bun.spawn([binary, "serve", "--host", "127.0.0.1", "--port", String(port), "--language", LANGUAGE], {
+    stdout: "ignore", stderr: "pipe", env: engineEnv(process.env, home),
+  });
+  let log = "";
+  void (async () => { for await (const chunk of child.stderr) log = (log + new TextDecoder().decode(chunk)).slice(-300); })().catch(() => {});
+  return { child, log: () => log.trim() };
+}
+
+/** Installs Pocket TTS under `dir` on first use, starts `pocket-tts serve` and waits until it answers. */
+async function startPocket(dir: string): Promise<SpeechEngine> {
+  const binary = await installBinary(dir);
+  const port = freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const { child, log } = spawnServe(binary, port, join(dir, "hf"));
+  // an orphaned engine would hold its port and memory after this server dies
+  const killOnExit = () => child.kill();
+  process.once("exit", killOnExit);
+  const stop = async () => { process.off("exit", killOnExit); child.kill(); await child.exited; };
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  while (!await fetch(`${base}/`).then((response) => response.ok, () => false)) {
+    const failure = child.exitCode !== null ? `stopped while starting: ${log()}` : Date.now() > deadline ? "did not start in time" : null;
+    if (failure) { await stop(); throw new Error(`Pocket TTS ${failure}`); }
+    await Bun.sleep(500);
   }
-  const { KokoroTTS } = await import(entry) as KokoroModule;
-  const tts = await KokoroTTS.from_pretrained(MODEL, { dtype: DTYPE, device: "cpu" });
   return {
-    wav: async (text, voice) => { const { audio, sampling_rate } = await tts.generate(text, { voice, speed: SPEED }); return pcmWav(audio, sampling_rate); },
-    dispose: async () => { await tts.model.dispose(); },
+    wav: async (text, voice) => {
+      const form = new FormData();
+      form.set("text", text);
+      form.set("voice_url", voice);
+      const response = await fetch(`${base}/tts`, { method: "POST", body: form });
+      if (!response.ok) throw new Error(`Pocket TTS answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+      return sizedWav(await response.arrayBuffer());
+    },
+    dispose: stop,
   };
 }
 
 export interface SpeechServiceOptions {
   stateDir: string;
   load?: () => Promise<SpeechEngine>;
+  /** how long a quiet spell lasts before the engine stops (10 minutes) */
+  idleMs?: number;
 }
 
 export class SpeechService {
   private readonly load: () => Promise<SpeechEngine>;
+  private readonly idleMs: number;
   private engine: Promise<SpeechEngine> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private idle: ReturnType<typeof setTimeout> | null = null;
+  /** Read aloud used to be Kokoro, installed in `<stateDir>/speech` (hundreds of MB); a server that has it removes it, once. */
+  readonly cleanup: Promise<void>;
 
   constructor(options: SpeechServiceOptions) {
-    this.load = options.load ?? (() => loadKokoro(join(options.stateDir, "speech")));
+    this.idleMs = options.idleMs ?? IDLE_MS;
+    this.load = options.load ?? (() => startPocket(join(options.stateDir, "pocket-tts")));
+    this.cleanup = rm(join(options.stateDir, "speech"), { recursive: true, force: true }).catch(() => {});
   }
 
   /** One stretch at a time: a second phone, or the next stretch, waits for the one being made. */
@@ -82,10 +151,18 @@ export class SpeechService {
       // a failed load is forgotten, so the next tap tries again
       const engine = this.engine ??= this.load().catch((error: unknown) => { this.engine = null; throw error; });
       try { return await (await engine).wav(text, voice); }
-      finally { this.idle = setTimeout(() => void this.unload(), IDLE_MS); this.idle.unref?.(); }
+      // an engine that failed (a stopped child) is dropped, so the next tap starts a fresh one
+      catch (error) { void this.unload(); throw error; }
+      finally { this.idle = setTimeout(() => void this.unload(), this.idleMs); this.idle.unref?.(); }
     });
     this.queue = turn.catch(() => {});
     return turn;
+  }
+
+  /** Stops the engine now, as the server shuts down: a child outlives its parent's SIGTERM. */
+  stop(): Promise<void> {
+    if (this.idle) clearTimeout(this.idle);
+    return this.unload();
   }
 
   private async unload(): Promise<void> {

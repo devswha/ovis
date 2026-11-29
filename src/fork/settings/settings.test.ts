@@ -29,7 +29,7 @@ describe("fork settings compatibility", () => {
   });
 
   it("preserves implicit fork defaults without changing storage while loading", () => {
-    const raw = JSON.stringify({ contextCircle: true, speechVoice: "af_heart", openLiveWork: true });
+    const raw = JSON.stringify({ contextCircle: true, speechVoice: "george", openLiveWork: true });
     records.set("ovis:settings", raw);
     expect(loadSettings()).toMatchObject({ phoneTabs: "header",
       squareCorners: true, moreViewToggle: true, agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true,
@@ -40,6 +40,13 @@ describe("fork settings compatibility", () => {
     expect(records.size).toBe(1);
   });
 
+  it("keeps a stored Pocket TTS voice and replaces a retired Kokoro id with the default", () => {
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "george" }));
+    expect(loadSettings().speechVoice).toBe("george");
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "af_bella" }));
+    expect(loadSettings().speechVoice).toBe("alba");
+  });
+
   it.each([{ extras: ["home-end"] }, { extras: [] }] as const)("preserves an extras-only fork key bar: %j", ({ extras }) => {
     records.set("ovis:settings", JSON.stringify({ contextCircle: true, keyBarExtras: extras }));
     expect(loadSettings().keyBarItems).toEqual(migrateKeyBarItems(extras));
@@ -47,7 +54,7 @@ describe("fork settings compatibility", () => {
 
   it("carries the Inbox footer switch and the removed Footer over to Navigation's Rail", () => {
     expect(loadSettings().navigation).toBe("upstream");
-    records.set("ovis:settings", JSON.stringify({ speechVoice: "af_heart" }));
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "george" }));
     expect(loadSettings().navigation).toBe("rail");
     records.set("ovis:fork-settings", JSON.stringify({ navigation: "footer" }));
     expect(loadSettings().navigation).toBe("rail");

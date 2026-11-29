@@ -2104,7 +2104,7 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
     return json({ ...made, first_message: agent !== null ? { id: queueFirstMessage(pane.pane_id, body["first_message"], body["first_message_connection"]).id } : null });
   }
   if (path === "/api/voice") return json({ configured: false, source: null, ...VOICE_DEFAULTS } satisfies VoiceStatus, 200, { "cache-control": "no-store" });
-  // the demo has no Kokoro: a reply's speaker button shows that it could not read aloud
+  // the demo has no Pocket TTS: a reply's speaker button shows that it could not read aloud
   // the repositories' friends (server/fork/friends.ts): kept until the demo reloads
   if (path === "/api/friends/repos") {
     if ((init?.method ?? "GET") === "PUT") {

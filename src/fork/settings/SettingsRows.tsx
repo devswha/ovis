@@ -79,9 +79,9 @@ function ReadAloudVoiceRow() {
   const { settings, update } = useSettings();
   const t = useT();
   return (
-    <SettingsRow label={t("Voice")} description={t("The speaker button under a reply reads it on this device. Kokoro speaks on the server, free and offline; the first time it takes a few minutes to set up.")} htmlFor="settings-speech-voice">
+    <SettingsRow label={t("Voice")} description={t("The speaker button under a reply reads it on this device. Pocket TTS speaks on the server, free and offline; the first time it takes a few minutes to set up.")} htmlFor="settings-speech-voice">
       <SettingsSelect id="settings-speech-voice" value={settings.speechVoice} onChange={(event) => update({ speechVoice: event.target.value as SpeechVoice })}>
-        {SPEECH_VOICES.map((voice) => <option key={voice} value={voice}>{`${voice.charAt(3).toUpperCase()}${voice.slice(4)} · ${voice.startsWith("a") ? t("American") : t("British")}`}</option>)}
+        {SPEECH_VOICES.map((voice) => <option key={voice} value={voice}>{voice.split("_").map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`).join(" ")}</option>)}
       </SettingsSelect>
     </SettingsRow>
   );
