@@ -46,7 +46,6 @@ export const SETUP_JA: Record<string, string> = {
   "No accounts yet.": "まだアカウントがありません。",
   "No accounts signed in": "ログイン済みアカウントなし",
   "Turn on plan limits to see accounts.": "使用量の表示をオンにするとアカウント一覧が表示されます。",
-  "Shows plan usage beside Settings. Sign-ins are sent to each provider's usage API; never refreshed here.": "設定の横に使用量を表示。ログイン情報は各サービスの使用量 API にのみ送り、ここでは更新しません。",
   "Accounts": "アカウント",
   "Used": "使用量",
   "Remaining": "残量",
@@ -75,5 +74,7 @@ export const SETUP_JA: Record<string, string> = {
   "Let agents call other agents": "ほかのエージェントを呼び出す",
   "On this PC only. Only you can approve requests.": "この PC でのみ。承認はご自身で行います。",
   "Agents they may call": "呼び出せるエージェント",
+  "{agents} runs code and commands without asking.": "{agents} は確認せずにコードとコマンドを実行します。",
   "Not saved: this PC did not answer. Try again.": "保存できませんでした: この PC が応答しませんでした。もう一度お試しください。",
+  "Expired": "期限切れ",
 };

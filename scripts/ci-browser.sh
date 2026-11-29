@@ -123,8 +123,6 @@ run_script scripts/relay-join-browser-qa.ts
 run_script scripts/relay-qa-teardown-regression.ts
 run_script scripts/relay-device-indexeddb-regression.ts
 run_script scripts/account-list-seal-browser-qa.ts
-run_script scripts/account-list-device-browser-qa.ts
-run_script scripts/account-list-gossip-browser-qa.ts
 run_script scripts/install-hint-demo-regression.ts
 run_script scripts/device-security-demo-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
@@ -144,6 +142,7 @@ run_script scripts/conversation-search-browser-qa.ts
 run_script scripts/conversation-search-demo-regression.ts
 run_script scripts/chat-gjc-streaming-browser-qa.ts
 run_script scripts/chat-scroll-padding-regression.ts
+run_script scripts/chat-hold-visible-row-regression.ts
 run_script scripts/chat-selection-copy-regression.ts
 run_script scripts/chat-fallback-browser-qa.ts
 run_script scripts/grok-chat-browser-qa.ts
