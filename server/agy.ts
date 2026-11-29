@@ -498,6 +498,37 @@ export async function agyToolOutput(path: string, ref: string): Promise<string |
   }
 }
 
+/** The raster `file://` URI at `mediaIndex` of the visible GENERIC step `stepIndex` whose digest starts with `digestPrefix`, its line read from `fd` and hashed again. */
+function visibleMediaUri(fd: number, visible: readonly Step[], stepIndex: number, mediaIndex: number, digestPrefix: string): string | null {
+  const step = visible.find((candidate) => candidate.type === "GENERIC" && candidate.index === stepIndex && candidate.digest.startsWith(digestPrefix));
+  if (step === undefined) return null;
+  const bytes = Buffer.alloc(step.end - step.start);
+  if (readSync(fd, bytes, 0, bytes.length, step.start) !== bytes.length) return null;
+  const line = bytes.toString("utf8", 0, bytes.length - 1);
+  if (hash(line) !== step.digest) return null;
+  const value = entry(line);
+  if (!Array.isArray(value.media)) return null;
+  const item = record(value.media[mediaIndex]);
+  const mime = typeof item.mime_type === "string" ? item.mime_type.toLowerCase() : "";
+  return AGY_RASTER_MIME.has(mime) && typeof item.uri === "string" && item.uri.startsWith("file://") ? item.uri : null;
+}
+
+/**
+ * The step as the conversation's last read left it (agyReduce), without copying the catalog again: a thumbnail row asks
+ * for each picture, and a long session's catalog is copied on every read while a turn writes. Null when no read holds
+ * this very transcript or that step in it, for withAgyHistory to read it afresh.
+ */
+function heldMediaUri(path: string, stepIndex: number, mediaIndex: number, digestPrefix: string): string | null {
+  const index = indexes.get(path);
+  if (index === undefined) return null;
+  const fd = openSync(path, "r");
+  try {
+    const stat = fstatSync(fd);
+    if (`${stat.dev}:${stat.ino}` !== index.identity || realpathSync(path) !== path) return null;
+    return visibleMediaUri(fd, index.visible, stepIndex, mediaIndex, digestPrefix);
+  } finally { closeSync(fd); }
+}
+
 export async function agyImage(path: string, ref: string): Promise<{ mediaType: string; bytes: Uint8Array<ArrayBuffer> } | null> {
   const match = AGY_MEDIA_REF.exec(ref);
   if (!match) return null;
@@ -505,29 +536,18 @@ export async function agyImage(path: string, ref: string): Promise<{ mediaType: 
   const mediaIndex = Number(match[2]);
   const digestPrefix = match[3]!;
   if (!Number.isSafeInteger(stepIndex) || !Number.isSafeInteger(mediaIndex)) return null;
-  let uri: string | null = null;
+  let uri: string | null;
   try {
-    uri = await withAgyHistory(path, (projection, fd) => {
-      const visible = new Set(projection.indices);
-      for (const step of indexes.get(path)?.visible ?? []) {
-        if (step.type !== "GENERIC" || step.index !== stepIndex || !visible.has(step.index) || !step.digest.startsWith(digestPrefix)) continue;
-        const bytes = Buffer.alloc(step.end - step.start);
-        if (readSync(fd, bytes, 0, bytes.length, step.start) !== bytes.length) return null;
-        const value = entry(bytes.toString("utf8"));
-        if (!Array.isArray(value.media)) return null;
-        const item = record(value.media[mediaIndex]);
-        const mime = typeof item.mime_type === "string" ? item.mime_type.toLowerCase() : "";
-        return AGY_RASTER_MIME.has(mime) && typeof item.uri === "string" && item.uri.startsWith("file://") ? item.uri : null;
-      }
-      return null;
-    });
+    uri = heldMediaUri(path, stepIndex, mediaIndex, digestPrefix)
+      ?? await withAgyHistory(path, (_projection, fd) => visibleMediaUri(fd, indexes.get(path)?.visible ?? [], stepIndex, mediaIndex, digestPrefix));
   } catch (error) {
     if (error instanceof FileBusyError) throw error;
     return null;
   }
   if (uri === null || !heldOpenPlatform(process.platform)) return null;
   let filePath: string;
-  try { filePath = fileURLToPath(uri); } catch { return null; }
+  // a URI naming a host (file://server/share/...) would reach another machine: only local paths
+  try { if (new URL(uri).host !== "") return null; filePath = fileURLToPath(uri); } catch { return null; }
   // the transcript's path is canonical (withAgyHistory), so its media/ is named without a link only when none stands there
   const mediaDir = join(dirname(path), "media");
   try { if (realpathSync(dirname(filePath)) !== mediaDir) return null; } catch { return null; }

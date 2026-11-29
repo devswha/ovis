@@ -557,7 +557,7 @@ it("serves raster images from the session media directory and refuses traversal,
 
   const db = new Database(dbPath);
   try {
-    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY); INSERT INTO steps VALUES (0), (1);");
+    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES (0), (1);");
     const turns = parseAgyTranscript(lines.join("\n"));
     const images = (turns[1]!.parts[0] as Extract<(typeof turns)[1]["parts"][number], { kind: "tool" }>).images!;
     expect(images).toHaveLength(4);
@@ -584,8 +584,16 @@ it("serves raster images from the session media directory and refuses traversal,
       expect((await agyImage(transcript, images[0]!.ref))?.mediaType).toBe("image/png");
     }
 
-    // Rewound step removed from SQLite catalog must no longer be served
+    // A picture the last read holds is served without copying the catalog again
+    if (process.platform !== "win32") {
+      fs.renameSync(dbPath, `${dbPath}.away`);
+      try { expect((await agyImage(transcript, images[0]!.ref))?.mediaType).toBe("image/png"); }
+      finally { fs.renameSync(`${dbPath}.away`, dbPath); }
+    }
+
+    // A step rewound out of the SQLite catalog is no longer served once the conversation is read again
     db.exec("DELETE FROM steps WHERE idx = 1");
+    await withAgyHistory(transcript, () => null);
     expect(await agyImage(transcript, images[0]!.ref)).toBeNull();
   } finally {
     db.close();
@@ -611,7 +619,7 @@ it.skipIf(process.platform === "win32")("serves no image from a directory swappe
   ];
   fs.writeFileSync(transcript, `${lines.join("\n")}\n`);
   const db = new Database(agyDatabasePath(transcript));
-  db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY); INSERT INTO steps VALUES (0), (1);");
+  db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3); INSERT INTO steps(idx) VALUES (0), (1);");
   const ref = (parseAgyTranscript(lines.join("\n"))[1]!.parts[0] as Extract<ReturnType<typeof parseAgyTranscript>[number]["parts"][number], { kind: "tool" }>).images![0]!.ref;
   const realOpen = fs.openSync, realRealpath = fs.realpathSync;
   let swapped = false, restored = false;
