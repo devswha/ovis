@@ -66,6 +66,20 @@ it("sets an effort as set_config_option and shows what the agent answered, not w
   expect(acpModelState(client)?.current).toEqual({ model: "gpt-6.2-sol-fast", effort: "medium" });
 });
 
+it("sets a model as set_config_option where the agent lists its models there, and reads it back from the agent's answer", async () => {
+  const { client, row, sent, sessionId } = opened("claude-agent-acp-0.112.0-ask.jsonl");
+  const changing = changeAcpModel(client, { model: "opus" });
+  const request = await sent("session/set_config_option");
+  expect(request["params"]).toEqual({ sessionId, configId: "model", value: "opus" });
+  const options = structuredClone(client.configOptions) as Message[];
+  (options.find((option) => option["id"] === "model")!)["currentValue"] = "opus";
+  row("to-agent", { jsonrpc: "2.0", id: "client-1-7", method: "session/set_config_option", params: request["params"] });
+  row("from-agent", { jsonrpc: "2.0", id: "client-1-7", result: { configOptions: options } });
+  row("to-client", { jsonrpc: "2.0", id: request["id"], result: { configOptions: options } }, { client: 1 });
+  await changing;
+  expect(acpModelState(client)?.current).toEqual({ model: "opus", effort: "default" });
+});
+
 it("follows a change made elsewhere (the keeper's own screen, another client) through config_option_update", () => {
   const { client, row, sessionId } = opened("agy-1.5.16-ask-write.jsonl");
   expect(acpModelState(client)?.current).toEqual({ model: "gemini-4-neon", effort: "high" });
