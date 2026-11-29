@@ -333,7 +333,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Choose a device to keep out.": "막을 기기를 고르세요.",
   "Keep a Tailscale device out": "Tailscale 기기 막기",
   "For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.": "Tailscale 로그인으로 들어오지만 여기서 폐기할 페어링이 없는 내 기기용이에요.",
-  "Choose…": "고르기…",
   "Keep Tailscale devices out?": "Tailscale 기기를 막을까요?",
   "Revoke {name}?": "{name} 기기를 폐기할까요?",
   "The devices you choose get nothing by your Tailscale login until you allow them again on this PC.": "고른 기기는 이 PC에서 다시 허용할 때까지 Tailscale 로그인으로 들어오지 못합니다.",

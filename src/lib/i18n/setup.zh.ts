@@ -4,7 +4,11 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const SETUP_ZH: Record<string, string> = {
-  "Chosen in the agent": "在代理内选择",
+  "Run without asking": "不询问直接运行",
+  "Could not read this PC's agents.": "无法读取此 PC 的代理列表。",
+  "The other agents choose their model inside the agent.": "其他代理在代理内部选择模型。",
+  "Every agent started from Ovis will run commands without asking. Continue?": "从 Ovis 启动的所有代理都将不经询问直接运行命令。继续吗？",
+  "No limits read": "未读取到限额",
   "resets in {time}": "{time}后重置",
   "Ovis can't read this agent's usage": "Ovis 无法读取此代理的用量",
   "Plan limits are off": "用量显示已关闭",

@@ -50,7 +50,7 @@ export function slugOf(label: string | null | undefined): string {
   return (end > SLUG_MAX / 2 ? cut.slice(0, end) : words.slice(0, SLUG_MAX)).replace(/-+$/, "");
 }
 
-const MOVED_SETTINGS: Readonly<Record<string, string>> = { usage: "agents", integrations: "agents", voice: "chat", remote: "devices" };
+const MOVED_SETTINGS: Readonly<Record<string, string>> = { integrations: "agents", voice: "chat", remote: "devices" };
 const MOVED_SECTIONS: Readonly<Record<string, string>> = { voice: "voice", remote: "remote" };
 
 export function currentSettingsPage(page: string): string;
@@ -74,7 +74,9 @@ export function readLink(search: string): AppLink {
   // the first hyphen starts the slug; herdr-core's ids hold hyphens, and resolveLink joins those again
   const ws = named(query.get("ws"));
   const cut = ws?.indexOf("-") ?? -1;
-  const settings = currentSettingsPage(named(query.get("settings")));
+  const asked = named(query.get("settings"));
+  // an account's group stayed on Agents when Usage became a page of its own
+  const settings = asked === "usage" && named(query.get("section"))?.startsWith("accounts-") ? "agents" : currentSettingsPage(asked);
   return {
     machine: named(query.get("machine")) ?? LOCAL,
     workspace: ws && cut > 0 ? ws.slice(0, cut) : ws,

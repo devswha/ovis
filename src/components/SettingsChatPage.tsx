@@ -95,12 +95,12 @@ export function ChatPage() {
         </div>}
       </SettingsGroup>
 
-      <SettingsGroup title={t("Files")} section="file-viewer">
-        {/* a narrow screen opens every file in a popup: the choice is left out there */}
-        {filePanelAvailable && <SettingsRow icon={PanelRight} label={t("Open files")} description={t("Where a file opens when you press its name in the chat, the terminal or Files; the viewer's header button then moves an open file. Beside the pane is for text and code on a wide window: pictures, PDFs and folders always open in a popup.")} wide reset={["fileOpen"]}>
+      {/* a narrow screen opens every file in a popup: the choice, the group's one row, is left out there */}
+      {filePanelAvailable && <SettingsGroup title={t("Files")} section="file-viewer">
+        <SettingsRow icon={PanelRight} label={t("Open files")} description={t("Where a file opens when you press its name in the chat, the terminal or Files; the viewer's header button then moves an open file. Beside the pane is for text and code on a wide window: pictures, PDFs and folders always open in a popup.")} wide reset={["fileOpen"]}>
           <Segmented label={t("Open files")} value={settings.fileOpen} onChange={(fileOpen) => update({ fileOpen })} options={FILE_OPEN_TARGETS.map((fileOpen) => ({ value: fileOpen, label: fileOpen === "panel" ? t("Beside the pane") : t("In a popup") }))} />
-        </SettingsRow>}
-      </SettingsGroup>
+        </SettingsRow>
+      </SettingsGroup>}
 
       <VoiceMain />
 

@@ -54,12 +54,12 @@ export function EnvironmentsPage({ machines, onAddPc, onConnectPc, ...facts }: C
         <button type="button" className="btn btn-ghost" onClick={onAddPc}><Plus aria-hidden="true" />{t("Add PC")}</button>
       </div>
       <div className="settings-card">
-        <div className="environments-search">
+        {others.length > 0 && <div className="environments-search">
           <Search aria-hidden="true" />
           <input type="search" className="input" value={query} placeholder={t("Find a PC")} aria-label={t("Find a PC")} autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-        </div>
+        </div>}
         {shown.length === 0
-          ? <p className="settings-item settings-hint">{others.length === 0 ? t("No other PCs yet.") : t("No PC matches.")}</p>
+          ? <p className="settings-item settings-hint">{others.length === 0 ? t("No other PCs yet. Add one with Add PC.") : t("No PC matches.")}</p>
           : <ul className="environments-list">{shown.map((machine) => <EnvironmentRow key={machine.id} machine={machine} machines={machines} onConnectPc={onConnectPc} />)}</ul>}
       </div>
     </section>

@@ -4,7 +4,11 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const SETUP_KO: Record<string, string> = {
-  "Chosen in the agent": "에이전트 안에서 고름",
+  "Run without asking": "묻지 않고 실행",
+  "Could not read this PC's agents.": "이 PC의 에이전트 목록을 읽지 못했습니다.",
+  "The other agents choose their model inside the agent.": "다른 에이전트는 에이전트 안에서 모델을 고릅니다.",
+  "Every agent started from Ovis will run commands without asking. Continue?": "Ovis에서 시작하는 모든 에이전트가 묻지 않고 명령을 실행합니다. 계속할까요?",
+  "No limits read": "읽은 한도 없음",
   "resets in {time}": "{time} 뒤 초기화",
   "Ovis can't read this agent's usage": "Ovis가 이 에이전트의 사용량을 읽지 못함",
   "Plan limits are off": "사용량 표시가 꺼져 있음",

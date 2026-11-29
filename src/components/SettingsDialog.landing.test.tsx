@@ -21,16 +21,16 @@ describe("a link to a group that comes late (#3459)", () => {
       saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
       Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: name === "__HERDR_TEST_HOOKS__" ? false : page.window[name] });
     }
-    // the agents' catalog is held, then fails: Claude Code's group is drawn only then
+    // the agents' catalog is held, then answers: the card of agents with no permission flag is drawn only then
     fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
       if (new URL(input instanceof Request ? input.url : String(input), "http://localhost").pathname.endsWith("/agent-catalog")) {
-        return new Promise<Response>((resolve) => held.push(() => resolve(new Response(null, { status: 500 }))));
+        return new Promise<Response>((resolve) => held.push(() => resolve(Response.json({ platform: "linux", agents: [{ id: "letta", name: "Letta Code", kind: "harness" }] }))));
       }
       return new Response(null, { status: 404 });
     }, { preconnect: globalThis.fetch.preconnect }));
     const noop = () => {};
     await page.render(<SettingsProvider>
-      <SettingsDialog open linkPage="agents" linkSection="agent-claude" onClose={noop} onUsageLogin={noop} onOpenPane={noop}
+      <SettingsDialog open linkPage="permissions" linkSection="agent-permissions-none" onClose={noop} onUsageLogin={noop} onOpenPane={noop}
         actions={{} as AppActions} updates={{} as UpdatesModel} auth={null} herdrVersion={null} security={{} as SecurityFacts}
         onEnableNotifications={async () => ({ ok: true }) as never} saveError={null} savePaused={false} saveRetrying={false} onRetrySave={noop} />
     </SettingsProvider>);
@@ -54,13 +54,13 @@ describe("a link to a group that comes late (#3459)", () => {
   const focused = () => document.activeElement?.getAttribute("data-section") ?? document.activeElement?.getAttribute("aria-label");
   const groupComes = async (): Promise<boolean> => {
     await act(async () => { for (const fail of held.splice(0)) fail(); });
-    return document.querySelector(".settings-body:not([hidden]) [data-section='agent-claude']") !== null;
+    return document.querySelector(".settings-body:not([hidden]) [data-section='agent-permissions-none']") !== null;
   };
 
   it("focuses the group once it is drawn, while the reader has done nothing", async () => {
-    expect(document.querySelector("[data-section='agent-claude']") === null).toBe(true);
+    expect(document.querySelector("[data-section='agent-permissions-none']") === null).toBe(true);
     expect(await groupComes()).toBe(true);
-    expect(focused()).toBe("agent-claude");
+    expect(focused()).toBe("agent-permissions-none");
   });
 
   it("leaves the focus in the search box the reader moved it to", async () => {

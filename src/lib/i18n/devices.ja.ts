@@ -333,7 +333,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Choose a device to keep out.": "締め出すデバイスを選んでください。",
   "Keep a Tailscale device out": "Tailscale デバイスを締め出す",
   "For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.": "Tailscale のログインで入り、ここで取り消すペアリングがない自分のデバイス向けです。",
-  "Choose…": "選ぶ…",
   "Keep Tailscale devices out?": "Tailscale デバイスを締め出しますか?",
   "Revoke {name}?": "{name} を取り消しますか?",
   "The devices you choose get nothing by your Tailscale login until you allow them again on this PC.": "選んだデバイスは、この PC で再び許可するまで Tailscale のログインでは入れません。",

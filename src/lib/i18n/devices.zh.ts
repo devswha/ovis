@@ -333,7 +333,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Choose a device to keep out.": "请选择要挡在外面的设备。",
   "Keep a Tailscale device out": "挡住 Tailscale 设备",
   "For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.": "适用于通过你的 Tailscale 登录进入、但在这里没有可撤销配对的你的设备。",
-  "Choose…": "选择…",
   "Keep Tailscale devices out?": "要挡住这些 Tailscale 设备吗？",
   "Revoke {name}?": "撤销 {name}？",
   "The devices you choose get nothing by your Tailscale login until you allow them again on this PC.": "你选择的设备将无法通过你的 Tailscale 登录进入，直到你在此 PC 上再次允许。",

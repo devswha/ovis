@@ -32,6 +32,7 @@ import { MEMORY_KO } from "./i18n/memory.ko.ts";
  * braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Choose…": "고르기…",
   "Apply": "적용",
   "None": "없음",
   "this PC": "이 PC",

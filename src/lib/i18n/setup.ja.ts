@@ -4,7 +4,11 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
-  "Chosen in the agent": "エージェント内で選択",
+  "Run without asking": "確認せずに実行",
+  "Could not read this PC's agents.": "この PC のエージェント一覧を読み取れませんでした。",
+  "The other agents choose their model inside the agent.": "他のエージェントはエージェント内でモデルを選びます。",
+  "Every agent started from Ovis will run commands without asking. Continue?": "Ovis から起動するすべてのエージェントが確認なしでコマンドを実行します。続けますか？",
+  "No limits read": "読み取った上限なし",
   "resets in {time}": "{time}後にリセット",
   "Ovis can't read this agent's usage": "Ovis はこのエージェントの使用量を読めません",
   "Plan limits are off": "使用量表示はオフです",

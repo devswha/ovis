@@ -36,6 +36,7 @@ import { MEMORY_ZH } from "./i18n/memory.zh.ts";
  * Placeholders in braces keep their English names.
  */
 const BASE: Record<string, string> = {
+  "Choose…": "选择…",
   "Apply": "应用",
   "None": "无",
   "this PC": "这台电脑",

@@ -378,10 +378,30 @@
 
 @media (max-width: 640px) {
   .models-controls {
+    display: flex;
+    width: 100%;
     justify-content: flex-start;
   }
 
   .models-input {
-    width: 8rem;
+    flex: 1 1 8rem;
   }
+}
+
+/* a greyed row's reason or a usage line placed under the name on a phone reads from the left, words kept whole */
+.permissions-none .settings-fact,
+.usage-line {
+  word-break: keep-all;
+}
+
+@media (max-width: 640px) {
+  .settings-row.is-wide > .settings-fact {
+    max-width: none;
+    text-align: start;
+  }
+}
+
+.models-others {
+  margin: 0;
+  padding: 0 var(--space-4);
 }

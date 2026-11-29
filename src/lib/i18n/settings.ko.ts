@@ -266,7 +266,7 @@ export const SETTINGS_KO: Record<string, string> = {
   "Environments": "환경",
   "Find a PC": "PC 찾기",
   "Direct": "직접",
-  "No other PCs yet.": "아직 다른 PC가 없어요.",
+  "No other PCs yet. Add one with Add PC.": "아직 다른 PC가 없습니다. PC 추가로 연결하세요.",
   "More actions for {name}": "{name} 메뉴",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 자체 터미널 앱입니다. Ovis는 그 앱이 돌리는 터미널을 보여 줍니다.",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr 앱의 코어입니다. herdr 창을 열지 않아도 터미널이 돌아갑니다.",

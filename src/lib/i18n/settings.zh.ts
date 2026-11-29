@@ -266,7 +266,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Environments": "环境",
   "Find a PC": "查找 PC",
   "Direct": "直连",
-  "No other PCs yet.": "还没有其他 PC。",
+  "No other PCs yet. Add one with Add PC.": "还没有其他 PC。用“添加 PC”连接一台。",
   "More actions for {name}": "{name} 的菜单",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 自带的终端应用：Ovis 显示它运行的终端。",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr 应用的核心：不打开 herdr 窗口也能运行终端。",

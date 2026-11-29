@@ -67,7 +67,7 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
     <SettingsRow mark={mark} label={name} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span> : undefined}>
       <span className="models-controls">
-        <input id={modelId} className="input models-input" value={draft} placeholder={t("Model")} aria-label={`${name} · ${t("Model")}`}
+        <input id={modelId} className="input models-input" value={draft} placeholder={t("Agent default")} aria-label={`${name} · ${t("Model")}`}
           list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
           spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
           onChange={(event) => {

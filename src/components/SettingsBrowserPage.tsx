@@ -25,7 +25,7 @@ export function BrowserPage() {
   const filePanelAvailable = useMediaQuery(FILE_PANEL_DOCK_QUERY);
   const local = useMachineId() === "local";
   // the tool Apply gives every agent at once (each row still changes and resets alone)
-  const [every, setEvery] = useState<BrowserToolId | "">("");
+  const [every, setEvery] = useState<BrowserToolId | "none" | "">("");
   return <SettingsBare.Provider value="rows">
     <SettingsGroup section="links">
       <SettingsRow icon={Globe} label={t("Web links")} description={t(filePanelAvailable ? "Where a web address opens when you click it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open beside the pane: any other site opens in a new tab." : "Where a web address opens when you press it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open in the app: any other site opens in a new tab.")} wide reset={["webLinks"]}>
@@ -39,13 +39,14 @@ export function BrowserPage() {
       </SettingsRow>}
     </SettingsGroup>
     {local && <SettingsGroup section="browser-tool-all">
-      <SettingsRow icon={Wrench} label={t("Browser tool for every agent")}>
+      <SettingsRow icon={Wrench} label={t("Browser tool for every agent")} wide>
         <span className="models-controls">
-          <SettingsSelect aria-label={t("Browser tool for every agent")} value={every} onChange={(event) => setEvery(BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
-            <option value="">{t("None")}</option>
+          <SettingsSelect aria-label={t("Browser tool for every agent")} value={every} onChange={(event) => setEvery(event.target.value === "none" ? "none" : BROWSER_TOOL_IDS.find((known) => known === event.target.value) ?? "")}>
+            <option value="" disabled>{t("Choose…")}</option>
+            <option value="none">{t("None")}</option>
             {BROWSER_TOOL_IDS.map((known) => <option key={known} value={known}>{BROWSER_TOOLS[known].name}</option>)}
           </SettingsSelect>
-          <button type="button" className="btn" onClick={() => update({ agentBrowserTools: every === "" ? {} : Object.fromEntries(BROWSER_TOOL_AGENTS.map((agent) => [agent, every])) })}>{t("Apply")}</button>
+          <button type="button" className="btn" disabled={every === ""} onClick={() => update({ agentBrowserTools: every === "none" || every === "" ? {} : Object.fromEntries(BROWSER_TOOL_AGENTS.map((agent) => [agent, every])) })}>{t("Apply")}</button>
         </span>
       </SettingsRow>
     </SettingsGroup>}

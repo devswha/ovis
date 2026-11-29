@@ -266,7 +266,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Environments": "環境",
   "Find a PC": "PC を探す",
   "Direct": "直接",
-  "No other PCs yet.": "他の PC はまだありません。",
+  "No other PCs yet. Add one with Add PC.": "他の PC はまだありません。「PC を追加」で接続してください。",
   "More actions for {name}": "{name} のメニュー",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 本体のターミナルアプリです。Ovis はそのターミナルを表示します。",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr アプリのコアです。herdr のウィンドウを開かなくてもターミナルが動きます。",
