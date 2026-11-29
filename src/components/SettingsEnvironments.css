@@ -1,0 +1,45 @@
+/* Settings → Environments: the other PCs' list under its heading and Add PC, searched by name and way */
+.environments-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.environments-head > h3 {
+  margin: 0;
+}
+
+.environments-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.environments-search > svg {
+  position: absolute;
+  left: calc(var(--space-4) + var(--space-3));
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.environments-search > .input {
+  width: min(100%, 20rem);
+  padding-left: calc(var(--space-3) + var(--icon-size-md) + var(--space-2));
+}
+
+.my-devices > .environments-search + .devices-list {
+  margin-top: 0;
+}
+
+.devices-row > .status-dot {
+  align-self: center;
+}
+
+.devices-rename {
+  width: min(100%, 16rem);
+}

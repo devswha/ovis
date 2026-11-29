@@ -4,7 +4,7 @@
  * address, which no sign-in can be sent back to, signs in with a code (lib/account/deviceSignIn.ts): one button
  * and the Ovis link page where the service has it, else the provider's device flow.
  */
-import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Check } from "lucide-react";
 
 import type { AccountLimits } from "../../shared/protocol.ts";
@@ -676,7 +676,7 @@ export function AddThisPc({ relayAbove = true, gateNote = true, relayOn, service
       // an old sign-in with no registered key to prove (docs/account.md, "In one press"): a new sign-in lists it
       const stale = error instanceof AccountServiceError && error.code === "session_not_fresh";
       const shown: AddThisPcState = { kind: "error", message: left ? t("Sign in on this PC to add it again") : stale ? t("Sign in again to add it: your sign-in is more than ten minutes old.") : relayOff
-        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → Devices and PCs first.")
+        ? relayAbove ? t("Turn on remote access through the Ovis relay above first.") : t("Turn on remote access through the Ovis relay in Settings → Connect devices first.")
         // its entry was already on the way to the directory when the screen gave up: it may be listed all the same
         : writing ? t("This PC may not have been listed in your account. Try again.") : t("This PC could not be listed in your account. Try again.") };
       setState(shown);
@@ -983,68 +983,22 @@ export interface AccountState {
   reachable: boolean;
 }
 
-export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, signInElsewhere = false, watching = false }: {
-  onAccount?: (state: AccountState) => void;
-  /** this device only watches the PC: Manage account offers no PC removal */
-  watching?: boolean;
-  recheck?: number;
-  /** this PC lists account-opens-all/1 now (App, from the local socket's features) */
-  opensAll?: () => boolean;
-  /** this PC's last feature list lacked the account release (an explicit withdrawal, S32-1): no block goes to the service */
-  withdrawn?: () => boolean;
-  /**
-   * Signing in has its own place on this page (Add a connection's relay tab): signed out, the section draws no
-   * card of its own, only why a sign-in ended. The sign-in under way it began itself is still drawn.
-   */
-  signInElsewhere?: boolean;
-} = {}) {
+/**
+ * The account this device is signed in to and its PCs, read and read again (`recheck`) as AccountSection shows them:
+ * a page that needs only the account's state (Settings → Connect devices' relay card) reads it here, without drawing
+ * the account. `enabled` false reads nothing: the page draws AccountSection, which reads it.
+ */
+export function useAccountReading(recheck = 0, enabled = true) {
   const t = useT();
-  // a search finds settings rows only: while one runs, the account's rows are the group's own rows, not a sheet
-  const searching = useContext(SettingsQuery).length > 0;
-  /** the account Manage account's sheet was opened for (the ways in, the plan and Delete account); null while it is shut */
-  const [managedAccount, setManagedAccount] = useState<string | null>(null);
   const bridge = desktopAccount();
   const pcService = pcServiceHere();
-  const ownRedirect = useOwnWindowRedirect(bridge === null && pcService !== null);
-  const offered = bridge !== null || pcService !== null;
+  const offered = enabled && (bridge !== null || pcService !== null);
   const [view, setView] = useState<View>({ kind: "loading" });
   const fallback: AccountProvider[] = bridge ? desktopProviders(bridge) : ["github"];
   const [offer, setOffer] = useState<OfferedProviders | null>(null);
   const [unreachable, setUnreachable] = useState(false);
-  /** the in_use line addMethod showed: its steps link shows only while that exact line is the error */
-  const [inUseShown, setInUseShown] = useState<string | null>(null);
-  /** a change to the ways in that waits for a fresh sign-in (403 reauth_required) */
-  const [reauth, setReauth] = useState<{ action: "add" | "remove"; provider: AccountProvider; session: AccountSession } | { action: "delete"; provider: AccountProvider; deletion: Deletion } | null>(null);
-  /**
-   * Delete account was pressed once, for this sign-in: the same button now asks, says what goes, and its second press
-   * deletes this sign-in's account alone. A sign-out, a sign-in or another account shown drops the question.
-   */
-  const [deleteAsked, setDeleteAsked] = useState<AccountSession | null>(null);
-  /** bumped when the question is dropped (Manage account closed): a press whose sign-in read is still out then asks nothing */
-  const deleteAsks = useRef(0);
-  /**
-   * The delete confirmed here, until it ends: a sign-out or a sign-in ends it, and every step of it after a wait (the
-   * sign-in again, the delete after it, what is drawn) goes on only while it is still this one.
-   */
-  const deletion = useRef<Deletion | null>(null);
-  const [deleteOut, setDeleteOut] = useState<Deletion | null>(null);
-  /** why the last delete was refused, said beside Delete account wherever it is drawn, for the account it was asked for */
-  const [deleteFailed, setDeleteFailed] = useState<{ readonly account: string; readonly message: string } | null>(null);
-  const reauthShown = reauth !== null && view.kind === "signed-in" && sameSignIn(view.session, reauth.action === "delete" ? reauth.deletion.session : reauth.session) ? reauth : null;
-  const deviceSignIn = useRef<AbortController | null>(null);
-  /**
-   * The sign-in that just finished on this screen, whether the button pressed for it said it adds this PC, and
-   * when it finished, until Add this PC takes it: only a sign-in whose button said so adds the PC by itself, and
-   * only for `SIGNED_IN_RETRY_MS`: one left untaken is none that just finished.
-   */
   const signedInHere = useRef<(SignedInHere & { readonly at: number }) | null>(null);
-  const takeSignedInHere = useCallback((): SignedInHere | null => {
-    const fresh = signedInHere.current;
-    signedInHere.current = null;
-    return fresh !== null && Date.now() < fresh.at + SIGNED_IN_RETRY_MS ? { account: fresh.account, adds: fresh.adds } : null;
-  }, []);
-  const startedProvider = useRef<DeviceSignInProvider | null>(null);
-  const service = bridge?.service ?? pcService;
+  const service = enabled ? bridge?.service ?? pcService : null;
   const fallbackKey = fallback.join(",");
   useEffect(() => {
     if (service === null) return;
@@ -1060,9 +1014,6 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
       return reachable;
     });
   }, [service, fallbackKey, recheck]);
-  /** the desktop app and the PC's own window come back over loopback with any provider; another window only through a device flow */
-  const providers: AccountProvider[] = bridge !== null || ownRedirect ? offer?.providers ?? fallback : offer?.device ?? ["github"];
-  const linkPage = bridge === null && pcService !== null && ownRedirect === null && (offer?.page.length ?? 0) > 0;
   // bumped by a sign-out and on unmount: a load still waiting for the account's PCs then shows nothing
   const loads = useRef(0);
 
@@ -1105,6 +1056,72 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
     }
   });
   useEffect(() => { recheckAccount(); }, [offered, load, recheck]);
+  useEffect(() => () => { loads.current++; }, []);
+  const state = useMemo((): AccountState => {
+    const signedIn = view.kind === "signed-in" ? view : null;
+    return { signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs: signedIn?.pcs ?? null, provider: signedIn?.provider ?? null,
+      noPcs: signedIn !== null && signedIn.pcs !== null && signedIn.pcs.length === 0 && signedIn.error === null, reachable: !unreachable };
+  }, [view, unreachable]);
+  return { bridge, pcService, service, offered, view, setView, fallback, offer, unreachable, signedInHere, loads, load, state };
+}
+
+export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, signInElsewhere = false, watching = false }: {
+  onAccount?: (state: AccountState) => void;
+  /** this device only watches the PC: Manage account offers no PC removal */
+  watching?: boolean;
+  recheck?: number;
+  /** this PC lists account-opens-all/1 now (App, from the local socket's features) */
+  opensAll?: () => boolean;
+  /** this PC's last feature list lacked the account release (an explicit withdrawal, S32-1): no block goes to the service */
+  withdrawn?: () => boolean;
+  /**
+   * Signing in has its own place on this page (Add a connection's relay tab): signed out, the section draws no
+   * card of its own, only why a sign-in ended. The sign-in under way it began itself is still drawn.
+   */
+  signInElsewhere?: boolean;
+} = {}) {
+  const t = useT();
+  // a search finds settings rows only: while one runs, the account's rows are the group's own rows, not a sheet
+  const searching = useContext(SettingsQuery).length > 0;
+  /** the account Manage account's sheet was opened for (the ways in, the plan and Delete account); null while it is shut */
+  const [managedAccount, setManagedAccount] = useState<string | null>(null);
+  const { bridge, pcService, service, offered, view, setView, fallback, offer, unreachable, signedInHere, loads, load, state } = useAccountReading(recheck);
+  const ownRedirect = useOwnWindowRedirect(bridge === null && pcService !== null);
+  /** the in_use line addMethod showed: its steps link shows only while that exact line is the error */
+  const [inUseShown, setInUseShown] = useState<string | null>(null);
+  /** a change to the ways in that waits for a fresh sign-in (403 reauth_required) */
+  const [reauth, setReauth] = useState<{ action: "add" | "remove"; provider: AccountProvider; session: AccountSession } | { action: "delete"; provider: AccountProvider; deletion: Deletion } | null>(null);
+  /**
+   * Delete account was pressed once, for this sign-in: the same button now asks, says what goes, and its second press
+   * deletes this sign-in's account alone. A sign-out, a sign-in or another account shown drops the question.
+   */
+  const [deleteAsked, setDeleteAsked] = useState<AccountSession | null>(null);
+  /** bumped when the question is dropped (Manage account closed): a press whose sign-in read is still out then asks nothing */
+  const deleteAsks = useRef(0);
+  /**
+   * The delete confirmed here, until it ends: a sign-out or a sign-in ends it, and every step of it after a wait (the
+   * sign-in again, the delete after it, what is drawn) goes on only while it is still this one.
+   */
+  const deletion = useRef<Deletion | null>(null);
+  const [deleteOut, setDeleteOut] = useState<Deletion | null>(null);
+  /** why the last delete was refused, said beside Delete account wherever it is drawn, for the account it was asked for */
+  const [deleteFailed, setDeleteFailed] = useState<{ readonly account: string; readonly message: string } | null>(null);
+  const reauthShown = reauth !== null && view.kind === "signed-in" && sameSignIn(view.session, reauth.action === "delete" ? reauth.deletion.session : reauth.session) ? reauth : null;
+  const deviceSignIn = useRef<AbortController | null>(null);
+  /**
+   * The sign-in that just finished on this screen, whether the button pressed for it said it adds this PC, and
+   * when it finished, until Add this PC takes it: only a sign-in whose button said so adds the PC by itself, and
+   * only for `SIGNED_IN_RETRY_MS`: one left untaken is none that just finished.
+   */
+  const takeSignedInHere = useCallback((): SignedInHere | null => {
+    const fresh = signedInHere.current;
+    signedInHere.current = null;
+    return fresh !== null && Date.now() < fresh.at + SIGNED_IN_RETRY_MS ? { account: fresh.account, adds: fresh.adds } : null;
+  }, []);
+  const startedProvider = useRef<DeviceSignInProvider | null>(null);
+  /** the desktop app and the PC's own window come back over loopback with any provider; another window only through a device flow */
+  const providers: AccountProvider[] = bridge !== null || ownRedirect ? offer?.providers ?? fallback : offer?.device ?? ["github"];
+  const linkPage = bridge === null && pcService !== null && ownRedirect === null && (offer?.page.length ?? 0) > 0;
   // a sign-out or a deleted account takes Manage account's sheet with it; a sign-in again for this account (to add or
   // remove a way in) keeps it, so the step it asks for next shows where it was asked
   // and another account shown here (a sign-in that ended as someone else) never gets the sheet without asking
@@ -1114,13 +1131,9 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
   }, [view.kind, shownAccount, managedAccount]);
   /** the sheet is drawn for the account it was opened for, never while a search shows the rows on the page */
   const managing = managedAccount !== null && shownAccount === managedAccount && !searching;
-  useEffect(() => {
-    const signedIn = view.kind === "signed-in" ? view : null;
-    onAccount?.({ signedIn: signedIn !== null, account: signedIn?.account ?? null, pcs: signedIn?.pcs ?? null, provider: signedIn?.provider ?? null,
-      noPcs: signedIn !== null && signedIn.pcs !== null && signedIn.pcs.length === 0 && signedIn.error === null, reachable: !unreachable });
-  }, [onAccount, view, unreachable]);
+  useEffect(() => { onAccount?.(state); }, [onAccount, state]);
   // closing Settings ends a device sign-in still waiting: its session is then never kept
-  useEffect(() => () => { deviceSignIn.current?.abort(); loads.current++; }, []);
+  useEffect(() => () => { deviceSignIn.current?.abort(); }, []);
   // the link page's one button says what it leads to, only where the sign-in does add the PC: one in no account,
   // with its relay on (the sign-in never turns it on), to a browser that drives it (a watching one lists nothing).
   // What the button says at the press is what the sign-in does (`signIn`), so words read a moment ago never add

@@ -1,8 +1,9 @@
 import { expect, it } from "bun:test";
 
-import { CLAUDE_EFFORTS, CODEX_EFFORTS, firstPromptDelivery, launchAgent, launchArgs, launchCapabilities, launchChoiceFault, launchDefaults, modelDraftAfterSync, modelSuggestions } from "./agentLaunchMode.ts";
+import { launchArgsFault } from "../../shared/launch-rules.ts";
+import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CODEX_EFFORTS, firstPromptDelivery, savedPermission, skipPermission, withPermission, launchAgent, launchArgs, launchCapabilities, launchChoiceFault, launchDefaults, modelDraftAfterSync, modelSuggestions } from "./agentLaunchMode.ts";
 
-const plain = { claudeLaunchMode: "default", codexLaunchMode: "default" } as const;
+const plain = { claudeLaunchMode: "default", codexLaunchMode: "default", agentPermissions: {} } as const;
 
 it("adds nothing while both modes follow the agent's own configuration", () => {
   expect(launchArgs("claude", plain)).toBeUndefined();
@@ -22,7 +23,7 @@ it("starts Codex with a sandbox and an approval policy together", () => {
 });
 
 it("leaves other agents and a plain shell alone", () => {
-  const set = { claudeLaunchMode: "plan", codexLaunchMode: "fullAccess" } as const;
+  const set = { claudeLaunchMode: "plan", codexLaunchMode: "fullAccess", agentPermissions: {} } as const;
   expect(launchArgs("omp", set)).toBeUndefined();
   expect(launchAgent("copilot", set, { prompt: "Fix it" })).toEqual({ kind: "copilot" });
   expect(firstPromptDelivery("copilot", "Fix it")).toBe("pending");
@@ -121,4 +122,34 @@ it("keeps a model being typed that --model would refuse when another device chan
   expect(modelDraftAfterSync("claude", "opus", "sonnet")).toBe("sonnet");
   expect(modelDraftAfterSync("claude", " sonnet ", "sonnet")).toBe(" sonnet ");
   expect(modelDraftAfterSync("claude", "opus --verbose", "sonnet")).toBe("opus --verbose");
+});
+
+it("starts each other agent on the permission flag Settings > Permissions chose for it, and on nothing it does not take", () => {
+  const chosen = { ...plain, agentPermissions: { copilot: "on", kiro: "on", devin: "dangerous", omp: "write", muse: "sideways" } };
+  expect(launchArgs("copilot", chosen)).toEqual(["--allow-all"]);
+  // Kiro takes it on chat only, and herdr types kiro-cli for the kind
+  expect(launchArgs("kiro", chosen)).toEqual(["chat", "--trust-all-tools"]);
+  expect(launchArgs("devin", chosen)).toEqual(["--permission-mode", "dangerous"]);
+  expect(launchAgent("omp", chosen)).toEqual({ kind: "omp", args: ["--approval-mode", "write"] });
+  expect(launchArgs("muse", chosen)).toBeUndefined();
+  expect(launchArgs("opencode", chosen)).toBeUndefined();
+  expect(launchArgs("gjc", { ...plain, agentPermissions: { gjc: "on" } })).toBeUndefined();
+});
+
+it("changes one launch's permission from a dialog without touching what Settings keeps", () => {
+  const saved = { ...plain, agentPermissions: { grok: "plan" } };
+  expect(savedPermission(saved, "grok")).toBe("plan");
+  expect(launchArgs("grok", withPermission(saved, "grok", "bypassPermissions"))).toEqual(["--permission-mode", "bypassPermissions"]);
+  expect(launchArgs("grok", withPermission(saved, "grok", ""))).toBeUndefined();
+  expect(launchArgs("claude", withPermission(saved, "claude", "plan"))).toEqual(["--permission-mode", "plan"]);
+  expect(withPermission(saved, "grok", null)).toBe(saved);
+  expect(saved.agentPermissions).toEqual({ grok: "plan" });
+});
+
+it("gives the server a launch it accepts for every agent's skip", () => {
+  for (const [kind, permission] of Object.entries(AGENT_PERMISSIONS)) {
+    const args = launchArgs(kind, { ...plain, agentPermissions: { [kind]: skipPermission(permission) } });
+    expect(args?.length ?? 0).toBeGreaterThan(0);
+    expect(launchArgsFault(kind, args!)).toBeNull();
+  }
 });

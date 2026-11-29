@@ -1,5 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Search, Trash2, Unplug } from "lucide-react";
+
+import "./SettingsEnvironments.css";
 
 import type { AddPcPreset } from "../lib/actions.ts";
 import { useInstallPrompt } from "../lib/install.ts";
@@ -26,12 +28,13 @@ import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { SignOutRow } from "./SignOutRow.tsx";
 import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
-import { AccountSection, type AccountState } from "./AccountSection.tsx";
+import { AccountSection, useAccountReading, type AccountState } from "./AccountSection.tsx";
 import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NoAccountPcHint } from "./AccountPcs.tsx";
-import { removablePc, STATE_WORD } from "./MachineSidebar.tsx";
-import { RowMenu } from "./RowMenu.tsx";
+import { machineDotState, manageActions, STATE_WORD } from "./MachineSidebar.tsx";
+import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
+import { StatusDot, type StatusDotState } from "./StatusDot.tsx";
 import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { AccountPcError, pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
@@ -108,7 +111,7 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   opensAll?: (() => boolean) | undefined;
   withdrawn?: (() => boolean) | undefined;
   auth: HealthAuth | null; security: SecurityFacts; onSignOut: (() => Promise<void>) | null; onRevokedAll: () => void;
-  machines: readonly Machine[]; pcSettings: MachineSettings | null; pcSettingsError: string | null; onPcSettings: (patch: Partial<MachineSettings>) => void; openAddPc: (preset?: AddPcPreset) => void; connectPc: (machine: Machine) => void;
+  machines: readonly Machine[]; pcSettings: MachineSettings | null; pcSettingsError: string | null; onPcSettings: (patch: Partial<MachineSettings>) => void; openAddPc: (preset?: AddPcPreset) => void; connectPc: (machine: Machine, update?: boolean) => void;
 }) {
   const sessions = useMachineSessions();
   const { settings, update } = useSettings();
@@ -133,7 +136,11 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   const closesGate = security.state === "known" && security.summary.pairing_gate === "open" && !security.summary.token_configured;
   const [connecting, setConnecting] = useState(false);
   const [connectAsked, setConnectAsked] = useState<AddConnectionTab | null>(null);
+  const [shownAccount, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true });
   const [accountChecks, setAccountChecks] = useState(0);
+  // Connect devices draws no account: it reads the account's state for the relay card here; PCs draws AccountSection, which reads it
+  const read = useAccountReading(accountChecks, view === "devices").state;
+  const account = view === "devices" ? read : shownAccount;
   // the setup checklist's Connect your phone: Add a connection, on the tab it asked for, as soon as this page is up
   useEffect(() => {
     const open = (): void => {
@@ -158,7 +165,6 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   const accountService = accountServiceHere();
   const hostedSignIn = useHostedSignIn();
   const [identityResets, setIdentityResets] = useState(0);
-  const [account, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true });
   const tellsQrNotice = accountService !== null && account.reachable && relayOffered(relay) && !relayReadOnly;
   useEffect(() => {
     if (!tellsQrNotice) return;
@@ -220,15 +226,13 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
 
   if (view === "pcs") return (
     <>
-      {accountGroups}
-      {/* the PCs: this one atop the others, each with how it is reached; adding one is the ways folded under them */}
-      {(account.account !== null || (pcSettings?.set_aside?.length ?? 0) > 0) && <SettingsGroup section="pcs">
-        <div className="settings-item my-devices">
-          <MyPcRows accountOnly machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching} relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} />
-          {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
-        </div>
+      {/* the other PCs, each with how it is reached, and the account's PCs not on this one yet; adding one is the ways folded under them */}
+      <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
+        relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onAddPc={() => openAddPc()} onSetup={connectPc}>
+        {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         <DamagedPcFiles pcSettings={pcSettings} />
-      </SettingsGroup>}
+      </MyPcRows>
+      {accountGroups}
       {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="others" onClose={closeConnect} />}
       <SettingsFold kind="more" keys={["pcLoad"]}>
         <SidebarPcsGroup machines={machines} />
@@ -240,8 +244,6 @@ export function DevicesPage({ view, onOpenPage, auth, security, onSignOut, onRev
   return (
     <>
       {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="first" onClose={closeConnect} />}
-      {/* the account is the PCs page's; it is read here too, unseen, for the relay's QR code it decides (the sign-in, the account's PCs) */}
-      <div hidden>{accountGroups}</div>
 
       {/* what is connected to this PC: its phones and browsers, the one in use first */}
       <SettingsGroup section="devices">
@@ -364,19 +366,20 @@ function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; clos
   );
 }
 
-function MyPcRows({ accountOnly = false, machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, selfAction, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
-  /** the account's PCs not on this PC's list alone: Settings → Environments lists the rest */
-  accountOnly?: boolean;
+function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, onAddPc, onSetup, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
   /** the account service answered: a list it could not give is no list to find a PC missing from */
   accountReachable: boolean;
   account: string | null;
   onAccountChanged: () => void;
-  /** a watching device: the server refuses it the removal, so it is not offered */
+  /** a watching device: the server refuses it a change, so only hiding is offered */
   watching: boolean;
-  selfAction?: (slot: HTMLDivElement | null) => void;
+  onAddPc: () => void;
+  onSetup: (machine: Machine, update: boolean) => void;
   children?: ReactNode }) {
   const t = useT();
+  const wayWord = usePcWayWord();
   const [removing, setRemoving] = useState<Machine | null>(null);
+  const [query, setQuery] = useState("");
   const local = machines.find((machine) => machine.kind === "local");
   const [ownId, setOwnId] = useState<string | null>(null);
   useEffect(() => {
@@ -386,40 +389,43 @@ function MyPcRows({ accountOnly = false, machines, account, accountPcs, accountR
   }, [relayKey, local?.server_id]);
   const id = ownId ?? local?.server_id;
   const others = machines.filter((machine) => machine.kind !== "local");
+  const words = query.trim().toLowerCase();
+  const found = others.filter((machine) => { const way = pcWay(machine); return words === "" || `${machine.name} ${way === null ? "" : wayWord(way)}`.toLowerCase().includes(words); });
   const shown = new Set<string>([id, local?.server_id, ...others.map((machine) => machine.server_id ?? machine.relay?.server_id)].filter((id): id is string => id !== undefined));
   const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id));
+  const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);
   return (
-    <>
-    {local !== undefined && !accountOnly && (
-      <ul className="devices-list my-pc-self">
-        <li className="devices-row my-device-self" data-testid="this-pc">
-          <div className="devices-name">
-            <span className="settings-label">{local.name}<span className="devices-kind is-self">{t("This PC")}</span></span>
-          </div>
-          <div className="devices-actions my-device-check" ref={selfAction} />
-        </li>
-      </ul>
-    )}
-    {children}
-    <ul className="devices-list my-pcs">
-      {!accountOnly && others.map((machine) => (
-        <MyPcRow key={machine.id} machine={machine} removable={!watching && removablePc(machine)} onRemove={() => setRemoving(machine)}
-          outside={machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id)} />
-      ))}
-      {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
-    </ul>
-    {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
-      onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
-    </>
+    <section className="settings-section environments" data-section="environments" aria-label={t("Environments")}>
+      <div className="environments-head">
+        <h3>{t("Environments")}</h3>
+        {!watching && <button type="button" className="btn btn-ghost" onClick={onAddPc}><Plus aria-hidden="true" />{t("Add PC")}</button>}
+      </div>
+      <div className="settings-card my-devices">
+        {others.length > 0 && <div className="environments-search">
+          <Search aria-hidden="true" />
+          <input type="search" className="input" value={query} placeholder={t("Find a PC")} aria-label={t("Find a PC")} autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
+        </div>}
+        <ul className="devices-list my-pcs">
+          {found.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
+          {account !== null && words === "" && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
+        </ul>
+        {others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs yet. Add one with Add PC.")}</p>}
+        {others.length > 0 && found.length === 0 && <p className="settings-item settings-hint">{t("No PC matches.")}</p>}
+        {children}
+      </div>
+      {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
+        onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
+    </section>
   );
 }
 
 /**
- * A PC this one reaches, with the way it reaches it beside its name. `outside`: an SSH PC the signed-in account does not
- * list, which a press on its tag says how to bring in. Removing it is in its menu: a right click or a held press on the
- * row, or its menu button, drawn only while the keyboard is on it (a screen reader reads it as any button).
+ * A PC this one reaches (Settings → Environments): its state dot, its name with the way it is reached beside it, its
+ * terminal runtime once connected. `outside`: an SSH PC the signed-in account does not list, which a press on its tag
+ * says how to bring in. Its `items` are in its menu: a right click or a held press on the row, or its menu button,
+ * drawn only while the keyboard is on it (a screen reader reads it as any button). `rename`: its name is being edited.
  */
-export function MyPcRow({ machine, removable, outside, onRemove }: { machine: Machine; removable: boolean; outside: boolean; onRemove: () => void }) {
+export function MyPcRow({ machine, outside, items, rename = null }: { machine: Machine; outside: boolean; items: readonly RowMenuItem[]; rename?: ((name: string | null) => void) | null }) {
   const t = useT();
   const wayWord = usePcWayWord();
   const way = pcWay(machine);
@@ -427,26 +433,77 @@ export function MyPcRow({ machine, removable, outside, onRemove }: { machine: Ma
   const pressMenu = usePressMenu((anchor, point) => setMenu({ anchor, point }));
   const menuButton = useRef<HTMLButtonElement>(null);
   const [why, setWhy] = useState(false);
+  const managed = items.length > 0 && rename === null;
+  const runtime = machine.state === "connected" ? [machine.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", machine.herdr?.version].filter(Boolean).join(" ") : null;
   return (
     <>
-    <li className={`devices-row${machine.state === "connected" ? "" : " is-away"}${removable ? " has-press-menu" : ""}`} data-way={way ?? undefined}
-      {...(removable ? { ...pressMenu, title: t("Right-click or press and hold for its menu") } : {})}>
+    <li className={`devices-row${machine.state === "connected" ? "" : " is-away"}${managed ? " has-press-menu" : ""}`} data-way={way ?? undefined} data-machine={machine.id}
+      {...(managed ? { ...pressMenu, title: t("Right-click or press and hold for its menu") } : {})}>
+      <StatusDot state={pcDot(machine)} size="inline" />
       <div className="devices-name">
-        <span className="settings-label">{machine.name}<span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
-          {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>
-        <span className="settings-description">{t(STATE_WORD[machine.state])}</span>
+        {rename !== null
+          ? <input className="input devices-rename" defaultValue={machine.name} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
+            onKeyDown={(event) => { if (event.key === "Enter") rename(event.currentTarget.value); if (event.key === "Escape") { event.stopPropagation(); rename(null); } }}
+            onBlur={(event) => rename(event.currentTarget.value)} />
+          : <span className="settings-label">{machine.name}<span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
+            {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>}
+        <span className="settings-description">{runtime ?? t(STATE_WORD[machine.state])}</span>
         {why && <span className="settings-description devices-outside-why">{t("Sign in to this account in that PC's own Ovis, and it is reached through the relay instead.")}</span>}
       </div>
-      {removable && <div className="devices-actions">
+      {managed && <div className="devices-actions">
         <button ref={menuButton} type="button" className="btn btn-ghost devices-row-menu" aria-haspopup="menu" aria-expanded={menu !== null}
           onClick={(event) => setMenu({ anchor: event.currentTarget, point: undefined })}>{t("Manage {name}", { name: machine.name })}</button>
       </div>}
     </li>
     {/* beside the row, not in it: a press held on the menu (portaled, but a React child) would reach the row's own */}
-    {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menuButton.current?.isConnected ? menuButton.current : null} title={machine.name} onClose={() => setMenu(null)}
-      items={[{ id: "remove", label: t("Remove PC…"), icon: Trash2, danger: true, run: onRemove }]} />}
+    {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menuButton.current?.isConnected ? menuButton.current : null} title={machine.name} onClose={() => setMenu(null)} items={[...items]} />}
     </>
   );
+}
+
+/** the state a PC's dot shows, as the sidebar's (machineDotState) */
+function pcDot(machine: Machine): StatusDotState {
+  const state = machineDotState(machine);
+  return state === "connected" ? "ready" : state === "setup" ? "needs-you" : state === "connecting" || state === "reconnecting" ? "checking" : state === "error" ? "failed" : "offline";
+}
+
+/**
+ * One PC of Settings → Environments with the actions the sidebar's Manage PC offers (manageActions): rename, connect
+ * or disconnect, set up or update its bridge, hide it on this device, remove it. A watching device only hides.
+ */
+function ManagedPcRow({ machine, machines, outside, watching, onSetup, onRemove }: { machine: Machine; machines: readonly Machine[]; outside: boolean; watching: boolean; onSetup: (machine: Machine, update: boolean) => void; onRemove: () => void }) {
+  const t = useT();
+  const hidden = useHiddenMachines();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const change = async (body: unknown): Promise<void> => {
+    setBusy(true);
+    try { await machineRequest(`/${encodeURIComponent(machine.id)}`, "PATCH", body); setError(null); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  };
+  const items = manageActions(machine, { busy, canHide: canHideMachine(machines, hidden, machine.id) })
+    .filter(({ id }) => !watching || id === "hide")
+    .map(({ id, disabled }): RowMenuItem => {
+      switch (id) {
+        case "rename": return { id, disabled, label: t("Rename…"), icon: Pencil, run: () => setRenaming(true) };
+        case "toggle": return { id, disabled, label: t(machine.enabled ? "Disconnect" : "Connect"), icon: machine.enabled ? Unplug : Plug, run: () => void change({ enabled: !machine.enabled }) };
+        case "setup": return { id, disabled, label: t("Reconnect / setup"), icon: RefreshCw, run: () => onSetup(machine, false) };
+        case "update": return { id, disabled, label: t("Update bridge…"), icon: Download, run: () => onSetup(machine, true) };
+        case "hide": return { id, disabled, label: t("Hide on this device"), icon: EyeOff, run: () => setHiddenMachines(withMachineHidden(machines, hidden, machine.id, true)) };
+        case "remove": return { id, disabled, label: t("Remove PC…"), icon: Trash2, danger: true, divider: true, run: onRemove };
+      }
+    });
+  const done = (name: string | null): void => {
+    setRenaming(false);
+    const typed = name?.trim() ?? "";
+    if (typed !== "" && typed !== machine.name) void change({ name: typed });
+  };
+  return <>
+    <MyPcRow machine={machine} outside={outside} items={items} rename={renaming ? done : null} />
+    {error !== null && <li className="settings-hint devices-row-error" role="alert">{error}</li>}
+  </>;
 }
 
 function SidebarPcsGroup({ machines }: { machines: readonly Machine[] }) {

@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const DEVICES_ZH: Record<string, string> = {
-  "Devices and PCs": "设备和电脑",
   "Other ways to connect": "其他连接方式",
   "Online": "在线",
   "Sign in to this PC's account.": "请登录这台 PC 所在的账号。",
@@ -53,7 +52,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Through your account": "通过账户连接",
   "Offline · last seen {when}": "离线 · 上次在线 {when}",
   "The app is closed, or its network is off.": "应用已关闭，或网络已断开。",
-  "Rename {name}": "重命名 {name}",
   "Revoke?": "撤销？",
   "Revoke {name}": "撤销 {name}",
   "Not me is waiting. Revoke this device to stop its access now.": "「不是我」请求正在等待处理。要立即阻止访问，请撤销此设备的配对。",
@@ -185,7 +183,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "接收提醒：{glyph} 分享 → 添加到主屏幕",
   "Install the app for alerts.": "安装应用即可接收提醒。",
   "Install the app for alerts: Menu → Install app": "接收提醒：菜单 → 安装应用",
-  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Devices and PCs to use the relay again.": "已阻止：无法读取此电脑的中继身份。在“设备和电脑”的“更多设置”中重置后即可再次使用中继。",
+  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Connect devices to use the relay again.": "已阻止：无法读取此电脑的中继身份。在“连接设备”的“更多设置”中重置后即可再次使用中继。",
   "Relay connections stay on the relay.": "中继连接始终经由中继。",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "通过同一 Wi-Fi 或 Tailscale 能连到这台电脑的手机 Ovis 应用会改为直接连接：更快，这台电脑会在这些地址上监听连接。",
   "Same Wi-Fi, home network, local network": "同一 Wi-Fi、家庭网络、局域网",

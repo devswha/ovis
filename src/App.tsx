@@ -746,14 +746,14 @@ export function App() {
         setAddPcPreset(preset ?? null);
         setMachineDialog("new");
       },
-      connectPc: (machine) => {
+      connectPc: (machine, update = false) => {
         setSettingsOpen(false);
-        if (pairedPc(machine)) {
+        if (pairedPc(machine) && !update) {
           const at = picks.current;
           void load().finally(() => { if (picks.current === at) selectTarget(machine.id, null); });
           return;
         }
-        setUpdateRemote(false);
+        setUpdateRemote(update);
         addPcFocusReturn.current = true;
         setMachineDialog(machine);
       },

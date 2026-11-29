@@ -4,16 +4,15 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const SETUP_JA: Record<string, string> = {
+  "Every agent started from Ovis will run commands without asking. Each row's reset puts it back.": "Ovis から起動するすべてのエージェントが確認なしでコマンドを実行します。各行のリセットで戻せます。",
   "Run without asking": "確認せずに実行",
   "Could not read this PC's agents.": "この PC のエージェント一覧を読み取れませんでした。",
   "The other agents choose their model inside the agent.": "他のエージェントはエージェント内でモデルを選びます。",
-  "Every agent started from Ovis will run commands without asking. Continue?": "Ovis から起動するすべてのエージェントが確認なしでコマンドを実行します。続けますか？",
   "No limits read": "読み取った上限なし",
   "resets in {time}": "{time}後にリセット",
   "Ovis can't read this agent's usage": "Ovis はこのエージェントの使用量を読めません",
   "Plan limits are off": "使用量表示はオフです",
   "No account signed in": "ログイン中のアカウントなし",
-  "Demo: not saved yet": "デモ: まだ保存されません",
   "This agent's permissions can't be set by a launch option": "このエージェントは起動オプションで権限を設定できません",
   "Not checked: not installed on this PC": "未確認: この PC にインストールされていません",
   "Executable": "実行ファイル",

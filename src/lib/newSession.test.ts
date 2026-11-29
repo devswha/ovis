@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { createRequest, dialogLaunch, firstMessageOf, firstMessageOutcome, newSessionLaunch, startNewSession } from "./newSession.ts";
 import { inFlightGuard } from "./sessionHistory.ts";
 
-const plain = { claudeLaunchMode: "default", codexLaunchMode: "default" } as const;
+const plain = { claudeLaunchMode: "default", codexLaunchMode: "default", agentPermissions: {} } as const;
 
 describe("newSessionLaunch", () => {
   it("passes Codex's prompt behind the separator and queues nothing for it", () => {

@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const DEVICES_JA: Record<string, string> = {
-  "Devices and PCs": "デバイスと PC",
   "Other ways to connect": "その他の接続方法",
   "Online": "オンライン",
   "Sign in to this PC's account.": "この PC のアカウントにサインインしてください。",
@@ -53,7 +52,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Through your account": "アカウントで接続",
   "Offline · last seen {when}": "オフライン · 最終接続 {when}",
   "The app is closed, or its network is off.": "アプリが閉じているか、ネットワークが切れています。",
-  "Rename {name}": "{name} の名前を変更",
   "Revoke?": "取り消しますか?",
   "Revoke {name}": "{name} を取り消す",
   "Not me is waiting. Revoke this device to stop its access now.": "「自分ではない」の処理を待っています。今すぐアクセスを止めるには、このデバイスのペアリングを取り消してください。",
@@ -185,7 +183,7 @@ export const DEVICES_JA: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "通知を受け取るには {glyph} 共有 → ホーム画面に追加",
   "Install the app for alerts.": "通知を受け取るにはアプリをインストールしてください。",
   "Install the app for alerts: Menu → Install app": "通知を受け取るにはメニュー → アプリをインストール",
-  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Devices and PCs to use the relay again.": "ブロック中: この PC のリレー ID を読み取れません。デバイスと PC の「その他の設定」でリセットすると再び使えます。",
+  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Connect devices to use the relay again.": "ブロック中: この PC のリレー ID を読み取れません。デバイス接続 の「その他の設定」でリセットすると再び使えます。",
   "Relay connections stay on the relay.": "リレー接続はリレーのままです。",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "同じWi-FiかTailscaleでこのPCに届くスマホのOvisアプリは直接接続に切り替わります。速くなり、このPCはそのアドレスで接続を待ち受けます。",
   "Same Wi-Fi, home network, local network": "同じWi-Fi、自宅ネットワーク、ローカルネットワーク",

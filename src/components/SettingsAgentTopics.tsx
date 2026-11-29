@@ -5,34 +5,15 @@ import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { fetchAgentCatalog } from "../lib/api.ts";
-import { CLAUDE_EFFORTS, CODEX_EFFORTS } from "../lib/agentLaunchMode.ts";
+import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CODEX_EFFORTS, PERMISSION_ON, skipPermission, withPermission } from "../lib/agentLaunchMode.ts";
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { AgentMark } from "./AgentMark.tsx";
-import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
+import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, permissionOptions, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
+import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { formatResetIn, glanceWindow, meterText, PROVIDER_MARK, providerForAgent, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
 import { PROVIDER_NAME } from "../lib/usage-provider-names.ts";
 import { SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 
-/**
- * What each agent's own command line takes for its permissions, read from its `--help` in an isolated HOME on
- * 2026-11-29 (the versions in parentheses) or, for an agent not installed there, from Ovis's own launch code. Ovis
- * keeps none of these yet: their rows are the demo's, marked so. `modes`: a choice of values; `switch`: one flag.
- */
-type LaunchPermission =
-  | { kind: "modes"; flag: string; modes: readonly string[]; skip: string }
-  | { kind: "switch"; flag: string };
-const LAUNCH_PERMISSIONS: Readonly<Record<string, LaunchPermission>> = {
-  copilot: { kind: "switch", flag: "--allow-all" }, // 1.0.109
-  opencode: { kind: "switch", flag: "--auto" }, // 2.2.2
-  devin: { kind: "modes", flag: "--permission-mode", modes: ["auto", "accept-edits", "smart", "dangerous"], skip: "dangerous" }, // 3000.12.43
-  grok: { kind: "modes", flag: "--permission-mode", modes: ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"], skip: "bypassPermissions" }, // 1.0.92
-  agy: { kind: "switch", flag: "--dangerously-skip-permissions" }, // 1.5.20 (its --mode accept-edits/auto/plan is not a permission skip)
-  kiro: { kind: "switch", flag: "chat --trust-all-tools" }, // 3.6.2
-  omp: { kind: "modes", flag: "--approval-mode", modes: ["always-ask", "always-ask-cached", "write", "yolo"], skip: "yolo" }, // 18.14.0
-  omo: { kind: "modes", flag: "--permission-preset", modes: ["ask", "read-only", "auto", "accept-edits", "workspace", "full-access"], skip: "full-access" }, // 5.1.86
-  cmd: { kind: "modes", flag: "--permission-mode", modes: ["default", "plan", "accept-edits", "dont-ask", "yolo"], skip: "yolo" }, // 1.88.2
-  muse: { kind: "modes", flag: "--approval-mode", modes: ["untrusted", "on-request", "never"], skip: "never" }, // 1.4.25
-};
 /** the coding agents Ovis supports, as this PC's catalog lists them (null until it answers) */
 function useHarnesses(): { agents: AgentCatalogRow[] | null; failed: boolean; retry: () => void } {
   const machineId = useMachineId();
@@ -69,33 +50,38 @@ const OWN_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", cod
  */
 export function PermissionsPage({ watching }: { watching: boolean }) {
   const t = useT();
-  const { update } = useSettings();
+  const { settings, update } = useSettings();
   const local = useMachineId() === "local";
   const { agents, failed, retry } = useHarnesses();
-  // the demo's choices for the agents Ovis keeps nothing for yet: on this page only
-  const [demo, setDemo] = useState<Readonly<Record<string, string>>>({});
+  const [confirming, setConfirming] = useState(false);
   const mark = (id: string): ReactNode => <AgentMark agent={id} size={16} />;
-  const demoMark = <span className="settings-condition">{t("Demo: not saved yet")}</span>;
-  const skipAll = (): void => {
-    update({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess", ...(local ? { piApprovals: false } : {}) });
-    setDemo(Object.fromEntries(Object.entries(LAUNCH_PERMISSIONS).map(([id, way]) => [id, way.kind === "switch" ? "on" : way.skip])));
-  };
+  const choose = (id: string, value: string): void => update(withPermission(settings, id, value));
+  const skipAll = (): void => update({
+    claudeLaunchMode: "bypassPermissions",
+    codexLaunchMode: "fullAccess",
+    agentPermissions: Object.fromEntries(Object.entries(AGENT_PERMISSIONS).map(([id, permission]) => [id, skipPermission(permission)])),
+    ...(local ? { piApprovals: false } : {}),
+  });
   const row = (agent: AgentCatalogRow): ReactNode => {
     const id = agent.id;
     if (id === "claude") return <ClaudePermissionRow key={id} name={agent.name} mark={mark(id)} />;
     if (id === "codex") return <CodexPermissionRow key={id} name={agent.name} mark={mark(id)} />;
     if (id === "pi") return <PiApprovalsRow key={id} name={`${agent.name} · ${t("Ask before shell commands")}`} mark={mark(id)} />;
-    const way = LAUNCH_PERMISSIONS[id];
-    if (way?.kind === "switch") return (
-      <SettingsRow key={id} mark={mark(id)} label={`${agent.name} · ${t("Run without asking")}`} condition={demoMark} keywords={way.flag}>
-        <Toggle label={`${agent.name} ${way.flag}`} checked={demo[id] === "on"} onChange={(on) => setDemo((now) => ({ ...now, [id]: on ? "on" : "" }))} />
-      </SettingsRow>
-    );
-    if (way?.kind === "modes") return (
-      <SettingsRow key={id} mark={mark(id)} label={agent.name} condition={demoMark} keywords={way.flag} wide>
-        <SettingsSelect aria-label={`${agent.name} ${way.flag}`} value={demo[id] ?? ""} onChange={(event) => setDemo((now) => ({ ...now, [id]: event.target.value }))}>
-          <option value="">{t("Agent default")}</option>
-          {way.modes.map((value) => <option key={value} value={value}>{value}</option>)}
+    const permission = Object.hasOwn(AGENT_PERMISSIONS, id) ? AGENT_PERMISSIONS[id]! : null;
+    const value = settings.agentPermissions[id] ?? "";
+    const reset = { changed: value !== "", restore: () => choose(id, "") };
+    if (permission?.kind === "switch") {
+      const label = `${agent.name} · ${t("Run without asking")}`;
+      return (
+        <SettingsRow key={id} mark={mark(id)} label={label} keywords={permission.args.join(" ")} resetAlso={reset}>
+          <Toggle label={label} checked={value === PERMISSION_ON} onChange={(on) => choose(id, on ? PERMISSION_ON : "")} />
+        </SettingsRow>
+      );
+    }
+    if (permission?.kind === "modes") return (
+      <SettingsRow key={id} mark={mark(id)} label={agent.name} keywords={permission.flag} wide resetAlso={reset}>
+        <SettingsSelect aria-label={`${agent.name} ${permission.flag}`} value={value} onChange={(event) => choose(id, event.target.value)}>
+          {(permissionOptions(id, t) ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </SettingsSelect>
       </SettingsRow>
     );
@@ -112,7 +98,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
     <SettingsBare.Provider value="rows">
       {!watching && <SettingsGroup section="skip-all">
         <SettingsRow icon={ShieldOff} label={t("Skip confirmations for every agent")}>
-          <button type="button" className="btn btn-danger" onClick={() => { if (window.confirm(t("Every agent started from Ovis will run commands without asking. Continue?"))) skipAll(); }}>{t("Apply")}</button>
+          <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>{t("Apply")}</button>
         </SettingsRow>
       </SettingsGroup>}
       <SettingsGroup section="agent-permissions">
@@ -122,13 +108,15 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
       {ordered.some((agent) => rank(agent.id) >= 2) && <SettingsGroup className="permissions-none" section="agent-permissions-none">
         {ordered.filter((agent) => rank(agent.id) >= 2).map(row)}
       </SettingsGroup>}
+      {confirming && <ConfirmDialog title={t("Skip confirmations for every agent")} body={t("Every agent started from Ovis will run commands without asking. Each row's reset puts it back.")}
+        confirmLabel={t("Apply")} onConfirm={async () => { skipAll(); setConfirming(false); }} onClose={() => setConfirming(false)} />}
     </SettingsBare.Provider>
   );
 }
 
 /** Ovis's own settings first, then the agents with a flag, then those without */
 function rank(id: string): number {
-  return SAVED.has(id) ? 0 : LAUNCH_PERMISSIONS[id] !== undefined ? 1 : NO_FLAG.has(id) ? 2 : 3;
+  return SAVED.has(id) ? 0 : Object.hasOwn(AGENT_PERMISSIONS, id) ? 1 : NO_FLAG.has(id) ? 2 : 3;
 }
 
 /** Settings → Models: the model and effort a new agent starts with, one row per agent whose launch takes them */

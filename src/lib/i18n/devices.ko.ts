@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const DEVICES_KO: Record<string, string> = {
-  "Devices and PCs": "기기와 PC",
   "Other ways to connect": "다른 연결 방법",
   "Online": "온라인",
   "Sign in to this PC's account.": "이 PC의 계정으로 로그인하세요.",
@@ -53,7 +52,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Through your account": "계정으로 연결됨",
   "Offline · last seen {when}": "오프라인 · 마지막 접속 {when}",
   "The app is closed, or its network is off.": "앱이 닫혀 있거나 네트워크가 끊겼습니다.",
-  "Rename {name}": "{name} 이름 바꾸기",
   "Revoke?": "폐기할까요?",
   "Revoke {name}": "{name} 폐기",
   "Not me is waiting. Revoke this device to stop its access now.": "‘내가 아닙니다’ 요청이 대기 중입니다. 지금 접근을 막으려면 이 기기를 폐기하세요.",
@@ -185,7 +183,7 @@ export const DEVICES_KO: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "알림을 받으려면 {glyph} 공유 → 홈 화면에 추가",
   "Install the app for alerts.": "알림을 받으려면 앱을 설치하세요.",
   "Install the app for alerts: Menu → Install app": "알림을 받으려면 메뉴 → 앱 설치",
-  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Devices and PCs to use the relay again.": "차단됨: 이 PC의 릴레이 신원을 읽을 수 없습니다. 기기와 PC의 설정 더 보기에서 재설정하면 다시 사용할 수 있습니다.",
+  "Blocked: this PC's relay identity cannot be read. Reset it under More settings in Connect devices to use the relay again.": "차단됨: 이 PC의 릴레이 신원을 읽을 수 없습니다. 기기 연결의 설정 더 보기에서 재설정하면 다시 사용할 수 있습니다.",
   "Relay connections stay on the relay.": "릴레이 연결은 릴레이로만 이어집니다.",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "같은 Wi-Fi나 Tailscale로 이 PC에 닿는 휴대폰의 Ovis 앱은 직접 연결로 바뀝니다. 더 빠르고, 이 PC가 그 주소에서 연결을 받습니다.",
   "Same Wi-Fi, home network, local network": "같은 Wi-Fi, 집 네트워크, 로컬 네트워크",

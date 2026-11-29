@@ -345,10 +345,6 @@ export function machineDotState(machine: Machine): string {
 
 export type ManageAction = "rename" | "toggle" | "setup" | "update" | "hide" | "remove";
 
-/** Settings → Devices and PCs offers Remove for a PC added here that is not connected (herdr's own and herdr-core's stay). */
-export function removablePc(machine: Pick<Machine, "kind" | "state" | "herdr_profile_id">): boolean {
-  return machine.state !== "connected" && machine.herdr_profile_id === undefined && (machine.kind === "ssh" || pairedPc(machine));
-}
 
 export function manageActions(machine: Pick<Machine, "kind" | "herdr_profile_id" | "enabled" | "target" | "action_required">, { busy, canHide }: { busy: boolean; canHide: boolean }): { id: ManageAction; disabled: boolean }[] {
   const own = !machine.herdr_profile_id && machine.kind !== "hc";

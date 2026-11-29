@@ -20,8 +20,8 @@ import { loadSettings, useSettings } from "../lib/settings.ts";
 import { assignAgentGroup, folderAgentGroup, rememberFolderAgentGroup } from "../lib/namedAgentGroups.ts";
 import { sidebarPinKey } from "../lib/sidebarPins.ts";
 import { learnTabLabel } from "../lib/tabLabels.ts";
-import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, launchCapabilities, launchDefaults, modelSuggestions, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
-import { claudeModeName, codexModeName } from "./AgentsSettings.tsx";
+import { launchCapabilities, launchDefaults, modelSuggestions, savedPermission, withPermission } from "../lib/agentLaunchMode.ts";
+import { permissionOptions } from "./AgentsSettings.tsx";
 import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
 import { createRequest, dialogLaunch, firstMessageOutcome, startNewSession } from "../lib/newSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
@@ -301,10 +301,8 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
   // this launch's permission mode: the agent's saved default until one is picked here, for this launch only
   const [permission, setPermission] = useState<string | null>(null);
   useEffect(() => { setPermission(null); }, [open, agentKind]);
-  const modes = {
-    claudeLaunchMode: agentKind === "claude" && permission !== null ? permission as ClaudeLaunchMode : settings.claudeLaunchMode,
-    codexLaunchMode: agentKind === "codex" && permission !== null ? permission as CodexLaunchMode : settings.codexLaunchMode,
-  };
+  const modes = withPermission(settings, agentKind, permission);
+  const permissions = permissionOptions(agentKind, t);
   const defaults = launchDefaults(agentKind, settings);
   useEffect(() => {
     if (!open) return;
@@ -559,13 +557,11 @@ export function NewSessionDialog({ open, defaultCwd, tab = null, onClose, onPend
             </select>
             <span className="field-hint">{t("Where the Agents list shows it")}</span>
           </div>}
-          {(can.model || can.efforts.length > 0) && <div className="new-session-launch">
-            {(agentKind === "claude" || agentKind === "codex") && <div className="field">
-              <label className="field-label" htmlFor="new-session-permission">{agentKind === "claude" ? t("Permission mode") : t("Sandbox and approvals")}</label>
-              <select id="new-session-permission" className="select" value={agentKind === "claude" ? modes.claudeLaunchMode : modes.codexLaunchMode} disabled={fieldsDisabled} onChange={(event) => setPermission(event.target.value)}>
-                {agentKind === "claude"
-                  ? CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)
-                  : CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
+          {(can.model || can.efforts.length > 0 || permissions !== null) && <div className="new-session-launch">
+            {permissions !== null && <div className="field">
+              <label className="field-label" htmlFor="new-session-permission">{t("Permissions")}</label>
+              <select id="new-session-permission" className="select" value={savedPermission(modes, agentKind)} disabled={fieldsDisabled} onChange={(event) => setPermission(event.target.value)}>
+                {permissions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
               <span className="field-hint">{t("This launch only")}</span>
             </div>}

@@ -18,8 +18,8 @@ import { useT } from "../lib/i18n.ts";
 import { homeRelative } from "../lib/paletteFolders.ts";
 import { latestRead, READ_AGAIN_MS, READ_AGAIN_TIMES, readAgainUntil } from "../lib/latestRead.ts";
 import { useSettings } from "../lib/settings.ts";
-import { CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, launchAgent, launchDefaults, type ClaudeLaunchMode, type CodexLaunchMode } from "../lib/agentLaunchMode.ts";
-import { claudeModeName, codexModeName } from "./AgentsSettings.tsx";
+import { launchAgent, launchDefaults, savedPermission, withPermission } from "../lib/agentLaunchMode.ts";
+import { permissionOptions } from "./AgentsSettings.tsx";
 import { suggestWorktreeBranch, worktreeLabel } from "../lib/worktreeName.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
@@ -95,10 +95,8 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
   // this launch's permission mode: the agent's saved one (Settings → Permissions) until one is picked here
   const [permission, setPermission] = useState<string | null>(null);
   useEffect(() => { setPermission(null); }, [agentKind]);
-  const modes = {
-    claudeLaunchMode: agentKind === "claude" && permission !== null ? permission as ClaudeLaunchMode : settings.claudeLaunchMode,
-    codexLaunchMode: agentKind === "codex" && permission !== null ? permission as CodexLaunchMode : settings.codexLaunchMode,
-  };
+  const modes = withPermission(settings, agentKind, permission);
+  const permissions = permissionOptions(agentKind, t);
   const [made, setMade] = useState<WorktreeOpened | null>(null);
   const [branch, setBranch] = useState(() => initialDraft?.branch ?? suggestWorktreeBranch());
   const [base, setBase] = useState(() => initialDraft?.base ?? "");
@@ -302,12 +300,10 @@ export function WorktreeDialog({ mode, workspace, machineName, onClose, onOpened
                 <span className="field-label" id={`${id}-agent`}>{t("Agent")}</span>
                 <AgentPicker ref={picker} agents={agents} value={agentKind} disabled={locked} labelledBy={`${id}-agent`} addAgent={{ label: t("Add another agent…"), onSelect: () => setAdding(true) }} onChange={setAgentKind} />
               </div>
-              {(agentKind === "claude" || agentKind === "codex") && <label className="field">
-                <span className="field-label">{agentKind === "claude" ? t("Permission mode") : t("Sandbox and approvals")}</span>
-                <select className="select" value={agentKind === "claude" ? modes.claudeLaunchMode : modes.codexLaunchMode} disabled={locked} onChange={(event) => setPermission(event.target.value)}>
-                  {agentKind === "claude"
-                    ? CLAUDE_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{claudeModeName(mode, t)}</option>)
-                    : CODEX_LAUNCH_MODES.map((mode) => <option key={mode} value={mode}>{codexModeName(mode, t)}</option>)}
+              {permissions !== null && <label className="field">
+                <span className="field-label">{t("Permissions")}</span>
+                <select className="select" value={savedPermission(modes, agentKind)} disabled={locked} onChange={(event) => setPermission(event.target.value)}>
+                  {permissions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
                 <span className="field-hint">{t("This launch only")}</span>
               </label>}
