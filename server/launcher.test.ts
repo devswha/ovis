@@ -45,6 +45,8 @@ say("start");
 const PLAN = `
 import { appendFileSync } from "node:fs";
 const [command, id] = process.argv.slice(2);
+// a plan held up (git on a slow disk): it never answers
+if (process.env.TEST_SLOW_PLAN) await new Promise(() => setInterval(() => {}, 1 << 30));
 if (command === "restore-runtime") {
   appendFileSync(process.env.TEST_EVENTS, JSON.stringify({ what: "restored:" + id }) + "\\n");
   process.exit(id === "known" ? 0 : 1);
@@ -97,7 +99,7 @@ async function send(run: Run, message: unknown): Promise<void> {
   expect(response.status).toBe(200);
 }
 
-async function launch({ saved }: { saved?: (state: string) => string } = {}): Promise<Run> {
+async function launch({ saved, env: extra = {} }: { saved?: (state: string) => string; env?: Record<string, string> } = {}): Promise<Run> {
   // the real path: a server reports its folder as the OS does (macOS's /var is /private/var)
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-launcher-")));
   const state = join(dir, "state");
@@ -116,7 +118,7 @@ async function launch({ saved }: { saved?: (state: string) => string } = {}): Pr
     argv: [process.execPath, join(dir, "server.ts")], env: { TEST_EVENTS: events, TEST_CURRENT: join(state, "current.json"), PORT: String(port) },
     release: { directory: release ?? source, revision: release ? REVISION : "" }, source: { directory: source, revision: "" },
   };
-  const env = { ...process.env, TEST_EVENTS: events, TEST_PLAN: JSON.stringify(plan) } as Record<string, string>;
+  const env = { ...process.env, TEST_EVENTS: events, TEST_PLAN: JSON.stringify(plan), ...extra } as Record<string, string>;
   const launcher = Bun.spawn([LAUNCHER!, process.execPath, join(dir, "plan.ts")], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const run = { ...partial, launcher, env };
   runs.push(run);
@@ -206,6 +208,30 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     expect(seen(run).some((event) => event.what === "start-failed" && event.cwd === bad)).toBe(true);
     expect(JSON.parse(readFileSync(join(run.state, "failed.json"), "utf8"))).toEqual({ revision: REVISION });
     expect(existsSync(join(run.state, "current.json"))).toBe(false);
+  }, LIMIT_MS * 2);
+
+  it("rolls back an update it cannot record, as the supervisor did when its commit failed", async () => {
+    const run = await launch();
+    const first = await accepted(run);
+    const next = join(run.state, "release-unrecorded");
+    mkdirSync(next);
+    // current.json cannot be replaced while a folder holds its name
+    mkdirSync(join(run.state, "current.json"));
+    await send(run, { type: "activate", release: { directory: next, revision: REVISION } });
+    const restored = await acceptedAfter(run, first.boot!);
+    expect(restored.cwd).toBe(run.source);
+    expect(restored.notice).toContain("current.json could not be written");
+    expect(JSON.parse(readFileSync(join(run.state, "failed.json"), "utf8"))).toEqual({ revision: REVISION });
+  }, LIMIT_MS * 2);
+
+  it.skipIf(process.platform === "win32")("stops at once on SIGTERM while its launch plan is held up", async () => {
+    const run = await launch({ env: { TEST_SLOW_PLAN: "1" } });
+    // the plan has started (it is a child of the launcher) before the stop is sent
+    await until(() => Bun.spawnSync(["pgrep", "-P", String(run.launcher.pid)]).exitCode === 0, "the launch plan");
+    const asked = Date.now();
+    run.launcher.kill("SIGTERM");
+    expect(await Promise.race([run.launcher.exited, Bun.sleep(LIMIT_MS).then(() => "late")])).toBe(0);
+    expect(Date.now() - asked).toBeLessThan(5_000);
   }, LIMIT_MS * 2);
 
   it("refuses an update that is not a release of its state folder, and keeps the server running", async () => {

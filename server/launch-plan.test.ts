@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchPlan, probeHost } from "./launch-plan.ts";
-import { handOver } from "./launcher-updates.ts";
+import { dropOtherReleases, handOver } from "./launcher-updates.ts";
 import { MARKER } from "./profile-marker.ts";
 import { runtimeFile } from "./herdr-core/runtime-file.ts";
 import { updateStateDir } from "./update-state.ts";
@@ -67,6 +67,16 @@ describe("launch-plan restore-runtime", () => {
     expect(JSON.parse(readFileSync(file, "utf8")).runtime).toBe("herdr-core");
     expect(restore(state, "switch-1")).toBe(0);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ runtime: "herdr", previous: null });
+  });
+});
+
+describe("dropOtherReleases", () => {
+  it("keeps the release running and the one before it, and removes the others and nothing else", () => {
+    const names = ["release-running", "release-before", "release-failed", "release-older", "other"];
+    for (const name of names) mkdirSync(join(scratch, name));
+    writeFileSync(join(scratch, "current.json"), "{}");
+    dropOtherReleases(scratch, [join(scratch, "release-running"), join(scratch, "release-before")]);
+    expect(readdirSync(scratch).sort()).toEqual(["current.json", "other", "release-before", "release-running"]);
   });
 });
 

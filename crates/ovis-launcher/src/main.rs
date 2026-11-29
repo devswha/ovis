@@ -471,7 +471,11 @@ impl Launcher {
             Ok(next) => next,
             Err(_) if stopping() => exit(0),
             Err(error) => {
-                if self.run_plan(&["restore-runtime", id]).0 != 0 {
+                let restored = self.run_plan(&["restore-runtime", id]).0 == 0;
+                if stopping() {
+                    exit(0);
+                }
+                if !restored {
                     fail(&error);
                 }
                 eprintln!("The bridge failed to start on the chosen runtime ({error}); going back to the previous one.");
@@ -498,8 +502,18 @@ impl Launcher {
     fn activate(&mut self, mut bridge: Bridge, next: Release, record: Value) -> Bridge {
         let replaced = bridge.generation;
         self.stop(&mut bridge);
+        // an update that is not recorded is not taken: the next start would run the previous release, and the new
+        // server's updater would remove the one it runs (the supervisor rolled back when its commit failed)
+        let outcome = self.launch(&next).and_then(|mut started| match write_private(&self.plan.state_dir.join("current.json"), &record.to_string()) {
+            Ok(()) => Ok(started),
+            Err(error) => {
+                self.stop(&mut started);
+                Err(format!("current.json could not be written ({error})."))
+            }
+        });
         self.collect(None, Duration::ZERO);
-        // a runtime switch the replaced server asked for while it was stopped: the new one starts on the saved choice
+        // a runtime switch the replaced server asked for before it stopped, read until now: the new server started on
+        // the saved choice, and a rollback puts the runtime from before it back
         let switched = self
             .pending
             .iter()
@@ -507,11 +521,8 @@ impl Launcher {
             .filter_map(|(_, value)| value.get("id").and_then(Value::as_str).map(str::to_owned))
             .last();
         self.pending.retain(|(from, _)| *from != replaced);
-        match self.launch(&next) {
+        match outcome {
             Ok(mut started) => {
-                if let Err(error) = write_private(&self.plan.state_dir.join("current.json"), &record.to_string()) {
-                    eprintln!("The update runs, but current.json could not be written ({error}); the next start runs the previous release.");
-                }
                 let _ = fs::remove_file(self.plan.state_dir.join("failed.json"));
                 accept(&mut started, &next);
                 self.active = next;
@@ -575,6 +586,12 @@ fn run_plan(command: &[String], extra: &[&str]) -> (i32, Vec<u8>) {
     let status = loop {
         if let Ok(Some(status)) = child.try_wait() {
             break Some(status);
+        }
+        // a stop does not wait for a plan held up (git, a slow disk): the caller sees `stopping()` and ends
+        if stopping() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return (1, Vec::new());
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -686,12 +703,12 @@ fn main() {
     }
     platform::install_signals();
     let (code, output) = run_plan(&args, &[]);
+    if stopping() {
+        exit(0);
+    }
     if code != 0 {
         // the plan said why (a machine profile's folder, a state folder it cannot use) on stderr
         exit(code);
-    }
-    if stopping() {
-        exit(0);
     }
     let plan = parse_plan(&output).unwrap_or_else(|error| fail(&error));
     if let Err(error) = fs::create_dir_all(&plan.state_dir) {

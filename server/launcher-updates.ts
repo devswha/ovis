@@ -17,9 +17,11 @@ import { defaultStateDir, updateStateDir } from "./update-state.ts";
 import { installedBinaryAt, pluginBinaryOf, updateChannel, Updater, type Release } from "./updater.ts";
 
 type Env = Record<string, string | undefined>;
+/** current.json as an update under the launcher records it: the release, and the one that ran before it, which stays */
+type Recorded = Release & { previous_directory?: string };
 
 /** Asks the launcher to run `release`: settles only when it refuses, since a launcher that takes it stops this server. */
-export function handOver(release: Release): Promise<void> {
+export function handOver(release: Recorded): Promise<void> {
   return new Promise((_resolve, reject) => {
     const refused = (message: unknown) => {
       const told = message as { type?: unknown; error?: unknown } | null;
@@ -35,12 +37,15 @@ export function handOver(release: Release): Promise<void> {
   });
 }
 
-/** Releases this updater built that nothing runs now: one an update failed to start, or one an update replaced. */
-function dropOtherReleases(stateDir: string, active: Release | null): void {
+/**
+ * Removes the releases this updater built that are neither the one running nor the one that ran before it (kept, as the
+ * supervisor's updater keeps it): one an update failed to start, and older ones.
+ */
+export function dropOtherReleases(stateDir: string, keep: (string | undefined)[]): void {
   try {
     for (const entry of readdirSync(stateDir, { withFileTypes: true })) {
       const directory = join(stateDir, entry.name);
-      if (entry.isDirectory() && entry.name.startsWith("release-") && directory !== active?.directory) rmSync(directory, { recursive: true, force: true });
+      if (entry.isDirectory() && entry.name.startsWith("release-") && !keep.includes(directory)) rmSync(directory, { recursive: true, force: true });
     }
   } catch (error) { console.error("Old update folders were not removed:", error); }
 }
@@ -63,7 +68,7 @@ export function launcherUpdates(env: Env = process.env): SupervisorChannel {
     pluginBinary: pluginBinaryOf(env["OVIS_PLUGIN_CHECKOUT"], COMPILED),
     installedBinary: installedBinaryAt(root, COMPILED),
     notice: env["OVIS_UPDATE_NOTICE"] || undefined,
-    activate: (next) => handOver(next),
+    activate: (next) => handOver({ ...next, ...(updater.release && updater.release.directory !== root ? { previous_directory: updater.release.directory } : {}) }),
   });
   // the launcher accepts this server once its health check passed: an install before then would stop it under the check
   const accepted = Promise.withResolvers<void>();
@@ -75,7 +80,7 @@ export function launcherUpdates(env: Env = process.env): SupervisorChannel {
   // read only once accepted: an update's current.json is written then (crates/ovis-launcher activate), and before it
   // this server would take the release it runs for an old one and remove it
   const ready = accepted.promise.then(() => updater.initialize()).then((active) => {
-    if (updater.status.managed) dropOtherReleases(stateDir, active?.directory === root ? null : active);
+    if (updater.status.managed) dropOtherReleases(stateDir, [active?.directory, (active as Recorded | null)?.previous_directory]);
     // started again after an update failed to start: the status says so as the supervisor's failed install did
     if (env["OVIS_UPDATE_NOTICE"]) { updater.status = { ...updater.status, phase: "error" }; publish(); }
     updater.start();
