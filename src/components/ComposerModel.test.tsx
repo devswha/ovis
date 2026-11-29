@@ -320,14 +320,16 @@ describe("the composer's model switch", () => {
     expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
   });
 
-  it("opens nothing while a change is out", async () => {
+  it("opens nothing while a change is out, and answers a press on the busy pill with its spinner", async () => {
     let answer = (): void => {};
     holds = new Promise<void>((resolve) => { answer = resolve; });
     await open();
     await press(models()[1]);
     await until(() => pill().getAttribute("aria-busy") === "true");
+    const spinners = () => pill().querySelectorAll(".composer-model-switch-spinner").length;
+    const before = spinners();
     await press(pill());
-    expect(document.querySelectorAll(".composer-model-menu").length).toBe(0);
+    expect([document.querySelectorAll(".composer-model-menu").length, before, spinners()]).toEqual([0, 0, 1]);
     answer();
     await until(() => pill().textContent === "sonnet high");
   });

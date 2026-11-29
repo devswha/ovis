@@ -4379,8 +4379,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   second (the agent mostly answers within a frame or two, and a glyph that came and went then would only flicker; the
   header names a lost connection only past a second too) and a `--status-blocked` alert when the agent refused one, so
   the button keeps its size in every state. While a change is out the button says so at once (its `title` and words
-  that are read, **Changing the model…**) and opens nothing (`aria-disabled`, a progress cursor), since a second
-  choice would not be sent, as T3 Code's picker stays shut while it is disabled. Under a mouse and while pressed its
+  that are read, **Changing the model…** or **Changing the reasoning level…** by what was picked) and opens nothing
+  (`aria-disabled`, a progress cursor), since a second choice would not be sent, as T3 Code's picker stays shut while
+  it is disabled; a press on the busy button draws the spinner at once, so that press is answered. Under a mouse and while pressed its
   words and glyph take `--text-strong`. Under a finger the button answers a `--touch-target` tall while the pill is
   drawn no taller: the pill lets through what stands over and under it. An agent whose lists leave nothing to choose
   (no second model, no second level) gets the words alone, as one that takes no change. The button opens the model
@@ -4416,8 +4417,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     centred on the first row's line when none is left. A list of more than seven shows its first six over a dim
     **Show more** row, which lists the rest in the same box and hands its focus to the model that takes its place; a
     list whose model in force lies past the sixth row opens whole, scrolled to that model where it lies outside the
-    box. The rows stand in a box of one height whatever is typed: the list's own rows, or seven and a half for a long
-    one, so a list that scrolls there ends on half a row and reads as going on.
+    box. The rows stand in a box of one height whatever is typed: the list's own rows between its paddings, or, for a
+    long one, the upper padding, seven rows and half a row, so a list that scrolls there is cut through the middle of
+    a row (its words cut, not only its padding), at whichever end it goes on, and reads as going on.
   - The reasoning levels (`.composer-model-efforts`, eight fifteenths of `--popover-w`, T3's 48 units to 90): the
     first row is the head, **Reasoning** and at its end, at `--fs-xs`, the name of the model the agent runs: the name
     the pill draws it by where the pill draws that model (as T3 Code's head repeats its trigger's name; a conversation

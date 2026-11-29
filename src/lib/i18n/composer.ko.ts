@@ -279,7 +279,8 @@ export const COMPOSER_KO: Record<string, string> = {
   "Search models…": "모델 검색…",
   "Show more": "더 보기",
   "Reasoning": "추론",
-  "The agent did not take that choice": "에이전트가 그 선택을 받지 않았습니다",
+  "The agent did not take that choice": "에이전트가 그 선택을 받아들이지 않았습니다",
   "Change the model": "모델 바꾸기",
   "Changing the model…": "모델 바꾸는 중…",
+  "Changing the reasoning level…": "추론 수준 바꾸는 중…",
 };

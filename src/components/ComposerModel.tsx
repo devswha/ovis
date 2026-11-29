@@ -40,7 +40,7 @@ export function reportedModelName(id: string, offered: readonly PaneModelChoice[
 
 /** The id a conversation will give the model an agent answered with: OmO names a model `<provider>/<id>` (server/omo-model.ts) and its conversation reports that id alone; any other agent's id is the same in both. */
 const conversationId = (via: PaneModelVia, id: string | null): string | null => via === "omo" && id !== null && id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
-type Phase = { kind: "idle" } | { kind: "changing" } | { kind: "failed"; reason: string };
+type Phase = { kind: "idle" } | { kind: "changing"; of: "model" | "effort" } | { kind: "failed"; reason: string };
 
 /**
  * The model controls of the pane's agent (GET /api/pane/model), read again whenever what the pane reports of it may
@@ -77,7 +77,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   const change = (wanted: Change): void => {
     // one change at a time: a second choice made while the agent has not answered the first is not sent
     if (phase.kind === "changing") return;
-    setPhase({ kind: "changing" });
+    setPhase({ kind: "changing", of: "model" in wanted ? "model" : "effort" });
     changePaneModel({ pane_id: paneId, ...wanted }).then((after) => {
       setLists({ pane: paneId, agent, state: after });
       setAnswered({ current: { model: conversationId(after.via, after.current.model), effort: after.current.effort }, of: "model" in wanted ? "model" : "effort", reported });
@@ -131,7 +131,8 @@ const SPINNER_AFTER_MS = 1000;
  * The model and the level as a button, which opens the panel below. While a change is out it says so (its title, and
  * words that are read) and opens nothing, since a second choice would not be sent, as T3 Code's picker stays shut
  * while it is disabled; the spinner is drawn once the change has been out about a second, as the header names a lost
- * connection only past one. After a change the agent refused it opens the panel with the cause said in it, as this
+ * connection only past one, or at once when the busy button is pressed, so that press is answered. After a change the
+ * agent refused it opens the panel with the cause said in it, as this
  * app's row menu says what a row waits for, since a touch has no tooltip to read it from; the alert is settled as that
  * panel closes.
  */
@@ -151,12 +152,12 @@ function ModelButton({ control, name, state, children }: ModelSwitchProps & { st
     return () => window.clearTimeout(timer);
   }, [changing]);
   const refused = phase.kind === "failed" ? phase.reason || t("The agent did not take that choice") : null;
-  const says = changing ? t("Changing the model…") : refused;
+  const says = phase.kind === "changing" ? phase.of === "model" ? t("Changing the model…") : t("Changing the reasoning level…") : refused;
   return (
     <>
       <button ref={anchor} type="button" className={`composer-model-info composer-model-switch${refused === null ? "" : " is-failed"}`}
         aria-haspopup="dialog" aria-expanded={open} aria-busy={changing || undefined} aria-disabled={changing || undefined} title={says ?? t("Change the model")}
-        onClick={() => { if (changing) return; if (open) close(); else setOpen(true); }}>
+        onClick={() => { if (changing) setSlow(true); else if (open) close(); else setOpen(true); }}>
         {children}
         <span className="composer-model-switch-glyph" aria-hidden="true">
           {changing && slow ? <LoaderCircle className="composer-model-switch-spinner" /> : refused === null ? <ChevronDown /> : <TriangleAlert />}
@@ -241,8 +242,9 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
   const long = offered.length > SHOWN + 1;
   const folded = long && !whole && terms.length === 0;
   const models = folded ? matches.slice(0, SHOWN) : matches;
-  // the rows' box: the list's own rows, or six and Show more with half a row to spare, which a list that scrolls there ends on
-  const room = { "--model-count": long ? SHOWN + 1.5 : offered.length } as CSSProperties;
+  // the rows' box: the list's own rows, or six and Show more with half a row to spare, which a list that scrolls there
+  // is cut through (--model-long tells the box that its last row is half a one)
+  const room = { "--model-count": long ? SHOWN + 1.5 : offered.length, "--model-long": long ? 1 : 0 } as CSSProperties;
 
   useEffect(() => {
     window.requestAnimationFrame(() => {

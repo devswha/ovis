@@ -187,12 +187,17 @@
 
 /* T3's two widths, 90 units of models to 48 of levels; an agent that lists no model gets the levels' column alone.
    The models' rows stand in a box of one height whatever the field leaves of them (--model-count, from the list: its
-   own rows, or six and Show more with half a row to spare), so typing moves nothing; a list that scrolls there ends on
-   half a row and reads as going on. On a screen too short for it the box gives way, down to a row and a half */
+   own rows, or six and Show more with half a row to spare), so typing moves nothing; a list that scrolls there is cut
+   through the middle of a row and reads as going on. On a screen too short for it the box gives way, down to a row and
+   a half */
 .composer-model-models {
   --model-shown: var(--model-count);
-  --model-box: calc(var(--model-pitch) * var(--model-shown) - var(--space-half) + 2 * var(--space-2-5));
-  --model-floor: min(calc(var(--model-pitch) * 1.5 - var(--space-half) + 2 * var(--space-2-5)), var(--model-box));
+  /* 1 where the box holds fewer rows than the list has, 0 where the list stands whole in it */
+  --model-cut: var(--model-long);
+  /* a whole list has its padding above and below; one that goes on is cut through the middle of a row, where the
+     padding under its last row would stand: its last words are cut, and the list reads as going on */
+  --model-box: calc(var(--model-pitch) * var(--model-shown) - var(--space-half) + 2 * var(--space-2-5) - var(--model-cut) * (var(--space-2-5) - var(--space-half) / 2));
+  --model-floor: min(calc(var(--model-pitch) * 1.5 - var(--space-half) / 2 + var(--space-2-5)), var(--model-box));
   flex: 0 1 auto;
   width: var(--popover-w);
 }
@@ -386,6 +391,7 @@
 
   .composer-model-models {
     --model-shown: min(var(--model-count), 4.5);
+    --model-cut: clamp(0, (var(--model-count) - 4.25) * 1000, 1);
     flex: 0 999 auto;
     width: auto;
     min-height: calc(var(--space-2-5) + var(--model-row) + var(--hairline) + var(--model-floor));
