@@ -354,6 +354,9 @@ export class GhosttyTerminal {
       this.scrollPixels(event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * cellH : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * cellH * this.rows : event.deltaY);
     };
     host.addEventListener("wheel", onWheel, { passive: true });
+    // a mouse press lands on whole rows: the selection and the program read the row under the pointer from the grid
+    const onPress = (event: PointerEvent): void => { if (event.pointerType === "mouse" && this.subRow > 0) this.moveView(this.fromBottom); };
+    host.addEventListener("pointerdown", onPress, { capture: true });
     // on herdr's own server nothing scrolls here: a wheel or a swipe scrolls herdr's screen, which comes back as
     // written bytes, and the frames until a moment after it tell nothing new to a screen reader
     const viewMoved = (): void => { if (this.options.scrollback === 0) this.announceUntil = performance.now() + 1000; };
@@ -362,6 +365,7 @@ export class GhosttyTerminal {
     resize.observe(screen);
     this.cleanups.push(() => {
       host.removeEventListener("wheel", onWheel);
+      host.removeEventListener("pointerdown", onPress, { capture: true });
       for (const gesture of ["wheel", "touchmove", VIEW_MOVED_EVENT]) host.removeEventListener(gesture, viewMoved, { capture: true });
       resize.disconnect();
     });
@@ -522,6 +526,8 @@ export class GhosttyTerminal {
       vt.scrollFromBottom(this.fromBottom);
       this.selection?.refresh(top !== null ? Math.max(0, top - vt.history().viewportTop) : 0);
     } else this.selection?.refresh();
+    // the alternate screen keeps no history: a view left part of a row up at the bottom stands on its rows again
+    if (vt?.alternate() && this.subRow > 0) { this.stopGlide(); this.subRow = 0; }
     this.viewTop = vt && this.fromBottom > 0 ? vt.history().viewportTop : null;
     this.clearPicturesBetweenSequences();
     this.written = true;

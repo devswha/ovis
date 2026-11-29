@@ -184,6 +184,15 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
           return host.querySelector(".ghostty-row")!.getBoundingClientRect().top - host.querySelector(".xterm-screen")!.getBoundingClientRect().top === rest;
         }, resting, { timeout: 5000 });
         assert.equal(await topShown(page), topBefore, "core: under half a row comes back to the rows it left");
+        // a program that opens the alternate screen while the view is part of a row up is drawn on whole rows
+        await page.mouse.wheel(0, -5);
+        await page.waitForFunction(() => document.querySelector<HTMLElement>(".pane-frame.is-current .ghostty-text")?.style.transform !== "", undefined, { timeout: 5000 });
+        await page.evaluate(() => window.historyFixture.output("\x1b[?1049h"));
+        await page.waitForFunction(() => document.querySelector<HTMLElement>(".pane-frame.is-current .ghostty-text")?.style.transform === "", undefined, { timeout: 5000 })
+          .catch((cause: unknown) => { throw new Error("core: the alternate screen opened part of a row down", { cause }); });
+        await page.locator(".pane-frame.is-current .pane-terminal .terminal[data-scrolling]").waitFor({ state: "detached" });
+        await page.evaluate(() => window.historyFixture.output("\x1b[?1049l"));
+        await showsNewest(page);
       }
       await page.mouse.wheel(0, -600);
       await settled(page);
