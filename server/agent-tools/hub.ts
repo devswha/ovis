@@ -11,7 +11,6 @@ import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
-import { freeClaudeBox } from "../core/composer.ts";
 import type { HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, RunStore, type Run } from "./runs.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
@@ -48,7 +47,8 @@ interface Options extends ViewOptions {
   /** where the terminal wire finds an agent's program; tests give their own */
   readonly which?: (binary: string) => string | null;
   readonly conversation?: (paneId: string) => Promise<readonly ConversationTurn[]>;
-  readonly freeInput?: (paneId: string, sent: string | null) => Promise<void>;
+  /** readies a terminal child's input box before a send (the core's freeClaudeInput); none in tests that need none */
+  readonly freeInput?: (paneId: string, sent: string | null, deadline: number) => Promise<void>;
 }
 const PANE_CALL_FIELDS = new Set(["contract", "id", "principal", "pane_hint", "verb", "args"]);
 const hcPanes: PaneReader = {
@@ -83,7 +83,7 @@ export class AgentToolHub {
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
-      freeInput: options.freeInput ?? ((pane, sent) => freeClaudeBox(pane, false, () => {}, Date.now() + FREE_INPUT_MS, false, sent)) });
+      ...(options.freeInput && { freeInput: (pane: string, sent: string | null) => options.freeInput!(pane, sent, Date.now() + FREE_INPUT_MS) }) });
     this.settingsChanged();
     if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
   }
