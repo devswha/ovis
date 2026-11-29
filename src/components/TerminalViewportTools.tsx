@@ -239,9 +239,10 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     const scrollLines = (lines: number, fresh = false) => {
       if (!interactive || !alive || viewportIntent.isSearching() || !showing()) return;
       const metrics = scrollRef.current;
-      // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can
-      if (lines !== 0 && validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel?.(lines)) return;
       const stale = !fresh && metricsOutput !== outputVersion && Date.now() - metricsAt > SCROLL_POLL_BUSY_MS;
+      // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can.
+      // Stale metrics wait for a read first: the program may have left that screen, and the shell behind it has history.
+      if (lines !== 0 && !stale && validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel?.(lines)) return;
       if (validScroll(metrics) && !stale) {
         // lines held on stale metrics go out with a line these metrics are fresh enough for: the read that would release
         // them waits while the wheel's own writes run back to back, past the hold. The hold stays, empty, so the poll and
