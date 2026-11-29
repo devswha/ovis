@@ -131,9 +131,12 @@ afterEach(async () => {
     await run.launcher.exited;
     const pids = [...new Set(seen(run).flatMap((event) => event.pid ? [event.pid] : []))];
     for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
-    // Windows keeps a folder busy while a process that ran in it is still going away
     await until(() => pids.every(gone), "the run's servers to exit");
-    rmSync(run.dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    // Windows keeps a folder busy for a moment after the last process that ran in it has gone
+    await until(() => {
+      try { rmSync(run.dir, { recursive: true, force: true }); return true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "EBUSY" || (error as NodeJS.ErrnoException).code === "EPERM") return false; throw error; }
+    }, `the removal of ${run.dir}`);
   }
 });
 
