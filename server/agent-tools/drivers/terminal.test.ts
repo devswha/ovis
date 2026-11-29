@@ -51,6 +51,8 @@ class FakeCore implements FapCore {
 const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
+let versionOut: string | null;
+let server: { serving: boolean; answer: "unsent" | "started"; end: "answered" | "failed" | null; over: (told: boolean) => void; typed: string[] };
 let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[], takeOver: (() => void) | null;
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
@@ -61,15 +63,26 @@ const approvals: TerminalApprovals = {
 };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-term-"));
-  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = []; draft = null; cleared = []; takeOver = null;
+  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; versionOut = "2.1.330 (Claude Code)"; server = { serving: true, answer: "started", end: "answered", over: () => {}, typed: [] };
+  turns = []; mode = null; rebound = []; hook = true; held = []; draft = null; cleared = []; takeOver = null;
   events = new FapEvents();
   driver = make();
   run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]) {
-  return new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
-    approvals, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
+  return new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => versionOut,
+    approvals,
+    servers: { codex: {
+      launch: () => "/state/ovis-codex-x/launch", rebind: () => {}, forget: () => {}, serving: () => server.serving, lastEnd: () => server.end,
+      startTurn: async (_pane, input, _id, mayWrite) => {
+        if (server.answer === "unsent" || !mayWrite()) return "unsent";
+        server.typed.push(input);
+        const { promise, resolve } = Promise.withResolvers<boolean>();
+        server.over = resolve;
+        return { turn: "started", over: promise };
+      },
+    } }, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
     // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
     freeInput: async (_pane, _kind, sent) => {
       takeOver?.();
@@ -425,5 +438,59 @@ describe("every guard of the terminal wire is needed (G12)", () => {
     driver = make({ interrupt: INTERRUPT_GUARDS.filter(g => g !== guard) as Guard<any>[] });
     const without = await driver.interrupt(row, undefined);
     expect(JSON.stringify(without)).not.toBe(JSON.stringify(withAll));
+  });
+});
+
+describe("who an agent may open as a TUI (FAP open decision 4)", () => {
+  it("never opens an agent whose launch neither pins nor tells its mode, nor one that does not say its version", async () => {
+    expect(["opencode", "pi", "omo", "omp", "codex", "claude"].filter(kind => driver.opens(kind))).toEqual(["omo", "omp", "codex", "claude"]);
+    versionOut = null;
+    expect(await open()).toMatchObject({ error: { code: "unsupported" } });
+    expect(core.runs).toEqual([]);
+  });
+});
+
+describe("a Codex child on its own server", () => {
+  const codex = async () => {
+    const key = runs.reserve(1);
+    versionOut = "codex-cli 0.171.0";
+    const row = await driver.open({ run, kind: "codex", cwd: dir, key, args: {}, regranted: () => null });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    return row;
+  };
+  it("runs on the server, sends as data, and only the server's word for that turn ends it", async () => {
+    const row = await codex();
+    expect(core.runs[0]!.argv).toEqual(["/state/ovis-codex-x/launch"]);
+    expect(driver.ref(row)).toMatchObject({ tier: "A" });
+    expect(await driver.send(row, { task: "fix it" })).toMatchObject({ kind: "accepted", receipt: { delivery: "confirmed" } });
+    expect([server.typed, core.sent]).toEqual([["fix it"], []]);
+    core.report(row.terminal, "done", 1);
+    now += 60_000;
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ kind: "state" });
+    server.over(true); await Promise.resolve(); await Promise.resolve();
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ stop_reason: "end_turn", end_from: "sdk", turn_end: "strong" });
+  });
+  it("ends a turn the server said failed as unknown", async () => {
+    const row = await codex();
+    await driver.send(row, { task: "fix it" });
+    server.end = "failed"; server.over(true); await Promise.resolve(); await Promise.resolve();
+    expect(row.turns[0]).toMatchObject({ end: "unknown" });
+  });
+  it("types nothing when the server does not take the task, and says why", async () => {
+    const row = await codex();
+    server.answer = "unsent";
+    expect(await driver.send(row, { task: "fix it" })).toMatchObject({ error: { code: "busy" } });
+    server.answer = "started";
+    takeOver = () => driver.personTyped(row.terminal);
+    expect(await driver.send(row, { task: "fix it" })).toMatchObject({ error: { code: "taken_over" } });
+    expect([server.typed, core.sent, row.turns]).toEqual([[], [], []]);
+  });
+  it("is tier B where the server did not come up and the TUI runs alone", async () => {
+    const plain = new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "codex-cli 0.171.0",
+      approvals, conversation: async () => turns, answerGraceMs: 0 });
+    const row = await plain.open({ run, kind: "codex", cwd: dir, key: runs.reserve(1), args: {}, regranted: () => null });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(core.runs.at(-1)!.argv![0]).toBe("/bin/codex");
+    expect(plain.ref(row)).toMatchObject({ tier: "B" });
   });
 });

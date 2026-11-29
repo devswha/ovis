@@ -32,7 +32,7 @@ import { harnessToolSetting } from "../shared/harness-tool.ts";
 
 import { APPROVAL_ADAPTERS } from "./approvals/adapters.ts";
 import { terminalWire } from "../shared/agent-descriptions.ts";
-import { CodexServers, servedStatus, servedTurn } from "./approvals/codex.ts";
+import { CodexServers, servedStatus, servedTurn, servedTurnEnd } from "./approvals/codex.ts";
 import { SeenStore } from "./seen.ts";
 import type { SeenFinish } from "../shared/seen.ts";
 import { TailnetIdentitySource } from "./tailscale.ts";
@@ -875,6 +875,7 @@ export function createServer(
         servers: { codex: {
           launch: (pane, args, version) => codexServers.launch(pane, args, version), rebind: (from, to) => codexServers.rebind(from, to), forget: pane => codexServers.forget(pane),
           serving: pane => servedStatus(pane) !== null,
+          lastEnd: pane => { const end = servedTurnEnd(pane); return end === "answered" || end === "failed" ? end : null; },
           startTurn: async (pane, input, clientId, mayWrite) => { const thread = servedStatus(pane)?.threadId; return thread ? servedTurn(pane, thread, input, clientId, mayWrite) : "unsent"; },
         } }, setting: () => harnessToolSetting(preferences.get().settings.agentHarnessTool), paneRunEpoch: () => preferences.paneRunEpoch });
       const hub = agentTools;

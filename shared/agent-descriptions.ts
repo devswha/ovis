@@ -1,5 +1,4 @@
-import { meetsMinVersion } from "./agent-catalog.ts";
-import type { AcpWire, AgentDescription, TerminalWire, VersionWindow } from "./harness-contract.generated.ts";
+import type { AcpWire, AgentDescription, TerminalWire } from "./harness-contract.generated.ts";
 import agy from "./agents/agy.json";
 import claude from "./agents/claude.json";
 import codex from "./agents/codex.json";
@@ -26,5 +25,3 @@ const byId = new Map(AGENT_DESCRIPTIONS.map(description => [description.id, desc
 export const acpWire = (id: string): AcpWire | null => (byId.get(id)?.wires.find(wire => wire.wire === "acp") as AcpWire | undefined) ?? null;
 export const terminalWire = (id: string): TerminalWire | null => (byId.get(id)?.wires.find(wire => wire.wire === "terminal") as TerminalWire | undefined) ?? null;
 
-/** Whether `version` lies in a tested window: from its first measured version, below the first not measured. */
-export const inWindow = (version: string, window: VersionWindow): boolean => meetsMinVersion(version, window.from) && !meetsMinVersion(version, window.below);

@@ -3,7 +3,7 @@ import { HARNESS_LIMITS, answer, isRecord, refuse } from "../../../shared/harnes
 import { parseVersion } from "../../../shared/agent-catalog.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared/launch-rules.ts";
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
-import { inWindow, terminalWire } from "../../../shared/agent-descriptions.ts";
+import { terminalWire } from "../../../shared/agent-descriptions.ts";
 import { childTier } from "../harnesses.ts";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
@@ -60,6 +60,8 @@ export interface AgentServer {
   forget(pane: string): void;
   /** whether Ovis is connected to the server in `pane` now */
   serving(pane: string): boolean;
+  /** how the last turn of the pane's thread ended, as the server said: answered, failed, or not known */
+  lastEnd(pane: string): "answered" | "failed" | null;
   /** `input` as a new turn of the pane's own thread: the turn it became, the turn running instead, or nothing sent */
   startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
 }
@@ -272,8 +274,8 @@ export class TerminalDriver implements SessionDriver {
     const modeArgs = wire.launch.mode_args;
     const withHook = wire.approvals?.hook ? this.options.approvals?.launchArgs(kind, pending, [...modeArgs], version ?? null, cwd) : undefined;
     const hooked = withHook !== undefined && withHook.length > modeArgs.length;
-    // an agent with no modes is that agent only in the versions measured: another program by its name may have them
-    if (wire.mode.none === true && !(version !== undefined && inWindow(version, wire.tested.agent))) { key.cancel(); return refuse("unsupported", "This program is not a version of the agent measured here, so its permission mode is unknown."); }
+    // a pin is measured on an agent that says what version it is: a program that does not cannot be held to it
+    if (version === undefined) { key.cancel(); return refuse("unsupported", "This program did not tell its version, so its permission mode cannot be held."); }
     // a mode only the hook tells cannot be known without it: this version, or this launch, takes no hook
     if (!hooked && wire.mode.pinned === undefined && wire.mode.none !== true) { key.cancel(); return refuse("unsupported", "This version of the agent takes no hook to tell its permission mode, so it cannot be a child here."); }
     // on the agent's own server where this version runs on one (rank a), else the TUI alone
@@ -332,7 +334,7 @@ export class TerminalDriver implements SessionDriver {
     return !!t && t.finished_ms == null && t.labels[FAP_LABEL] === row.id;
   }
   ref(row: ToolChild): SessionRef {
-    return { address: row.terminal, uid: row.id, drive: "terminal", tier: childTier(row.harness, "terminal", row.version ?? null), real_tui: "attached", owner: "agent", place: row.place ?? null, machine: "local", harness: row.harness,
+    return { address: row.terminal, uid: row.id, drive: "terminal", tier: childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: "agent", place: row.place ?? null, machine: "local", harness: row.harness,
       ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.parent, started_by: "agent" };
   }
 
@@ -379,15 +381,19 @@ export class TerminalDriver implements SessionDriver {
         turn.seq = turn.term!.base; turn.term!.sdk = true; this.options.ledger.save();
         void served.over.then(told => {
           if (turn.end !== null) return;
-          if (told) this.ended(row, turn, "end_turn", "sdk", true);
+          // the server's word ends the turn; a failed turn is no answered one
+          if (told) this.ended(row, turn, this.server(row)?.lastEnd(row.terminal) === "failed" ? "unknown" : "end_turn", "sdk", true);
           else { turn.term!.sdk_lost = true; this.options.ledger.save(); }
         });
         const record = this.options.ledger.audit(row, "send", n);
         this.started(row, turn);
         return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false, receipt: receiptOf(record, "send", key, false, "confirmed") });
       }
-      // nothing went: the server does not know the thread; typed instead, only at a prompt hc saw
-      if (t?.status?.state !== "idle" && t?.status?.state !== "done") { row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save(); return refuse("busy", "The child is not at its prompt."); }
+      // nothing went: the thread is not at rest, another is shown, or a person took over. Never typed instead: typing
+      // would go into whatever thread the TUI shows, or into the person's
+      row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save();
+      return row.held ? refuse("taken_over", "A person took this session over while the send was being checked.")
+        : refuse("busy", "The child's own server did not take the task: its thread is not at rest or not the one Ovis knows.");
     }
     let sent;
     try { sent = await this.options.core.send(row.terminal, task); }

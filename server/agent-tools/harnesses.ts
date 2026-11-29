@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs";
 import { isBrowserToolAgent } from "../../shared/browser-tools.ts";
 import { UNASKED_HARNESSES } from "../../shared/harness-tool.ts";
-import { acpWire, inWindow, terminalWire } from "../../shared/agent-descriptions.ts";
+import { acpWire, terminalWire } from "../../shared/agent-descriptions.ts";
+import { meetsMinVersion } from "../../shared/agent-catalog.ts";
 import type { Capabilities, SessionRef, VersionWindow } from "../../shared/harness-contract.generated.ts";
 import type { ConversationResponse } from "../../shared/protocol.ts";
 
@@ -71,6 +72,8 @@ export function allowsDelegatedMode(kind: string, mode: string): boolean {
   return modes?.full_access?.includes(mode) !== true;
 }
 
+/** Whether `version` lies in a tested window: from its first measured version, below the first not measured. */
+const inWindow = (version: string, window: VersionWindow): boolean => meetsMinVersion(version, window.from) && !meetsMinVersion(version, window.below);
 type Tier = SessionRef["tier"];
 const lower = (tier: Tier): Tier => tier === "A" ? "B" : "C";
 /** Whether `version` is one the wire was measured on: a window for the agent's own version, where the file names one. */
@@ -88,14 +91,15 @@ export const sdkServes = (kind: string, version: string | null): boolean => {
  * window its file says was measured. An ACP wire measured only through its adapter (whose version Ovis does not read)
  * keeps its tier; a wire never measured at all drops one.
  */
-export function childTier(kind: string, drive: "acp" | "terminal", version: string | null): Tier {
+export function childTier(kind: string, drive: "acp" | "terminal", version: string | null, served = true): Tier {
   if (drive === "acp") {
     const window = acpWire(kind)?.tested;
     const measured = window?.agent ? tested(window.agent, version) : window?.adapter !== undefined;
     return measured ? "A" : lower("A");
   }
   const wire = terminalWire(kind);
-  const own: Tier = sdkServes(kind, version) ? "A" : wire?.transcript ? "B" : "C";
+  // a child on its own server only where it runs on one (`served`: the launch went through it)
+  const own: Tier = served && sdkServes(kind, version) ? "A" : wire?.transcript ? "B" : "C";
   return tested(wire?.tested.agent, version) ? own : lower(own);
 }
 
@@ -121,7 +125,8 @@ export function harnessCapabilities(kind: string, hasHook: boolean, version: str
   return {
     drive: [...(acp ? ["acp" as const] : []), ...(wire ? ["terminal" as const] : [])], level: acp || sdk ? "structured" : "terminal", acp_protocol: acp ? 1 : null,
     approvals: ["keys", ...(hasHook ? ["hook"] : []), ...(acp ? ["acp"] : [])], transcript: acp ? "acp" : wire?.transcript ? "file" : "none",
-    turn_end: acp || sdk ? "strong" : ends.length ? "weak" : "none", turn_end_from: ends,
+    // a terminal wire always may give a weak end (a task typed before its server knows the thread, a server that is down)
+    turn_end: acp ? "strong" : ends.length ? "weak" : "none", turn_end_from: ends,
     model_switch: "none", resume: false, images: false, slash_commands: false, subagents: false, tool_delivery: browser || acp ? ["mcp", "shell"] : [],
     browser_tool: browser, memory_tool: false,
   };

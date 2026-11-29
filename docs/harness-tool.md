@@ -215,7 +215,7 @@ The token travels only over the private Unix socket, not HTTP. A same-account pr
 the token file: this is run attribution, not isolation from other programs of the same OS user.
 An agent with no ACP launch here opens as its real TUI instead, where Ovis can hold its permission
 mode: Claude Code with no `claude-agent-acp` installed (a Claude subscription, for one), Codex, OmO
-and omp, and pi once a person grants it. `agent_harnesses` names each one's `drive` and `tier` on
+and omp. `agent_harnesses` names each one's `drive` and `tier` on
 this PC. Such a child is `drive: "terminal"`, `real_tui: "attached"`; a Codex child runs on its own
 app server and its results say `end_from: "sdk"`. A `place` of `{"workspace": "<your workspace>"}` puts it in a new tab
 there; another workspace answers `not_granted`. Its tasks are one line, and its results say

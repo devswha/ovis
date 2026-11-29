@@ -22,7 +22,6 @@
       },
       "turn_end": [
         "hook",
-        "reader",
         "terminal"
       ],
       "approvals": {

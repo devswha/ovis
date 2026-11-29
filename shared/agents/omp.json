@@ -21,7 +21,6 @@
         "reader": "omp-transcript"
       },
       "turn_end": [
-        "reader",
         "terminal"
       ],
       "approvals": {
@@ -40,7 +39,7 @@
       "tested": {
         "agent": {
           "from": "18.14.0",
-          "below": "20.0.0"
+          "below": "18.15.0"
         }
       }
     }

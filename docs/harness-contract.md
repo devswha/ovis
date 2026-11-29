@@ -391,7 +391,7 @@ What `agent_harnesses` reports today, and from what:
 | `acp_protocol` | `1` with ACP drive, else `null` | the version the checked launches answered; not read again from each launch's `initialize` |
 | `approvals` | `keys` always; `hook` when the approval hub has an adapter for the harness (Claude Code, pi, OmO, omp), whether or not the launched version gets the hook; `acp` with ACP drive. Codex's app-server answers are not announced yet | `approvals.handles` (read, `server/approvals/hub.ts`) |
 | `transcript` | `acp` with ACP drive, `file` with a terminal wire that has a reader, else `none` | the file |
-| `turn_end`, `turn_end_from` | `strong` with ACP drive or a served `sdk`; else `weak` from the terminal wire's sources (`hook` only where the hub has the hook), `none` without any. `turn_end` is the end a path always gives, never the best it sometimes gives: Claude's terminal results are mostly `strong` though it says `weak` | the file and the approval hub |
+| `turn_end`, `turn_end_from` | `strong` with ACP drive; else `weak` from the terminal wire's sources (`sdk` where the version runs on its server, `hook` only where the hub has the hook), `none` without any. `turn_end` is the end a path always gives, never the best it sometimes gives: a Codex or Claude terminal result is mostly `strong`, but a task typed before Codex's server knows the thread, or a server that is down, ends `weak` | the file and the approval hub |
 | `tool_delivery`, `browser_tool` | `mcp` and `shell` for a browser-tool harness (Claude Code, Codex, Copilot) or with ACP drive; `browser_tool` for the first three. OmO and pi report none, though their launch extension adds the server (`server/agent-tools/launch.ts`) | `BROWSER_TOOL_AGENTS` (read, `shared/browser-tools.ts`) |
 | `model_switch`, `resume`, `images`, `slash_commands`, `subagents`, `memory_tool` | the safe value (`none`, `false`) | not gathered per harness yet (H4) |
 
@@ -425,29 +425,31 @@ fallback applies when the ACP start fails, for example a missing adapter or an `
 answer.
 
 Built in `fap/1` for every agent whose description has a terminal wire with its mode held (owner
-decision 4 of the FAP design): Claude Code, Codex, OmO, omp, and pi 1.x
-(`server/agent-tools/drivers/terminal.ts`). An `open` without `wire` takes ACP where it works here
+decision 4 of the FAP design): Claude Code, Codex, OmO and omp (`server/agent-tools/drivers/terminal.ts`).
+A program that does not tell its version is not opened: a pin is measured on a version. An `open` without `wire` takes ACP where it works here
 and otherwise this wire; a `/0` `start` stays ACP only. How each holds its mode, recorded in an
 isolated HOME against a saved full-access setting (`server/agent-tools/fixtures/`):
 
 | Agent | Launch | Held by | Turn ends from |
 |---|---|---|---|
 | Claude Code | `claude --permission-mode default` | the flag, and the hook tells the mode with every prompt | hook + hc agreeing (`strong`), else one alone (`weak`) |
-| Codex | `codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer="user"`, on its own app server (0.169 to 0.171) | the flags, which outrank a saved `never`, `danger-full-access` and `auto_review` | `sdk`: a task goes as `turn/start` and its own `turn/completed` ends it (`strong`); a task sent before the server names a thread is typed and ends from hc (`weak`) |
+| Codex | `codex --sandbox workspace-write --ask-for-approval on-request -c approvals_reviewer="user"`, on its own app server (0.169 to 0.171) | the flags, which outrank a saved `never`, `danger-full-access` and `auto_review` | `sdk`: a task goes as `turn/start` and its own `turn/completed` ends it (`strong`; `unknown` where the server said it failed); a task sent before the server names a thread is typed and ends from hc (`weak`). Once the server is up, a task it does not take (its thread is not at rest, another is shown, a person took over) is refused, never typed. Tier A only where the launch went through the server |
 | OmO | `omo --permission-preset read-only` (reads freely, asks before edits and shell) | the flag, above a saved `full-access`, OmO's default | hook (its runs) + hc |
 | omp | `omp --approval-mode always-ask` | the flag (omp's runtime layer), above a saved `yolo`, omp's default | hc alone after the grace (`weak`): its hook tells no turns |
-| pi 1.x | `pi` | no modes: it runs every tool unasked, and Ovis's hook holds shell commands only. So it is never in the default grant; a person adds it in Settings, as Prime Agent | hc alone (`weak`) |
 
 OpenCode's TUI is described too, with its service as its rank (a) source for a person's pane (`ls`
 says tier A while Ovis has proven the pane's service), but it is no agent's child: OpenCode 2.2.2
 allows everything but `.env` reads by default, and no launch flag or environment pins an asking
 mode for one launch (`OPENCODE_PERMISSION` is gone, and the shared service owns the configuration).
-FAP opens OpenCode over ACP only. Another program named `pi` (senpi, on some PCs) is not opened:
-an agent with no modes is that agent only in the versions measured.
+FAP opens OpenCode over ACP only. pi is described the same way: it has no permission modes (it
+runs every tool unasked; Ovis's hook holds only shell commands), so neither a pin nor a hook holds
+an ordinary mode, and it is a person's TUI only. Settings lists, and the default grant includes,
+only agents some wire can open for an agent.
 
 **One contract per driver.** `server/agent-tools/drivers/contract.test.ts` replays a recording per
 agent version (`fixtures/terminal/`, recorded with `OVIS_FAP_TRACE` set: every fact the driver saw)
-on the recording's clock, and the same script (open, two sends, read each result, interrupt) must
+on the recording's clock (the trace file is the recorder's own, written 0600, and holds the session's
+words: it is for recordings in an isolated HOME), and the same script (open, two sends, read each result, interrupt) must
 give the recorded tier, receipts, turn ids, ends and answers. `child.contract.test.ts` runs that
 script over every recorded ACP adapter. The rules below were first built for Claude Code:
 

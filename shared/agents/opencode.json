@@ -29,7 +29,6 @@
       },
       "turn_end": [
         "sdk",
-        "reader",
         "terminal"
       ],
       "sdk": "opencode-service",

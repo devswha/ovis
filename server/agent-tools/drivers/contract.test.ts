@@ -7,6 +7,7 @@ import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
 import { Ledger } from "../ledger.ts";
 import { RunStore, type Run } from "../runs.ts";
 import { TerminalDriver, type TraceEntry } from "./terminal.ts";
+import { AGENT_DESCRIPTIONS, terminalWire } from "../../../shared/agent-descriptions.ts";
 
 /**
  * One contract script against the terminal wire, per recorded agent version (fixtures/terminal, FAP design 8): the
@@ -33,7 +34,8 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "fap-contract-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 it("has a recorded fixture for every agent with a terminal wire an agent may open", () => {
-  expect(FIXTURES.map(fixture => fixture.harness).sort()).toEqual(["claude", "codex", "omo", "omp"]);
+  const openable = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => { const mode = terminalWire(id)?.mode; return mode && (mode.pinned ?? mode.told_by ?? mode.none) !== undefined; });
+  expect(FIXTURES.map(fixture => fixture.harness).sort()).toEqual(openable.sort());
 });
 
 describe.each(FIXTURES)("the terminal wire replaying $name", fixture => {
@@ -76,7 +78,9 @@ describe.each(FIXTURES)("the terminal wire replaying $name", fixture => {
       conversation: async () => (latest("conversation")?.turns ?? []) as ConversationTurn[], answerGraceMs: 0,
       servers: { codex: {
         launch: () => "/work/launch", rebind: () => {}, forget: () => {},
-        serving: () => fixture.turns[current]?.receipt === "confirmed",
+        // the server is up for a turn whose end it told in the recording
+        serving: () => fixture.entries.some(entry => entry.kind === "sdk" && entry.t >= fixture.turns[current]!.sent_t && entry.t < (fixture.turns[current + 1]?.sent_t ?? Infinity)),
+        lastEnd: () => "answered",
         startTurn: async () => {
           const told = fixture.entries.find(entry => entry.kind === "sdk" && entry.t >= fixture.turns[current]!.sent_t) as Extract<Fixture["entries"][number], { kind: "sdk" }>;
           const { promise, resolve } = Promise.withResolvers<boolean>();

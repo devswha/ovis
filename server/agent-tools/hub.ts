@@ -92,7 +92,7 @@ export class AgentToolHub {
       ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS) }),
       ...(options.servers && { servers: options.servers }),
       // a fixture recording run (drivers/contract.test.ts): every fact the terminal wire sees, one JSON line each
-      ...(process.env["OVIS_FAP_TRACE"] && { trace: (entry: TraceEntry) => appendFileSync(process.env["OVIS_FAP_TRACE"]!, `${JSON.stringify(entry)}\n`) }) });
+      ...(process.env["OVIS_FAP_TRACE"] && { trace: (entry: TraceEntry) => appendFileSync(process.env["OVIS_FAP_TRACE"]!, `${JSON.stringify(entry)}\n`, { mode: 0o600 }) }) });
     this.settingsChanged();
     this.events.listen(event => {
       const row = event.type === "session_closed" ? this.ledger.children.get(event.session) : undefined;

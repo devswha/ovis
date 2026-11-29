@@ -46,7 +46,6 @@
       },
       "turn_end": [
         "sdk",
-        "reader",
         "terminal"
       ],
       "sdk": "codex-server",
