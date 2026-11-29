@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Copy, RefreshCw, Smartphone, X } from "lucide-react";
+import { Check, ChevronRight, Copy, RefreshCw, Smartphone, X, Globe, KeyRound } from "lucide-react";
 
 import "./ConnectPhoneDialog.css";
 import "./DevicesPanel.css";
@@ -719,7 +719,7 @@ function PairByCode({ shared, phone }: { shared: MutableRefObject<SharedCode>; p
   const t = useT();
   return (
     <section className="connect-section" aria-label={t("Pair with a code")} data-testid="pair-with-code">
-      <p className="settings-label">{t("Pair with a code")}</p>
+      <p className="settings-label"><KeyRound aria-hidden="true" />{t("Pair with a code")}</p>
       <CodeRoute pairUrl={null} startAtOnce={false} shared={shared} phone={phone} compact />
     </section>
   );
@@ -1073,7 +1073,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   const connecting = on && relay.status?.phase !== "online";
   const relaySwitch = switchable && (
     <div className="connect-relay-switch" aria-busy={connecting || undefined} title={closesGate && !on ? t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.") : undefined}>
-      <span className="settings-label">{t("Let this PC be reached from anywhere")}{connecting && <span className="connect-relay-state" role="status"> · {statusText(t, relay.status!)}</span>}</span>
+      <span className="settings-label"><Globe aria-hidden="true" />{t("Let this PC be reached from anywhere")}{connecting && <span className="connect-relay-state" role="status"> · {statusText(t, relay.status!)}</span>}</span>
       <Toggle label={t("Ovis relay")} checked={on} onChange={(next) => { if (!relay.pending) void switchRelay(next); }} />
     </div>
   );

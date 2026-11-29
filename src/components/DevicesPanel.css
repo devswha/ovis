@@ -225,3 +225,8 @@ button.devices-kind {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* the panel's last row closes on its card's edge, not on a line of its own */
+.devices-panel > .devices-row:last-child {
+  border-bottom: 0;
+}
