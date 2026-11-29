@@ -277,8 +277,7 @@ await withDemoBrowser({ tempPrefix: "herdr-link-menu-demo-", afterTransport: `\n
 
       await touch(link, WORDS);
       await page.locator(".row-sheet").waitFor();
-      // past `LONG_PRESS_CLICK_MS` (600) after the lift, so the next click is the user's
-      await page.clock.runFor(700);
+      // within `LONG_PRESS_CLICK_MS` (600) of the lift: a key (or VoiceOver) right away still opens the link
       await page.locator(".row-sheet-item", { hasText: "Open link" }).focus();
       await page.keyboard.press("Enter");
       await page.locator(".row-sheet").waitFor({ state: "detached" });

@@ -2,7 +2,7 @@
  * A long press on a rendered Markdown link in the Android app and the iOS Home Screen app opens the
  * phone's link sheet; why and how: DESIGN.md, Markdown.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Link2, Share2 } from "lucide-react";
 
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
@@ -34,6 +34,8 @@ export function MarkdownLinkMenu() {
   const { settings } = useSettings();
   const [pressed, setPressed] = useState<{ link: HTMLAnchorElement; point: { x: number; y: number } } | null>(null);
   const close = useCallback(() => setPressed(null), []);
+  // the iOS long press whose lift may still click its link; Open link clears it, so its own click is not dropped
+  const opened = useRef<{ link: HTMLAnchorElement; until: number } | null>(null);
   useEffect(() => {
     if (!inAndroidApp()) return;
     const onContextMenu = (event: MouseEvent): void => {
@@ -54,7 +56,6 @@ export function MarkdownLinkMenu() {
     let held: { x: number; y: number; timer: number } | null = null;
     // the link under a touch is not selectable while the touch lasts, so a selection over a sentence keeps its words
     let touched: HTMLAnchorElement | null = null;
-    let opened: { link: HTMLAnchorElement; until: number } | null = null;
     const cancel = (): void => {
       if (held !== null) window.clearTimeout(held.timer);
       held = null;
@@ -63,12 +64,12 @@ export function MarkdownLinkMenu() {
       cancel();
       touched?.removeAttribute("data-held");
       touched = null;
-      if (opened !== null && opened.until === Infinity) opened.until = performance.now() + LONG_PRESS_CLICK_MS;
+      if (opened.current !== null && opened.current.until === Infinity) opened.current.until = performance.now() + LONG_PRESS_CLICK_MS;
     };
     const onDown = (event: PointerEvent): void => {
       lift();
       // the lift's click always comes before the next touch, so a click after this one is the user's
-      opened = null;
+      opened.current = null;
       if (!event.isPrimary) return;
 
       const link = pressedLink(event);
@@ -79,17 +80,18 @@ export function MarkdownLinkMenu() {
       const point = { x: event.clientX, y: event.clientY };
       held = { ...point, timer: window.setTimeout(() => {
         held = null;
-        opened = { link, until: Infinity };
+        opened.current = { link, until: Infinity };
         setPressed({ link, point });
       }, LONG_PRESS_MS) };
     };
     const onMove = (event: PointerEvent): void => {
       if (held !== null && Math.hypot(event.clientX - held.x, event.clientY - held.y) > LONG_PRESS_SLOP) cancel();
     };
-    // the lift may still click the link, which would open it under its own sheet; a later click (Open link by a key) is the user's
+    // the lift may still click the link, which would open it under its own sheet; a later click is the user's
     const onClick = (event: MouseEvent): void => {
-      if (opened === null || performance.now() > opened.until || !(event.target instanceof Node) || !opened.link.contains(event.target)) return;
-      opened = null;
+      const lifted = opened.current;
+      if (lifted === null || performance.now() > lifted.until || !(event.target instanceof Node) || !lifted.link.contains(event.target)) return;
+      opened.current = null;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -117,6 +119,7 @@ export function MarkdownLinkMenu() {
   const items: RowMenuItem[] = [
     { id: "copy", label: t("Copy link"), icon: Link2, run: () => { void copyText(href); } },
     { id: "open", label: t("Open link"), icon: ExternalLink, run: () => {
+      opened.current = null;
       if (link.isConnected) link.click();
       else openExternal(href, "link", settings.reuseExternalLinkTab);
     } },
