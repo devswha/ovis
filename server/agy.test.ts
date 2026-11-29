@@ -1,7 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -588,6 +588,55 @@ it("serves raster images from the session media directory and refuses traversal,
     db.exec("DELETE FROM steps WHERE idx = 1");
     expect(await agyImage(transcript, images[0]!.ref)).toBeNull();
   } finally {
+    db.close();
+    forgetAgyState(transcript);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === "win32")("serves no image from a directory swapped in for media/ while it is read", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "agy-media-swap-")));
+  const transcript = join(dir, "brain", "session", ".system_generated", "logs", "transcript_full.jsonl");
+  const mediaDir = join(dirname(transcript), "media");
+  const outsideDir = join(dir, "outside");
+  mkdirSync(dirname(agyDatabasePath(transcript)), { recursive: true });
+  mkdirSync(mediaDir, { recursive: true });
+  mkdirSync(outsideDir, { recursive: true });
+  // the same name outside, told apart by its last byte
+  fs.writeFileSync(join(mediaDir, "shot.png"), Buffer.concat([TINY_PNG, Buffer.from([1])]));
+  fs.writeFileSync(join(outsideDir, "shot.png"), Buffer.concat([TINY_PNG, Buffer.from([2])]));
+  const lines = [
+    JSON.stringify({ step_index: 0, type: "USER_INPUT", status: "DONE", content: "show" }),
+    JSON.stringify({ step_index: 1, type: "GENERIC", status: "DONE", content: "", media: [{ mime_type: "image/png", uri: pathToFileURL(join(mediaDir, "shot.png")).href }] }),
+  ];
+  fs.writeFileSync(transcript, `${lines.join("\n")}\n`);
+  const db = new Database(agyDatabasePath(transcript));
+  db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY); INSERT INTO steps VALUES (0), (1);");
+  const ref = (parseAgyTranscript(lines.join("\n"))[1]!.parts[0] as Extract<ReturnType<typeof parseAgyTranscript>[number]["parts"][number], { kind: "tool" }>).images![0]!.ref;
+  const realOpen = fs.openSync, realRealpath = fs.realpathSync;
+  let swapped = false, restored = false;
+  const restore = () => { if (swapped && !restored) { restored = true; rmSync(mediaDir); renameSync(`${mediaDir}.real`, mediaDir); } };
+  // media/ becomes a link to outside/ as the read opens it, and is put back before any later check by path
+  const open = spyOn(fs, "openSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+    if (!swapped && String(file).startsWith(mediaDir)) {
+      swapped = true;
+      renameSync(mediaDir, `${mediaDir}.real`);
+      symlinkSync(outsideDir, mediaDir, "dir");
+    }
+    return (realOpen as (...args: unknown[]) => number)(file, ...rest);
+  }) as typeof fs.openSync);
+  const realpath = spyOn(fs, "realpathSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+    if (String(file) === mediaDir) restore();
+    return (realRealpath as (...args: unknown[]) => string)(file, ...rest);
+  }) as typeof fs.realpathSync);
+  try {
+    const served = await agyImage(transcript, ref);
+    expect(swapped).toBe(true);
+    expect(served === null ? null : served.bytes.at(-1)).not.toBe(2);
+  } finally {
+    open.mockRestore();
+    realpath.mockRestore();
+    restore();
     db.close();
     forgetAgyState(transcript);
     rmSync(dir, { recursive: true, force: true });

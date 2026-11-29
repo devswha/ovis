@@ -1,7 +1,7 @@
 /** Agy's append-only step ledger, reduced in physical order before shared paging. */
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID, type Hash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, read as readFd, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, read as readFd, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -11,6 +11,7 @@ import { ConversationReadPending } from "./conversation-shared.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "./sqlite-snapshot.ts";
 import type { AgyPendingStep } from "./dialogs/agy-record.ts";
 import { FileBusyError, fileTask } from "./file-pool.ts";
+import { type Held, heldOpenPlatform, openHeldDirectory } from "./held-open.ts";
 import { agyInvokedSkills } from "./skill-invocations/agy.ts";
 import { skillDocument } from "./skill-activity.ts";
 import { trimOutput } from "./tool-output.ts";
@@ -497,44 +498,34 @@ export async function agyImage(path: string, ref: string): Promise<{ mediaType: 
     if (error instanceof FileBusyError) throw error;
     return null;
   }
-  if (uri === null) return null;
+  if (uri === null || !heldOpenPlatform(process.platform)) return null;
   let filePath: string;
   try { filePath = fileURLToPath(uri); } catch { return null; }
-  let mediaDir: string;
-  let mediaDirReal: string;
+  // the transcript's path is canonical (withAgyHistory), so its media/ is named without a link only when none stands there
+  const mediaDir = join(dirname(path), "media");
+  try { if (realpathSync(dirname(filePath)) !== mediaDir) return null; } catch { return null; }
+  // media/ is opened and held, and the image opened through it (held-open.ts): a link or another directory
+  // put in media/'s place, or above it, between the check and the read cannot stand in for it
+  let dir: Held;
+  try { dir = openHeldDirectory(mediaDir); } catch { return null; }
   try {
-    mediaDir = join(dirname(realpathSync(path)), "media");
-    const dirInfo = lstatSync(mediaDir);
-    if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
-    mediaDirReal = realpathSync(mediaDir);
-  } catch { return null; }
-  let parentDir: string;
-  try { parentDir = realpathSync(dirname(filePath)); } catch { return null; }
-  const name = basename(filePath);
-  if (parentDir !== mediaDirReal || !name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return null;
-  const target = join(mediaDirReal, name);
-  let targetInfo: ReturnType<typeof lstatSync>;
-  try { targetInfo = lstatSync(target); } catch { return null; }
-  if (!targetInfo.isFile() || targetInfo.isSymbolicLink()) return null;
-  let imgFd: number;
-  try { imgFd = openSync(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0)); } catch { return null; }
-  try {
-    const stat = fstatSync(imgFd);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) return null;
-    const current = lstatSync(target);
-    if (realpathSync(mediaDir) !== mediaDirReal || current.dev !== stat.dev || current.ino !== stat.ino) return null;
-    const buf = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < stat.size) {
-      const n = readSync(imgFd, buf, offset, stat.size - offset, offset);
-      if (n <= 0) return null;
-      offset += n;
-    }
-    const mediaType = imageType(buf);
-    return mediaType === null ? null : { mediaType, bytes: new Uint8Array(buf) };
+    if (!dir.isAt(mediaDir)) return null;
+    const file = dir.open(basename(filePath), "file");
+    try {
+      const stat = file.stat();
+      if (!stat.file || stat.size <= 0 || stat.size > MAX_IMAGE_BYTES) return null;
+      const buf = Buffer.alloc(stat.size);
+      for (let offset = 0; offset < stat.size;) {
+        const n = file.read(buf, offset, stat.size - offset, offset);
+        if (n <= 0) return null;
+        offset += n;
+      }
+      const mediaType = imageType(buf);
+      return mediaType === null ? null : { mediaType, bytes: new Uint8Array(buf) };
+    } finally { file.close(); }
   } catch {
     return null;
   } finally {
-    closeSync(imgFd);
+    dir.close();
   }
 }
