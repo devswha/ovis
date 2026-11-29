@@ -62,7 +62,8 @@ export class AcpDriver implements SessionDriver {
   wait(row: ToolChild, ms: number, signal: AbortSignal) { return this.turns.wait(this.live(row), row, ms, signal); }
   async result(row: ToolChild, turn: unknown) { return this.turns.result(this.live(row), row, turn); }
   async close(row: ToolChild, signal: AbortSignal): Promise<Refusal | null> {
-    const child = this.live(row);
+    const child = this.child(row);
+    if (!child) return refuse("unknown_session", "The child has ended.");
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this session.");
     try {
       const receipt = await child.client.request("_keeper/tool_stop", {}, signal);

@@ -199,8 +199,11 @@ export class AgentToolHub {
   private async perform(run: Run, auth: () => unknown, deny: () => Refusal, call: FapCall, signal: AbortSignal, began: number): Promise<object> {
     const { verb, args } = call;
     const drives = () => this.verbs(run).includes("open");
-    // a wait or a turn's result is the owner's read of its own child; a plain read views any agent pane
-    const ownerRead = verb === "read" && (call.legacy === "wait" || call.legacy === "result" || !call.legacy && (args.wait_s !== undefined || args.turn !== undefined));
+    // a wait, a turn's result, and a fap/1 read of the state or result of one's own child are the owner's read, through
+    // its driver; any other read views an agent pane
+    const own = this.ledger.children.get(String(args.session ?? ""))?.starter === run.id;
+    const ownerRead = verb === "read" && (call.legacy === "wait" || call.legacy === "result"
+      || !call.legacy && (args.wait_s !== undefined || args.turn !== undefined || own && (args.what === "state" || args.what === "result")));
     const privilegedRead = verb === "read" && (args.what === "result" || args.what === "screen" || ownerRead);
     if (privilegedRead && !drives()) return deny();
     if (isView(verb) && !ownerRead) {
@@ -221,7 +224,7 @@ export class AgentToolHub {
       }
       const started = await this.serial(run.id, async () => {
         if (!allowed()) return deny();
-        return this.start(run, args, allowed, driver, signal);
+        return this.start(run, args, allowed, driver, signal, !!call.legacy);
       });
       if (args.wait_s === undefined || !("session" in started) || started.kind !== "session" || "send_error" in started || !started.sent) return started;
       const row = this.ledger.children.get(started.session.address);
@@ -276,7 +279,8 @@ export class AgentToolHub {
     try { return await this.driverOf(row).wait(row, seconds * 1000, signal); }
     finally { this.waits.set(run.id, (this.waits.get(run.id) ?? 1) - 1); }
   }
-  private async start(run: Run, args: Record<string, unknown>, allowed: () => boolean, driver: SessionDriver | Refusal, signal: AbortSignal) {
+  private async start(run: Run, args: Record<string, unknown>, allowed: () => boolean, chosen: SessionDriver | Refusal, signal: AbortSignal, legacy: boolean) {
+    let driver = chosen;
     const kind = String(args.harness);
     if (args.on !== undefined && args.on !== "local") return refuse("approval_required", "Starting on another machine needs a person's approval and is not supported yet.");
     if (!this.setting.harnesses.includes(kind)) return refuse("not_granted", "This harness was not enabled.");
@@ -296,14 +300,25 @@ export class AgentToolHub {
     if (isRefusal(driver)) return driver;
     const cwd = typeof args.cwd === "string" ? args.cwd : (await coreConnection().call("terminal.get", { terminal: run.self })).cwd;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return refuse("bad_request", "The folder does not exist.");
-    const key = this.runs.reserve(run.depth + 1);
     const regranted = () => !allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth ? refuse("not_granted", "The grant changed.")
       : expired() ? refuse("time_limit", "This child no longer starts new work.") : null;
-    const opened = await driver.open({ run, kind, cwd, key, args, regranted });
+    let key = this.runs.reserve(run.depth + 1);
+    let opened = await driver.open({ run, kind, cwd, key, args, regranted });
+    // a failed ACP start falls to the terminal wire when the caller named no wire (FAP design 9.1); /0 stays on ACP
+    if (isRefusal(opened) && opened.error.code === "start_failed" && driver.wire === "acp" && args.wire === undefined && !legacy && this.terminal.opens(kind)) {
+      driver = this.terminal;
+      key = this.runs.reserve(run.depth + 1);
+      opened = await driver.open({ run, kind, cwd, key, args, regranted });
+    }
     if (isRefusal(opened)) return opened;
     const row = opened;
     const receipt = receiptOf(this.ledger.audit(row, "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
-    if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) { key.cancel(); return refuse("not_granted", "The grant changed while starting."); }
+    if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) {
+      key.cancel();
+      // nothing may outlive a grant that changed while it started
+      if (!(await driver.close(row, signal).catch(() => refuse("unavailable", "")))) { this.ledger.audit(row, "close", null); this.ledger.children.delete(row.terminal); this.ledger.save(); }
+      return refuse("not_granted", "The grant changed while starting.");
+    }
     key.bind({ self: row.terminal, depth: run.depth + 1, root: run.root, harness: kind, started_by: run.id });
     const accepted: Record<string, unknown> | null = args.task ? await driver.send(row, args) as Record<string, unknown> : null;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt });

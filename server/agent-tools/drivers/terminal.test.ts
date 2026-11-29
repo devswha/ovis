@@ -46,16 +46,17 @@ class FakeCore implements FapCore {
 const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
-let driver: TerminalDriver, run: Run;
+let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[];
 const approvals: TerminalApprovals = {
-  launchArgs: (_kind, _pane, args) => ["--settings", "/hooks.json", ...(args ?? [])],
+  launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
+  held: () => held,
   rebind: (from, to) => { rebound.push([from, to]); },
   toldMode: () => mode === null ? null : { mode, session: "s1" },
   toldSession: () => ({ session: "s1" }),
 };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-term-"));
-  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = [];
+  core = new FakeCore(); ledger = new Ledger(dir); runs = new RunStore(dir); now = 1_000_000; turns = []; mode = null; rebound = []; hook = true; held = [];
   driver = new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => "2.1.330 (Claude Code)",
     approvals, conversation: async () => turns, answerGraceMs: 0 });
   run = { id: "r1", self: "t1", depth: 0, started_by: null, root: "r1", harness: "claude", created_ms: 0 };
@@ -77,7 +78,8 @@ describe("open", () => {
   it("runs the real TUI under its parent, pinned to its ordinary mode, with no note typed into the parent", async () => {
     const row = await opened();
     expect(core.runs[0]).toMatchObject({ argv: ["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "default"], parent: "t1", no_notify: true,
-      labels: { "ovis.fap": row.id, "ovis.owner": "agent" } });
+      labels: { "ovis.fap": row.id, "ovis.fap-run": row.run, "ovis.owner": "agent" } });
+    expect(row.hooked).toBeTrue();
     expect(rebound).toEqual([[`fap-${row.id}`, row.terminal]]);
     expect(driver.ref(row)).toMatchObject({ drive: "terminal", tier: "B", real_tui: "attached", owner: "agent", place: { workspace_id: "w1", tab_id: "tab1" }, version: "2.1.330", agent_session_id: "s1" });
   });
@@ -123,6 +125,22 @@ describe("send", () => {
     mode = "default";
     expect(await driver.send(row, { task: "again" })).toMatchObject({ kind: "accepted" });
   });
+  it("is refused while the approval hub holds a request, and for a key reused with another task", async () => {
+    const row = await opened();
+    held = [{ id: "r1" }];
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "waiting_human" } });
+    held = [];
+    await driver.send(row, { task: "hi", key: "k" });
+    expect(await driver.send(row, { task: "something else", key: "k" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(core.sent).toHaveLength(1);
+  });
+  it("ends an open turn as gone when the agent's program ended", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "hi" });
+    await core.kill(row.terminal);
+    expect(await driver.state(row)).toMatchObject({ state: "gone" });
+    expect(row.turns[0]).toMatchObject({ end: "gone" });
+  });
   it("answers received with a receipt that says how far delivery was proved, and a repeated key types nothing", async () => {
     const row = await opened();
     const first = await driver.send(row, { task: "hi", key: "k" });
@@ -160,7 +178,14 @@ describe("a turn's end and answer", () => {
     expect(await end(row)).toMatchObject({ kind: "result", turn_id: `${row.id}.1`, stop_reason: "end_turn", end_from: "hook", turn_end: "strong", fidelity: "derived",
       answer_from: "reader", final_message: { untrusted: true, text: "4" } });
   });
-  it("is weak from the hook alone, and never ends from hc alone before the hook had its grace", async () => {
+  it("never ends from hc alone while the hook is in: Claude tells no Stop while background work goes on", async () => {
+    const row = await sent();
+    core.report(row.terminal, "idle", 1);
+    now += 600_000;
+    expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });
+  });
+  it("without the hook, ends from hc alone (weak) only after the hook's grace", async () => {
+    hook = false;
     const row = await sent();
     core.report(row.terminal, "idle", 1);
     expect(await end(row)).toMatchObject({ kind: "state", state: { state: "working" } });

@@ -203,7 +203,9 @@ export class RunStore {
       const verified = run.started_by === null
         ? birth?.state === "identified" && birth.birth.value === foreground?.birth && (launchedWith(foreground?.pid, t?.pid, tokenFile) || argv.some((word, i) => (word === "--mcp-config" && argv[i + 1] === config) || (word === "-e" && argv[i + 1] === extension) || (word === "--additional-mcp-config" && argv[i + 1] === `@${config}`)
           || (word.startsWith("mcp_servers.ovis-agent.args=") && argv[i - 1] === "-c" && word.includes(`'${tokenFile}'`))))
-        : !!id && t?.labels["ovis.acp"] === id && t.labels["ovis.run"] === run.id;
+        : !!id && t?.labels["ovis.acp"] === id && t.labels["ovis.run"] === run.id
+          // a child on the terminal wire (agent-tools/drivers/terminal.ts) carries its run as a label of its own
+          || !id && !!t?.labels["ovis.fap"] && t.labels["ovis.fap-run"] === run.id;
       if (!verified) this.revoke(run.id);
     }
   }

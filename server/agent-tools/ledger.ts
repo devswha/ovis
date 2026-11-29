@@ -21,6 +21,8 @@ export interface ToolChild {
   readonly principal?: AuditRecord["principal"];
   /** where a terminal child shows; an ACP child follows its parent's tab */
   readonly place?: SessionRef["place"];
+  /** a terminal child launched with the agent's turn hook, which alone may then end its turns */
+  readonly hooked?: boolean;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
   turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
 }
@@ -33,11 +35,12 @@ export interface TermTurn {
   began: string | null; hook: "ended" | "failed" | null; hook_at?: number; ended_at: number | null;
   end_from?: "hook" | "terminal"; turn_end?: "strong" | "weak";
 }
-type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place">;
+type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
     && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane")
+    && (v.hooked === undefined || typeof v.hooked === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
 function isChild(row: unknown): row is ToolChild {

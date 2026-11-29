@@ -18,6 +18,8 @@ import type { Launch, Refusal, SessionDriver } from "./driver.ts";
 /** The label a FAP terminal session carries: its uid. The ledger, not the label, says whose it is. */
 export const FAP_LABEL = "ovis.fap";
 export const OWNER_LABEL = "ovis.owner";
+/** the child's own run, which RunStore.reconcile finds again after a restart */
+export const FAP_RUN_LABEL = "ovis.fap-run";
 /**
  * What the terminal wire knows of each agent it may open for an agent caller (FAP design 1.10, open decision 4: only an
  * agent whose ordinary mode is pinned at launch). Claude Code: `--permission-mode default`, which its hook reports back
@@ -39,6 +41,7 @@ const TICK_MS = 300;
 export interface TerminalApprovals {
   launchArgs(kind: string, paneId: string, args: readonly string[] | undefined, version: string | null, cwd: string | null): string[] | undefined;
   rebind(from: string, to: string): void;
+  held(paneId: string): readonly unknown[];
   toldMode(paneId: string): { mode: string; session: string } | null;
   toldSession(paneId: string, kind?: string): { session: string } | null;
 }
@@ -98,17 +101,20 @@ export class TerminalDriver implements SessionDriver {
     const version = output === null ? undefined : parseVersion(output, "reported") ?? undefined;
     const uid = randomBytes(8).toString("hex");
     const pending = `fap-${uid}`;
-    const argv = [executable, ...(this.options.approvals?.launchArgs(kind, pending, [...agent.modeArgs], version ?? null, cwd) ?? agent.modeArgs)];
+    const withHook = this.options.approvals?.launchArgs(kind, pending, [...agent.modeArgs], version ?? null, cwd);
+    const hooked = withHook !== undefined && withHook.length > agent.modeArgs.length;
+    const argv = [executable, ...(withHook ?? agent.modeArgs)];
     let terminal: Terminal;
     try {
       // no_notify: hc would otherwise type a note into the parent agent when this child ends
-      terminal = await this.options.core.run({ argv, cwd, env, parent: run.self, no_notify: true, labels: { ...placed.labels, [FAP_LABEL]: uid, [OWNER_LABEL]: "agent" } });
+      terminal = await this.options.core.run({ argv, cwd, env, parent: run.self, no_notify: true,
+        labels: { ...placed.labels, [FAP_LABEL]: uid, [FAP_RUN_LABEL]: key.id, [OWNER_LABEL]: "agent" } });
     } catch {
       key.cancel(); return refuse("start_failed", "herdr-core did not start the agent.");
     }
     this.options.approvals?.rebind(pending, terminal.address);
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
-      principal: run.harness === PANE_RUN ? "pane" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref };
+      principal: run.harness === PANE_RUN ? "pane" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked };
     if (typeof args.key === "string") this.options.runs.rememberStart(run.id, args.key, key.id);
     this.options.ledger.children.set(row.terminal, row); this.options.ledger.save();
     const deadline = this.options.now() + READY_MS;
@@ -121,7 +127,7 @@ export class TerminalDriver implements SessionDriver {
     }
     await this.options.core.kill(terminal.address).catch(() => undefined);
     this.options.ledger.children.delete(row.terminal); this.options.ledger.save();
-    key.cancel();
+    key.cancel(); this.options.runs.forgetFailedStart(run.id, key.id);
     return refuse("start_failed", "The agent did not come up at its prompt.");
   }
 
@@ -155,7 +161,15 @@ export class TerminalDriver implements SessionDriver {
   async state(row: ToolChild): Promise<SessionState> {
     const turn = row.turns.at(-1)?.n ?? null;
     const t = await this.options.core.get(row.terminal);
-    if (!t || t.finished_ms != null) return { state: "gone", turn };
+    if (!t || t.finished_ms != null) {
+      const open = row.turns.at(-1);
+      // the agent's program is gone: an open turn ends with it, which is a fact, not a reading
+      if (open?.term && open.end === null && open.seq !== null) {
+        open.end = "gone"; open.term.end_from = "terminal"; open.term.turn_end = "strong";
+        this.options.ledger.save(); this.options.ledger.audit(row, "turn", open.n, "gone");
+      }
+      return { state: "gone", turn };
+    }
     if (t.status?.state === "blocked") return { state: "waiting_human", turn, on: t.status.kind === "question" || t.status.kind === "auth" ? t.status.kind : "approval" };
     const open = row.turns.at(-1);
     if (open && open.end === null && open.seq !== null) return { state: (await this.settle(row, open, t)) ? "done" : "working", turn };
@@ -173,9 +187,10 @@ export class TerminalDriver implements SessionDriver {
     if (!hasNoControlCharacters(task) || /[\r\n]/.test(task) || task.length > MAX_FIRST_MESSAGE_CHARS) return refuse("bad_request", "A terminal task is one line of at most 20000 characters with no control characters.");
     const t = await this.options.core.get(row.terminal);
     if (!t || t.finished_ms != null) return refuse("unknown_session", "The child has ended.");
-    if (t.status?.state === "blocked") return refuse("waiting_human", "A person must answer the child first.");
+    if (t.status?.state === "blocked" || (this.options.approvals?.held(row.terminal).length ?? 0) > 0) return refuse("waiting_human", "A person must answer the child first.");
     const key = typeof args.key === "string" ? args.key : null;
     const duplicate = key && row.turns.find(x => x.key === key);
+    if (duplicate && duplicate.term && duplicate.term.text !== task) return refuse("bad_request", "This key was used for another task.");
     if (duplicate) return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
       : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${duplicate.n}`, key, duplicate: true });
     if (this.options.now() - row.created >= HARNESS_LIMITS.child_minutes * 60_000) return refuse("time_limit", "This child no longer takes new work.");
@@ -256,7 +271,8 @@ export class TerminalDriver implements SessionDriver {
       if (!hcEnded && (state !== null || this.options.now() - (term.hook_at ?? 0) < CONFIRM_MS)) return false;
       end = { from: "hook", strong: hcEnded };
     }
-    else if (hcEnded && term.ended_at !== null && this.options.now() - term.ended_at >= (this.options.approvals ? HOOK_GRACE_MS : 0)) end = { from: "terminal", strong: false };
+    // with the hook in, only the hook ends a turn: Claude tells no Stop while background work or a schedule goes on
+    else if (!row.hooked && hcEnded && term.ended_at !== null && this.options.now() - term.ended_at >= HOOK_GRACE_MS) end = { from: "terminal", strong: false };
     if (!end) return false;
     turn.end = term.hook === "failed" ? "unknown" : "end_turn";
     term.end_from = end.from; term.turn_end = end.strong ? "strong" : "weak";
