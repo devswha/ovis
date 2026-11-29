@@ -287,16 +287,6 @@
   }
 }
 
-.agents-defaults {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .settings-integration-action {
   display: flex;
   align-items: center;
@@ -327,10 +317,6 @@
 
 .agents-pick .agents-item:last-child .agents-toggle {
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-}
-
-.agents-pick .agents-defaults {
-  display: none;
 }
 
 .agents-detail-panel {

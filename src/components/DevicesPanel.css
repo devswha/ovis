@@ -49,49 +49,7 @@
   justify-content: flex-end;
 }
 
-.my-device-check:empty {
-  display: none;
-}
 
-.my-device-self .settings-label {
-  overflow-wrap: anywhere;
-}
-
-/* this PC's name stands alone on its row (no ID line): it takes the row's height, so Check now beside it is never
-   the taller of the two (a finger-sized button on a phone included), and sits centred in it */
-.devices-row.my-device-self {
-  align-items: stretch;
-}
-
-.my-device-self .devices-name {
-  justify-content: center;
-}
-
-.my-device-self .my-device-check {
-  align-self: center;
-}
-
-.my-device-check .btn {
-  height: calc(var(--control-h) - var(--space-2));
-  padding: 0 var(--space-2);
-  font-size: var(--fs-xs);
-}
-
-@media (pointer: coarse), (any-pointer: coarse) {
-  .my-device-check .btn {
-    position: relative;
-    height: calc(var(--control-h) - var(--space-2));
-    min-width: var(--touch-target);
-  }
-
-  /* measured from inside the button's border (100% is its padding box), so the border's width is added back on
-     each side; from the button's own height, so a button already a finger tall (pointer: coarse) reaches no further */
-  .my-device-check .btn::before {
-    content: "";
-    position: absolute;
-    inset: min(calc(-1 * var(--hairline)), calc((100% + 2 * var(--hairline) - var(--touch-target)) / 2 - var(--hairline))) 0;
-  }
-}
 
 .devices-actions,
 .devices-rename {
@@ -243,15 +201,10 @@ button.devices-kind {
 }
 
 .my-devices > .my-pcs,
-.my-devices > .my-pc-self,
 .my-devices .devices-panel > .devices-list {
   border-top: 0;
 }
 
-.devices-add .btn {
-  width: 100%;
-  justify-content: center;
-}
 
 .devices-row.is-away > .devices-name > .settings-label {
   opacity: 0.55;

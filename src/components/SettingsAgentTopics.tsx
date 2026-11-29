@@ -22,6 +22,7 @@ function useHarnesses(): { agents: AgentCatalogRow[] | null; failed: boolean; re
   const [reads, setReads] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
+    setAgents(null);
     setFailed(false);
     fetchAgentCatalog(machineId, abort.signal).then(
       (answer) => setAgents(answer.agents.filter((agent) => agent.kind === "harness")),

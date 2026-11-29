@@ -62,13 +62,13 @@ export function SettingsFold({ kind, keys, elsewhere = 0, children }: { kind: "m
   );
 }
 
-export function SettingsGroup({ title, titleMark, note, className, section, heading = false, keepNote = false, children }: { title?: string; titleMark?: ReactNode; note?: ReactNode; className?: string; section?: string; heading?: boolean; keepNote?: boolean; children: ReactNode }) {
+export function SettingsGroup({ title, note, className, section, heading = false, keepNote = false, children }: { title?: string; note?: ReactNode; className?: string; section?: string; heading?: boolean; keepNote?: boolean; children: ReactNode }) {
   const words = useContext(SettingsQuery);
   const bare = useContext(SettingsBare);
   const titled = words.length > 0 && title !== undefined && matchesSettingsQuery(words, title);
   return (
     <section className={className ? `settings-section ${className}` : "settings-section"} data-section={section} data-found={titled ? "" : undefined} tabIndex={section ? -1 : undefined}>
-      {(bare !== true || heading) && title !== undefined && <h3>{titleMark !== undefined && <span className="settings-title-mark" aria-hidden="true">{titleMark}</span>}{title}</h3>}
+      {(bare !== true || heading) && title !== undefined && <h3>{title}</h3>}
       {(!bare || keepNote) && note !== undefined && <p className="settings-description settings-note">{note}</p>}
       <div className="settings-card">{titled ? <SettingsQuery.Provider value={[]}>{children}</SettingsQuery.Provider> : children}</div>
     </section>

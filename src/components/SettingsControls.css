@@ -566,11 +566,6 @@
   justify-content: center;
 }
 
-.settings-title-mark {
-  display: inline-flex;
-  vertical-align: middle;
-  margin-inline-end: var(--space-2);
-}
 
 .settings-row-preview {
   display: inline-flex;

@@ -392,7 +392,7 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
   const words = query.trim().toLowerCase();
   const found = others.filter((machine) => { const way = pcWay(machine); return words === "" || `${machine.name} ${way === null ? "" : wayWord(way)}`.toLowerCase().includes(words); });
   const shown = new Set<string>([id, local?.server_id, ...others.map((machine) => machine.server_id ?? machine.relay?.server_id)].filter((id): id is string => id !== undefined));
-  const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id));
+  const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id) && (words === "" || pc.name.toLowerCase().includes(words)));
   const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);
   return (
     <section className="settings-section environments" data-section="environments" aria-label={t("Environments")}>
@@ -407,10 +407,10 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
         </div>}
         <ul className="devices-list my-pcs">
           {found.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
-          {account !== null && words === "" && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
+          {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
         </ul>
-        {others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs yet. Add one with Add PC.")}</p>}
-        {others.length > 0 && found.length === 0 && <p className="settings-item settings-hint">{t("No PC matches.")}</p>}
+        {words === "" && others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs yet. Add one with Add PC.")}</p>}
+        {words !== "" && found.length === 0 && fromAccount.length === 0 && <p className="settings-item settings-hint">{t("No PC matches.")}</p>}
         {children}
       </div>
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
@@ -442,9 +442,13 @@ export function MyPcRow({ machine, outside, items, rename = null }: { machine: M
       <StatusDot state={pcDot(machine)} size="inline" />
       <div className="devices-name">
         {rename !== null
-          ? <input className="input devices-rename" defaultValue={machine.name} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
-            onKeyDown={(event) => { if (event.key === "Enter") rename(event.currentTarget.value); if (event.key === "Escape") { event.stopPropagation(); rename(null); } }}
-            onBlur={(event) => rename(event.currentTarget.value)} />
+          ? <input className="input devices-pc-rename" defaultValue={machine.name} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key === "Enter") rename(event.currentTarget.value);
+              if (event.key === "Escape") { event.stopPropagation(); rename(null); }
+            }}
+            onBlur={() => rename(null)} />
           : <span className="settings-label">{machine.name}<span className="devices-kind">{way === null ? "PC" : wayWord(way)}</span>
             {outside && <button type="button" className="devices-kind is-outside" aria-expanded={why} onClick={() => setWhy(!why)}>{t("Outside the account")}</button>}</span>}
         <span className="settings-description">{runtime ?? t(STATE_WORD[machine.state])}</span>

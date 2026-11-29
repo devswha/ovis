@@ -345,7 +345,6 @@ export function machineDotState(machine: Machine): string {
 
 export type ManageAction = "rename" | "toggle" | "setup" | "update" | "hide" | "remove";
 
-
 export function manageActions(machine: Pick<Machine, "kind" | "herdr_profile_id" | "enabled" | "target" | "action_required">, { busy, canHide }: { busy: boolean; canHide: boolean }): { id: ManageAction; disabled: boolean }[] {
   const own = !machine.herdr_profile_id && machine.kind !== "hc";
   const reachable = machine.enabled && Boolean(machine.target);

@@ -75,8 +75,9 @@ export function readLink(search: string): AppLink {
   const ws = named(query.get("ws"));
   const cut = ws?.indexOf("-") ?? -1;
   const asked = named(query.get("settings"));
-  // an account's group stayed on Agents when Usage became a page of its own
-  const settings = asked === "usage" && named(query.get("section"))?.startsWith("accounts-") ? "agents" : currentSettingsPage(asked);
+  // Usage, a page of its own again, holds Plan limits alone: a link to any other group it once held stays on Agents
+  const askedSection = named(query.get("section"));
+  const settings = asked === "usage" && askedSection !== null && askedSection !== "plan-limits" ? "agents" : currentSettingsPage(asked);
   return {
     machine: named(query.get("machine")) ?? LOCAL,
     workspace: ws && cut > 0 ? ws.slice(0, cut) : ws,
