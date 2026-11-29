@@ -630,6 +630,20 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     expect(view.errors).toEqual([]);
   });
 
+  it("does not hand the program a wheel whose held lines cancelled out before the read", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.enterAlternateScreen();
+    const asked: number[] = [];
+    const view = await mount(herdr, (lines) => { asked.push(lines); return true; });
+    // Given: no metrics yet, so wheel lines wait for the first read
+    // When: an up and a down cancel while they wait
+    await view.at(10); await view.wheel(3);
+    await view.at(20); await view.wheel(-3);
+    await view.answerAll(3000);
+    // Then: nothing reaches the program
+    expect(asked).toEqual([]);
+  });
+
   it("scrolls herdr's history without asking the program while there is history", async () => {
     const herdr = fakeHerdr(300);
     const asked: number[] = [];

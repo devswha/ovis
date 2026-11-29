@@ -240,7 +240,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       if (!interactive || !alive || viewportIntent.isSearching() || !showing()) return;
       const metrics = scrollRef.current;
       // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can
-      if (validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel?.(lines)) return;
+      if (lines !== 0 && validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel?.(lines)) return;
       const stale = !fresh && metricsOutput !== outputVersion && Date.now() - metricsAt > SCROLL_POLL_BUSY_MS;
       if (validScroll(metrics) && !stale) {
         // lines held on stale metrics go out with a line these metrics are fresh enough for: the read that would release
