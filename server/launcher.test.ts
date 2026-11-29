@@ -176,7 +176,9 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     await send(run, { type: "activate", release: record });
     const second = await acceptedAfter(run, first.boot!);
     expect(second.cwd).toBe(next);
-    expect(JSON.parse(readFileSync(join(run.state, "current.json"), "utf8"))).toEqual(record);
+    // recorded once the new server is accepted, as the supervisor commits it: right after, not before
+    const current = join(run.state, "current.json");
+    expect(await until(() => existsSync(current) && JSON.parse(readFileSync(current, "utf8")) as unknown, "current.json")).toEqual(record);
   }, LIMIT_MS * 2);
 
   it("rolls back an update that does not start, and tells the restored server why", async () => {
