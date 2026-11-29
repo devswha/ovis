@@ -70,8 +70,6 @@ export const SETTINGS_HELP_JA: Record<string, string> = {
   "Drops filler words and fixes spacing in what you dictated, in the chat, the terminal's input line or both; code and paths stay as spoken. Where it is off, the text stays exactly as transcribed.": "音声入力したテキストからつなぎ言葉を取り除いてスペースを整える機能で、適用する場所をチャット、ターミナルの入力欄、両方から選びます。コードとパスは話したとおりのままで、オフの場所では書き起こしたままのテキストになります。",
   "Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.": "ターミナルやチャットのペインを開いていて、アプリが前面にある間、このデバイスの画面が消えないようにします。",
   "The herdr plugins on this PC, to read only: a plugin is installed, enabled or removed in herdr.": "この PC の herdr プラグインの一覧で、表示だけです。プラグインのインストール、有効化、削除は herdr で行います。",
-  "Where this PC's terminals come from: herdr's TUI, or herdr-core, the Herdr app's core. With both installed, choosing the other restarts Ovis and shows its terminals; the panes of both keep running.": "この PC のターミナルが、herdr の TUI から来ているか、Herdr アプリのコア（herdr-core）から来ているかです。両方がインストールされていればもう一方を選べ、選ぶと Ovis が再起動してそちらのターミナルを表示し、どちらのペインも動き続けます。",
-  "Also installed on this PC. Ovis is not showing its terminals now.": "この PC にインストールされています。いま Ovis が表示しているターミナルではありません。",
   "Adds a theme from a file of colors: a Base16 scheme, or a file with a dark and a light side. Only colors are read from it; the theme is chosen at once and joins the cards above.": "Base16 のスキームか、ダーク側とライト側を 1 つにまとめた色のファイルからテーマを追加します。ファイルからは色だけを読み取り、追加したテーマはすぐに選択されて上のカード一覧に表示されます。",
   "Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.": "この PC のリレー ID を新しく作り直します。リレー経由でペアリングしたスマートフォンは、新しいコードを読み取り直す必要があります。",
 };

@@ -70,8 +70,6 @@ export const SETTINGS_HELP_KO: Record<string, string> = {
   "Drops filler words and fixes spacing in what you dictated, in the chat, the terminal's input line or both; code and paths stay as spoken. Where it is off, the text stays exactly as transcribed.": "받아쓴 글에서 군말을 빼고 띄어쓰기를 고치며, 채팅, 터미널 입력줄, 둘 다 중에서 어디에 적용할지 고릅니다. 코드와 경로는 말한 그대로 두고, 꺼 둔 곳에서는 받아쓴 그대로 둡니다.",
   "Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.": "터미널이나 채팅 패널이 열려 있고 앱이 화면에 보이는 동안, 이 기기의 화면이 꺼지지 않게 합니다.",
   "The herdr plugins on this PC, to read only: a plugin is installed, enabled or removed in herdr.": "이 PC의 herdr 플러그인 목록이며 읽기 전용입니다. 플러그인의 설치, 켜기, 제거는 herdr에서 합니다.",
-  "Where this PC's terminals come from: herdr's TUI, or herdr-core, the Herdr app's core. With both installed, choosing the other restarts Ovis and shows its terminals; the panes of both keep running.": "이 PC의 터미널이 herdr TUI에서 오는지, Herdr 앱 코어(herdr-core)에서 오는지입니다. 둘 다 설치되어 있으면 다른 쪽을 고를 수 있으며, 고르면 Ovis가 다시 시작되어 그쪽 터미널을 보여 주고 양쪽 패널은 계속 실행됩니다.",
-  "Also installed on this PC. Ovis is not showing its terminals now.": "이 PC에 함께 설치되어 있습니다. 지금 Ovis가 보여 주는 터미널은 아닙니다.",
   "Adds a theme from a file of colors: a Base16 scheme, or a file with a dark and a light side. Only colors are read from it; the theme is chosen at once and joins the cards above.": "Base16 테마나, 어두운 쪽과 밝은 쪽을 함께 담은 색상 파일에서 테마를 추가합니다. 파일에서는 색만 읽으며, 추가한 테마는 바로 선택되어 위 카드 목록에 나타납니다.",
   "Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.": "이 PC의 릴레이 신원을 새로 만듭니다. 릴레이로 페어링된 폰은 새 코드를 다시 스캔해야 합니다.",
 };

@@ -264,6 +264,7 @@ export const SETTINGS_KO: Record<string, string> = {
   "Through Portal": "Portal 경유",
   "Through the Ovis relay": "Ovis 릴레이 경유",
   "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "이 브라우저의 요청은 Ovis 릴레이로 페어링된 폰에서 종단 간 암호화되어 왔습니다. 릴레이는 내용을 읽을 수 없습니다.",
+  "Use this": "이걸로 바꾸기",
   "Runtime": "런타임",
   "Terminal runtime": "터미널 런타임",
   "Models": "모델",

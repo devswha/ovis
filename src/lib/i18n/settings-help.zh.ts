@@ -70,8 +70,6 @@ export const SETTINGS_HELP_ZH: Record<string, string> = {
   "Drops filler words and fixes spacing in what you dictated, in the chat, the terminal's input line or both; code and paths stay as spoken. Where it is off, the text stays exactly as transcribed.": "去掉听写文本中的口头语并修正空格，可选择应用于聊天、终端输入框，或两者；代码和路径保持你说的原样。未开启的地方，文本保持转写的原样。",
   "Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.": "在终端或聊天窗格打开且应用处于前台时，让此设备的屏幕保持常亮。",
   "The herdr plugins on this PC, to read only: a plugin is installed, enabled or removed in herdr.": "此 PC 上的 herdr 插件，仅供查看：插件的安装、启用和移除都在 herdr 中进行。",
-  "Where this PC's terminals come from: herdr's TUI, or herdr-core, the Herdr app's core. With both installed, choosing the other restarts Ovis and shows its terminals; the panes of both keep running.": "此 PC 的终端来自哪里：herdr 的 TUI，或 Herdr 应用的核心（herdr-core）。两者都已安装时可以选择另一个，选择后 Ovis 会重启并显示它的终端；两边的窗格都会继续运行。",
-  "Also installed on this PC. Ovis is not showing its terminals now.": "此 PC 上也已安装。Ovis 当前显示的不是它的终端。",
   "Adds a theme from a file of colors: a Base16 scheme, or a file with a dark and a light side. Only colors are read from it; the theme is chosen at once and joins the cards above.": "从颜色文件添加主题：可以是 Base16 配色方案，或同时包含深色和浅色两面的文件。只从文件中读取颜色；添加的主题会立即被选中，并出现在上方的卡片中。",
   "Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.": "为此 PC 重新生成中继身份。通过中继配对的手机之后需要重新扫描新代码。",
 };
