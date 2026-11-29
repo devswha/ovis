@@ -84,6 +84,10 @@
 }
 
 /* src/components/InboxList.css */
+/* the agent inbox shows no tab topic beside a row's title: the title names the agent and the line under it says what
+   it is doing (the topic stays in the row's tooltip and spoken label) */
+.mode-inbox .inbox-topic { display: none; }
+.mode-inbox .inbox-name:has(+ .inbox-topic) { flex-grow: 1; }
 /* an agent's friend is the whole avatar: no round face, border or harness logo behind it */
 .inbox-avatar-face:has(> .agent-friend) {
   overflow: visible;
