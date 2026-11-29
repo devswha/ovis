@@ -37,6 +37,12 @@
 .agent-friend-badge :is(.agent-mark-tile, .agent-mark-disc) { display: none; }
 .agent-friend-badge .agent-mark.omp svg > rect { display: none; }
 .agent-friend-badge .agent-mark.claude .agent-mark-glyph { fill: var(--mark-claude); }
+/* without their tiles, Claude's and omp's glyphs sit inset in their squares: scaled about their middles, they draw as
+   large as a mark that fills its square (Pi, 92% of the badge) */
+.agent-friend-badge .agent-mark.claude svg { transform: scale(1.26); }
+.agent-friend-badge .agent-mark.omp svg { transform: scale(1.47); transform-origin: 50% 56%; }
+/* Codex's mark is thin outlines: a stroke in its own colour gives it the weight of the others at badge size */
+.agent-friend-badge .agent-mark.codex path { stroke: currentColor; stroke-width: 28; stroke-linejoin: round; }
 
 /* the mark fills the badge, over a list's own size for its marks (the inbox's avatar sizes every svg in it) */
 .agent-friend > .agent-friend-badge > .agent-mark,
