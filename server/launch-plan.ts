@@ -53,7 +53,7 @@ export async function launchPlan(env: Env = process.env, platform: NodeJS.Platfo
     activate: () => Promise.reject(new Error("a launch plan installs nothing")),
   });
   const active = await updater.initialize();
-  const socketPath = resolve(herdrSocketPath());
+  const socketPath = resolve(env["HERDR_SOCKET"] || herdrSocketPath());
   return {
     lock: join(stateDir, "launcher.lock"),
     state_dir: stateDir,

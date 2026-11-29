@@ -19,7 +19,7 @@ import { installedBinaryAt, pluginBinaryOf, updateChannel, Updater, type Release
 type Env = Record<string, string | undefined>;
 
 /** Asks the launcher to run `release`: settles only when it refuses, since a launcher that takes it stops this server. */
-function handOver(release: Release): Promise<void> {
+export function handOver(release: Release): Promise<void> {
   return new Promise((_resolve, reject) => {
     const refused = (message: unknown) => {
       const told = message as { type?: unknown; error?: unknown } | null;
