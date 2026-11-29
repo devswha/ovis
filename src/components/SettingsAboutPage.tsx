@@ -87,7 +87,8 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   const toCore = target === "herdr-core";
   const coreInstalled = core?.version != null;
   const tuiInstalled = facts?.tui.installed ?? !onCore;
-  const name = (runtime: RuntimeName) => runtime;
+  // herdr's own runtime is its TUI, as Settings → Runtime names it
+  const name = (runtime: RuntimeName) => runtime === "herdr" ? "herdr TUI" : runtime;
   const versionOf = (runtime: RuntimeName) => (runtime === served ? known ?? (onCore ? core?.version ?? null : null) : runtime === "herdr-core" ? core?.version ?? null : null);
   const titled = (runtime: RuntimeName) => [name(runtime), versionOf(runtime)].filter(Boolean).join(" ");
   const others = (["herdr", "herdr-core"] as const).filter((runtime) => runtime !== served && runtime !== target && (runtime === "herdr-core" ? coreInstalled : tuiInstalled));
