@@ -215,8 +215,19 @@ describe("account enrollment ownership", () => {
         // neither a failed pairing nor a failed enrollment: the row says nothing, and the pairing opens the PC as before
         expect(await rowSays(run)).toBe("");
         expect(await run.store.get(run.original.server_id)).toMatchObject({ device_id: before!.device_id, public_spki: before!.public_spki, private_key: before!.private_key });
+        // the key the refused link kept as pending goes: a later revoked sign-in never puts it in place of the working one
+        expect((await run.store.get(run.original.server_id))?.pending_key).toBeUndefined();
       });
     }
+  });
+
+  it("reads the sign-in stored now when a leave was asked for another account", async () => {
+    const run = await fixture("unused", { heldAccount: "GET /v1/pcs" });
+    const said = await run.controller.leave({ account: "another" });
+    expect(said.left).toBe(false);
+    // the page's read of the account that took the question's place goes out once the leave let go of it
+    await run.accountRequested.promise;
+    run.accountRelease.resolve();
   });
 
   it("does not list a pairing after Forget releases a held renewal", async () => {
