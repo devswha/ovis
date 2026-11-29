@@ -424,6 +424,39 @@ describe("iOS third-party keyboard IPC-delayed keyCode 229 input", () => {
     });
   }
 
+  for (const delayed of [true, false]) {
+    it(`sends a one-character keypress after keydown(229) once (delayed: ${delayed})`, () => {
+      const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      dispatch(textarea, "keydown", { key: "/", keyCode: 229 });
+      if (delayed) jest.runAllTimers();
+      dispatch(textarea, "keypress", { key: "/", charCode: 47 });
+      edit("insertText", "/", "/");
+      dispatch(textarea, "keyup", { key: "/", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["/"]);
+    });
+  }
+
+  for (const keyups of [0, 1]) {
+    it(`buffers Apple dictation after keydown(229)s whose keyups were lost (keyups: ${keyups} of 3)`, () => {
+      const { term, textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
+      for (let i = 0; i < 3; i++) dispatch(textarea, "keydown", { key: "x", keyCode: 229 });
+      jest.runAllTimers();
+      edit("insertText", "x", "x");
+      for (let i = 0; i < keyups; i++) dispatch(textarea, "keyup", { key: "x", keyCode: 229 });
+      jest.runAllTimers();
+      expect(sent).toEqual(["x"]);
+
+      // The user starts dictating a few seconds later.
+      jest.advanceTimersByTime(3000);
+      edit("insertReplacementText", "thi", "xthi");
+      edit("insertReplacementText", "this", "xthis");
+      expect(sent).toEqual(["x"]);
+      term.paste("!");
+      expect(sent).toEqual(["x", "this", "!"]);
+    });
+  }
+
   it("does not double-send when input arrives synchronously before setTimeout(0)", () => {
     const { textarea, sent, edit } = appleEditor("iPhone", "AppleWebKit/605.1.15 Safari/605.1.15");
     dispatch(textarea, "keydown", { key: "ok", keyCode: 229 });

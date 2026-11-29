@@ -13,6 +13,11 @@ const HANGUL_KEY = /^[ᄀ-ᇿ㄰-㆏가-힯]$/;
 const HANGUL_TEXT = /^[ᄀ-ᇿ㄰-㆏가-힯]+$/;
 /** Shift, Ctrl, Alt, CapsLock and the Meta keys: holding one is no key of its own. */
 const MODIFIER_KEYS = [16, 17, 18, 20, 91, 93];
+/**
+ * How long an open 229 key keeps its diff armed for an edit delivered in a later IPC turn. A lost
+ * keyup must not keep it armed: dictation's hypotheses would then reach the PTY one by one.
+ */
+const DELAYED_229_MS = 1000;
 
 interface IPosition {
   start: number;
@@ -61,10 +66,10 @@ export class CompositionHelper {
   /**
    * iOS WebKit third-party keyboards deliver keydown(229) in an earlier IPC turn than its
    * beforeinput/input/keyup, so setTimeout(0) often fires while the textarea is still unchanged.
-   * Track open 229 keys and unconsumed edits so delayed edits still diff and forward once.
+   * Track open 229 keys so delayed edits still diff and forward once.
    */
   private _open229Keys = 0;
-  private _pending229Inputs = 0;
+  private _last229KeyAt = 0;
 
   constructor(
     private readonly _textarea: HTMLTextAreaElement,
@@ -89,7 +94,6 @@ export class CompositionHelper {
     this._pendingSends.length = 0;
     this._pendingTextareaChange = undefined;
     this._open229Keys = 0;
-    this._pending229Inputs = 0;
     this._isComposing = false;
     this._sentUpTo = 0;
     this._dataAlreadySent = '';
@@ -140,6 +144,7 @@ export class CompositionHelper {
 
   /** Safari #432: beforeinput supplies the pre-edit range; keydown 229 arrives AFTER input. */
   public beforeinput(ev: InputEvent, keyDownSeen = false): void {
+    this._expireOpen229Keys();
     if (!this._replacementComposition) this._editAwaitingKey = false;
     if (!this.platform.isAppleWebKit || ev.isComposing || this.host.screenReaderMode?.()
       || (this._isComposing && !this._replacementComposition)) return;
@@ -200,10 +205,9 @@ export class CompositionHelper {
       if (this.platform.isAppleWebKit && this._pendingTextareaChange && !ev.isComposing) {
         const lineBreak = ev.inputType === 'insertLineBreak';
         if (this._pendingTextareaChange(this._open229Keys > 0, lineBreak)) {
-          this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
           if (lineBreak) this._textarea.value = '';
           // The same key may edit again before its keyup (a deleted space, then ". "): diff that too.
-          if (this._pending229Inputs > 0 || this._open229Keys > 0) this._handleAnyTextareaChanges();
+          if (this._open229Keys > 0) this._handleAnyTextareaChanges();
           return true;
         }
       }
@@ -229,12 +233,14 @@ export class CompositionHelper {
     return true;
   }
 
-  /** A whole-string key sent this insertion itself (#1488): the 229 diff waiting for it must not send it again. */
+  /**
+   * Its keypress sent this insertion itself (a character, or a whole string as in #1488): the 229
+   * diff waiting for it must not send it again. Called once the insertion is in the textarea.
+   */
   public skipTextareaChange(): void {
     if (!this._pendingTextareaChange) return;
     this._pendingTextareaChange = undefined;
-    this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
-    if (this._pending229Inputs > 0) this._handleAnyTextareaChanges();
+    if (this._open229Keys > 0) this._handleAnyTextareaChanges();
   }
 
   /** Commit the corrected DOM range before a following key, paste, syllable or blur. */
@@ -242,7 +248,6 @@ export class CompositionHelper {
     // A paste, blur or embedder key clears or extends the textarea: diff the 229 edit first.
     this._pendingTextareaChange?.(false);
     this._open229Keys = 0;
-    this._pending229Inputs = 0;
     this._finishReplacementComposition();
   }
 
@@ -312,13 +317,8 @@ export class CompositionHelper {
    */
   public keydown(ev: KeyboardEvent): boolean {
     // Enter, Ctrl+C and Backspace clear the textarea: send the earlier 229 edit before that.
-    if (this._pendingTextareaChange?.(false)) {
-      this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
-    }
-    if (ev.keyCode !== 229) {
-      this._open229Keys = 0;
-      this._pending229Inputs = 0;
-    }
+    this._pendingTextareaChange?.(false);
+    if (ev.keyCode !== 229) this._open229Keys = 0;
     const editBefore = this._editAwaitingKey;
     this._editAwaitingKey = false;
     this._commitInsert = undefined;
@@ -355,8 +355,9 @@ export class CompositionHelper {
       // If the "composition character" is used but gets to this point it means a non-composition
       // character (eg. numbers and punctuation) was pressed when the IME was active.
       if (this.platform.isAppleWebKit) {
+        this._expireOpen229Keys();
         this._open229Keys++;
-        this._pending229Inputs++;
+        this._last229KeyAt = performance.now();
       }
       this._handleAnyTextareaChanges();
       return false;
@@ -370,10 +371,15 @@ export class CompositionHelper {
     if (!this.platform.isAppleWebKit || this._open229Keys === 0) return;
     if (MODIFIER_KEYS.includes(ev.keyCode)) return;
     this._open229Keys = Math.max(0, this._open229Keys - 1);
-    if (this._open229Keys === 0) {
-      this._pendingTextareaChange?.(false);
-      this._pending229Inputs = 0;
-    }
+    if (this._open229Keys === 0) this._pendingTextareaChange?.(false);
+  }
+
+  /** Open 229 keys whose keyup never came stop holding the diff armed (see DELAYED_229_MS). */
+  private _expireOpen229Keys(): void {
+    if (this._open229Keys === 0 || performance.now() - this._last229KeyAt < DELAYED_229_MS) return;
+    this._open229Keys = 0;
+    // Called before an edit applies: an armed diff has nothing of its own left to send.
+    this._pendingTextareaChange = undefined;
   }
 
   /**
@@ -479,12 +485,7 @@ export class CompositionHelper {
       return true;
     };
     this._pendingTextareaChange = change;
-    setTimeout(() => {
-      const keep = this.platform.isAppleWebKit && this._open229Keys > 0;
-      if (change(keep) && this.platform.isAppleWebKit) {
-        this._pending229Inputs = Math.max(0, this._pending229Inputs - 1);
-      }
-    }, 0);
+    setTimeout(() => change(this.platform.isAppleWebKit && this._open229Keys > 0), 0);
   }
 
   /**
