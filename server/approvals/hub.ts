@@ -309,8 +309,9 @@ export class ApprovalHub {
 
   /** Pins the mode the agent launched for `paneId` must tell when a prompt begins; one told in another is refused (refusePrompt). */
   pinMode(paneId: string, mode: string): void {
-    for (const launch of this.launches.values()) if (launch.paneId === paneId) launch.pinned = mode;
-    this.saveLaunches();
+    let changed = false;
+    for (const launch of this.launches.values()) if (launch.paneId === paneId && launch.pinned !== mode) { launch.pinned = mode; changed = true; }
+    if (changed) this.saveLaunches();
   }
 
   /** The permission mode the hook of the agent started in `paneId` last told, and in which of its sessions, or null. */
@@ -452,7 +453,7 @@ export class ApprovalHub {
     const launch = { key, paneId, adapter };
     this.launches.set(keyDigest(key), launch);
     if (adapter.context !== undefined) this.contexts.set(paneId, { launch, seen: false });
-    if (this.launches.size > LAUNCHES_MAX) this.dropLaunch(this.launches.keys().next().value!);
+    if (this.launches.size > LAUNCHES_MAX) this.dropLaunch(this.launches.keys().next().value!, false);
     this.saveLaunches();
     return hooked;
   }
@@ -464,7 +465,8 @@ export class ApprovalHub {
    * started again. A launch whose key file is gone or does not match is not taken up.
    */
   resume(): void {
-    if (this.stopped || this.listener !== null) return;
+    // on Windows the hub's pipe has a name of each run's own (hubAddress), which an earlier run's agent cannot reach
+    if (this.stopped || this.listener !== null || this.platform === "win32") return;
     let saved: unknown;
     try {
       const read = readStateDocument(join(this.dir, LAUNCH_LIST));
@@ -515,8 +517,9 @@ export class ApprovalHub {
    * agent, so it names the pane only once hc answered (server/agent-tools/drivers/terminal.ts).
    */
   rebind(from: string, to: string): void {
-    for (const launch of this.launches.values()) if (launch.paneId === from) launch.paneId = to;
-    this.saveLaunches();
+    let moved = false;
+    for (const launch of this.launches.values()) if (launch.paneId === from) { launch.paneId = to; moved = true; }
+    if (moved) this.saveLaunches();
     // what the hook told before the address was known (its mode, its session) is the terminal's too
     for (const told of [this.contexts, this.modes, this.sessions] as Map<string, unknown>[]) {
       const value = told.get(from);
@@ -762,7 +765,9 @@ export class ApprovalHub {
     this.modes.delete(paneId);
     this.sessions.delete(paneId);
     for (const entry of [...(this.pending.get(paneId) ?? [])]) entry.settle(null);
-    for (const [digest, launch] of this.launches) if (launch.paneId === paneId) this.dropLaunch(digest);
+    let dropped = false;
+    for (const [digest, launch] of this.launches) if (launch.paneId === paneId) { this.dropLaunch(digest, false); dropped = true; }
+    if (dropped) this.saveLaunches();
   }
 
   /** Replaying a shell history line is another process, even before the old key has been reaped. */
@@ -780,7 +785,7 @@ export class ApprovalHub {
   }
 
   /** A launch no request is taken for any more, and its key file, so its hook finds no key and gives no decision. */
-  private dropLaunch(digest: string): void {
+  private dropLaunch(digest: string, save = true): void {
     const launch = this.launches.get(digest);
     if (launch?.owner) {
       clearInterval(launch.owner.watch);
@@ -788,7 +793,7 @@ export class ApprovalHub {
     }
     this.launches.delete(digest);
     this.dropKey(digest);
-    this.saveLaunches();
+    if (save && launch !== undefined) this.saveLaunches();
     // a session told through a key no request is taken for any more could not be told again (its /clear): it goes too
     if (launch !== undefined && this.sessions.get(launch.paneId)?.launch === launch) this.sessions.delete(launch.paneId);
     if (launch !== undefined && this.contexts.get(launch.paneId)?.launch === launch) this.dropContext(launch.paneId);
@@ -800,7 +805,9 @@ export class ApprovalHub {
 
   stop(): void {
     this.stopped = true;
-    for (const [digest, launch] of this.launches) if (launch.owner) this.dropLaunch(digest);
+    let dropped = false;
+    for (const [digest, launch] of this.launches) if (launch.owner) { this.dropLaunch(digest, false); dropped = true; }
+    if (dropped) this.saveLaunches();
     this.contexts.clear();
     this.sessions.clear();
     // each held request gets its answer (no decision, so the terminal's dialog stands) before the listener closes

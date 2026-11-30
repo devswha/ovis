@@ -103,17 +103,24 @@ describe("an agent an earlier run of the server started", () => {
     expect(again.hub.settle("p1", request!.id, "allow")).toBe(true);
     expect(await answer).toEqual({ decision: "allow" });
   });
-  it("takes up no launch it forgot, nor one whose key file is gone or names another key", () => {
+  it("takes up no launch it forgot, nor one whose key file is gone or names another key", async () => {
     const { hub, root } = hubIn();
-    const keyFiles = ["p1", "p2", "p3"].map((pane) => { const hook = hookOf(hub.launchArgs("fake", pane, undefined, "1.0.0")!); return hook.args[hook.args.indexOf("--launch-file") + 1]!; });
+    const hooks = ["p1", "p2", "p3", "p4"].map((pane) => hookOf(hub.launchArgs("fake", pane, undefined, "1.0.0")!));
+    const keyFile = (hook: { args: string[] }) => hook.args[hook.args.indexOf("--launch-file") + 1]!;
     hub.forget("p1");
     hub.stop();
-    rmSync(keyFiles[1]!);
-    writeFileSync(keyFiles[2]!, "another key");
+    rmSync(keyFile(hooks[1]!));
+    writeFileSync(keyFile(hooks[2]!), "another key");
     const again = restarted(root);
     again.hub.resume();
-    // nothing to take up: no listener opens, as at any start
-    expect(existsSync(again.hub.address)).toBe(false);
+    // p4's launch alone is taken up: its hook is heard, the others' end with no decision and hold nothing
+    for (const hook of hooks.slice(0, 3)) expect(await ask(hook, { command: "make deploy" })()).toBeNull();
+    expect(["p1", "p2", "p3"].flatMap((pane) => again.hub.held(pane))).toEqual([]);
+    const holding = again.held();
+    const answer = ask(hooks[3]!, { command: "make deploy" })();
+    expect(await Promise.race([holding.then(() => "held"), answer.then(() => "unheard")])).toBe("held");
+    expect(again.hub.settle("p4", again.hub.held("p4")[0]!.id, "deny")).toBe(true);
+    expect(await answer).toEqual({ decision: "deny" });
   });
 });
 
