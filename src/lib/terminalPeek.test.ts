@@ -98,7 +98,7 @@ describe("screenReturnArmed", () => {
   test("print forms, toggles, $EDITOR handoffs and screens that close onto text stay manual", () => {
     const manual: [string, string][] = [["codex", "status"], ["codex", "vim"], ["codex", "mention"], ["codex", "side"], ["codex", "btw"], ["codex", "goal"],
       ["omp", "plan"], ["omp", "copy"], ["pi", "hotkeys"], ["pi", "session"], ["gjc", "hotkeys"], ["gjc", "btw"], ["omo", "tasks"], ["omo", "btw"],
-      ["hermes", "palette"], ["hermes", "prompt"], ["hermes", "compose"], ["hermes", "resume"], ["devin", "mcp"], ["devin", "status"], ["agy", "open"],
+      ["hermes", "palette"], ["hermes", "prompt"], ["hermes", "compose"], ["hermes", "resume"], ["devin", "mcp"], ["devin", "status"], ["agy", "open"], ["agy", "btw"],
       ["grok", "model"], ["grok", "theme"], ["grok", "status"],
       ["omp", "switch"], ["gjc", "model"]];
     for (const [agent, command] of manual) expect([agent, command, screenReturnArmed(agent, `/${command}`, command)]).toEqual([agent, command, false]);

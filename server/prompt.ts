@@ -1357,9 +1357,9 @@ async function readKnownPrompt(
   if (agent === "kiro" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "kiro-approval" && !(await kiroOwnsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
-  // Antigravity's question and approval answer by keys too: not offered while an idle shell holds the input
+  // Antigravity's question, approval and /btw card answer by keys too: not offered while an idle shell holds the input
   const agyResponder = agent === "agy" && prompt !== null ? parsedByPublicPrompt.get(prompt)?.responder : undefined;
-  if ((agyResponder === "agy-question" || agyResponder === "agy-approval") && (await idleShellHoldsInput(paneId))) {
+  if ((agyResponder === "agy-question" || agyResponder === "agy-approval" || agyResponder === "agy-btw") && (await idleShellHoldsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
   // Kiro V3's tool approval, with the verbatim command its session record holds when the dialog shows it whole (record-cards.ts)

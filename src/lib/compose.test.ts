@@ -756,6 +756,20 @@ describe("the menu over a catalog the server built", () => {
     expect(typedTerminalCommand(rows, "/apps")).toBeNull();
     expect(typedTerminalCommand(rows, "/compact")).toBeNull();
   });
+
+  it("keeps agy /btw in Chat for the native agy-btw card reader rather than a terminal peek", () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-agy-btw-"));
+    try {
+      const rows = paneCommands("agy", null, home);
+      const btw = rows.find((row) => row.name === "btw");
+      expect(btw).toBeDefined();
+      expect(commandGroup(btw!)).toBe("builtin");
+      expect(typedTerminalCommand(rows, "/btw")).toBeNull();
+      expect(typedTerminalCommand(rows, "/btw what changed?")).toBeNull();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("claudeMainAtRest", () => {

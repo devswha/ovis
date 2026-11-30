@@ -474,6 +474,164 @@ export function parseAgyApproval(screen: string): ParsedPrompt | null {
   });
 }
 
+/**
+ * Antigravity CLI's (`agy`) `/btw` side-question card (`third_party/jetski/cli/model/btw.go`):
+ * drawn as a bordered card containing `/btw` in its top border/header and a hint line such as
+ * `esc to dismiss` (optionally with `Tab to expand` / `Tab to collapse`, `↑/↓ scroll`, `←/→`) or
+ * `Thinking... (Enter/Esc to cancel)` while streaming.
+ */
+export const AGY_BTW_HINT_RE = /\besc\s+to\s+dismiss\b|\benter\/esc\s+to\s+cancel\b/i;
+const AGY_BTW_HEADER_RE = /\/btw\b/i;
+const AGY_BTW_BOX_TOP_RE = /^[╭┌]─.*\/btw\b.*[╮┐]$/i;
+const AGY_BTW_BOX_BOT_RE = /^[╰└]─+[╯┘]$/;
+const AGY_BTW_EXPAND_RE = /\btab\s+to\s+expand\b/i;
+const AGY_BTW_COLLAPSE_RE = /\btab\s+to\s+collapse\b/i;
+const AGY_BTW_NAV_RE = /←\/→/;
+const AGY_BTW_PROMPT_TAIL_RE = /^(?:─{4,}|>\s*|\?\s+for\s+shortcuts\b|esc\s+to\s+cancel\b)/i;
+
+function stripBoxRow(line: string): string {
+  const trimmed = cleanLine(line);
+  if (trimmed.startsWith("│") && trimmed.endsWith("│") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function unwrapBtwParagraphs(rows: readonly string[]): string {
+  const paragraphs: string[] = [];
+  let current: string[] = [];
+  const flush = () => {
+    if (current.length > 0) {
+      paragraphs.push(current.join(" "));
+      current = [];
+    }
+  };
+  for (const raw of rows) {
+    const line = raw.trim();
+    if (line === "") {
+      flush();
+      continue;
+    }
+    if (/^(?:[-*+]\s|\d+[.)]\s|```|Called\s+\d+\s+tool)/i.test(line)) {
+      flush();
+      paragraphs.push(line);
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  return paragraphs.join("\n\n");
+}
+
+function agyBtwTailIsLive(lines: readonly string[], afterIndex: number): boolean {
+  const below = lines.slice(afterIndex).map((line) => cleanLine(line)).filter((line) => line !== "");
+  if (below.length === 0) return true;
+  if (below.length > 6) return false;
+  return below.every((line) => AGY_BTW_PROMPT_TAIL_RE.test(line) || AGY_FOOTER_RE.test(line));
+}
+
+export function parseAgyBtw(screen: string): ParsedPrompt | null {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = findLastIndex(lines, (line) => AGY_BTW_HINT_RE.test(cleanLine(line)));
+  if (hintIndex < 0) return null;
+
+  // Locate the closing border (if boxed) right at or after the hint line
+  let endIndex = hintIndex;
+  for (let i = hintIndex + 1; i < Math.min(lines.length, hintIndex + 4); i++) {
+    const trimmed = cleanLine(lines[i]!);
+    if (trimmed === "") continue;
+    if (AGY_BTW_BOX_BOT_RE.test(trimmed)) {
+      endIndex = i;
+      break;
+    }
+    break;
+  }
+  if (!agyBtwTailIsLive(lines, endIndex + 1)) return null;
+
+  // Walk upward to find the `/btw` card top border or header
+  let headerIndex = -1;
+  for (let i = hintIndex - 1; i >= Math.max(0, hintIndex - 80); i--) {
+    const trimmed = cleanLine(lines[i]!);
+    if (AGY_BTW_BOX_TOP_RE.test(trimmed)) {
+      headerIndex = i;
+      break;
+    }
+    if (AGY_BTW_HEADER_RE.test(trimmed) && !trimmed.startsWith("│")) {
+      headerIndex = i;
+      break;
+    }
+  }
+  if (headerIndex < 0) return null;
+
+  const headerText = cleanLine(lines[headerIndex]!);
+  const countMatch = headerText.match(/\((\d+\/\d+)\)/);
+  const title = countMatch ? `Side question (${countMatch[1]!})` : "Side question";
+
+  const innerLines = lines.slice(headerIndex + 1, hintIndex).map(stripBoxRow);
+  const hintLine = stripBoxRow(lines[hintIndex]!);
+  const loading = /\benter\/esc\s+to\s+cancel\b/i.test(hintLine);
+
+  // Drop leading/trailing blank rows
+  while (innerLines.length > 0 && innerLines[0] === "") innerLines.shift();
+  while (innerLines.length > 0 && innerLines[innerLines.length - 1] === "") innerLines.pop();
+
+  let question = "";
+  if (innerLines.length > 0 && /^Q:\s*/i.test(innerLines[0]!)) {
+    question = innerLines.shift()!.replace(/^Q:\s*/i, "").trim();
+    while (innerLines.length > 0 && innerLines[0] === "") innerLines.shift();
+  }
+
+  const bodyText = loading
+    ? (innerLines.length > 0 ? unwrapBtwParagraphs(innerLines) : "Thinking…")
+    : unwrapBtwParagraphs(innerLines);
+
+  if (!question && !bodyText) return null;
+
+  const options: { label: string; description: null }[] = [
+    { label: loading ? "Cancel" : "Dismiss", description: null },
+  ];
+  const optionSteps = [keySteps([KEY.escape])];
+
+  if (AGY_BTW_EXPAND_RE.test(hintLine)) {
+    options.push({ label: "Expand", description: null });
+    optionSteps.push(keySteps([KEY.tab]));
+  } else if (AGY_BTW_COLLAPSE_RE.test(hintLine)) {
+    options.push({ label: "Collapse", description: null });
+    optionSteps.push(keySteps([KEY.tab]));
+  }
+
+  const hasNav = AGY_BTW_NAV_RE.test(hintLine);
+
+  return finishPrompt("agy", {
+    kind: "question",
+    title,
+    question: question || "Side question",
+    body: bodyText.slice(0, CARD_BODY_MAX) || null,
+    text_format: "markdown",
+    options,
+    multi_select: false,
+    custom_option_index: null,
+    ...(hasNav ? { can_step_back: true, can_step_next: true } : {}),
+  }, {
+    responder: "agy-btw",
+    menuLabels: options.map((opt) => opt.label),
+    selectedIndex: 0,
+    checkedOptionIndices: [],
+    customMenuIndex: null,
+    rejectWithEscapeIndex: 0,
+    optionSteps,
+    ...(hasNav ? {
+      nativeSteps: {
+        identity: `${headerText}:${question}`,
+        index: 0,
+        count: 2,
+        next: KEY.right,
+        previous: KEY.left,
+      },
+    } : {}),
+  });
+}
+
 export const readers: readonly DialogReader[] = [{
   id: "agy-question",
   agents: ["agy"],
@@ -491,5 +649,14 @@ export const readers: readonly DialogReader[] = [{
   list: "none",
   parse(screen) {
     return parseAgyApproval(screen);
+  },
+}, {
+  id: "agy-btw",
+  agents: ["agy"],
+  priority: 12,
+  reread: "none",
+  list: "none",
+  parse(screen) {
+    return parseAgyBtw(screen);
   },
 }];

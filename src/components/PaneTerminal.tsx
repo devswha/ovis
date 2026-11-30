@@ -1159,21 +1159,6 @@ export function PaneTerminal({
             {draft.text.length > 0 && <span className="draft-held" title={draft.text}> {t("Input held:")} <code>“{draft.text}”</code></span>}
           </div>
         )}
-        {paneId !== null && peek !== null && (
-          <div className="terminal-banner terminal-banner-command" role="status">
-            <span className="terminal-command-label">
-              <SquareTerminal aria-hidden="true" />
-              <span className="terminal-command-words">
-                <span title={peek.command}>{t("{command} ran", { command: peek.command })}</span>
-                {autoPeek !== null && <span className="terminal-command-note">{t("Chat may come back when you close it")}</span>}
-              </span>
-            </span>
-            <span className="terminal-command-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => onEndPeek?.(peek)}><ArrowLeft aria-hidden="true" />{t("Back to Chat")}</button>
-              {onOpenTerminal && <button type="button" className="btn btn-ghost" onClick={onOpenTerminal}>{t("Keep Terminal")}</button>}
-            </span>
-          </div>
-        )}
         {paneId !== null && !ended && connected && !draftIsEmpty(draft) && !noticesDocked && (
           <div className="terminal-banner terminal-banner-draft" role="status">
             <span className="visually-hidden">{t("Input held:")}</span>
@@ -1229,6 +1214,21 @@ export function PaneTerminal({
       {presented && findOpen && !chatView && paneId !== null && (
         <FindBar key={`find:${paneId}`} paneId={paneId} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}
           onClose={() => { setFindOpen(false); if (activeRef.current && !coarse) termRef.current?.focus(); }} />
+      )}
+      {paneId !== null && peek !== null && (
+        <div className="terminal-banner terminal-banner-command" role="status">
+          <span className="terminal-command-label">
+            <SquareTerminal aria-hidden="true" />
+            <span className="terminal-command-words">
+              <span title={peek.command}>{t("{command} ran", { command: peek.command })}</span>
+              {autoPeek !== null && <span className="terminal-command-note">{t("Chat may come back when you close it")}</span>}
+            </span>
+          </span>
+          <span className="terminal-command-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => onEndPeek?.(peek)}><ArrowLeft aria-hidden="true" />{t("Back to Chat")}</button>
+            {onOpenTerminal && <button type="button" className="btn btn-ghost" onClick={onOpenTerminal}>{t("Keep Terminal")}</button>}
+          </span>
+        </div>
       )}
       <div className="terminal-surface">
         {/* xterm hides its rendered rows from assistive technology, so the region around the

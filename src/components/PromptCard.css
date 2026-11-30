@@ -352,6 +352,19 @@
   font-size: var(--fs-sm);
 }
 
+.prompt-card-body.is-markdown {
+  max-height: calc(14lh + 2 * var(--space-2));
+  white-space: normal;
+}
+
+.prompt-card-body.is-markdown > .md > :first-child {
+  margin-top: 0;
+}
+
+.prompt-card-body.is-markdown > .md > :last-child {
+  margin-bottom: 0;
+}
+
 .prompt-card-body::after {
   content: "";
   position: sticky;

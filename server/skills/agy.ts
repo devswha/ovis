@@ -72,7 +72,13 @@ export const source: AgentCommandSource = {
   pin: "1.4.0",
   terminalBound: [...terminalBound],
   // bare /open prints its usage; /open <file> opens the file in the PC's $EDITOR
-  forms: { ...canonicalForms, ...aliasForms, open: [{ match: "bare", interaction: "unknown" }, { match: "other", interaction: "terminal" }] },
+  // /btw opens a side-question card that Chat reads via the `agy-btw` dialog reader
+  forms: {
+    ...canonicalForms,
+    ...aliasForms,
+    btw: [{ match: "bare", interaction: "dialog", dialog: "agy-btw" }, { match: "other", interaction: "dialog", dialog: "agy-btw" }],
+    open: [{ match: "bare", interaction: "unknown" }, { match: "other", interaction: "terminal" }],
+  },
   discover({ home, cwd, repoRoot }) {
     const found = new Map<string, SlashCommand>();
     const add = (name: string, description: string, fields: Readonly<Record<string, unknown>>, origin: SlashCommand["origin"], path: string): void => {
