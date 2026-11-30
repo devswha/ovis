@@ -648,9 +648,9 @@ export class AgentToolHub {
     return this.terminal.typedByPerson(row, `device:${who}`, text, at);
   }
   /** A line of the agent's own typed into a terminal pane for its model switch (TerminalDriver.command), in the pane's one queue of acts. */
-  typeCommand(pane: string, harness: string, text: string): Promise<Refusal | null> {
+  typeCommand(pane: string, harness: string, text: string, atPrompt: () => Promise<boolean>): Promise<Refusal | null> {
     if (this.closed) return Promise.resolve(refuse("unavailable", "The Ovis server did not answer."));
-    return this.serial(`pane:${pane}`, () => this.terminal.command(pane, harness, text));
+    return this.serial(`pane:${pane}`, () => this.terminal.command(pane, harness, text, atPrompt));
   }
   /** A person's Stop on an ACP child (the chat's hold, design 2.5 step 2), written as their interrupt: its receipt. */
   personHeld(pane: string, who: string): object | null {

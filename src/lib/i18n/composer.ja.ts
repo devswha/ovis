@@ -290,6 +290,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Changing the model…": "モデルを変更中…",
   "The agent did not answer in time. Check its terminal.": "エージェントが時間内に応答しませんでした。ターミナルを確認してください。",
   "Could not read the agent's models: {reason}": "エージェントのモデル一覧を読み取れませんでした: {reason}",
-  "Claude Code also keeps the model you pick for its new sessions.": "Claude Code は選んだモデルを新しいセッションの既定にも保存します。",
+  "Claude Code may also keep what you pick as its default for new sessions.": "Claude Code は選んだ値を新しいセッションの既定にも保存することがあります。",
   "Changing the reasoning level…": "推論レベルを変更中…",
 };

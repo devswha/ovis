@@ -141,7 +141,8 @@
 
 .composer-model-menu.row-sheet {
   --model-row: var(--touch-target);
-  max-height: min(85dvh, calc(100dvh - var(--space-6)));
+  /* the scrim ends where a phone's keyboard begins (styles.css [data-keyboard]): the sheet stays inside it */
+  max-height: calc(100% - var(--space-6));
 }
 
 /* why the agent did not take the last change, over the lists: a touch has no tooltip to read it from. Its words can be

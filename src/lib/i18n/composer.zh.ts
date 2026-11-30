@@ -290,6 +290,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Changing the model…": "正在更改模型…",
   "The agent did not answer in time. Check its terminal.": "代理未及时响应。请查看其终端。",
   "Could not read the agent's models: {reason}": "无法读取代理的模型列表：{reason}",
-  "Claude Code also keeps the model you pick for its new sessions.": "Claude Code 也会把所选模型保存为新会话的默认值。",
+  "Claude Code may also keep what you pick as its default for new sessions.": "Claude Code 可能也会把所选内容保存为新会话的默认值。",
   "Changing the reasoning level…": "正在更改推理级别…",
 };

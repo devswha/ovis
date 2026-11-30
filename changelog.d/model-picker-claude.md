@@ -1,7 +1,7 @@
 ### Added
 - The composer's model pill now switches a Claude Code running in a terminal too: Ovis types Claude's own
   `/model` or `/effort` only while it waits at an empty prompt, and shows the change once Claude confirms it.
-  Claude keeps a model picked this way as its default for new sessions, and the panel says so. omp and Copilot
+  Claude may keep what you pick as its default for new sessions, and the panel says so. omp and Copilot
   stay display-only, and their pill now says why.
 
 ### Changed

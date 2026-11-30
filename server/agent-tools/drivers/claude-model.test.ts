@@ -7,7 +7,8 @@ import { ModelChangeFailed } from "./driver.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), "utf8");
 // Claude Code 2.1.330's answer to `initialize`, and its transcript as recorded: /model sonnet, /effort high, /model
-// nosuchmodel (refused: "model not changed"), /model haiku, /effort max, then one prompt answered by Haiku
+// nosuchmodel (refused: "model not changed"), /model haiku, /effort max, one prompt answered by Haiku, then
+// /model claude-sonnet-5-5 (a model by its id, as the picker types it)
 const LISTED = initializeModels(JSON.stringify(JSON.parse(fixture("claude-initialize-2.1.330.json"))))!;
 const RECORDED = fixture("claude-model-2.1.330.jsonl").trim().split("\n");
 const ANSWERS = RECORDED.flatMap((line, index) => line.includes("<local-command-stdout>") ? [index] : []);
@@ -29,13 +30,13 @@ function recordedClaude(overrides: Partial<ClaudeModelSources> = {}) {
   return { control: claudeModelControl(sources), typed };
 }
 
-it("offers Claude's own list by the ids its transcript reports, with the alias /model takes, and leaves out its default", () => {
+it("offers Claude's own list by the ids its transcript reports, and leaves out its default", () => {
   expect(LISTED.map((model) => model.value)).toEqual(["default", "opus", "fable", "sonnet", "haiku"]);
   expect([...claudeChoices(LISTED).values()]).toEqual([
-    { choice: { id: "claude-opus-5-5", label: "Opus 5.5" }, alias: "opus", levels: ["low", "medium", "high", "xhigh", "max"] },
-    { choice: { id: "claude-fable-5-2", label: "Fable 5.2" }, alias: "fable", levels: ["low", "medium", "high", "xhigh", "max"] },
-    { choice: { id: "claude-sonnet-5-5", label: "Sonnet 5.5" }, alias: "sonnet", levels: ["low", "medium", "high", "xhigh", "max"] },
-    { choice: { id: "claude-haiku-5-5", label: "Haiku 5.5" }, alias: "haiku", levels: ["low", "medium", "high", "xhigh", "max"] },
+    { choice: { id: "claude-opus-5-5", label: "Opus 5.5" }, levels: ["low", "medium", "high", "xhigh", "max"] },
+    { choice: { id: "claude-fable-5-2", label: "Fable 5.2" }, levels: ["low", "medium", "high", "xhigh", "max"] },
+    { choice: { id: "claude-sonnet-5-5", label: "Sonnet 5.5" }, levels: ["low", "medium", "high", "xhigh", "max"] },
+    { choice: { id: "claude-haiku-5-5", label: "Haiku 5.5" }, levels: ["low", "medium", "high", "xhigh", "max"] },
   ]);
   expect(initializeModels('{"type":"system"}\nnot json\n')).toBeNull();
 });
@@ -58,7 +59,26 @@ it("types Claude's own /model and /effort, and takes a change only once Claude w
   await control.change({ model: "claude-haiku-5-5" });
   await control.change({ effort: "max" });
   expect((await control.read())?.current).toEqual({ model: "claude-haiku-5-5", effort: "max" });
-  expect(typed).toEqual(["/model sonnet", "/effort high", "/model fable", "/model haiku", "/effort max"]);
+  expect(typed).toEqual(["/model claude-sonnet-5-5", "/effort high", "/model claude-fable-5-2", "/model claude-haiku-5-5", "/effort max"]);
+  // the recorded answer to a model typed by its id is the same as to its alias
+  await control.change({ model: "claude-sonnet-5-5" });
+  expect(typed.at(-1)).toBe("/model claude-sonnet-5-5");
+});
+
+it("types nothing for what Claude reports already: a value that stood before the command cannot confirm it", async () => {
+  const { control, typed } = recordedClaude();
+  await control.change({ model: "claude-haiku-5-5" });
+  await control.change({ model: "claude-sonnet-5-5" });
+  await control.change({ model: "claude-sonnet-5-5" });
+  expect(typed).toEqual(["/model claude-sonnet-5-5"]);
+});
+
+it("waits out a transcript read that is not ready yet, and fails a read where Claude listed nothing", async () => {
+  let pending = 1;
+  const { control, typed } = recordedClaude({ reported: async () => { if (pending-- > 0) throw new Error("not ready"); return { model: "claude-sonnet-5-5", effort: null }; } });
+  await control.change({ model: "claude-sonnet-5-5" });
+  expect(typed).toEqual(["/model claude-sonnet-5-5"]);
+  expect(await recordedClaude({ offered: async () => null }).control.read().catch((error: unknown) => String(error))).toBe("Error: Claude Code did not list its models");
 });
 
 it("says why nothing was typed where the pane is not at rest at an empty prompt, and types nothing it does not list", async () => {
@@ -66,7 +86,6 @@ it("says why nothing was typed where the pane is not at rest at an empty prompt,
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code is busy: pick again once it is at its prompt"));
   expect(await control.change({ model: "claude-opus-4-8" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code does not offer that model now"));
   expect(typed).toEqual([]);
-  expect(await recordedClaude({ offered: async () => null }).control.read()).toBeNull();
 });
 
 it("asks Claude for its list once a while, and again sooner after it gave none", async () => {

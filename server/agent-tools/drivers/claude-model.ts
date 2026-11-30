@@ -1,16 +1,17 @@
 /**
- * Claude Code's model and effort in a terminal. Claude takes no change as data, so a change is its own `/model <alias>`
- * or `/effort <level>`, typed by the terminal driver into a pane at rest through the checks a person's task passes
+ * Claude Code's model and effort in a terminal. Claude takes no change as data, so a change is its own `/model <id>` or
+ * `/effort <level>`, typed by the terminal driver into a pane at rest through the checks a person's task passes
  * (TerminalDriver.command), and it counts only once Claude wrote it back: the model and effort the transcript reader
- * takes from Claude's own answer to the command (conversation-metadata.ts claudeSetting), within CONFIRM_MS. Recorded on
- * Claude Code 2.1.330 in fixtures/claude-model-2.1.330.jsonl, a refusal ("model not changed") included.
+ * takes from Claude's own answer to the command (conversation-metadata.ts claudeSetting), within CONFIRM_MS. What the
+ * transcript reports already is not typed again: a value that stood before the command could not tell its answer apart.
+ * Recorded on Claude Code 2.1.330 in fixtures/claude-model-2.1.330.jsonl, a refusal ("model not changed") included.
  *
  * What it offers is Claude's own list: the `models` of its SDK `initialize` answer (fixtures/claude-initialize-2.1.330.json),
  * asked of a headless Claude that sends no prompt and saves no session, with every hook and MCP server of the user's
  * off (each of them ran otherwise, measured), in the home folder, through hc as Ovis starts every agent. Each model there
- * is named by the alias `/model` takes and by the id the transcript reports (`resolvedModel`), which is the choice's id
- * here, so what the pane reports is what the list checks. Claude's `default` is left out: it runs a model the list names
- * again, and its answer ("Default (recommended)") names no model to confirm.
+ * is named by the id the transcript reports (`resolvedModel`), which is the choice's id here and what `/model` is given:
+ * an alias may name another model in a pane started with other settings, an id names one. Claude's `default` is left
+ * out: it runs a model the list names again, and its answer ("Default (recommended)") names no model to confirm.
  */
 import { homedir } from "node:os";
 import type { PaneModelChoice, PaneModelState } from "../../../shared/pane-model.ts";
@@ -32,6 +33,8 @@ const POLL_MS = 250;
 /** how long a list Claude gave is kept, and one it did not give: settings or an update may change it */
 const KEPT_MS = 10 * 60_000, MISSED_MS = 30_000;
 const ASK_SECONDS = 20;
+/** hc's own wait for the answer, past the program's: its default (10 s) would give up before the program does */
+const ASK_CALL_MS = (ASK_SECONDS + 5) * 1000;
 
 /** why nothing was typed, in the words of the person who picked; the terminal driver's own refusals speak to an agent caller */
 const NOT_TYPED: Record<string, string> = {
@@ -47,13 +50,13 @@ function nameOf(model: ClaudeModelInfo, id: string): string {
   return head && display && head.startsWith(display) ? head : display || id;
 }
 
-/** The choices of Claude's list, each by the id the transcript reports, with the alias `/model` takes and its levels. */
-export function claudeChoices(listed: readonly ClaudeModelInfo[]): Map<string, { choice: PaneModelChoice; alias: string; levels: readonly string[] }> {
-  const choices = new Map<string, { choice: PaneModelChoice; alias: string; levels: readonly string[] }>();
+/** The choices of Claude's list, each by the id the transcript reports, with its levels. */
+export function claudeChoices(listed: readonly ClaudeModelInfo[]): Map<string, { choice: PaneModelChoice; levels: readonly string[] }> {
+  const choices = new Map<string, { choice: PaneModelChoice; levels: readonly string[] }>();
   for (const model of listed) {
     const id = model.resolvedModel;
     if (model.value === "default" || !id || choices.has(id)) continue;
-    choices.set(id, { choice: { id, label: nameOf(model, id) }, alias: model.value, levels: model.supportedEffortLevels ?? [] });
+    choices.set(id, { choice: { id, label: nameOf(model, id) }, levels: model.supportedEffortLevels ?? [] });
   }
   return choices;
 }
@@ -77,7 +80,7 @@ async function askClaude(): Promise<ClaudeModelInfo[] | null> {
     argv: ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
       "--strict-mcp-config", "--settings", JSON.stringify({ disableAllHooks: true })],
     cwd: homedir(), input: Buffer.from(request).toString("base64"), timeout: ASK_SECONDS,
-  }).catch(() => null);
+  }, ASK_CALL_MS).catch(() => null);
   return ran && !ran.timed_out ? initializeModels(Buffer.from(ran.stdout, "base64").toString("utf8")) : null;
 }
 
@@ -106,11 +109,13 @@ export interface ClaudeModelSources {
 
 /** The model controls of the Claude Code in a terminal pane, from its sources. */
 export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
-  const choices = async () => claudeChoices(await sources.offered() ?? []);
+  // a transcript read that is not ready yet (ConversationReadPending) says nothing of the change
+  const reported = () => sources.reported().catch(() => null);
   return {
     read: async (): Promise<PaneModelState | null> => {
       const listed = await sources.offered();
-      if (listed === null) return null;
+      // a list Claude did not give is a failed read, to be tried again, not a pane with nothing to pick
+      if (listed === null) throw new Error("Claude Code did not list its models");
       const offered = claudeChoices(listed);
       const now = await sources.reported();
       const levels = now.model === null ? [] : offered.get(now.model)?.levels ?? [];
@@ -118,14 +123,15 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       return { via: "claude", models: [...offered.values()].map(({ choice }) => choice), efforts: levels.map((level) => ({ id: level, label: level })), current: now };
     },
     change: async (change: ModelChange): Promise<void> => {
-      const word = "model" in change ? (await choices()).get(change.model)?.alias : change.effort;
-      if (word === undefined) throw new ModelChangeFailed("Claude Code does not offer that model now");
-      const refused = await sources.type(`/${"model" in change ? "model" : "effort"} ${word}`);
+      if ("model" in change && !claudeChoices(await sources.offered() ?? []).has(change.model)) throw new ModelChangeFailed("Claude Code does not offer that model now");
+      const asked = "model" in change ? change.model : change.effort;
+      const says = (now: { model: string | null; effort: string | null } | null) => now !== null && ("model" in change ? now.model : now.effort) === asked;
+      if (says(await reported())) return;
+      const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`);
       if (refused) throw new ModelChangeFailed(NOT_TYPED[refused.error.code] ?? refused.error.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
       for (;;) {
-        const now = await sources.reported();
-        if ("model" in change ? now.model === change.model : now.effort === change.effort) return;
+        if (says(await reported())) return;
         if (Date.now() >= deadline) throw new ModelChangeFailed("Claude Code did not confirm the change; check its terminal");
         await Bun.sleep(POLL_MS);
       }

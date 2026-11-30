@@ -36,6 +36,8 @@ describe("the composer's model switch", () => {
   let refuses: string | null;
   /** the 404 code a pane with no lists answers, and its words */
   let noControl: { code: string; message: string };
+  /** a read is answered, with what the agent ran when it was asked, once this settles */
+  let readHolds: Promise<void> | null;
   /** a change is answered once this settles */
   let holds: Promise<void> | null;
   let changes: number;
@@ -66,6 +68,7 @@ describe("the composer's model switch", () => {
     reports = null;
     refuses = null;
     holds = null;
+    readHolds = null;
     changes = 0;
     breaks = false;
     reads = 0;
@@ -75,6 +78,9 @@ describe("the composer's model switch", () => {
       if (!takesChange) return Response.json({ error: noControl }, { status: 404 });
       if (init?.method !== "POST") {
         reads += 1;
+        const asked = structuredClone(agent);
+        await readHolds;
+        if (readHolds !== null) return Response.json(asked);
         return breaks ? Response.json({ error: { code: "internal", message: "the server could not ask the agent" } }, { status: 500 }) : Response.json(agent);
       }
       changes += 1;
@@ -443,10 +449,53 @@ describe("the composer's model switch", () => {
     expect(pill().textContent).toBe("sonnet low");
   });
 
-  it("says under a Claude Code's lists that it keeps the pick for its new sessions", async () => {
+  it("leaves the next agent of the pane free to pick while a change for the one before is still out", async () => {
+    holds = new Promise<void>(() => {});
+    await open();
+    await press(models()[1]);
+    await until(() => pill().getAttribute("aria-busy") === "true");
+    await show("idle", "codex");
+    await until(() => pill().getAttribute("aria-busy") === null);
+    await press(pill());
+    await until(() => menu() !== null);
+  });
+
+  it("keeps what a change confirmed when a read that went out while it was out comes back after it", async () => {
+    let answerChange = (): void => {};
+    let answerRead = (): void => {};
+    await open();
+    holds = new Promise<void>((resolve) => { answerChange = resolve; });
+    await press(models()[1]);
+    await until(() => changes === 1);
+    // a status the pane reports sends a read out while the change is out; the agent answers it, with what it ran then,
+    // only after the change
+    readHolds = new Promise<void>((resolve) => { answerRead = resolve; });
+    const before = reads;
+    await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
+    await until(() => reads > before);
+    answerChange();
+    await until(() => pill().textContent === "sonnet high");
+    answerRead();
+    for (let turn = 0; turn < 5; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await press(pill());
+    await until(() => menu() !== null);
+    expect(checks(models())).toEqual([["Opus 5.5", "false"], ["Sonnet 5", "true"]]);
+  });
+
+  it("keeps Tab inside the phone sheet, which comes round from its last part to its first", async () => {
+    page.window.innerWidth = 390;
+    await open();
+    efforts()[1]!.focus();
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    expect(document.activeElement?.textContent).toBe("Opus 5.5");
+  });
+
+  it("says under a Claude Code's lists that it may keep the pick for its new sessions", async () => {
     agent = { ...agent, via: "claude" };
     await open();
-    expect(all(".composer-model-foot").map((note) => note.textContent)).toEqual(["Claude Code also keeps the model you pick for its new sessions."]);
+    expect(all(".composer-model-foot").map((note) => note.textContent)).toEqual(["Claude Code may also keep what you pick as its default for new sessions."]);
   });
 
   it("is a bottom sheet on a phone, which its scrim closes", async () => {

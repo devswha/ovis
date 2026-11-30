@@ -84,13 +84,20 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   /** the pane and agent the pill shows now: a change's answer that comes back after either moved is not theirs */
   const now = useRef({ paneId, agent });
   now.current = { paneId, agent };
+  /** counts the changes the agent answered: a read that went out before one landed would put back what it replaced */
+  const landed = useRef(0);
+  // another pane or agent starts with nothing out: a change still out for the one before is no longer waited for
+  useEffect(() => {
+    changes.current += 1;
+    setPhase({ kind: "idle" });
+  }, [paneId, agent]);
 
   useEffect(() => {
     if (!enabled) { setLists(null); setTroubled(null); return; }
     const controller = new AbortController();
-    const sent = changes.current;
+    const sent = changes.current, seen = landed.current;
     fetchPaneModel(paneId, controller.signal).then(
-      (next) => { if (!controller.signal.aborted && sent === changes.current) { setLists({ pane: paneId, agent, state: next }); setTroubled(null); } },
+      (next) => { if (!controller.signal.aborted && sent === changes.current && seen === landed.current) { setLists({ pane: paneId, agent, state: next }); setTroubled(null); } },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         const code = error instanceof ApiError ? error.code : null;
@@ -129,6 +136,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
     changePaneModel({ pane_id: paneId, ...wanted }).finally(() => window.clearTimeout(late)).then((after) => {
       if (superseded()) return;
       if (moved()) { setPhase({ kind: "idle" }); return; }
+      landed.current += 1;
       setLists({ pane: paneId, agent, state: after });
       const confirmed = conversationId(after.via, after.current.model);
       setAnswered((before) => ({ effort: after.current.effort, reported,
@@ -380,17 +388,22 @@ function ModelMenu({ anchor, agent, state, trouble, refused, onChange, onClose, 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     const from = event.target as HTMLElement;
     const part = from.closest<HTMLElement>(PARTS);
-    if (part === null || event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Tab") {
       // the browser's own Tab would stop at a list's checked row on the way out of that list: the next part's stop takes
-      // the focus instead, and past the last part Tab leaves the panel
-      const parts = [...(surface.current?.querySelectorAll<HTMLElement>(PARTS) ?? [])];
-      const stop = parts[parts.indexOf(part) + (event.shiftKey ? -1 : 1)]?.querySelector<HTMLElement>('input, [tabindex="0"]');
-      if (!stop) return;
+      // the focus instead. Past the last part Tab leaves the popover; the sheet is modal, so there it comes round
+      const panel = surface.current;
+      const parts = [...(panel?.querySelectorAll<HTMLElement>(PARTS) ?? [])];
+      const stops = [panel?.querySelector<HTMLElement>(".composer-model-retry") ?? null, ...parts.map((each) => each.querySelector<HTMLElement>('input, [tabindex="0"]'))]
+        .filter((stop): stop is HTMLElement => stop !== null);
+      const at = stops.findIndex((stop) => stop === from || (part !== null && stop.closest(PARTS) === part));
+      const next = stops[at + (event.shiftKey ? -1 : 1)] ?? (sheet ? stops.at(event.shiftKey ? -1 : 0) : undefined);
+      if (next === undefined && !sheet) return;
       event.preventDefault();
-      stop.focus();
+      next?.focus();
       return;
     }
+    if (part === null) return;
     const field = from.tagName === "INPUT";
     const along = part.classList.contains("composer-model-efforts");
     const step = event.key === "ArrowDown" || (along && event.key === "ArrowRight") ? 1 : event.key === "ArrowUp" || (along && event.key === "ArrowLeft") ? -1 : 0;
@@ -508,7 +521,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, onChange, onClose, 
           <div className="segmented composer-model-levels" role="menu" aria-labelledby={`${id}-effort`}>{levelRows}</div>
         </div>
       )}
-      {state?.via === "claude" && <p className="composer-model-foot">{t("Claude Code also keeps the model you pick for its new sessions.")}</p>}
+      {state?.via === "claude" && <p className="composer-model-foot">{t("Claude Code may also keep what you pick as its default for new sessions.")}</p>}
     </>
   );
   const described = refused !== null ? `${id}-refused` : trouble !== null ? `${id}-trouble` : undefined;

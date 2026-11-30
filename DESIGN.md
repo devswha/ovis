@@ -4398,12 +4398,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a press on the busy button draws the spinner at once. Under a mouse and while pressed its words and glyph take
   `--text-strong`. Under a finger the button answers a `--touch-target` tall while the pill is drawn no taller. An
   agent whose lists leave nothing to choose gets the words alone, as one that takes no change.
-- Claude Code in a terminal takes no change as data: Ovis types its own `/model <alias>` or `/effort <level>` through
-  the FAP terminal driver, only into a pane at rest at an empty prompt (the checks a person's task passes: no dialog, no
-  answer waited on, no turn running, nothing typed in its box), and counts the change once Claude wrote it back to its
-  transcript, within 8 s; else the pill shows the alert and the panel the cause, and the model shown stays what Claude
-  reports. Its models are Claude's own list (its SDK `initialize` answer, asked headless with every hook and MCP server
-  off). Claude keeps a model picked this way as its default for new sessions too, so its panel says so in one line.
+- Claude Code in a terminal takes no change as data: Ovis types its own `/model <id>` or `/effort <level>` through the
+  FAP terminal driver, only into a pane at rest at an empty prompt (the checks a person's task passes: no answer waited
+  on, no turn running, nothing in its box, not even a task Claude put back; and Claude's input box drawn at the live
+  bottom, so no dialog is over it), with the same program in front, still at rest, on a read right before the keys (and
+  hc typing only while it stays idle where it was), and counts the change once Claude wrote it back to its transcript,
+  within 8 s; else the pill shows the alert and the panel the cause, and the model shown stays what Claude reports. What
+  Claude reports already is not typed again. Its models are Claude's own list (its SDK `initialize` answer, asked
+  headless with every hook and MCP server off), typed by the model's id, which names one model in any pane, where an
+  alias may name another under other settings. Claude may keep a model or level picked this way as its default for
+  new sessions, as when a person types it, so its panel says so in one line.
   omp and Copilot have a `/model` of their own but no safe way here to list theirs (omp's catalog may refresh its
   sign-in; Copilot lists its models only in a new session): their pill opens one line saying so (404
   `model_in_terminal`), and nothing else.
@@ -4442,14 +4446,14 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
     `--fs-md`, over a `--border` hairline; it describes the dialog); where there are no lists, why
     (`.composer-model-note`): the agent's reason in `--text-dim` (omp, Copilot), or, after a first read that failed,
     **Could not read the agent's models:** and the reason in `--status-blocked` over a **Try again** row that reads
-    again. Their words can be selected. Under everything, for Claude Code, **Claude Code also keeps the model you pick
-    for its new sessions.** in `--text-dim` at `--fs-xs` over a hairline. The alert is settled as the panel closes,
+    again. Their words can be selected. Under everything, for Claude Code, **Claude Code may also keep what you pick
+    as its default for new sessions.** in `--text-dim` at `--fs-xs` over a hairline. The alert is settled as the panel closes,
     and a pick there is the retry.
   - A pick closes the panel and the pill then shows what the agent answers; picking what is in force sends nothing. One
     model has one name on the pill: the agent's answer is shown by the id the conversation gives that model (OmO's agent
     names a model `<provider>/<id>`, its conversation by the id alone), and a change of level answers for the level
     alone. Tab moves between the models (the field first, where there is one) and the levels; the arrows, Home and End
-    move within one, Left and Right too along the levels. Escape, a press outside (on a phone, the scrim), the focus
+    move within one, Left and Right too along the levels; the sheet is modal, so Tab comes round inside it. Escape, a press outside (on a phone, the scrim), the focus
     leaving the popover and a phone's Back close it, and the focus returns to the pill. A finger gets no keyboard until
     it taps the field; a mouse finds the field focused as the panel opens.
 
@@ -4467,7 +4471,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   | What is in force picked again | the panel is gone, the pill as it was | the button | none | a spinner | at once |
   | Refused: the agent refused, answered another value, or (Claude Code) did not write the change back in 8 s | the alert glyph beside the model and level the agent still runs; the cause over the lists | the lists again: a pick is the retry | the read again, once | the choice shown as taken | that panel closing, or a pick |
   | Not answered in time: no answer 15 s after the pick | the alert glyph; **The agent did not answer in time. Check its terminal.** over the lists | the lists again | the read again, once; the request is not cut, and its answer, if it comes, stands | a spinner for ever | that panel closing, a pick, or the late answer |
-  | Nothing to choose: no second model and no second level | the model and the level as words | nothing to press | the read, as above | a chevron; a panel of one row or none | a read that lists a choice |
+  | Another agent in the pane while a change is out | the new agent's pill, free | its lists | its read | a spinner or alert of the change before | - |
+| Nothing to choose: no second model and no second level | the model and the level as words | nothing to press | the read, as above | a chevron; a panel of one row or none | a read that lists a choice |
 - Layout: the model panel - one list picked from, with a short row of levels under it -> `main-with-rail` reduced to
   its main column (<https://github.com/changeroa/StyleGallery/blob/main/patterns/split-sidebar/main-with-rail.md>);
   scroll owner: `.composer-model-rows` of the models, where a long list scrolls in its box and which gives way first on
