@@ -311,9 +311,15 @@
 }
 
 .key-panel-replies .key {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
+  max-width: 100%;
+  height: auto;
+  min-height: var(--touch-target);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-lg);
   font-family: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .key-panel-empty {

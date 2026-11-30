@@ -15,6 +15,8 @@ export interface TapPoint {
 
 export interface DoubleTap {
   start: (point: TapPoint, fingers: number) => void;
+  /** a touch that strays from where it began is a drag, even one that comes back before it lifts */
+  move: (point: TapPoint) => void;
   /** true for the lift that completes a double tap */
   end: (point: TapPoint) => boolean;
   cancel: () => void;
@@ -35,6 +37,12 @@ export function createDoubleTap(): DoubleTap {
         return;
       }
       down = point;
+    },
+    move(point) {
+      if (down !== null && !near(down, point)) {
+        down = null;
+        last = null;
+      }
     },
     end(point) {
       const began = down;

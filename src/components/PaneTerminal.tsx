@@ -800,12 +800,18 @@ export function PaneTerminal({
       event.preventDefault();
       pasteFromBar();
     };
+    const onMove = (event: TouchEvent): void => {
+      const touch = event.touches[0];
+      if (touch) taps.move(point(touch, event));
+    };
     const onCancel = (): void => taps.cancel();
     host.addEventListener("touchstart", onStart, { capture: true, passive: true });
+    host.addEventListener("touchmove", onMove, { capture: true, passive: true });
     host.addEventListener("touchend", onEnd, { capture: true, passive: false });
     host.addEventListener("touchcancel", onCancel, { capture: true, passive: true });
     return () => {
       host.removeEventListener("touchstart", onStart, { capture: true });
+      host.removeEventListener("touchmove", onMove, { capture: true });
       host.removeEventListener("touchend", onEnd, { capture: true });
       host.removeEventListener("touchcancel", onCancel, { capture: true });
     };

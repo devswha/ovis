@@ -33,6 +33,15 @@ describe("double tap", () => {
     expect(drag.end({ x: 100, y: 100 + DOUBLE_TAP_SLOP_PX + 1, at: 200 })).toBe(false);
   });
 
+  it("ignores a touch that strays beyond the slop and comes back before it lifts", () => {
+    const taps = createDoubleTap();
+    tap(taps, 100, 0);
+    taps.start({ x: 100, y: 100, at: 150 }, 1);
+    taps.move({ x: 100 + DOUBLE_TAP_SLOP_PX + 30, y: 100, at: 170 });
+    taps.move({ x: 100, y: 100, at: 190 });
+    expect(taps.end({ x: 100, y: 100, at: 200 })).toBe(false);
+  });
+
   it("never counts a second finger or a cancelled touch", () => {
     const pinch = createDoubleTap();
     tap(pinch, 100, 0);
