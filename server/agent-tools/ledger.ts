@@ -38,6 +38,11 @@ export interface ToolChild {
   readonly lead?: boolean;
   /** a lead's child pinned to the mode that edits and runs commands (design 11.1); absent: the ordinary mode */
   readonly mode?: "write";
+  /**
+   * a lead's child pinned to the agent's own mode for this FAP preset. A field of its own, not a value of `mode`: a reader
+   * from before presets ignores it, so going back to that build keeps every other row.
+   */
+  readonly preset?: "accept-edits" | "auto";
   /** sha256 of the secret that claims this lead child for a new run of its lead (design 11.5), rotated by each claim */
   claim?: string;
   /** the open key a lead's child was opened under, kept with it so that a claim carries it to the new run (design 11.9) */
@@ -74,7 +79,7 @@ function isLaunch(v: unknown): v is Launch {
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
-const isLeadPart = (v: Record<string, unknown>) => (v.lead === undefined || typeof v.lead === "boolean") && (v.mode === undefined || v.mode === "write")
+const isLeadPart = (v: Record<string, unknown>) => (v.lead === undefined || typeof v.lead === "boolean") && (v.mode === undefined || v.mode === "write") && (v.preset === undefined || v.preset === "accept-edits" || v.preset === "auto")
   && (v.claim === undefined || typeof v.claim === "string" && /^[0-9a-f]{64}$/.test(v.claim)) && (v.open_key === undefined || typeof v.open_key === "string");
 const isQueuePart = (v: Record<string, unknown>) => (v.queue === undefined || Array.isArray(v.queue) && v.queue.every(isQueuedSend))
   && (v.queue_seq === undefined || Number.isSafeInteger(v.queue_seq));
