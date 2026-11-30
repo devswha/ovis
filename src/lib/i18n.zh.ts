@@ -599,6 +599,7 @@ const BASE: Record<string, string> = {
   "New terminal failed: {reason}": "新建终端失败：{reason}",
   "herdr prefix: press a key": "herdr 前缀键：请按一个键",
   "Shell": "Shell",
+  "Connected to this PC": "已连接到此电脑的设备",
   "This device": "此设备",
   "Sign out of {provider}": "退出 {provider} 登录",
   "A block has not reached the account yet.": "有一项阻止尚未送达账户。",

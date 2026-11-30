@@ -137,7 +137,7 @@ await withDemoBrowser({ tempPrefix: "ovis-agents-sign-in-", prefix: "/app/" }, a
         await sheetEntryLeft(page);
         await page.goto(`${root}&settings=agents`);
         await page.locator(".agents-item").first().waitFor();
-        await press(page.getByRole("button", { name: "Open setup guide", exact: true }));
+        await press(page.getByRole("button", { name: "Setup guide", exact: true }));
         const guide = page.getByRole("dialog", { name: "Set up Ovis", exact: true });
         await guide.waitFor();
         const guideSignIn = guide.getByRole("button", { name: "Sign in to Claude Code", exact: true });

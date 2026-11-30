@@ -54,8 +54,8 @@ try {
       await page.goto(base, { waitUntil: "domcontentloaded" });
       await page.locator(".conn-live").waitFor({ state: "attached" });
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      // the relay is Connect devices' own card, first on the page
-      await openSettingsPage(page, language === "en" ? "Connect devices" : "기기 연결", language === "en" ? "Back to settings" : "설정으로 돌아가기");
+      // the relay is This PC's own card, first on PCs & devices
+      await openSettingsPage(page, language === "en" ? "PCs & devices" : "PC와 기기", language === "en" ? "Back to settings" : "설정으로 돌아가기");
       const sheet = page.locator('.settings-dialog [data-section="connect"]');
       // signed out of a PC in an account: the sign-in alone, no line above it and never the Add from account prompt (owner, 0.5.10)
       const signin = sheet.getByTestId("connect-signin");

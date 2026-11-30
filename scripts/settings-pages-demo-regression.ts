@@ -209,7 +209,8 @@ try {
               [label("Loading…")]);
             if (name === "Appearance" && process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `select-arrows-${width}-${language}.png`), animations: "disabled" });
             await checkSelectArrows(page);
-            if (name === "Agents") await page.locator(".usage-accounts-row").first().waitFor();
+            // the accounts no agent signs in to are Usage's (Other accounts); an agent's own are in its row on Agents
+            if (name === "Usage") await page.locator(".usage-accounts-row").first().waitFor();
             if (name === "Chat") {
               await openSettingsFolds(page);
               await page.locator(".voice-key").waitFor();

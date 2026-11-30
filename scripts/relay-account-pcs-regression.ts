@@ -185,8 +185,8 @@ async function accountWindow(browser: Browser, pageErrors: string[], relation: "
 
 async function openRelayTab(page: Page, expected = "This PC is in an account. Add PCs from your account.") {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  // the relay is Connect devices' own card, first on the page
-  await openSettingsPage(page, "Connect devices");
+  // the relay is This PC's own card, first on PCs & devices
+  await openSettingsPage(page, "PCs & devices");
   const tab = page.locator('.settings-dialog [data-section="connect"] [data-tab-panel="relay"]');
   // the signed-in line for this PC's own account, the prompt for any other sign-in
   await tab.getByText("This PC is in your account.", { exact: true }).or(tab.getByText(expected, { exact: true })).first().waitFor();
@@ -307,7 +307,7 @@ try {
       const first = signIn.getByRole("button").first();
       await first.waitFor();
       assert.equal(await first.isEnabled(), true);
-      // signing in on this PC, already in that account, leaves nothing to add: Settings stays open, and Environments
+      // signing in on this PC, already in that account, leaves nothing to add: Settings stays open, and PCs & devices
       // shows the account and its PCs
       const settings = page.locator(".settings-dialog");
       const awayInSettings = settings.locator(".my-pcs .devices-row .settings-label").filter({ hasText: /^Away/ });
@@ -319,8 +319,8 @@ try {
       assert.ok(userCode, "the sign-in shows its code");
       service.approveOnLinkPage(userCode, ACCOUNT, "github");
       await tab.getByTestId("relay-signin-waiting").waitFor({ state: "detached" });
-      assert.equal(await settings.getByRole("tabpanel", { name: "Connect devices", exact: true }).isVisible(), true, "Settings is still on Connect devices");
-      await openSettingsPage(page, "Environments");
+      assert.equal(await settings.getByRole("tabpanel", { name: "PCs & devices", exact: true }).isVisible(), true, "Settings is still on PCs & devices");
+      await openSettingsPage(page, "PCs & devices");
       await settings.locator('[data-section="account"]').getByRole("button", { name: "Sign out of GitHub", exact: true }).waitFor();
       await awayInSettings.waitFor();
       await shot(page, "signed-in-settings");
@@ -344,7 +344,7 @@ try {
     if (!strict) await shot(page, "unavailable");
   }
   assert.deepEqual(pageErrors, [], "no page error");
-  console.log("PASS the account's PCs: the sidebar lists those not in this app yet with nothing opened, marks offline PCs and automatically asks a member to pair a ready PC; it opens in the sidebar with no SSH setup dialog; a sign-in on this PC, already in the account, leaves Settings open, with the account and its PCs on Environments; Connect devices' relay card, in this PC's own window signed in to its account, opens on the account QR code with its six digits only on a press, then the signed-in line and the PCs to add over SSH, with no list of the account's PCs; the same account in another window keeps the QR code that opens this PC, with no PCs to add");
+  console.log("PASS the account's PCs: the sidebar lists those not in this app yet with nothing opened, marks offline PCs and automatically asks a member to pair a ready PC; it opens in the sidebar with no SSH setup dialog; a sign-in on this PC, already in the account, leaves Settings open, with the account and its PCs on PCs & devices; This PC's relay card, in this PC's own window signed in to its account, opens on the account QR code with its six digits only on a press, then the signed-in line and the PCs to add over SSH, with no list of the account's PCs; the same account in another window keeps the QR code that opens this PC, with no PCs to add");
 } catch (error) {
   code = 1;
   console.error("FAIL relay account PCs:", error);

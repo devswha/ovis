@@ -27,7 +27,7 @@ import { StrictModeSection } from "./StrictModePanel.tsx";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { SignOutRow } from "./SignOutRow.tsx";
-import { failureText, openOwnOffer, RelayDirectRow } from "./RelayPanel.tsx";
+import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
@@ -294,7 +294,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
             {!installPrompt.installed && installPrompt.canInstall && <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>}
           </SettingsRow>
         </SettingsGroup>
-        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} onReset={() => setIdentityResets((count) => count + 1)} />}
+        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} withSwitch={connectProps.account !== null} onReset={() => setIdentityResets((count) => count + 1)} />}
         <AccessFacts facts={security} />
       </SettingsFold>
 
@@ -319,17 +319,36 @@ function UseRelayHere() {
   );
 }
 
-/** the relay's own upkeep under More settings; its switch is This PC's, at the top of the page */
-function RelayControls({ relay, onReset }: { relay: RelayState; onReset: () => void }) {
+/**
+ * The relay's upkeep under More settings. Its switch is here only where This PC shows none: with the account service,
+ * This PC is its sign-in and Add this PC, and the relay is turned on or off here; without it, This PC has the switch.
+ */
+function RelayControls({ relay, closesGate, withSwitch, onReset }: { relay: RelayState; closesGate: boolean; withSwitch: boolean; onReset: () => void }) {
   const t = useT();
+  // the English name stays the one the scripts know
+  const switchLabel = t("Ovis relay|relay switch");
   const { status, pending, request } = relay;
+  const [error, setError] = useState<string | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const resetButton = useRef<HTMLButtonElement>(null);
-  // a serve-only install refuses the reset too; an unreadable identity is what the reset mends
-  if (status === null || status.blocked === "serve_only") return null;
+  if (status === null) return null;
+  const on = status.blocked === null && status.phase !== "off";
+  const run = async (action: "start" | "stop") => {
+    setError(null);
+    try { await request(action); } catch (reason) { setError(failureText(reason)); }
+  };
+  if (!withSwitch && status.blocked === "serve_only") return null;
   return (
     <SettingsGroup title={t("Ovis relay")} section="relay">
-      {(
+      {withSwitch && <>
+        <SettingsRow label={switchLabel} keywords={t("Ovis relay")} description={statusText(t, status)}>
+          {status.blocked === null && <Toggle label={switchLabel} checked={on} onChange={(next) => { if (!pending) void run(next ? "start" : "stop"); }} />}
+        </SettingsRow>
+        {closesGate && !on && status.blocked === null && <p className="settings-item settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
+        {error !== null && <p className="settings-item settings-hint relay-error" role="alert">{error}</p>}
+      </>}
+      {/* a serve-only install refuses the reset too; an unreadable identity is what the reset mends */}
+      {(status.blocked !== "serve_only") && (
         <SettingsRow label={t("Reset relay identity")} description={t("Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.")}>
           <button ref={resetButton} type="button" className="btn" title={t("Reset relay identity")} disabled={pending} onClick={() => setConfirmingReset(true)}>{t("Reset")}</button>
         </SettingsRow>

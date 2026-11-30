@@ -51,7 +51,7 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await openPhoneSettings(page, `http://127.0.0.1:${server.port}`);
-    // Connect devices draws the ways in its page; the sheet is what a search of Settings opens them in
+    // PCs & devices draws the ways in its page; the sheet is what a search of Settings opens them in
     const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
     const openSheet = async (): Promise<void> => {
       const search = page.locator(".settings-dialog").getByRole("searchbox", { name: "Search settings", exact: true });

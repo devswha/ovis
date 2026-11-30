@@ -38,7 +38,7 @@ async function select(name: string) {
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
 }
 async function addPcOverSsh() {
-  // the ways to add a PC are Environments' Other ways to connect, folded under its PCs
+  // the ways to add a PC are PCs & devices' Tailscale · SSH fold, under its Other PCs
   const sheet = await openOtherWay(page, "ssh");
   await sheet.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
   await sheet.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).click();
@@ -141,7 +141,7 @@ try {
   const create = page.getByRole("dialog", { name: "New workspace · QA second PC", exact: true });
   await create.waitFor(); await create.getByRole("button", { name: "Close dialog", exact: true }).click();
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "Environments");
+  await openSettingsPage(page, "PCs & devices");
   await addPcOverSsh();
   const dialog = page.getByRole("dialog", { name: "Add PC", exact: true }); await dialog.waitFor();
   await page.screenshot({ path: join(evidence, "desktop-add-pc-dark.png") });
@@ -156,7 +156,7 @@ try {
   await page.waitForFunction(() => Math.abs(document.querySelector(".sidebar.is-open")!.getBoundingClientRect().x) < 1);
   await page.screenshot({ path: join(evidence, "mobile-light.png") });
   await page.locator(".sidebar-footer").getByRole("button", { name: "Settings", exact: true }).click();
-  await openSettingsPage(page, "Environments");
+  await openSettingsPage(page, "PCs & devices");
   await addPcOverSsh();
   await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor();
   await page.screenshot({ path: join(evidence, "mobile-add-pc-light.png") });

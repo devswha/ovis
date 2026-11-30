@@ -101,11 +101,11 @@ await withDemoBrowser({ tempPrefix: "ovis-setup-row-", serve }, async ({ newCont
         await shot("4-checklist");
         assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `the checklist opens no guide ${at}`);
         await checklist.getByRole("menuitemcheckbox", { name: "Connect your phone", exact: true }).click();
-        // the ways to connect are Connect devices' own page now, the relay's card first on it
+        // the ways to connect are on PCs & devices, the relay's card first on it
         const connect = page.locator('.settings-dialog [data-section="connect"]');
         await connect.waitFor();
-        assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `Connect your phone opens Connect devices, not the guide ${at}`);
-        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), "Connect devices", `Connect your phone opens Settings on Connect devices ${at}`);
+        assert.equal(await page.getByRole("dialog", { name: DIALOG, exact: true }).count(), 0, `Connect your phone opens PCs & devices, not the guide ${at}`);
+        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), "PCs & devices", `Connect your phone opens Settings on PCs & devices ${at}`);
         await settled(page);
         await shot("5-connect-your-phone");
         await page.keyboard.press("Escape");
@@ -129,7 +129,7 @@ await withDemoBrowser({ tempPrefix: "ovis-setup-row-", serve }, async ({ newCont
             await listed.close();
           }
         }
-        console.log(`PASS the hints show one at a time by their anchors and close for good, and Setup: N left counts what is left and opens a checklist whose Connect your phone opens Connect devices (${at})`);
+        console.log(`PASS the hints show one at a time by their anchors and close for good, and Setup: N left counts what is left and opens a checklist whose Connect your phone opens PCs & devices (${at})`);
         assert.deepEqual(errors, [], `no page errors ${at}`);
       } finally {
         await context.close();

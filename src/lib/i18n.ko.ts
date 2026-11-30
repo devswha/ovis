@@ -592,6 +592,7 @@ const BASE: Record<string, string> = {
   "New terminal failed: {reason}": "새 터미널 열기 실패: {reason}",
   "herdr prefix: press a key": "herdr 접두키: 키를 누르세요",
   "Shell": "셸",
+  "Connected to this PC": "이 PC에 연결된 기기",
   "This device": "이 기기",
   "Sign out of {provider}": "{provider} 로그아웃",
   "A block has not reached the account yet.": "아직 계정에 전달되지 않은 차단이 있어요.",

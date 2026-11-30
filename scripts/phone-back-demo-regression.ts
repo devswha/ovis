@@ -238,8 +238,8 @@ await withDemoBrowser({ tempPrefix: "ovis-phone-back-demo-", prefix: "/" }, asyn
       await drawerOpen(page);
       await page.locator(".sidebar-footer-settings").tap();
       const settings = page.locator(".settings-dialog");
-      // the ways to add a PC are Environments' Other ways to connect, folded under its PCs
-      await openSettingsPage(page, "Environments");
+      // the ways to add a PC are PCs & devices' Tailscale · SSH fold, under its Other PCs
+      await openSettingsPage(page, "PCs & devices");
       const connect = await openOtherWay(page, "ssh");
       await connect.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
       await connect.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).tap();

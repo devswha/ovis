@@ -232,12 +232,12 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), settingsOf(language, theme));
       const press = async (target: Locator): Promise<void> => { if (phone) await target.tap(); else await target.click(); };
       const startCode = async (page: Page): Promise<void> => {
-        // Pair with a code is in Connect devices' relay card, or under SSH in Environments' Other ways to connect where
-        // the PC has no relay
+        // Pair with a code is in This PC's relay card, or under SSH in PCs & devices' Tailscale · SSH fold where the PC
+        // has no relay
         const way = page.locator('.settings-dialog [data-section="connect"] .connect-tab');
         await way.or(page.locator('.settings-dialog [data-section="connect"] .connect-phone-body > :not([role="status"])')).first().waitFor();
         if (await page.locator('.settings-dialog [data-section="connect"] [data-tab-panel="relay"]').count() === 0) {
-          await openSettingsPage(page, label("Environments"), label("Back to settings"));
+          await openSettingsPage(page, label("PCs & devices"), label("Back to settings"));
           await press(page.locator('.settings-dialog [data-section="connect-others"] .connect-tabs [data-tab="ssh"]'));
         }
         const pairByCode = page.locator('.settings-dialog .connect-tab:not([hidden]) [data-testid="pair-with-code"]');
@@ -574,7 +574,7 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
       {
         const { page, errors } = await open(context, server.port, "&demo_devices=relay");
         errorsOf.push(errors);
-        // Connect devices draws no row for this PC (it is Environments' This PC): Check now heads the devices list
+        // Connected to this PC draws no row for this PC (it is the page's This PC): Check now heads the devices list
         const self = page.locator(".settings-dialog .devices-check");
         const check = self.getByRole("button", { name: label("Check now"), exact: true });
         await check.waitFor();
@@ -739,8 +739,8 @@ await withDemoBrowser({ tempPrefix: "herdr-device-security-demo-" }, async ({ ne
         }
         await press(notice.getByRole("button", { name: label("Connect devices"), exact: true }));
         await page.locator(".settings-dialog").waitFor();
-        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), label("Connect devices"));
-        assert.equal(await notice.count(), 0, "opening Connect devices dismisses the line");
+        assert.equal((await page.locator(".settings-dialog .modal-title").innerText()).trim(), label("PCs & devices"));
+        assert.equal(await notice.count(), 0, "opening PCs & devices dismisses the line");
         await page.locator(ROW).nth(3).waitFor();
         assert.equal(await page.locator(ROW).count(), 4, "the new device is on the list");
         await startCode(page);

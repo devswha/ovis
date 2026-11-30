@@ -359,28 +359,32 @@ async function runtimeInUse(browser: import("playwright-core").Browser, url: str
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      // this PC's runtime and its switch moved from About to Environments
-      await page.goto(`${url}?settings=environments`);
-      const panel = dialogOf(page).getByRole("tabpanel", { name: "Environments", exact: true });
-      const row = panel.locator(".settings-row").filter({ hasText: "In use" });
-      await row.getByText("herdr 0.9.0", { exact: true }).waitFor();
-      assert.equal(await row.getByRole("group", { name: "In use" }).count(), 0, `${width}px: one runtime installed, no switch`);
-      await page.goto(`${url}?demo_runtime=both&settings=environments`);
-      const choice = row.getByRole("group", { name: "In use" });
-      await choice.getByRole("button", { name: "herdr-core 0.1.17", exact: true }).waitFor();
-      assert.equal(await choice.getByRole("button", { name: "herdr 0.9.0", exact: true }).getAttribute("aria-pressed"), "true", `${width}px: the runtime served is the one pressed`);
-      await choice.getByRole("button", { name: "herdr-core 0.1.17", exact: true }).click();
+      // this PC's runtimes are Runtime's: one row each, herdr-core (the default) first, the one served saying In use
+      await page.goto(`${url}?settings=runtime`);
+      const panel = dialogOf(page).getByRole("tabpanel", { name: "Runtime", exact: true });
+      const rowOf = (name: string) => panel.locator(".settings-row").filter({ has: page.locator(".settings-label").getByText(name, { exact: true }) });
+      const core = rowOf("herdr-core"), tui = rowOf("herdr TUI");
+      await tui.locator(".settings-fact").filter({ hasText: /^In use · 0\.9\.0$/ }).waitFor();
+      assert.equal((await core.locator(".settings-fact").innerText()).trim(), "Default", `${width}px: herdr-core is the default, not installed here`);
+      assert.equal(await panel.getByRole("button", { name: "Use this", exact: true }).count(), 0, `${width}px: one runtime installed, no switch`);
+      await page.goto(`${url}?demo_runtime=both&settings=runtime`);
+      const use = core.getByRole("button", { name: "Use this", exact: true });
+      await use.waitFor();
+      assert.equal((await core.locator(".settings-fact").innerText()).trim(), "Default · 0.1.17", `${width}px: herdr-core installed, its version beside Use this`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: the runtime served is the one in use`);
+      assert.equal(await tui.getByRole("button", { name: "Use this", exact: true }).count(), 0, `${width}px: the runtime in use offers no switch to itself`);
+      await use.click();
       const confirm = page.getByRole("alertdialog", { name: "Show the Herdr app's terminals?" });
       await confirm.waitFor();
       await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       await confirm.waitFor({ state: "detached" });
-      assert.equal(await choice.getByRole("button", { name: "herdr 0.9.0", exact: true }).getAttribute("aria-pressed"), "true", `${width}px: cancelled, nothing switched`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: cancelled, nothing switched`);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  console.log("PASS Environments names this PC's runtime in use, and offers the switch only with two installed, asking first");
+  console.log("PASS Runtime lists herdr-core and herdr TUI, names the one in use, and offers Use this only with two installed, asking first");
 }
 
 async function installedNotes(browser: import("playwright-core").Browser, url: string): Promise<void> {
@@ -491,7 +495,7 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         };
       }), service);
       await openSettings(page);
-      await openSettingsPage(page, "Environments");
+      await openSettingsPage(page, "PCs & devices");
       const list = page.locator("[data-section='environments'] .my-pcs");
       const accountRows = list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ });
       await accountRows.nth(1).waitFor();
@@ -516,7 +520,7 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         return { inside, overflow: row.scrollWidth - row.clientWidth, inView: box.right <= document.documentElement.clientWidth + 0.5 };
       }));
       assert.deepEqual(fit, Array.from({ length: 2 }, () => ({ inside: true, overflow: 0, inView: true })), `the account's PC rows fit the list (${width}px, ${theme})`);
-      // Environments lists the PCs first, then the account
+      // PCs & devices lists the PCs first, then the account
       const accountTop = (await page.locator("[data-section='account']").boundingBox())!.y;
       assert.ok(accountTop > (await page.locator("[data-section='environments']").boundingBox())!.y, `the Account group follows the PC list (${width}px, ${theme})`);
       if (process.env.UI_EVIDENCE_DIR) {
@@ -606,7 +610,7 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             }), service);
           }
           await openSettings(page);
-          await openSettingsPage(page, "Environments");
+          await openSettingsPage(page, "PCs & devices");
           let account = page.locator("[data-section='account']");
           const shot = async (name: string) => {
             if (!process.env.UI_EVIDENCE_DIR) return;
@@ -614,10 +618,9 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${name}-${width}.png`), animations: "disabled" });
           };
           if (!signedIn) {
-            // signed out, Environments draws no account card: Connect devices' relay card is where this page signs in
+            // signed out, PCs & devices draws no account card: This PC's relay card is where this page signs in
             await page.locator("[data-section='environments']").waitFor();
-            assert.equal(await account.count(), 0, `signed out, Environments has no account card (${width}px)`);
-            await openSettingsPage(page, "Connect devices");
+            assert.equal(await account.count(), 0, `signed out, PCs & devices has no account card (${width}px)`);
             account = page.locator(".settings-body:not([hidden]) [data-section='connect']").getByTestId("connect-signin");
             const buttons = account.locator(".account-provider");
             if (offered.length === 2) {

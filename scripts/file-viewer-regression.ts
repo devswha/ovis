@@ -522,8 +522,8 @@ try {
   await openSettingsByKeys(page);
   const settingsOverPreview = page.getByRole("dialog", { name: "Settings", exact: true });
   await settingsOverPreview.waitFor();
-  // the ways to add a PC are Environments' Other ways to connect, folded under its PCs
-  await openSettingsPage(page, "Environments");
+  // the ways to add a PC are PCs & devices' Tailscale · SSH fold, under its Other PCs
+  await openSettingsPage(page, "PCs & devices");
   const connectDevice = await openOtherWay(page, "ssh");
   await connectDevice.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
   await connectDevice.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).click();

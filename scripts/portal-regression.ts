@@ -55,14 +55,13 @@ const portalFetchPage = async (context: BrowserContext): Promise<void> => {
 const openPhoneSettings = async (page: Page, portalOffered = true): Promise<void> => {
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
   await page.locator(".settings-dialog").waitFor({ timeout: 10_000 });
-  await openSettingsPage(page, "Connect devices");
+  await openSettingsPage(page, "PCs & devices");
   const connect = page.locator('.settings-dialog [data-section="connect"]');
   const way = connect.locator(".connect-tab");
   await way.or(connect.locator(".connect-phone-body > .connect-section, .connect-phone-body > .settings-description")).first().waitFor({ timeout: 10_000 });
-  // Portal is one row at the foot of SSH, in Environments' Other ways to connect, its controls behind Settings; a window
-  // with no way to add a PC (a visitor) shows them alone on Connect devices
+  // Portal is one row at the foot of SSH, in the page's Tailscale · SSH fold, its controls behind Settings; a window
+  // with no way to add a PC (a visitor) shows them alone in This PC
   if (await way.count() > 0) {
-    await openSettingsPage(page, "Environments");
     const ssh = await openOtherWay(page, "ssh");
     if (!portalOffered) return;
     const row = ssh.getByTestId("portal-row");

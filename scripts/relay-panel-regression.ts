@@ -185,12 +185,13 @@ export async function openPhoneSettings(page: Page, origin: string): Promise<voi
     page.off("console", noteConsole);
   }
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await openSettingsPage(page, "Connect devices");
+  await openSettingsPage(page, "PCs & devices");
 }
 
 /**
- * The ways to connect, drawn in Settings' pages: the relay is Connect devices' own card (`sheet`), first on that page, and
- * Tailscale and SSH are Environments' Other ways to connect (`others`).
+ * The ways to connect, drawn in Settings → PCs & devices: the relay is This PC's own card (`sheet`), first on the page, and
+ * Tailscale and SSH are its Tailscale · SSH fold (`others`). With the account service, This PC is its sign-in and the
+ * relay's switch is in More settings.
  */
 function relayUi(page: Page) {
   const dialog = page.locator(".settings-dialog");
@@ -200,21 +201,22 @@ function relayUi(page: Page) {
   const relayTab = sheet.locator('[data-tab-panel="relay"]');
   const tailscaleTab = others.locator('[data-tab-panel="tailscale"]');
   const sshTab = others.locator('[data-tab-panel="ssh"]');
-  // a press on a page's tab, which leaves its folds as they are
-  const toPage = async (name: "Connect devices" | "Environments"): Promise<void> => {
+  // a press on the page's tab, which leaves its folds as they are
+  const toPage = async (): Promise<void> => {
+    const name = "PCs & devices";
     const panel = dialog.getByRole("tabpanel", { name, exact: true });
     if (await panel.count() === 0) await dialog.getByRole("tab", { name, exact: true }).click();
     await panel.waitFor();
   };
   return {
     dialog,
-    async openWays(): Promise<void> { await toPage("Connect devices"); await sheet.waitFor(); },
+    async openWays(): Promise<void> { await toPage(); await sheet.waitFor(); },
     relayGroup,
     moreState: relayGroup.locator(".settings-row").first().locator(".settings-description"),
     moreSwitch: relayGroup.getByRole("switch", { name: "Ovis relay", exact: true }),
     moreReset: relayGroup.getByRole("button", { name: "Reset", exact: true }),
     async openMore(): Promise<void> {
-      await toPage("Connect devices");
+      await toPage();
       const fold = dialog.locator('.settings-fold[data-fold="more"]');
       if (await fold.getAttribute("open") === null) await fold.locator(":scope > summary").click();
       await relayGroup.waitFor();
@@ -224,11 +226,11 @@ function relayUi(page: Page) {
     tabs: others.locator(".connect-tabs [data-tab]"),
     async openTab(name: "relay" | "tailscale" | "ssh"): Promise<void> {
       if (name === "relay") {
-        await toPage("Connect devices");
+        await toPage();
         await relayTab.waitFor();
         return;
       }
-      await toPage("Environments");
+      await toPage();
       await openOtherWay(page, name);
     },
     relayTab,
@@ -240,8 +242,8 @@ function relayUi(page: Page) {
     addPlain: relayTab.getByRole("button", { name: "Add this PC to my account", exact: true }).and(relayTab.locator("button:not([data-relay])")),
     /** the six-digit code under the relay tab's Pair with a code */
     pairCode: relayTab.getByTestId("pair-with-code").locator(".compact-pair-code"),
-    /** back to Connect devices, where More settings is (the sheet these steps once closed is a page now) */
-    async closeSheet(): Promise<void> { await toPage("Connect devices"); },
+    /** back to the page, where More settings is (the sheet these steps once closed is a page now) */
+    async closeSheet(): Promise<void> { await toPage(); },
   };
 }
 
@@ -420,9 +422,10 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     assert.equal(await relayQr.count(), 1, "the QR code stays up");
     assert.equal(await sheet.isVisible(), true, "and the sheet stays open");
     const codeEnded = answered(page, "/api/devices/pair/cancel");
-    await ui.openTab("ssh");
+    // the relay card and the other ways share PCs & devices now: leaving the page is what takes the card down
+    await openSettingsPage(page, "Appearance");
     assert.equal((await codeEnded).status(), 200, "another page ends the QR code's pairing code");
-    // back on Connect devices the card is drawn afresh: the QR code waits for its press again
+    // back on PCs & devices the card is drawn afresh: the QR code waits for its press again
     await ui.openTab("relay");
     await showQr.waitFor();
     assert.equal(await relayQr.count(), 0, "the QR code is down until it is asked for again");
@@ -463,7 +466,7 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     assert.deepEqual(refused, [409, "in_account"], "the PC refuses the QR code's code once it is in an account");
     assert.equal(fixture.pendingCode(), null, "and makes none");
     // another page and back draws the relay's card again, as the sheet once opened again
-    await ui.openTab("ssh");
+    await openSettingsPage(page, "Appearance");
     const askedAgain: string[] = [];
     const noteOffer = (request: Request): void => { if (isPost(request, "/api/relay/offer") || isPost(request, "/api/relay/code") || isPost(request, "/api/devices/pair/start")) askedAgain.push(new URL(request.url()).pathname); };
     page.on("request", noteOffer);
@@ -656,7 +659,8 @@ export async function checkRelayPanel(browser: Browser): Promise<void> {
     await page.route("**/api/devices", (route) => route.request().method() === "GET" ? route.fulfill({ json: { devices: [paired, away, inUse] } }) : route.continue());
     await openPhoneSettings(page, fixture.origin);
     const devicesGroup = dialog.locator('[data-section="devices"]');
-    assert.equal(await devicesGroup.getByText("Connected to this PC", { exact: true }).count(), 0, "the list carries no group title");
+    // PCs & devices names its three parts: This PC, Other PCs and this list
+    assert.equal(await devicesGroup.getByRole("heading", { name: "Connected to this PC", exact: true }).count(), 1, "the list carries its part's heading");
     const deviceRows = devicesGroup.locator(".devices-panel .devices-row");
     await deviceRows.first().filter({ hasText: "Chrome · Desk" }).locator(".devices-current", { hasText: "This device now" }).waitFor();
     assert.deepEqual(await deviceRows.locator(".settings-label").evaluateAll((labels) => labels.map((label) => label.firstChild?.textContent)), ["Chrome · Desk", "Pixel 9", "iPad"], "the device in use leads the one list");
