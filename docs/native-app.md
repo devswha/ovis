@@ -944,7 +944,11 @@ runner's own debug key, never the upload key, so each nightly has another key: u
 one before installing the next. The prerelease holds only the newest APK, named
 `Ovis-android-nightly-<YYYYMMDD>-<commit>.apk` after its commit's date (UTC) and commit, with its
 SHA-256 beside it; its tag is not a `v*` tag and the release is never GitHub's latest, so no updater
-sees it.
+sees it. A commit whose APK is there is not built again, a commit whose build failed is tried again
+the next day, and a rerun of an older run leaves a newer commit's APK in place. Sign-in with an Ovis
+account comes back to `ovis://account/callback`, the one address the account service takes, which
+the store app claims too: with both installed, pick Ovis Nightly when Android asks which app opens
+it (Tailscale and SSH PCs need no sign-in).
 
 What was checked on 2026-10-19, on an Android 16 (API 36) emulator against a server on an
 isolated herdr session. Taps and typing were real touches through `adb shell input`; the pages

@@ -34,6 +34,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.version.outputs.sha }}
       new: ${{ steps.version.outputs.new }}
+      android: ${{ steps.android.outputs.android }}
       host: ${{ steps.host.outputs.host }}
       tree: ${{ steps.host.outputs.tree }}
       keeper_tree: ${{ steps.host.outputs.keeper_tree }}
@@ -57,6 +58,8 @@ jobs:
             echo "::error::No commit on main has a successful CI run ('$SHA')." >&2
             exit 1
           fi
+          # the nightly APK's commit, beta or not (the android step below decides on it)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           if [ -n "$(comm -23 <(git tag --contains "$SHA" --list 'v*' 'beta/*' | sort) <(git tag --points-at "$SHA" --list 'beta/*' | sort))" ]; then
             echo "A newer tag already contains $SHA; no beta."
             exit 0
@@ -84,8 +87,26 @@ jobs:
           {
             echo "tag=beta/v$beta"
             echo "version=$beta"
-            echo "sha=$SHA"
           } >> "$GITHUB_OUTPUT"
+      # a commit with no beta still gets its APK, so a failed build is tried again the next day
+      - name: Find the nightly APK
+        id: android
+        if: steps.version.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          if ! git cat-file -e "$SHA:app/android/app/src/nightly" 2>/dev/null; then
+            echo "$SHA has no nightly build type; no APK."
+            exit 0
+          fi
+          assets=$(gh release view android-nightly --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if grep -qx "Ovis-android-nightly-[0-9]\{8\}-${SHA:0:9}\.apk" <<< "$assets"; then
+            echo "The nightly APK of $SHA is published."
+          else
+            echo "android=build" >> "$GITHUB_OUTPUT"
+          fi
       - name: Find the Rust PTY host
         id: host
         if: steps.version.outputs.tag != ''
@@ -309,7 +330,7 @@ jobs:
   # never the Play upload key, and with the shell built from the commit. It needs no tag or host of the beta.
   android:
     needs: pick
-    if: needs.pick.outputs.tag != ''
+    if: needs.pick.outputs.android == 'build'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -354,7 +375,8 @@ jobs:
           name: ovis-android-nightly
           path: ${{ runner.temp }}/android/Ovis-android-nightly-*
           if-no-files-found: error
-  # the write token runs no repository code: it only uploads what android made, and the APK of the run before goes
+  # the write token runs no repository code: it only uploads what android made, and the APK of the run before goes.
+  # A rerun of an older run never replaces a newer commit's APK.
   android-publish:
     needs: [pick, android]
     runs-on: ubuntu-24.04
@@ -371,7 +393,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ needs.pick.outputs.sha }}
-          VERSION: ${{ needs.pick.outputs.version }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           cd "$RUNNER_TEMP/android"
@@ -381,7 +402,7 @@ jobs:
           notes=$(printf '%s\n' \
             "Not a store release: a test build of main for trying changes before they ship." \
             "" \
-            "- Commit: $SHA ($day), the commit of beta $VERSION" \
+            "- Commit: $SHA ($day)" \
             "- APK: \`$apk\`, its SHA-256 in \`$apk.sha256\`" \
             "- Built by: $RUN" \
             "" \
@@ -391,9 +412,21 @@ jobs:
           if ! gh release view android-nightly >/dev/null 2>&1; then
             gh release create android-nightly --prerelease --latest=false --target "$SHA" --title "Android nightly" --notes "$notes"
           fi
+          assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
+          current=$(sed -n 's/^Ovis-android-nightly-[0-9]\{8\}-\([0-9a-f]\{9\}\)\.apk$/\1/p' <<< "$assets" | head -n 1)
+          if [ "$current" = "${SHA:0:9}" ]; then
+            echo "The release already holds $apk." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "$current" ] && [ "$(gh api "repos/$GH_REPO/compare/$current...$SHA" --jq .status)" != ahead ]; then
+            echo "The release holds $current, which $SHA does not follow: left as it is." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # new names: the APK there now stays until this one is up
           gh release upload android-nightly "$apk" "$apk.sha256" --clobber
           gh release edit android-nightly --prerelease --latest=false --title "Android nightly $day (${SHA:0:9})" --notes "$notes"
-          gh release view android-nightly --json assets --jq '.assets[].name' | while read -r name; do
-            [ -e "$name" ] || gh release delete-asset android-nightly "$name" --yes
-          done
+          assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
+          while read -r name; do
+            [ -z "$name" ] || [ -e "$name" ] || gh release delete-asset android-nightly "$name" --yes
+          done <<< "$assets"
           echo "Published $apk to android-nightly." >> "$GITHUB_STEP_SUMMARY"
