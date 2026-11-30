@@ -1055,9 +1055,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute(pathname);
     if (request.method === "GET") return jsonResponse({ pairs: alwaysAllowed() });
     if (request.method !== "DELETE") return badRequest("method_not_allowed", "Use GET or DELETE.");
-    if (!ownerAccess(access)) return jsonResponse({ error: { code: "owner_only", message: "Only the owner can take back an Always allow." } }, 403);
-    const id = url.searchParams.get("id") ?? "";
-    return revokeAlways(id) ? jsonResponse({ ok: true }) : jsonResponse({ error: { code: "not_found", message: "No such pair." } }, 404);
+    const removed = revokeAlways(url.searchParams.get("id") ?? "", ownerAccess(access));
+    return removed === "removed" ? jsonResponse({ ok: true }) : removed === "owner_only"
+      ? jsonResponse({ error: { code: "owner_only", message: "Only the owner can take back an Always allow." } }, 403) : jsonResponse({ error: { code: "not_found", message: "No such pair." } }, 404);
   }
   const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals });
   if (paneResponse) return paneResponse;

@@ -135,7 +135,7 @@ The owner decided the four questions H0 waited on (2026-11-24, in the Dori sessi
 | # | Question | Decision | Where it lands |
 |---|---|---|---|
 | D18 | Does Ovis own a common harness-layer interface? | (c), as far as H2: this contract, the read-only commands for people (H1) and the harness tool handed to agents on this PC (H2). Another machine (H3) is not part of it yet. Ovis still never decides or hands out work (D22): it runs the one ask the calling agent made. | [Commands](#commands-and-the-code-they-use), the ACP drive path, [the safety rules](#safety-rules-g1g12) |
-| D19 | What may an agent do through the harness tool? | View, start and send on this PC by default, subject to the launch checks. A child starts over ACP with its harness's ordinary mode and the person's settings. The person may narrow the list of harnesses, switch to view only or turn the tool off. Starting on another machine requires a person's approval each time. Only a person can answer a child's approval. Machine commands (`exec`, `file`) stay hc's and Ovis does not open them. | The `Scope` values in [the schema](#schema-draft); rules G2, G3 and G8; [child defaults](harness-tool.md#child-defaults-and-approvals) |
+| D19 | What may an agent do through the harness tool? | View, start and send on this PC by default, subject to the launch checks. A child starts over ACP with its harness's ordinary mode and the person's settings. The person may narrow the list of harnesses, switch to view only or turn the tool off. Starting on another machine requires a person's approval: each time, unless the owner chose Always allow for that agent and machine (G3). Only a person can answer a child's approval. Machine commands (`exec`, `file`) stay hc's and Ovis does not open them. | The `Scope` values in [the schema](#schema-draft); rules G2, G3 and G8; [child defaults](harness-tool.md#child-defaults-and-approvals) |
 | D21 | What shape is the contract? | (a): one schema generates the types, and the commands' `--json` output is the stable surface. It survives a Rust port of the inside unchanged (plan 11.3). | [Schema](#schema-draft) |
 | D23 | Default limits of the harness tool | Depth 1, settable up to 3. No limit on running children per parent (owner decision 2026-11-24). 60 minutes per child. 30 calls per minute per run. Cost is shown wherever the harness reports it. No further limit. | `Limits`; rules G4, G5 and G7 |
 
@@ -602,7 +602,7 @@ The same few gaps keep turning up in other tools that let one agent run another.
 - **A child starts in its own harness's default mode.** The person's rules still apply. Ovis
   refuses an ACP child in a known full-access mode at start and refuses `send` if the mode
   differs from the one the child started in.
-- **Cards only offer one-time choices.** No delegated permission answer applies to future calls.
+- **Cards only offer one-time choices.** No delegated permission answer applies to future calls. (This is about a child's permission cards; the owner's Always allow for starts on another machine, G3, is his own standing answer, listed and removable in Settings.)
 - **A child waiting on a person wakes its parent.** `wait` returns as soon as the child is
   `waiting_human`, so a parent does not sit blocked on an approval nobody has seen.
 - **Grandchildren are visible.** Ovis announces `subagents` in ACP `initialize`, so a harness's

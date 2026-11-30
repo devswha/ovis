@@ -46,13 +46,23 @@ export function deviceFapEvents(who: string, after: { epoch: string; seq: number
 /** The owner's "Always allow" pairs for starts on other PCs (AgentToolHub.alwaysAllowed), for Settings. */
 export function alwaysAllowed(): ReturnType<AgentToolHub["alwaysAllowed"]> { return hub?.alwaysAllowed() ?? []; }
 /** Takes one back at once (AgentToolHub.revokeAlways); false when there is no such pair. */
-export function revokeAlways(id: string): boolean { return hub?.revokeAlways(id) ?? false; }
+export function revokeAlways(id: string, owner: boolean): "removed" | "owner_only" | "not_found" {
+  // a pair is the owner's word: only he takes it back, as only he gives it
+  if (!owner) return "owner_only";
+  return hub?.revokeAlways(id) ? "removed" : "not_found";
+}
 /** What the chat typed into a pane, as a FAP turn with its receipt (AgentToolHub.chatSent); null where none is kept. */
 export function chatSentThroughFap(pane: string, agent: string, text: string, who: string, at: number): { turn_id: string; receipt: object } | null {
-  return hub?.chatSent(pane, agent, text, who, at) ?? null;
+  // the message went already: a record that cannot be written costs its receipt, never the send's answer
+  try { return hub?.chatSent(pane, agent, text, who, at) ?? null; }
+  catch (error) { console.warn(`Agent tools: the chat's turn could not be recorded (${error instanceof Error ? error.message : String(error)}).`); return null; }
 }
 /** The receipt of a person's Stop on an ACP child (AgentToolHub.personHeld), or null where agent tools are not running. */
-export function personHeldReceipt(pane: string, who: string): object | null { return hub?.personHeld(pane, who) ?? null; }
+export function personHeldReceipt(pane: string, who: string): object | null {
+  // the Stop went already: a record that cannot be written costs its receipt, never the Stop's answer
+  try { return hub?.personHeld(pane, who) ?? null; }
+  catch (error) { console.warn(`Agent tools: the Stop could not be recorded (${error instanceof Error ? error.message : String(error)}).`); return null; }
+}
 /** A person typed into `pane` through Ovis: a FAP terminal child there becomes theirs (G9). */
 export function personTypedInto(pane: string): void { hub?.personTyped(pane); }
 export function forgetLocalRun(pane: string, keep?: string): void { if (hcMachine() === null) hub?.runs.forgetTerminal(pane, keep); }

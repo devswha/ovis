@@ -363,7 +363,14 @@ export class TerminalDriver implements SessionDriver {
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
       principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }),
       ...(machine && { machine: machine.id }) };
-    if (typeof args.key === "string") this.options.runs.rememberStart(run.id, args.key, key.id);
+    if (typeof args.key === "string") {
+      // a run that ended while hc started its child (agent tools turned off) keeps nothing running for it
+      try { this.options.runs.rememberStart(run.id, args.key, key.id); }
+      catch {
+        await this.options.core.kill(terminal.address).catch(() => undefined);
+        key.cancel(); return refuse("start_failed", "This run ended before its start was recorded.");
+      }
+    }
     this.options.ledger.children.set(row.terminal, row); this.options.ledger.save();
     const deadline = this.options.now() + READY_MS;
     try {
@@ -425,7 +432,8 @@ export class TerminalDriver implements SessionDriver {
     return { state: open ? "done" : "idle", turn };
   }
 
-  async send(row: ToolChild, args: Record<string, unknown>): Promise<object> {
+  /** `signal`: the request it came on; one that ended while the send waited types nothing (no input outlives its sender) */
+  async send(row: ToolChild, args: Record<string, unknown>, signal?: AbortSignal): Promise<object> {
     const person = row.principal === "device";
     const agent = person ? personWire(row.harness) : wireOf(row.harness);
     if (!agent) return refuse("unsupported", "This agent cannot be driven in a terminal.");
@@ -441,8 +449,10 @@ export class TerminalDriver implements SessionDriver {
       : answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${c.duplicate.n}`, key, duplicate: true });
     for (const guard of guards) if (guard.stage === "after") { const refused = await guard.check(c); if (refused) return refused; }
     const n = (last?.n ?? 0) + 1;
-    // the checks awaited: a person may have taken the child over meanwhile
+    // the checks awaited: a person may have taken the child over meanwhile, or the chat typed a turn of its own
     if (row.held) return refuse("taken_over", "A person took this session over while the send was being checked.");
+    if (row.turns.at(-1) !== last) return refuse("busy", "Another turn began while the send was being checked.");
+    if (signal?.aborted) return refuse("unavailable", "The request ended before anything was typed.");
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
     if (c.sdk) {
@@ -520,6 +530,8 @@ export class TerminalDriver implements SessionDriver {
     const last = row.turns.at(-1);
     const turn_id = last ? `${row.id}.${last.n}` : null;
     if (turn !== undefined && turn !== turn_id) return row.turns.some(x => `${row.id}.${x.n}` === turn) ? { outcome: "already_ended", turn_id: String(turn) } : refuse("unknown_session", "Unknown turn.");
+    // a turn named that is over is over, though a newer one typed in the terminal itself runs now: that one is not its to stop
+    if (turn !== undefined && last && last.end !== null) return { outcome: "already_ended", turn_id };
     // the checks run on what hc says, and once more on a fresh read right before the key: the turn may have ended, or a
     // dialog opened, while the first ran (hc has no compare-and-press of its own, so this narrows the window; it cannot close it)
     for (let pass = 0; pass < 2; pass++) {

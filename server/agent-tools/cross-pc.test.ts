@@ -9,6 +9,9 @@ import { AcpChildren } from "../acp/children.ts";
 import { lineCall } from "../line-call.ts";
 import { CARD_COOLDOWN_MS, CrossPcCards, crossPcCards, type Card } from "./cards.ts";
 import { handlePromptRequest } from "../prompt.ts";
+import { Ledger } from "./ledger.ts";
+import { chatSentThroughFap, revokeAlways, useAgentToolHub } from "./launch.ts";
+import type { AgentToolHub as Hub } from "./hub.ts";
 import type { FapCore } from "./drivers/core.ts";
 import { AgentToolHub } from "./hub.ts";
 
@@ -19,6 +22,14 @@ let dir: string, a: AgentToolHub, b: AgentToolHub, token: string, clock: number,
 let settingA: HarnessToolSetting, settingB: HarnessToolSetting, desk: Partial<Machine>, cardWaitMs: number | undefined;
 const toB: Record<string, any>[] = [];
 const reachedB: (() => void)[] = [];
+// a call to B waits on this while it is set (the run's queue test)
+let holdB: Promise<void> | null = null;
+// told as herdr-core runs a program on the machine with no Ovis (its version lookup)
+let onExec = () => {};
+// told as hc starts a terminal
+let onRun = () => {};
+let reachedHold: Promise<void> = Promise.resolve();
+let heldReached: (() => void) | null = null;
 // a read of hc moves the clock on, so a wait measured on it ends (wait_s)
 let tick = 0;
 const runs: TerminalRunParams[] = [];
@@ -26,6 +37,7 @@ const terminals = new Map<string, Partial<Terminal>>();
 let version: { mockRestore(): void };
 const core: FapCore = {
   run: async spec => {
+    onRun();
     runs.push(spec);
     const address = spec.on ? `lab/t${20 + runs.length}` : `t${20 + runs.length}`;
     const t = { address, labels: spec.labels ?? {}, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null } as Partial<Terminal>;
@@ -46,7 +58,8 @@ const audit = (at: string) => readFileSync(join(at, "audit.jsonl"), "utf8").trim
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-cross-pc-"));
-  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined; tick = 0;
+  clock = Date.now(); toB.length = 0; runs.length = 0; terminals.clear(); cardWaitMs = undefined; tick = 0; holdB = null; onExec = () => {}; onRun = () => {};
+  ({ promise: reachedHold, resolve: heldReached } = Promise.withResolvers<void>());
   settingA = { level: "start", depth: 1, harnesses: ["claude"] };
   settingB = { level: "start", depth: 1, harnesses: ["claude"] };
   desk = { id: "m-desk", name: "desk", kind: "relay", relay: { server_id: "relay-desk", relay: "relay.test" } };
@@ -57,9 +70,10 @@ beforeEach(() => {
   a = new AgentToolHub({ dir: join(dir, "a"), setting: () => settingA, acp: new AcpChildren(join(dir, "a", "acp")), core, resolve: () => null, which: () => "/bin/claude", now: () => clock, cards, get cardWaitMs() { return cardWaitMs; },
     machines: () => [pc({ id: "local", name: "here", kind: "local" }), pc(desk), pc({ id: "hc-abc", name: "lab", kind: "hc" })],
     reach: id => id === "m-desk" ? { url: "http://desk.test", token: "a-at-b" } : undefined,
-    machineExec: async () => ({ code: 0, stdout: "2.1.330 (Claude Code)", stderr: "" }),
+    machineExec: async () => { onExec(); return { code: 0, stdout: "2.1.330 (Claude Code)", stderr: "" }; },
     fetch: (async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
+      if (holdB && body.verb === "read") { const hold = holdB; holdB = null; heldReached?.(); await hold; }
       toB.push(body);
       for (const done of reachedB.splice(0)) done();
       return new Response(JSON.stringify(await b.device(body, { id: A_AT_B, role: "drive" }, new AbortController().signal)));
@@ -342,4 +356,122 @@ it("wait_s with a start on another PC waits for the first turn there once the pe
   expect(opened).toMatchObject({ kind: "session", session: { address: "m-desk/t21" }, sent: { accepted: true } });
   expect("state" in opened || "result" in opened).toBe(true);
   expect(toB.map(body => [body.verb, body.args.what, body.args.wait_s])).toContainEqual(["read", "result", 5]);
+});
+
+it("a start on another PC needs a key, and a device's FAP call reaches no other PC's session", async () => {
+  let shown = 0;
+  const off = cards.onRaise(() => { shown++; });
+  const { key: _key, ...keyless } = ask;
+  expect(await call("open", keyless, 5_000)).toMatchObject({ error: { code: "bad_request" } });
+  expect(shown).toBe(0);
+  off();
+  for (const verb of ["read", "close", "interrupt"]) {
+    expect(await a.device({ contract: FAP_CONTRACT, verb, args: { session: "lab/t3", ...(verb === "read" && { what: "state" }) } }, { id: "phone", role: "drive" }, new AbortController().signal)).toMatchObject({ error: { code: "unsupported" } });
+  }
+});
+
+it("a send queued behind another call of the run is refused once the owner took back the pair it runs under", async () => {
+  const card = raised();
+  const pending = call("open", ask);
+  answer(await card, 2);
+  await pending;
+  // B holds the run's next call: the send queued behind it reads the pair only when its turn comes
+  const held = Promise.withResolvers<void>();
+  holdB = held.promise;
+  const slow = call("read", { session: "m-desk/t21", what: "state" });
+  const queued = call("send", { session: "m-desk/t21", task: "more", key: "s1" });
+  await reachedHold;
+  expect(a.revokeAlways(a.alwaysAllowed()[0]!.id)).toBe(true);
+  held.resolve();
+  await slow;
+  expect(await queued).toMatchObject({ error: { code: "not_granted" } });
+  expect(toB.filter(body => body.verb === "send")).toEqual([]);
+});
+
+it("only the owner takes a pair back over HTTP", () => {
+  useAgentToolHub(a);
+  try {
+    expect(revokeAlways("any", false)).toBe("owner_only");
+    expect(revokeAlways("none-such", true)).toBe("not_found");
+  } finally { useAgentToolHub(null); }
+});
+
+it("a keeper started for another PC's run, with no parent, is its own again after a restart", async () => {
+  const ledger = Object.assign(Object.create(Ledger.prototype), { children: new Map(), launches: new Map([["r", { run: "r", parent: "", starter: "pc", harness: "claude", created: 1 }]]), save: () => {}, saveLaunches: () => {}, audit: () => ({}) }) as unknown as Ledger;
+  const acp = { terminals: async () => [{ address: "t1", parent: null, state: "live", labels: { "ovis.run": "r", "ovis.acp": "k" } }], forPane: () => ({ id: "k", harness: "claude" }) };
+  await ledger.reconcile(acp as never);
+  expect(ledger.children.get("t1")).toMatchObject({ id: "k", parent: "" });
+});
+
+it("an Always allow taken back while a start on a PC with no Ovis is being made stops it before its task goes", async () => {
+  let card = raised();
+  let pending = call("open", { ...ask, on: "lab" });
+  answer(await card, 2);
+  await pending;
+  const sentBefore = runs.length;
+  onExec = () => { const [pair] = a.alwaysAllowed(); if (pair) a.revokeAlways(pair.id); };
+  pending = call("open", { ...ask, on: "lab", key: "k2", task: "go on" });
+  expect(await pending).toMatchObject({ error: { code: "not_granted" } });
+  expect(runs).toHaveLength(sentBefore);
+});
+
+it("a device's events stream that ended before its first line writes none", async () => {
+  const card = raised();
+  const pending = call("open", ask);
+  answer(await card, 1);
+  await pending;
+  const held = Promise.withResolvers<void>();
+  holdB = held.promise;
+  const lines: unknown[] = [], stop = new AbortController();
+  const done = a.deviceEvents("phone", undefined, () => true, line => lines.push(line), stop.signal);
+  await reachedHold;
+  stop.abort();
+  held.resolve();
+  await done;
+  expect(lines).toEqual([]);
+});
+
+it("a turn record that cannot be written costs the chat its receipt, never the send's answer", () => {
+  useAgentToolHub({ chatSent: () => { throw new Error("disk full"); } } as unknown as Hub);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try { expect(chatSentThroughFap("t1", "claude", "hi", "phone", Date.now())).toBeNull(); }
+  finally { warn.mockRestore(); useAgentToolHub(null); }
+});
+
+it("a key whose card was trimmed from the kept list never asks or starts again", () => {
+  const list = new CrossPcCards(() => clock);
+  list.persist(join(dir, "spent-cards.json"));
+  const ask = (key: string) => ({ run: "r1", pane: "t1", caller: "claude", machine: { id: "m-desk", name: "desk", kind: "relay", server_id: null }, harness: "claude", cwd: null, task: null, wire: null, key });
+  for (let i = 0; i <= 256; i++) {
+    const card = list.raise(ask(`k${i}`)) as Card;
+    clock += 2_000;
+    list.answer({ pane_id: "t1", prompt_id: card.id, option_index: 1 } as never, "phone");
+  }
+  expect(list.find(ask("k0"))).toBe("spent");
+  const again = new CrossPcCards(() => clock);
+  again.persist(join(dir, "spent-cards.json"));
+  expect(again.find(ask("k0"))).toBe("spent");
+});
+
+it("a start whose run ended while hc started it keeps nothing running there", async () => {
+  onRun = () => b.runs.revokeAll();
+  expect(await b.device({ contract: FAP_CONTRACT, verb: "open", args: { harness: "claude", cwd: tmpdir(), key: "fap-on.z" }, caller: { run: "r1" } }, { id: A_AT_B, role: "drive" }, new AbortController().signal)).toMatchObject({ error: { code: "start_failed" } });
+  expect(terminals.get("t21")).toMatchObject({ finished_ms: 1 });
+});
+
+it("a device's events stream that ended while its first state was read writes no queued event", async () => {
+  const card = raised();
+  const pending = call("open", ask);
+  answer(await card, 1);
+  await pending;
+  const held = Promise.withResolvers<void>();
+  holdB = held.promise;
+  const lines: unknown[] = [], stop = new AbortController();
+  const done = a.deviceEvents("phone", undefined, () => true, line => lines.push(line), stop.signal);
+  await reachedHold;
+  a.events.emit({ session: "m-desk/t21", type: "turn_started" });
+  stop.abort();
+  held.resolve();
+  await done;
+  expect(lines).toEqual([]);
 });

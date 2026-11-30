@@ -602,6 +602,15 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
         if (!isJsonObject(call) || "caller" in call) return fail("bad_request", "A device calls FAP on another PC as itself.", 400);
         sent = text;
       }
+      // that PC takes this PC's own credential as its owner's: a start on it an agent asks for is answered only by the
+      // owner here too, never by a visitor of this PC (an open install's, Portal's) who may drive its panes
+      if (path === "pane/prompt/answer" && request.method === "POST" && !owner) {
+        const text = await request.text();
+        let answer: unknown = null;
+        try { answer = JSON.parse(text); } catch { /* passed on: that PC answers a body it cannot read */ }
+        if (isJsonObject(answer) && typeof answer.prompt_id === "string" && answer.prompt_id.startsWith("fap-on.")) return fail("owner_only", "Only the owner may answer this card.", 403);
+        sent = text;
+      }
       const untrack = manager.trackTerminal(id, () => abort.abort());
       const moved = path === "workspace/move" && request.method === "POST" ? manager.refreshAfterMove(id) : null;
       try {

@@ -99,7 +99,8 @@ export class Ledger {
       const saved = this.children.get(terminal.address);
       if (saved?.id === child.id && saved.run === run) continue;
       const intent = this.launches.get(run);
-      if (!intent || intent.parent !== terminal.parent || intent.harness !== child.harness) throw new Error("Unverified keeper ownership.");
+      // a run with no terminal of its own (another PC's) starts a keeper with no parent: hc says null, the intent ""
+      if (!intent || (intent.parent || null) !== (terminal.parent ?? null) || intent.harness !== child.harness) throw new Error("Unverified keeper ownership.");
       const row: ToolChild = { ...intent, id: child.id, terminal: terminal.address, held: false, turns: [] };
       this.children.set(row.terminal, row); this.save(); this.audit(row, "open", null);
     }

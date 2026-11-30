@@ -28,6 +28,8 @@ export const CARD_COOLDOWN_MS = 2 * 60_000;
 export const CARD_SETTLE_MS = 1_000;
 /** settled cards kept so that a repeated call with the same key gets the same outcome */
 const CARDS_KEPT = 256;
+/** keys of cards trimmed from that list, kept so that such a key never asks or starts again */
+const SPENT_KEPT = 4096;
 /** the most of a task the card shows */
 export const CARD_TASK_MAX = 4_000;
 /** Whether the card can show this task in full: one it cannot is refused before any card is raised (hub.ts). */
@@ -79,6 +81,8 @@ export class CrossPcCards {
   private readonly listeners = new Set<Answered>();
   private readonly raised = new Set<Answered>();
   private readonly grants = new Map<string, Grant>();
+  /** `<run>\0<key>` of each card trimmed, oldest first */
+  private readonly spent = new Set<string>();
   private file: string | null = null;
   /** why a pending card no longer stands (its run ended, its PC went), or null: the hub tells, and such a card is withdrawn */
   stale: ((card: Card) => string | null) | null = null;
@@ -91,6 +95,7 @@ export class CrossPcCards {
     let saved: unknown;
     try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { saved = null; }
     const rows = isRecord(saved) && Array.isArray(saved.cards) ? saved.cards : [];
+    for (const key of isRecord(saved) && Array.isArray(saved.spent) ? saved.spent : []) if (typeof key === "string") this.spent.add(key);
     for (const grant of isRecord(saved) && Array.isArray(saved.grants) ? saved.grants : []) {
       if (isRecord(grant) && typeof grant.id === "string" && typeof grant.run === "string" && isRecord(grant.machine)) this.grants.set(grant.id, grant as unknown as Grant);
     }
@@ -104,12 +109,13 @@ export class CrossPcCards {
     }
   }
   save(): void {
-    if (this.file) writePrivate(this.file, JSON.stringify({ cards: [...this.cards.values()].map(({ decided: _decided, ...card }) => card), grants: [...this.grants.values()] }));
+    if (this.file) writePrivate(this.file, JSON.stringify({ cards: [...this.cards.values()].map(({ decided: _decided, ...card }) => card), grants: [...this.grants.values()], spent: [...this.spent] }));
   }
 
-  /** The card this run raised under `key`, or "other" when the key was used for another ask. */
-  find(ask: CardAsk): Card | "other" | undefined {
+  /** The card this run raised under `key`; "other" when the key was used for another ask, "spent" when its card is gone from the list. */
+  find(ask: CardAsk): Card | "other" | "spent" | undefined {
     this.lapse();
+    if (this.spent.has(`${ask.run}\0${ask.key}`)) return "spent";
     const card = [...this.cards.values()].find(c => c.ask.run === ask.run && c.ask.key === ask.key);
     return card && !same(card.ask, ask) ? "other" : card;
   }
@@ -203,7 +209,11 @@ export class CrossPcCards {
   private trim(): void {
     for (const card of this.cards.values()) {
       if (this.cards.size <= CARDS_KEPT) return;
-      if (card.state.state !== "pending") this.cards.delete(card.id);
+      if (card.state.state !== "pending") {
+        this.cards.delete(card.id);
+        this.spent.add(`${card.ask.run}\0${card.ask.key}`);
+        if (this.spent.size > SPENT_KEPT) this.spent.delete(this.spent.values().next().value!);
+      }
     }
   }
 }

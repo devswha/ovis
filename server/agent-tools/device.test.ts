@@ -17,10 +17,15 @@ const sent: { terminal: string; text: string }[] = [];
 let transcript: ConversationTurn[] = [];
 const pressed: string[] = [];
 const killed: string[] = [];
+// the next send finds a dialog hc reports after the checks (it refuses a blocked program)
+let blockNext = false;
 const core: FapCore = {
   run: async () => { throw new Error("not in this test"); },
   get: async address => (terminals.get(address) as Terminal | undefined) ?? null,
-  send: async (terminal, text) => { sent.push({ terminal, text }); return { turn: 0, status: "working", started: true }; },
+  send: async (terminal, text) => {
+    if (blockNext) { blockNext = false; throw new Error(`terminal ${terminal} is blocked`); }
+    sent.push({ terminal, text }); return { turn: 0, status: "working", started: true };
+  },
   interrupt: async terminal => { pressed.push(terminal); return { key: "esc", outcome: "stopped" }; },
   kill: async terminal => { killed.push(terminal); },
   events: () => () => {},
@@ -32,7 +37,7 @@ const device = (who: typeof drive | typeof watch, verb: string, args: object = {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fap-device-"));
   clock = Date.now(); transcript = [];
-  terminals.clear(); sent.length = 0; pressed.length = 0; killed.length = 0;
+  terminals.clear(); sent.length = 0; pressed.length = 0; killed.length = 0; blockNext = false;
   // a person's Claude Code pane, and an agent's terminal child
   terminals.set("t7", { address: "t7", labels: { "ovis.owner": "user" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
   terminals.set("t5", { address: "t5", labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
@@ -123,4 +128,56 @@ it("closes a person's pane and tells it on the device's events", async () => {
   expect(killed).toEqual(["t7"]);
   stop.abort(); await following;
   expect(lines.map(line => line.kind === "event" ? `${line.type}:${line.session}` : line.kind)).toEqual(["missed", "turn_started:t7", "session_closed:t7"]);
+});
+
+it("a Stop naming a turn that is over presses nothing, though a newer turn typed in the terminal runs", async () => {
+  const typed = hub.chatSent("t7", "claude", "fix the build", "window", clock)!;
+  clock += 16_000;
+  expect(await device(drive, "read", { session: "t7", what: "result", turn: typed.turn_id })).toMatchObject({ kind: "result" });
+  terminals.set("t7", { ...terminals.get("t7"), status: { state: "working" } });
+  expect(await device(drive, "interrupt", { session: "t7", turn: typed.turn_id })).toMatchObject({ outcome: "already_ended" });
+  expect(pressed).toEqual([]);
+});
+
+it("two devices sending to one pane at once never get the same turn", async () => {
+  const both = await Promise.all([device(drive, "send", { session: "t7", task: "one" }), device(laptop, "send", { session: "t7", task: "two" })]);
+  const accepted = both.filter(reply => reply.kind === "accepted").map(reply => reply.turn_id);
+  expect(new Set(accepted).size).toBe(accepted.length);
+  expect(sent).toHaveLength(accepted.length);
+});
+
+it("a device's send that types nothing leaves an agent's child the agent's", async () => {
+  expect(await device(drive, "send", { session: "t5", task: "two\nlines" })).toMatchObject({ error: { code: "bad_request" } });
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t5", task: "x" } }, 2000)).not.toMatchObject({ error: { code: "taken_over" } });
+});
+
+it("a device's send whose request already ended types nothing", async () => {
+  const ended = new AbortController();
+  ended.abort();
+  expect(await hub.device({ contract: FAP_CONTRACT, verb: "send", args: { session: "t7", task: "late" } }, drive, ended.signal)).toMatchObject({ error: { code: "unavailable" } });
+  expect(sent).toEqual([]);
+});
+
+it("a device's send a dialog stopped can go again with its key once the dialog is answered", async () => {
+  blockNext = true;
+  expect(await device(drive, "send", { session: "t7", task: "go", key: "k1" })).toMatchObject({ error: { code: "waiting_human" } });
+  expect(await device(drive, "send", { session: "t7", task: "go", key: "k1" })).toMatchObject({ kind: "accepted", duplicate: false });
+  expect(sent).toEqual([{ terminal: "t7", text: "go" }]);
+});
+
+it("a device's send never shares a turn number with a chat turn typed while it was checked", async () => {
+  // a check of the send's that awaits: the chat types its own turn meanwhile
+  const options = (hub as unknown as { terminal: { options: { guards?: { send: unknown[] } } } }).terminal.options;
+  options.guards = { send: [{ id: "chat-meanwhile", stage: "after", check: async () => { hub.chatSent("t7", "claude", "from the chat", "window", clock); return null; } }] };
+  try {
+    expect(await device(drive, "send", { session: "t7", task: "from the phone" })).toMatchObject({ error: { code: "busy" } });
+    expect(sent).toEqual([]);
+  } finally { delete options.guards; }
+});
+
+it("an agent's child a device's send may have reached stays the person's", async () => {
+  const realSend = core.send;
+  core.send = async () => { core.send = realSend; throw new Error("the answer was lost"); };
+  expect(await device(drive, "send", { session: "t5", task: "maybe went" })).toMatchObject({ error: { code: "unavailable" } });
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb: "send", args: { session: "t5", task: "x" } }, 2000)).toMatchObject({ error: { code: "taken_over" } });
 });
