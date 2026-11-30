@@ -35,22 +35,27 @@ const countMeasures = (page: Page) => page.evaluate(() => {
   } });
 });
 
-/** Where the context ring's number is drawn (its `::after`, which no DOM call measures), in viewport px; null while it draws none. */
-const ringNumberBox = async (page: Page): Promise<{ left: number; top: number; right: number; bottom: number } | null> => {
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/** Where an element's `::before` or `::after` is drawn (no DOM call measures a pseudo-element), in viewport px; null while it draws none. */
+const pseudoBox = async (page: Page, selector: string, part: "before" | "after"): Promise<Box | null> => {
   const cdp = await page.context().newCDPSession(page);
   try {
     const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
-    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".composer-context" });
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector });
     const { node } = await cdp.send("DOM.describeNode", { nodeId, depth: 1 });
-    const number = node.pseudoElements?.find((pseudo) => pseudo.pseudoType === "after");
-    if (number === undefined) return null;
-    const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId: number.backendNodeId });
+    const drawn = node.pseudoElements?.find((pseudo) => pseudo.pseudoType === part);
+    if (drawn === undefined) return null;
+    const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId: drawn.backendNodeId });
     const [left = 0, top = 0, right = 0, , , bottom = 0] = model.border;
     return { left, top, right, bottom };
   } finally {
     await cdp.detach();
   }
 };
+
+/** The context ring's number, which is its `::after`. */
+const ringNumberBox = (page: Page): Promise<Box | null> => pseudoBox(page, ".composer-context", "after");
 
 /**
  * A tap on a phone's context ring, with a draft written (#5020). A touch screen has no hover and no focus to read the
@@ -82,6 +87,33 @@ const ringTap = async (page: Page, what: string): Promise<void> => {
   await page.locator('.composer-context[aria-expanded="false"]').waitFor();
   assert.equal(await ringNumberBox(page), null, `${what}: a tap outside the ring takes its number away`);
   assert.deepEqual([await text.inputValue(), await sends()], held, `${what}: and does nothing else: Send, under that tap, sent nothing`);
+};
+
+/**
+ * A phone's model switch and its context ring, side by side in one pill, with a draft written (#5020). Each answers its
+ * own tap: one on the model's name opens the picker and no number, one on the ring shows its number and no picker. What
+ * a finger reaches of each is its `::before`, drawn no larger than the control: the two share no point, the ring's none
+ * with Send either, and each is as tall as Send, the row's touch target.
+ */
+const modelAndRingTaps = async (page: Page, what: string): Promise<void> => {
+  const ring = page.locator(".composer-context");
+  const picker = page.locator(".composer-model-menu");
+  await page.locator(".composer-model-switch").waitFor();
+  await drawn(page, (await measure(page)).draw as Draw, `${what}, a model to pick`);
+  await page.locator(".composer-model").tap({ timeout: 5_000 });
+  await picker.waitFor({ timeout: 5_000 }).catch(async () => assert.fail(`${what}: a tap on the model's name opens no picker; the ring's number is ${await ring.getAttribute("aria-expanded") === "true" ? "shown" : "not shown"}`));
+  assert.equal(await ring.getAttribute("aria-expanded"), "false", `${what}: a tap on the model's name opens the picker and no number`);
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  await ring.tap({ timeout: 5_000 });
+  await page.locator('.composer-context[aria-expanded="true"]').waitFor({ timeout: 5_000 }).catch(async () => assert.fail(`${what}: a tap on the ring shows no number; the picker is ${await picker.count() > 0 ? "open" : "closed"}`));
+  assert.equal(await picker.count(), 0, `${what}: a tap on the ring shows its number and opens no picker`);
+  const [model, context, send] = [await pseudoBox(page, ".composer-model-switch", "before"), await pseudoBox(page, ".composer-context", "before"), await page.locator(".composer-send").boundingBox()];
+  assert.ok(model && context && send, `${what}: the model switch and the ring each draw a hit area, beside Send: ${JSON.stringify({ model, context, send })}`);
+  const shared = (one: Box, other: Box): boolean => Math.min(one.right, other.right) - Math.max(one.left, other.left) > 0.5 && Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > 0.5;
+  assert.equal(shared(model, context), false, `${what}: the model switch's hit area and the ring's share no point: ${JSON.stringify({ model, context })}`);
+  assert.equal(shared(context, { left: send.x, top: send.y, right: send.x + send.width, bottom: send.y + send.height }), false, `${what}: nor do the ring's and Send: ${JSON.stringify({ context, send })}`);
+  assert.ok(model.bottom - model.top >= send.height - 0.5 && context.bottom - context.top >= send.height - 0.5, `${what}: each hit area is as tall as Send: ${JSON.stringify({ model, context, send })}`);
 };
 
 const repo = join(import.meta.dir, "..");
@@ -396,6 +428,13 @@ try {
         await ringTap(page, "320px");
       });
       console.log("PASS a tap opens a phone's context ring over its row and inside the card at 320, 350 and 390px, and a tap outside it only closes it");
+      // an agent that lists its models (a Codex Ovis started): the name is then a button, next to the ring. The Flip's
+      // cover screen is the shortest of the three
+      for (const [width, height] of [[390, 844], [360, 800], [360, 374]] as const) await withCard(browser, width, { agent: "codex", model: "gpt-5.6", models: [{ id: "gpt-5.6", label: "GPT-5.6" }, { id: "gpt-5.6-mini", label: "GPT-5.6 mini" }], height }, async (page) => {
+        await draft(page);
+        await modelAndRingTaps(page, `${width}x${height}px`);
+      });
+      console.log("PASS a phone's model switch and context ring each answer their own tap at 390x844, 360x800 and 360x374px, and their hit areas share no point");
       for (const agent of ["pi", "omo"] as const) await withCard(browser, 390, { agent, model: LONG_MODEL, mic: true }, async (page) => {
         await draft(page);
         const row = await measure(page);
