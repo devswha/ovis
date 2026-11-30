@@ -642,7 +642,7 @@ param([string]$Command = 'status', [Parameter(ValueFromRemainingArguments = $tru
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot '..\bin\ovis-server.exe'
 if ($Command -eq 'start') {
-    $child = Start-Process -FilePath $exe -ArgumentList 'plugin', 'start' -WindowStyle Hidden -WorkingDirectory $HOME -PassThru
+    $child = Start-Process -FilePath $exe -ArgumentList 'plugin', 'start' -WindowStyle Hidden -PassThru
     $null = $child.Handle
     $child.WaitForExit()
     if ($child.ExitCode -ne 0) {
