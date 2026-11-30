@@ -355,7 +355,7 @@ export function KeyBarSettings() {
         </div>
         <div className="key-bar-settings-combo-actions">
           <Toggle label={t("Press Enter after it")} checked={textEnter} onChange={setTextEnter} />
-          <span className="key-bar-settings-preview">{t("Press Enter after it")}</span>
+          <span className="settings-label key-bar-settings-enter" aria-hidden="true">{t("Press Enter after it")}</span>
           <button type="button" className="btn" disabled={full || !textValid || textExists} onClick={addText}><Plus aria-hidden="true" />{t("Add text key")}</button>
         </div>
         {textExists && <p className="settings-hint">{t("Already added")}</p>}
