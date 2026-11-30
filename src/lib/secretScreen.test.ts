@@ -57,6 +57,20 @@ describe("read off libghostty's screen", () => {
     } finally { term.dispose(); }
   });
 
+  test("an unsettled redraw can reveal a prompt but cannot dismiss it", async () => {
+    const term = await attached(80);
+    const screen = createSecretScreen(term, () => true);
+    try {
+      await parse(term, frame(80, [GIT], [0, GIT.length]));
+      expect(screen.read("a", false)).toBe(GIT);
+      await parse(term, frame(80, ["", ""], [0, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
+      await parse(term, frame(80, [GIT, ""], [1, 0]));
+      expect(screen.read("a", false)).toBe(GIT);
+      expect(screen.read("a")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
   test("a prompt printed with its line break and read on the row below asks, whose cursor was never on it", async () => {
     const term = await attached(80);
     const screen = createSecretScreen(term, () => true);
