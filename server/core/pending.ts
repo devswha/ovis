@@ -19,6 +19,7 @@
 import type { AcpChildren } from "../acp/children.ts";
 import { servedStatus, type CodexServers } from "../approvals/codex.ts";
 import { codexDisagrees, sendCodexTextAsData } from "../command-data-send.ts";
+import { chatSentThroughFap } from "../agent-tools/launch.ts";
 import { AGENT_PICKER_MESSAGE, CLAUDE_DIALOG_POLL_MS, CLAUDE_DIALOG_WAIT_MS, claudeDialogClosed, ClaudeDialogRefusal, closeBackslash, closeMention, codexTakesAsData, type createSubmitText, freeAgentInput, freeClaudeBox, freeHermesInput, InputDraftError, modelSwitchText, OMP_REPORT_POLL_MS, OMP_STARTUP_MS, ompStartingUntil, pendingFault, pendingIdentity, pendingText, refusedFirstWrite, submitFraming, untilOmpReported } from "./composer.ts";
 import { grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { type Client, connectionOf, send } from "./connections.ts";
@@ -1117,7 +1118,14 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     // a paste left in the input line (#511) is uncertain like a delivery not confirmed: the pane's queue stops behind it, and
     // only the user copies or discards it
     const { keepTurnGate, ...result } = reply;
-    pending.settle(item, fault, keepTurnGate ? "preserve-turn" : reply.code === "submit_changed" || reply.code === "pasted_not_sent", retry && left === undefined);
+    // a message the queue typed once the agent was free is a turn the terminal driver keeps, as one typed at once is: its id
+    // and receipt go with its removal. A Send now may join the turn that runs (Codex's steer), so it starts none of its own
+    const sentAt = Date.parse(item.message.sending_at ?? "");
+    const sender = isClient(item.owner) ? item.owner : requester ?? null;
+    const fap = reply.ok && automatic && item.identity.agent ? chatSentThroughFap(item.paneId, item.identity.agent, item.message.text,
+      sender?.data.deviceId ?? "window", Number.isFinite(sentAt) ? sentAt : arrivedAt) : null;
+    pending.settle(item, fault, keepTurnGate ? "preserve-turn" : reply.code === "submit_changed" || reply.code === "pasted_not_sent", retry && left === undefined,
+      fap ? { turn_id: fap.turn_id, receipt: fap.receipt as Record<string, unknown> } : undefined);
     // The messages queued behind one held for a screen of Codex's own are held with it, in the same step: tried one
     // by one, a later one would be typed ahead of it if the screen closed between two tries.
     if (automatic && reply.unannounced === true && fault !== undefined) pending.holdPane(item.paneId, fault);
@@ -1570,6 +1578,8 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
       let claim: { key: string; hash: string } | undefined;
       let uncertain = false;
       const afterWriteFailure = (): void => { uncertain = true; };
+      // the agent a message typed at once went to, as the submit read it: its FAP turn is kept under that kind
+      let typedAgent: string | null = null;
       const result = (ok: boolean, code?: string, text?: string, accepted?: PendingMessage, draft?: string | null, box?: string | null, typedNow = false, sendingAt?: string) => {
         const fault = !ok && code && uncertain ? { code, message: text } : undefined;
         if ((ok || fault) && claim) {
@@ -1578,11 +1588,14 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             state: message.delivery === "hold" ? "held" as const : "queued" as const };
           commands.set(claim.key, { hash: claim.hash, at: elapsed(), pending, fault });
         }
-        send(client, {
-          type: "submit-result", id: message.id, pane_id: message.pane_id, ok, ...(accepted ? { pending: accepted } : {}), ...(typedNow ? { typed_now: true as const } : {}), ...(code ? { code, message: text } : {}),
+        const frame = {
+          type: "submit-result" as const, id: message.id, pane_id: message.pane_id, ok, ...(accepted ? { pending: accepted } : {}), ...(typedNow ? { typed_now: true as const } : {}), ...(code ? { code, message: text } : {}),
           ...(ok && sendingAt ? { sending_at: sendingAt } : {}),
           ...(draft ? { draft } : {}), ...(!draft && typeof box === "string" ? { box } : {}),
-        });
+        };
+        // a message typed now is a turn the terminal driver keeps (FAP design 2.5): its id and receipt go with the answer
+        const fap = ok && !accepted && sendingAt && typedAgent ? chatSentThroughFap(message.pane_id, typedAgent, message.text, client.data.deviceId ?? "window", Date.parse(sendingAt)) : null;
+        send(client, fap ? { ...frame, turn_id: fap.turn_id, receipt: fap.receipt as Record<string, unknown> } : frame);
       };
       if (!Number.isSafeInteger(message.id) || typeof message.pane_id !== "string" || !message.pane_id
         || typeof message.text !== "string" || typeof message.payload !== "string") {
@@ -1700,6 +1713,8 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
                 const sendingAt = new Date().toISOString();
                 const typed = await dispatchPendingText(client, message.pane_id, text, lease!, context.identity, false, arrivedAt,
                   (working) => pending.typedAtOnce(message.pane_id, working), false, message.id, agentOnly, true, { uncertain: afterWriteFailure });
+                // typed at once, as a message sent at once is: its FAP turn goes with the answer (result)
+                if (typed.ok) typedAgent = context.identity.agent;
                 if (typed.ok || typed.code !== "pending_wait") return typed.ok ? { ...typed, sending_at: sendingAt } : typed;
                 waited = true;
               }
@@ -1778,6 +1793,7 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
             const receiptText = identity === null ? undefined : piReceiptText(identity, framed.text);
             const piAnchor = identity === null ? null : await preparePiReceipt(message.pane_id, identity).catch(() => null);
             sendingAt = new Date().toISOString();
+            typedAgent = current?.pane.agent ?? null;
             const turn = await submitText(message.pane_id, framed.text, framed.payload, arrivedAt, message.typed === true, () => authorizeSocket(client), message.clear_draft,
               draftConfirmations.get(client)?.get(message.pane_id), message.send_anyway === true, agentOnly, message.resend_id !== undefined, afterWriteFailure);
             // sent at once as a turn of Codex's thread: what is queued from here on waits for that turn's own end

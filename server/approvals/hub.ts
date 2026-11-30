@@ -266,6 +266,8 @@ export class ApprovalHub {
   private stopped = false;
   private readonly launches = new Map<string, Launch>();
   private readonly pending = new Map<string, Pending[]>();
+  /** the pane a held request moved to with its terminal (rebind), where it is no longer under the one it was held for */
+  private readonly paneOf = new Map<Pending, string>();
   /** each pane's agent's permission mode, as its hook last told */
   private readonly modes = new Map<string, ToldMode>();
   /** each pane's agent's session, as its hook last told, with the launch whose hook told it */
@@ -286,6 +288,8 @@ export class ApprovalHub {
     onContext?: (paneId: string, context: PaneContext | null) => void;
     /** what the hook runs, before its own arguments */
     relay?: readonly string[];
+    /** whether an agent of this kind started now gets its hook (a setting turns pi's off); unset: every adapter's does */
+    wanted?: (kind: string) => boolean;
   } = {}) {
     this.adapters = new Map(adapters.map((adapter) => [adapter.kind, adapter]));
     this.platform = options.platform ?? process.platform;
@@ -351,10 +355,10 @@ export class ApprovalHub {
     return this.adapters.has(kind);
   }
 
-  /** Whether the hook of an agent of this kind can answer an approval, not only tell. */
+  /** Whether the hook of an agent of this kind started now can answer an approval, not only tell: none while it is turned off (`wanted`). */
   answers(kind: string): boolean {
     const adapter = this.adapters.get(kind);
-    return adapter !== undefined && adapter.toldOnly !== true;
+    return adapter !== undefined && adapter.toldOnly !== true && this.options.wanted?.(kind) !== false;
   }
 
   /**
@@ -398,14 +402,14 @@ export class ApprovalHub {
 
   /**
    * `args` for an agent of `kind`, at `version`, started in `paneId` (in the folder `cwd`, where known), with its hook. Whatever ran in the pane before is
-   * forgotten. An agent with no adapter, a version it does not support or none, a hub that cannot listen, and an
-   * adapter that cannot add the hook leave `args` as they are.
+   * forgotten. An agent with no adapter, one whose hook is turned off (`wanted`), a version it does not support or none,
+   * a hub that cannot listen, and an adapter that cannot add the hook leave `args` as they are.
    */
   launchArgs(kind: string, paneId: string, args: readonly string[] | undefined, version: string | null, cwd: string | null = null): string[] | undefined {
     this.forget(paneId);
     const unchanged = args === undefined ? undefined : [...args];
     const adapter = this.adapters.get(kind);
-    if (this.stopped || adapter === undefined || version === null || !adapter.supports(version)) return unchanged;
+    if (this.stopped || adapter === undefined || this.options.wanted?.(kind) === false || version === null || !adapter.supports(version)) return unchanged;
     if (this.platform !== "win32" && Buffer.byteLength(this.address) > SOCKET_PATH_MAX) return unchanged;
     try {
       this.listen();
@@ -435,6 +439,27 @@ export class ApprovalHub {
     if (adapter.context !== undefined) this.contexts.set(paneId, { launch, seen: false });
     if (this.launches.size > LAUNCHES_MAX) this.dropLaunch(this.launches.keys().next().value!);
     return hooked;
+  }
+
+  /**
+   * Moves the launches made for `from` to the terminal `to`: FAP's terminal wire adds the hook before hc has run the
+   * agent, so it names the pane only once hc answered (server/agent-tools/drivers/terminal.ts).
+   */
+  rebind(from: string, to: string): void {
+    for (const launch of this.launches.values()) if (launch.paneId === from) launch.paneId = to;
+    // what the hook told before the address was known (its mode, its session) is the terminal's too
+    for (const told of [this.contexts, this.modes, this.sessions] as Map<string, unknown>[]) {
+      const value = told.get(from);
+      if (value !== undefined) { told.delete(from); told.set(to, value); }
+    }
+    // a request held before the terminal's address was known (a Codex server comes up beside its TUI) shows there now
+    const held = this.pending.get(from);
+    if (held !== undefined) {
+      this.pending.delete(from);
+      this.pending.set(to, [...this.pending.get(to) ?? [], ...held]);
+      for (const entry of held) this.paneOf.set(entry, to);
+      this.options.onHeld?.(to);
+    }
   }
 
   private receive(socket: Socket): void {
@@ -526,11 +551,13 @@ export class ApprovalHub {
       settle: (decision, answered) => {
         if (done) return;
         done = true;
-        const left = (this.pending.get(paneId) ?? []).filter((other) => other !== entry);
-        if (left.length) this.pending.set(paneId, left);
-        else this.pending.delete(paneId);
+        const pane = this.paneOf.get(entry) ?? paneId;
+        this.paneOf.delete(entry);
+        const left = (this.pending.get(pane) ?? []).filter((other) => other !== entry);
+        if (left.length) this.pending.set(pane, left);
+        else this.pending.delete(pane);
         reply(decision, answered);
-        this.options.onSettled?.(paneId);
+        this.options.onSettled?.(pane);
       },
     };
     this.pending.set(paneId, [...this.pending.get(paneId) ?? [], entry]);

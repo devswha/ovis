@@ -42,6 +42,7 @@ import { adoptPaneGrid, visibleTerminalInputBounds } from "./terminalViewport.ts
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
+import { beforeCursor, echoed, noteTyped } from "./sentHistory.ts";
 import { RESIZE_SETTLE_MS, RELEASE_AFTER_MS, IDLE_RELEASE_MS, RESUME_INPUT_WAIT_MS, VIEW_BUFFER_MAX, afterSwitch, dropViewChange, holdViews, inUse, keepsCoreGrid as keptCoreGrid, takeKeptCoreGrid, connectedSockets, plainError, releaseViews, setTerminalTimeout, CONTROL_CHARACTER } from "./paneTerminalShared.ts";
 import { copyOnSelect, herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
 import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type GhosttyFit, type TerminalFailure } from "./ghostty/terminal.ts";
@@ -1682,17 +1683,23 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         const rawArrow = typed.arrowModeEpoch !== undefined && typed.arrowModeEpoch !== null
           && typed.arrowModeEpoch === arrowModeEpoch && socket.typesArrows();
         if (typed.keys !== null && (typed.chord || !rawArrow)) {
-          if (socket.sendKeys(current, typed.keys, typed.typedAt)) return true;
+          if (socket.sendKeys(current, typed.keys, typed.typedAt)) { noteSentTyped(current, typed); return true; }
           // A named arrow that could not be sent must never fall through as its possibly stale CSI bytes.
           if (typed.arrowModeEpoch !== undefined) {
             retainTyped(current, typed, false);
             return false;
           }
         }
-        if (!typed.chord && !holdPendingTextRef.current && socket.sendInput(current, typed.input, typed.stop, typed.automatic === true, typed.secret, typed.typedAt)) return true;
+        if (!typed.chord && !holdPendingTextRef.current && socket.sendInput(current, typed.input, typed.stop, typed.automatic === true, typed.secret, typed.typedAt)) { noteSentTyped(current, typed); return true; }
         retainTyped(current, typed, false);
         return false;
       };
+      // the key bar's History keeps a line typed here once Enter sends it (sentHistory.ts); a mouse report is no typing
+      const noteSentTyped = (current: string, typed: Typed): void => {
+        if (typed.automatic !== true && !/^\x1b\[(<|M)/.test(typed.input)) noteTyped(machineId, paneStorageId(machineId, current), typed.input, typed.secret, onCursorLine);
+      };
+      // the line is on screen as Enter goes: a prompt that does not echo (a password) never shows it
+      const onCursorLine = (line: string): boolean => echoed(beforeCursor(term.buffer.active), line);
       // what the pane could not take: told, or held for review (`secretNow`: a masked prompt is on screen now)
       const retainTyped = (current: string, typed: Typed, secretNow: boolean): void => {
         if (typed.chord) {
@@ -2146,25 +2153,27 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
+        touchTravel += delta;
+        touchVelocity.add(event.timeStamp, touchTravel);
+        if (scrollsOwnHistory()) {
+          term.scrollPixels(delta);
+          return;
+        }
         // xterm sends herdr one report per wheel event however far it went, and herdr scrolls a
         // few lines per report: one line-mode wheel per that many rows of finger travel keeps a
         // swipe as far as a slow drag, and the text under the finger
         const { steps, rest } = wheelSteps(touchPixels + delta, cellHeight() * HERDR_MOUSE_SCROLL_LINES);
         touchPixels = rest;
-        touchTravel += delta;
-        touchVelocity.add(event.timeStamp, touchTravel);
         sendTouchWheels(steps);
       };
+      // history this terminal keeps itself (syncHistory) moves under the finger pixel by pixel, as a real
+      // wheel scrolls it: a wheel dispatched past xterm's viewport would type arrow keys to the program
+      const scrollsOwnHistory = (): boolean => (term.options.scrollback ?? 0) > 0 && !terminalScreen(term).alternate
+        && term.modes.mouseTrackingMode === "none" && !scrollableMirror() && !wheelStateRef.current.omoQuestion;
       const sendTouchWheels = (steps: number): void => {
         if (steps === 0) return;
         if (scrollableMirror() || wheelStateRef.current.omoQuestion) {
           lineScroll.current?.(-steps * HERDR_MOUSE_SCROLL_LINES);
-          return;
-        }
-        // history this terminal keeps itself (syncHistory) scrolls here, as a real wheel scrolls it: the
-        // wheel dispatched below lands past xterm's viewport, which would type arrow keys to the program
-        if ((term.options.scrollback ?? 0) > 0 && !terminalScreen(term).alternate && term.modes.mouseTrackingMode === "none") {
-          term.scrollLines(steps * HERDR_MOUSE_SCROLL_LINES);
           return;
         }
         const target = term.element ?? host;
@@ -2235,6 +2244,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             if (!current()) {
               delete host.dataset.touchFling;
               return false;
+            }
+            if (scrollsOwnHistory()) {
+              term.scrollPixels(pixels);
+              return true;
             }
             const { steps, rest } = wheelSteps(left + pixels, cellHeight() * HERDR_MOUSE_SCROLL_LINES);
             left = rest;
