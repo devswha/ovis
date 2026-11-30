@@ -65,7 +65,8 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
   const facts = bridgeFacts ?? healthFacts;
   const served = facts?.serving ?? runtime;
   const known = served === runtime ? version : null;
-  const move = <RuntimeMove key="move" bootId={bootId} hidden={restarting !== null} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} />;
+  const [moveOffered, setMoveOffered] = useState(false);
+  const move = <RuntimeMove key="move" bootId={bootId} hidden={restarting !== null} onOffered={setMoveOffered} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} />;
   if (restarting !== null) {
     return (
       <SettingsGroup title={title ?? t("Terminal runtime")} section="runtime">
@@ -82,7 +83,7 @@ export function RuntimeFacts({ title, version, runtime, core, facts: healthFacts
     : facts?.fallback === "no_alt_runtime" ? t("alt-runtime was chosen here, but this Ovis cannot start it, so herdr TUI is shown.")
     : facts?.locked === "env" ? t("OVIS_RUNTIME in Ovis's environment decides which terminals this PC shows; change it there to switch.")
     // where the OS does not serve herdr-core, setting OVIS_RUNTIME=herdr-core would stop Ovis: no how-to
-    : target !== null || onCore || !core?.version || facts?.locked === "platform" ? null
+    : target !== null || onCore || !core?.version || facts?.locked === "platform" || moveOffered ? null
     : <span>{t("The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.", { version: core.version })} <ExternalLink kind="link" className="settings-link" href={RUNTIME_HELP}>{t("How to switch")}</ExternalLink></span>;
   const toCore = target === "herdr-core";
   const coreInstalled = core?.version != null;
