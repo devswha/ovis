@@ -9,7 +9,7 @@ import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import type { InputRowState } from "./inputRow.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
-import { noteSentLine, noteTyped } from "./sentHistory.ts";
+import { forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
@@ -169,9 +169,10 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     consumeModifiers();
     const releaseSubmit = submitRetention?.retain(pane);
     term.scrollToBottom();
+    forgetTyped(paneStorageId(machineId, pane));
     return sent.then((result) => {
       if (!result.ok) return submitNote(result.code, result.message);
-      noteSentLine(machineId, paneStorageId(machineId, pane), text);
+      rememberOnceEchoed(term, machineId, text);
       return true;
     }).finally(() => {
       releaseSubmit?.();

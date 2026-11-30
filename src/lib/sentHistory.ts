@@ -1,4 +1,5 @@
 import { looksLikeKey } from "../../shared/secret-prompt.ts";
+import type { ScreenRows } from "./terminalScreen.ts";
 
 /**
  * What the person sent to a PC's terminals from this device, newest first, for the key bar's History
@@ -9,9 +10,11 @@ import { looksLikeKey } from "../../shared/secret-prompt.ts";
  * - On this device only (localStorage), never sent to the server or another device.
  * - At most SENT_HISTORY_MAX lines a PC, the same line kept once, at its newest place; a line longer
  *   than SENT_HISTORY_LINE_MAX is not kept.
- * - Never a password: a line typed straight in is kept only when the terminal shows it on the
- *   cursor's line as Enter goes (a password prompt does not echo, whether or not it is recognised),
- *   and never while a masked prompt is recognised (the typing path's `secret`); nothing through the
+ * - Never a password: a line is kept only when the terminal shows it echoed, at the end of a
+ *   line (`echoed`): a line typed straight in on the cursor's line as Enter goes, a line sent from
+ *   the input line on the screen once the terminal has drawn it. A password prompt does not echo,
+ *   whether or not it is recognised; a password that is part of the prompt's own words is not at
+ *   its end. Never while a masked prompt is recognised (the typing path's `secret`); nothing through the
  *   secret field, which never reaches these calls; no line that looks like an API key or token
  *   (looksLikeKey, as the input line's own draft).
  * - A line starting with a space is not kept, as a shell's history leaves it out (ignorespace).
@@ -154,6 +157,56 @@ export function foldTyped(line: TypedLine, data: string, secret: boolean): { lin
   return { line: { text, known }, ended };
 }
 
+/** the screen's lines from its top to the cursor's, the rows a long line wrapped onto joined to it */
+export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getLine">): string[] {
+  const lines: string[] = [];
+  for (let row = buffer.baseY; row <= buffer.baseY + buffer.cursorY; row += 1) {
+    const line = buffer.getLine(row);
+    const text = line?.translateToString(true) ?? "";
+    if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines;
+}
+
+/**
+ * `text` is what `line` shows at its end, after a prompt or a space: an echoed command ("$ git
+ * status"), or one in an agent's input box, whose border may follow. A prompt's own words
+ * ("password for devswha:") never end in what was typed at it.
+ */
+export function echoed(line: string, text: string): boolean {
+  const probe = text.trim().split("\n").at(-1)!.trim();
+  if (probe === "") return false;
+  const shown = line.replace(/[\s\u2500-\u257f|]+$/u, "");
+  const at = shown.length - probe.length;
+  if (at < 0 || !shown.endsWith(probe)) return false;
+  return at === 0 || /[\s>$#%:\u276f\u203a]/u.test(shown[at - 1]!);
+}
+
+/** how long a line sent from the input line may take to show on the terminal before History lets it go */
+export const SENT_ECHO_WAIT_MS = 2_000;
+
+interface EchoingTerminal {
+  readonly buffer: { readonly active: Pick<ScreenRows, "baseY" | "cursorY" | "getLine"> };
+  onWriteParsed(listener: () => void): { dispose(): void };
+}
+
+/**
+ * A line sent from the input line is kept once the terminal shows it echoed: a password sent at a
+ * prompt not recognised as one never shows, so it is not kept.
+ */
+export function rememberOnceEchoed(term: EchoingTerminal, machine: string, text: string): void {
+  const keep = (): boolean => {
+    if (!screenLines(term.buffer.active).some((line) => echoed(line, text))) return false;
+    rememberSent(machine, text);
+    return true;
+  };
+  if (keep()) return;
+  const stop = (): void => { watch.dispose(); clearTimeout(timer); };
+  const watch = term.onWriteParsed(() => { if (keep()) stop(); });
+  const timer = setTimeout(stop, SENT_ECHO_WAIT_MS);
+}
+
 const typed = new Map<string, TypedLine>();
 
 /**
@@ -166,8 +219,7 @@ export function noteTyped(machine: string, owner: string, data: string, secret: 
   for (const text of ended) if (shown(text.trim())) rememberSent(machine, text);
 }
 
-/** a line sent whole from the input line: kept, and what was typed straight before it is let go */
-export function noteSentLine(machine: string, owner: string, text: string): void {
+/** a line sent whole from the input line: what was typed straight in before it is let go */
+export function forgetTyped(owner: string): void {
   typed.delete(owner);
-  rememberSent(machine, text);
 }

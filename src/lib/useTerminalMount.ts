@@ -42,7 +42,7 @@ import { adoptPaneGrid, visibleTerminalInputBounds } from "./terminalViewport.ts
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
-import { noteTyped } from "./sentHistory.ts";
+import { echoed, noteTyped, screenLines } from "./sentHistory.ts";
 import { RESIZE_SETTLE_MS, RELEASE_AFTER_MS, IDLE_RELEASE_MS, RESUME_INPUT_WAIT_MS, VIEW_BUFFER_MAX, afterSwitch, dropViewChange, holdViews, inUse, keepsCoreGrid as keptCoreGrid, takeKeptCoreGrid, connectedSockets, plainError, releaseViews, setTerminalTimeout, CONTROL_CHARACTER } from "./paneTerminalShared.ts";
 import { copyOnSelect, herdrUiKnown, loadHerdrUi } from "./herdrUi.ts";
 import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type GhosttyFit, type TerminalFailure } from "./ghostty/terminal.ts";
@@ -1699,16 +1699,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (typed.automatic !== true && !/^\x1b\[(<|M)/.test(typed.input)) noteTyped(machineId, paneStorageId(machineId, current), typed.input, typed.secret, onCursorLine);
       };
       // the line is on screen as Enter goes: a prompt that does not echo (a password) never shows it
-      const onCursorLine = (line: string): boolean => {
-        const buffer = term.buffer.active;
-        let row = buffer.baseY + buffer.cursorY;
-        let shown = buffer.getLine(row)?.translateToString(true) ?? "";
-        while (row > 0 && buffer.getLine(row)?.isWrapped) {
-          row -= 1;
-          shown = (buffer.getLine(row)?.translateToString(false) ?? "") + shown;
-        }
-        return shown.includes(line);
-      };
+      const onCursorLine = (line: string): boolean => echoed(screenLines(term.buffer.active).at(-1) ?? "", line);
       // what the pane could not take: told, or held for review (`secretNow`: a masked prompt is on screen now)
       const retainTyped = (current: string, typed: Typed, secretNow: boolean): void => {
         if (typed.chord) {
