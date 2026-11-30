@@ -54,7 +54,7 @@ import { quickReplyButtons, secretFieldOn, useSettings } from "../lib/settings.t
 import { createDoubleTap } from "../lib/doubleTap.ts";
 import { keyBarLayoutOf, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
 import { readTerminalDraft, TERMINAL_LINE_LIMIT, writeTerminalDraft } from "../lib/terminalDraft.ts";
-import { clearSentHistory, sentHistory, subscribeSentHistory } from "../lib/sentHistory.ts";
+import { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "../lib/sentHistory.ts";
 import { KeyBarMic } from "./KeyBarMic.tsx";
 import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
@@ -777,11 +777,12 @@ export function PaneTerminal({
       writeTerminalDraft(owner, (readTerminalDraft(owner) + clean).slice(0, TERMINAL_LINE_LIMIT));
     }, () => setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")));
   }, [floatingBar, machineId, pasteIntoLine, t, toggleDirect]);
-  // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
-  // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
   // the key bar's History and text keys: text put into the input line, opened for it when typing goes
   // straight to the terminal, after what the line already holds; nothing is sent
   const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
+  // lines are kept only while the bar has a History key to bring them back
+  const historyKey = settings.keyBarItems.some((item) => item.type === "panel" && item.panel === "history");
+  useEffect(() => { setSentHistoryRecording(historyKey); }, [historyKey]);
   const putInLine = useCallback((text: string) => {
     const pane = paneRef.current;
     if (pane === null || secretActiveRef.current) return;
@@ -798,6 +799,8 @@ export function PaneTerminal({
     if (typed === false) setInputError(t("Not sent. Reconnect and try again."));
     else void typed.then((result) => { if (result !== true) setInputError(result); });
   }, [insertTerminalText, putInLine, sendReply, t]);
+  // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
+  // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
   const holdDictation = useCallback((text: string, owner: string) => {
     const pane = paneRef.current;
     if (pane !== null && owner === paneStorageId(machineId, pane) && secretActiveRef.current) return;

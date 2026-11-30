@@ -3,6 +3,7 @@ import type { BrowserContext, CDPSession, Locator, Page } from "playwright-core"
 import { KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../src/lib/keyBar.ts";
 import panes from "../site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
+import { shownRows } from "./shown-rows.ts";
 
 // The phone key bar's pinned mic and keyboard control beside the row that scrolls, the History key and
 // a text key of the person's own, on the disposable demo (loopback only, no herdr, no real terminal).
@@ -39,19 +40,19 @@ async function centerOf(key: Locator): Promise<Point> {
   return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
 }
 
-async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[]): Promise<Page> {
+async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[], pane: string = panes.api): Promise<Page> {
   await context.addInitScript(({ pane, items, main }) => {
     if (sessionStorage.getItem("seeded") !== null) return;
     sessionStorage.setItem("seeded", "1");
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: "direct", keyBarItems: main }));
     localStorage.setItem("ovis:key-bar", JSON.stringify({ items, custom: null, history: true }));
     localStorage.setItem(`ovis:view:${pane}`, "terminal");
-  }, { pane: panes.api, items, main: plain(items) });
+  }, { pane, items, main: plain(items) });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("close", () => assert.deepEqual(errors, [], "no page errors"));
-  await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
+  await page.goto(`${baseUrl}?pane=${encodeURIComponent(pane)}`);
   await page.locator(".conn-live").waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar .key[data-key="Escape"]')?.disabled === false, undefined, { timeout: 5_000 });
   return page;
@@ -104,11 +105,20 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     if (evidence) await page.screenshot({ path: `${evidence}/key-bar-lean-scrolled-360.png` });
     console.log("PASS a swipe scrolls the row, sends no key, and leaves the pinned control in place");
 
-    // 2. History: a line typed straight in and sent comes back into the input line, unsent
+  } finally {
+    await lean.close();
+  }
+
+  // 2. History, on the demo's shell (it echoes what is typed): a line typed straight in and sent
+  // comes back into the input line, unsent
+  const shell = await newContext(phone);
+  try {
+    const page = await openPane(shell, baseUrl, KEY_BAR_LEAN_ITEMS, panes.shell);
+    const row = page.locator(".key-bar.is-floating .key-bar-row");
     await page.locator(".xterm-helper-textarea").focus();
-    // the Escape above left that line unknown: Enter starts a fresh one
-    await page.keyboard.press("Enter");
     await page.keyboard.type("echo round2");
+    // History keeps a typed line only once the terminal shows it: Enter waits for the echo
+    await page.locator(shownRows(), { hasText: "echo round2" }).waitFor({ timeout: 5_000 });
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => localStorage.getItem("ovis:sent-history")?.includes("echo round2") === true, undefined, { timeout: 5_000 });
     const history = row.locator('.key[data-key="panel:history"]');
@@ -134,7 +144,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:sent-history")), "[]", "Clear history leaves nothing stored");
     console.log("PASS Clear history empties the list and its storage");
   } finally {
-    await lean.close();
+    await shell.close();
   }
 
   // 3. A text key of the person's own types its text into the terminal

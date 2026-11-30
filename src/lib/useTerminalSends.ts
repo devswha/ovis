@@ -193,7 +193,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     return sent.then((result) => {
       if (!result.ok) return insertNote(result.code, result.message);
       // typed into the line being typed straight in: its Enter keeps it with the rest (sentHistory.ts)
-      noteTyped(machineId, paneStorageId(machineId, pane), text, false);
+      noteTyped(machineId, paneStorageId(machineId, pane), text, false, () => false);
       return true;
     }).finally(() => {
       releaseInsert?.();

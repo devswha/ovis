@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { clearSentHistory, foldTyped, noteSentLine, noteTyped, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
+import { clearSentHistory, foldTyped, noteSentLine, noteTyped, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, setSentHistoryRecording, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
 
 const fresh: TypedLine = { text: "", known: true };
 const typeAll = (chunks: string[], secret = false): string[] => {
@@ -22,6 +22,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => records.set(key, value),
     removeItem: (key: string) => records.delete(key),
   } } });
+  setSentHistoryRecording(true);
 });
 afterEach(() => { Reflect.deleteProperty(globalThis, "window"); });
 
@@ -29,7 +30,7 @@ describe("sent history", () => {
   it("keeps lines newest first, once each, per PC", () => {
     rememberSent("pc-a", "ls");
     rememberSent("pc-a", "git status");
-    rememberSent("pc-a", "  ls  ");
+    rememberSent("pc-a", "ls  ");
     rememberSent("pc-b", "make");
     expect(sentHistory("pc-a")).toEqual(["ls", "git status"]);
     expect(sentHistory("pc-b")).toEqual(["make"]);
@@ -43,10 +44,18 @@ describe("sent history", () => {
     expect(lines.at(-1)).toBe("echo 5");
   });
 
-  it("never keeps a blank line, an over-long one, or one shaped like an API key", () => {
+  it("never keeps a blank line, one starting with a space, an over-long one, or one shaped like an API key", () => {
     rememberSent("pc", "   ");
+    rememberSent("pc", " export SECRET=hunter2");
     rememberSent("pc", "x".repeat(SENT_HISTORY_LINE_MAX + 1));
     rememberSent("pc", "export OPENAI_API_KEY=sk-proj-Abc123Def456Ghi789Jkl012Mno345");
+    expect(sentHistory("pc")).toEqual([]);
+  });
+
+  it("keeps nothing while the key bar has no History key", () => {
+    setSentHistoryRecording(false);
+    rememberSent("pc", "ls");
+    noteSentLine("pc", "pc:w1:p1", "pwd");
     expect(sentHistory("pc")).toEqual([]);
   });
 
@@ -98,13 +107,26 @@ describe("a line typed straight into the terminal", () => {
   });
 
   it("goes to the PC's history from the typing path and the input line", () => {
-    noteTyped("pc", "pc:w1:p1", "make test", false);
-    noteTyped("pc", "pc:w1:p1", "\r", false);
-    noteTyped("pc", "pc:w1:p2", "secret", true);
-    noteTyped("pc", "pc:w1:p2", "\r", true);
-    noteTyped("pc", "pc:w1:p3", "half typ", false);
+    const shown = (): boolean => true;
+    noteTyped("pc", "pc:w1:p1", "make test", false, shown);
+    noteTyped("pc", "pc:w1:p1", "\r", false, shown);
+    noteTyped("pc", "pc:w1:p2", "secret", true, shown);
+    noteTyped("pc", "pc:w1:p2", "\r", true, shown);
+    noteTyped("pc", "pc:w1:p3", "half typ", false, shown);
     noteSentLine("pc", "pc:w1:p3", "from the line");
-    noteTyped("pc", "pc:w1:p3", "\r", false);
+    noteTyped("pc", "pc:w1:p3", "\r", false, shown);
     expect(sentHistory("pc")).toEqual(["from the line", "make test"]);
+  });
+
+  it("keeps a typed line only when the terminal echoes it, so a password at a prompt not recognised is not kept", () => {
+    // `su` in a Korean locale asks `암호:`, which the masked-prompt check does not know: typing is not secret
+    const screen = { line: "암호: " };
+    const shown = (line: string): boolean => screen.line.includes(line);
+    noteTyped("pc", "pc:w1:p1", "hunter2", false, shown);
+    noteTyped("pc", "pc:w1:p1", "\r", false, shown);
+    screen.line = "$ git status";
+    noteTyped("pc", "pc:w1:p1", "git status", false, shown);
+    noteTyped("pc", "pc:w1:p1", "\r", false, shown);
+    expect(sentHistory("pc")).toEqual(["git status"]);
   });
 });

@@ -9,9 +9,13 @@ import { looksLikeKey } from "../../shared/secret-prompt.ts";
  * - On this device only (localStorage), never sent to the server or another device.
  * - At most SENT_HISTORY_MAX lines a PC, the same line kept once, at its newest place; a line longer
  *   than SENT_HISTORY_LINE_MAX is not kept.
- * - Never a password: nothing typed while a masked prompt shows (the typing path's `secret`), nor
- *   anything through the secret field, which never reaches these calls, nor a line that looks like
- *   an API key or token (looksLikeKey, as the input line's own draft).
+ * - Never a password: a line typed straight in is kept only when the terminal shows it on the
+ *   cursor's line as Enter goes (a password prompt does not echo, whether or not it is recognised),
+ *   and never while a masked prompt is recognised (the typing path's `secret`); nothing through the
+ *   secret field, which never reaches these calls; no line that looks like an API key or token
+ *   (looksLikeKey, as the input line's own draft).
+ * - A line starting with a space is not kept, as a shell's history leaves it out (ignorespace).
+ * - Kept only while the key bar has a History key: taking the key away stops it.
  */
 export const SENT_HISTORY_STORAGE_KEY = "ovis:sent-history";
 export const SENT_HISTORY_MAX = 50;
@@ -57,8 +61,13 @@ function writeAll(all: Stored[]): void {
   for (const listener of listeners) listener();
 }
 
-/** the line as kept, or null when it is not kept: blank, too long, or shaped like a key */
+let recording = true;
+/** whether lines are kept: on while the key bar has a History key (PaneTerminal) */
+export function setSentHistoryRecording(on: boolean): void { recording = on; }
+
+/** the line as kept, or null when it is not kept: blank, starting with a space, too long, or shaped like a key */
 function keepable(text: string): string | null {
+  if (/^[ \t]/.test(text)) return null;
   const line = text.trim();
   if (line === "" || line.length > SENT_HISTORY_LINE_MAX || looksLikeKey(line)) return null;
   return line;
@@ -81,7 +90,7 @@ export function sentHistory(machine: string): readonly string[] {
 }
 
 export function rememberSent(machine: string, text: string): void {
-  const line = keepable(text);
+  const line = recording ? keepable(text) : null;
   if (line === null) return;
   const all = readAll();
   const previous = all.find((entry) => entry.machine === machine)?.lines ?? [];
@@ -147,11 +156,14 @@ export function foldTyped(line: TypedLine, data: string, secret: boolean): { lin
 
 const typed = new Map<string, TypedLine>();
 
-/** what was typed straight into `owner` (paneStorageId) of `machine`; a line Enter ends is kept */
-export function noteTyped(machine: string, owner: string, data: string, secret: boolean): void {
+/**
+ * What was typed straight into `owner` (paneStorageId) of `machine`. A line Enter ends is kept only
+ * when `shown` finds it on the terminal's cursor line: what does not echo there (a password) is not.
+ */
+export function noteTyped(machine: string, owner: string, data: string, secret: boolean, shown: (line: string) => boolean): void {
   const { line, ended } = foldTyped(typed.get(owner) ?? { text: "", known: true }, data, secret);
   typed.set(owner, line);
-  for (const text of ended) rememberSent(machine, text);
+  for (const text of ended) if (shown(text.trim())) rememberSent(machine, text);
 }
 
 /** a line sent whole from the input line: kept, and what was typed straight before it is let go */

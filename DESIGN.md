@@ -6008,9 +6008,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   terminal and ended with Enter, followed as they are typed and let go when an arrow, Tab, Escape
   or a multi-line paste may have changed them. Per PC, not per pane (a pane's id goes when it
   closes); in `localStorage` only, never sent to the server; at most 50 a PC, each line once at
-  its newest place, a line over 1,000 characters not kept. Never a password: nothing typed while a
-  masked prompt shows, nothing through the secret field, no line shaped like a key
-  (`looksLikeKey`). A tap puts the line in the input line, opening it when typing goes straight to
+  its newest place, a line over 1,000 characters not kept. Never a password: a typed line is kept
+  only when the terminal shows it on the cursor's line as Enter goes (a password prompt does not
+  echo, recognised or not), nothing while a masked prompt is recognised, nothing through the secret
+  field, no line shaped like a key (`looksLikeKey`). A line starting with a space is not kept (a
+  shell's ignorespace), and nothing is kept while the bar has no History key. A tap puts the line in the input line, opening it when typing goes straight to
   the terminal, after what the line holds; nothing is sent. **Clear history** at the list's end
   forgets the PC's lines.
 - The editor adds keys of the person's own, up to 64 keys in all: a **Text key** (text on one

@@ -1696,7 +1696,18 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       // the key bar's History keeps a line typed here once Enter sends it (sentHistory.ts); a mouse report is no typing
       const noteSentTyped = (current: string, typed: Typed): void => {
-        if (typed.automatic !== true && !/^\x1b\[(<|M)/.test(typed.input)) noteTyped(machineId, paneStorageId(machineId, current), typed.input, typed.secret);
+        if (typed.automatic !== true && !/^\x1b\[(<|M)/.test(typed.input)) noteTyped(machineId, paneStorageId(machineId, current), typed.input, typed.secret, onCursorLine);
+      };
+      // the line is on screen as Enter goes: a prompt that does not echo (a password) never shows it
+      const onCursorLine = (line: string): boolean => {
+        const buffer = term.buffer.active;
+        let row = buffer.baseY + buffer.cursorY;
+        let shown = buffer.getLine(row)?.translateToString(true) ?? "";
+        while (row > 0 && buffer.getLine(row)?.isWrapped) {
+          row -= 1;
+          shown = (buffer.getLine(row)?.translateToString(false) ?? "") + shown;
+        }
+        return shown.includes(line);
       };
       // what the pane could not take: told, or held for review (`secretNow`: a masked prompt is on screen now)
       const retainTyped = (current: string, typed: Typed, secretNow: boolean): void => {
