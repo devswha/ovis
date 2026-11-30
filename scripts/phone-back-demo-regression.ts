@@ -11,7 +11,7 @@ import type { Browser, Page } from "playwright-core";
 import panes from "../site/demo/fixtures/panes.json";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
-import { openOtherWay, openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 
 type Screen = { label: string; width: number; height: number };
 type Entry = { taps: number; keys: string };
@@ -238,9 +238,10 @@ await withDemoBrowser({ tempPrefix: "ovis-phone-back-demo-", prefix: "/" }, asyn
       await drawerOpen(page);
       await page.locator(".sidebar-footer-settings").tap();
       const settings = page.locator(".settings-dialog");
-      // the ways to add a PC are PCs & devices' Tailscale · SSH fold, under its Other PCs
       await openSettingsPage(page, "PCs & devices");
-      const connect = await openOtherWay(page, "ssh");
+      await settings.getByRole("button", { name: "Add a connection", exact: true }).tap();
+      const connect = page.getByRole("dialog", { name: "Add a connection", exact: true });
+      await connect.locator('.connect-tabs [data-tab="ssh"]').tap();
       await connect.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
       await connect.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).tap();
       const addPc = page.locator("dialog.machine-dialog");

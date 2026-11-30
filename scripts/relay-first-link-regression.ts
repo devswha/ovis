@@ -198,9 +198,11 @@ async function pcPageAt(browser: Browser, origin: string, size: (typeof WIDTHS)[
     throw error;
   }
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  // the relay is This PC's own card, first on PCs & devices
   await openSettingsPage(page, "PCs & devices");
-  const part = page.locator('.settings-dialog [data-section="connect"] [data-tab-panel="relay"] [data-testid="connect-account-qr"]');
+  await page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
+  await sheet.locator('.connect-tabs [data-tab="relay"]').click();
+  const part = sheet.locator('[data-tab-panel="relay"] [data-testid="connect-account-qr"]');
   // the PC the QR code names, from the offer it answers
   const offered = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/relay/offer" && response.ok());
   const listedBefore = new Set(fake.pcs(ACCOUNT).map((pc) => pc.server_id));

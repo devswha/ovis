@@ -253,7 +253,9 @@ await withDemoBrowser({ tempPrefix: "herdr-new-session-skills-", afterTransport:
     await openChat(page, url);
     const dialog = await openDialog(page);
     await pickAgent(page, dialog, "Oh My Pi");
-    assert.equal(await dialog.getByLabel("Model").count(), 0, "no model field for an agent whose launch takes none");
+    // Oh My Pi's launch takes a model and no effort level: a model field, no effort choice
+    assert.equal(await dialog.getByLabel("Model").count(), 1, "a model field for an agent whose launch takes one");
+    assert.equal(await dialog.locator("#new-session-effort").count(), 0, "no effort choice for an agent whose launch takes none");
     await dialog.getByLabel("First message").fill("Reconnect me");
     await page.evaluate(() => { (window as unknown as QaWindow).qaHoldAgentReady = true; });
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
@@ -339,7 +341,9 @@ await withDemoBrowser({ tempPrefix: "herdr-new-session-skills-", afterTransport:
     await page.screenshot({ path: join(evidence, "desktop-light-invalid-model.png") });
     await pickAgent(page, dialog, "Oh My Pi");
     await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>(".new-session-modal .btn-primary")?.disabled ?? true));
-    assert.equal(await dialog.getByLabel("Model").count(), 0, "the choices the next agent's launch does not take are dropped with it");
+    // Oh My Pi's launch takes a model of its own and no effort or Ultracode: Claude Code's choices are dropped with it
+    assert.equal(await dialog.getByLabel("Model").inputValue(), "", "the next agent's model field starts empty, not with the refused name");
+    assert.equal(await dialog.locator("#new-session-effort").count(), 0, "the choices the next agent's launch does not take are dropped with it");
     assert.equal(await dialog.getByRole("switch", { name: "Ultracode" }).count(), 0);
     await pickAgent(page, dialog, "Claude Code");
     assert.equal(await dialog.getByLabel("Model").inputValue(), "", "dropped, not kept for later");

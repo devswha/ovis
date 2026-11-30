@@ -331,7 +331,10 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("effort");
       const found = dialog.getByRole("region", { name: "Search results", exact: true });
       await found.locator("[data-section='agent-models'] #settings-codex-launch-model").waitFor();
-      assert.deepEqual(await found.locator("[data-section='agent-models'] .settings-row .settings-label").allTextContents(), ["Claude Code", "Codex"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
+      // Models lists, after Claude Code and Codex, every catalog agent whose launch takes a model; "effort" finds those
+      // with an effort select (agentLaunchMode.ts CAPABILITIES), in the catalog's order
+      assert.deepEqual(await found.locator("[data-section='agent-models'] .settings-row .settings-label").allTextContents(),
+        ["Claude Code", "Codex", "GitHub Copilot", "Antigravity", "Command Code", "Hermes"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
       await closeSettings(page);
 
       await page.goto(`${url}?settings=chat&section=chat-more`);
@@ -496,7 +499,7 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
       }), service);
       await openSettings(page);
       await openSettingsPage(page, "PCs & devices");
-      const list = page.locator("[data-section='environments'] .my-pcs");
+      const list = page.locator("[data-section='devices'] .my-pcs");
       const accountRows = list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ });
       await accountRows.nth(1).waitFor();
       assert.deepEqual(await accountRows.locator(".devices-kind").allTextContents(), ["PC", "PC"], `each account PC is marked PC (${width}px, ${theme})`);
@@ -520,9 +523,8 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         return { inside, overflow: row.scrollWidth - row.clientWidth, inView: box.right <= document.documentElement.clientWidth + 0.5 };
       }));
       assert.deepEqual(fit, Array.from({ length: 2 }, () => ({ inside: true, overflow: 0, inView: true })), `the account's PC rows fit the list (${width}px, ${theme})`);
-      // PCs & devices lists the PCs first, then the account
       const accountTop = (await page.locator("[data-section='account']").boundingBox())!.y;
-      assert.ok(accountTop > (await page.locator("[data-section='environments']").boundingBox())!.y, `the Account group follows the PC list (${width}px, ${theme})`);
+      assert.ok(accountTop < (await page.locator("[data-section='devices']").boundingBox())!.y, `the Account group sits above the device list (${width}px, ${theme})`);
       if (process.env.UI_EVIDENCE_DIR) {
         await list.scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `account-pcs-${width}-${theme}.png`), animations: "disabled" });
@@ -618,10 +620,14 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${name}-${width}.png`), animations: "disabled" });
           };
           if (!signedIn) {
-            // signed out, PCs & devices draws no account card: This PC's relay card is where this page signs in
-            await page.locator("[data-section='environments']").waitFor();
+            // signed out, the page draws no account card: Add a connection's relay tab is where this page signs in
+            const add = page.locator("[data-section='devices']").getByRole("button", { name: "Add a connection", exact: true });
+            await add.waitFor();
             assert.equal(await account.count(), 0, `signed out, PCs & devices has no account card (${width}px)`);
-            account = page.locator(".settings-body:not([hidden]) [data-section='connect']").getByTestId("connect-signin");
+            await add.click();
+            const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
+            await sheet.locator('.connect-tabs [data-tab="relay"]').click();
+            account = sheet.getByTestId("connect-signin");
             const buttons = account.locator(".account-provider");
             if (offered.length === 2) {
               await buttons.nth(1).waitFor();

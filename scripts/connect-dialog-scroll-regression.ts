@@ -51,17 +51,8 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     await openPhoneSettings(page, `http://127.0.0.1:${server.port}`);
-    // PCs & devices draws the ways in its page; the sheet is what a search of Settings opens them in
+    await page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: "Add a connection", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-    const openSheet = async (): Promise<void> => {
-      const search = page.locator(".settings-dialog").getByRole("searchbox", { name: "Search settings", exact: true });
-      // a phone shows the search on Settings' list, one Back away from a page
-      if (await search.count() === 0) await page.locator(".settings-dialog").getByRole("button", { name: "Back to settings", exact: true }).click();
-      await search.fill("Add a connection");
-      await page.locator(".settings-dialog").getByRole("region", { name: "Search results", exact: true }).getByRole("button", { name: "Add a connection", exact: true }).click();
-      await sheet.waitFor();
-    };
-    await openSheet();
     const tailscaleTab = sheet.locator('[data-tab-panel="tailscale"]');
     for (const name of ["tailscale", "ssh", "relay"] as const) {
       await sheet.locator(`.connect-tabs [data-tab="${name}"]`).click();
@@ -107,12 +98,6 @@ export async function checkConnectDialogScroll(browser: Browser): Promise<void> 
     await tailscaleTab.locator(".connect-found-detail").filter({ hasText: opens }).waitFor();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      // a phone's Settings draws its search results anew, without the sheet a desktop's search opened
-      if (await sheet.count() === 0) {
-        await openSheet();
-        await sheet.locator('.connect-tabs [data-tab="tailscale"]').click();
-        await tailscaleTab.locator(".connect-found-detail").filter({ hasText: opens }).waitFor();
-      }
       await page.waitForFunction(() => document.querySelector(".connect-phone-dialog")?.getAnimations().length === 0);
       assert.deepEqual(await cut(), [], `at ${width} px every row's second line is whole`);
       const [name, detail] = await Promise.all([".connect-found-name", ".connect-found-detail"].map((part) => tailscaleTab.locator(".connect-found-row").first().locator(part).boundingBox()));

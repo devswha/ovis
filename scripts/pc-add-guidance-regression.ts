@@ -10,7 +10,7 @@ import { RelayService } from "../server/relay/service.ts";
 import { startBunRelay } from "../relay/bun.ts";
 import { FakeAccountService } from "../shared/account-service-fake.ts";
 import { chromePath } from "./chrome-path.ts";
-import { openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage, sheetRisen } from "./settings-page.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pc-add-guidance-"));
 const evidence = process.env["UI_EVIDENCE_DIR"];
@@ -54,9 +54,11 @@ try {
       await page.goto(base, { waitUntil: "domcontentloaded" });
       await page.locator(".conn-live").waitFor({ state: "attached" });
       await page.keyboard.press("ControlOrMeta+Shift+Comma");
-      // the relay is This PC's own card, first on PCs & devices
       await openSettingsPage(page, language === "en" ? "PCs & devices" : "PC와 기기", language === "en" ? "Back to settings" : "설정으로 돌아가기");
-      const sheet = page.locator('.settings-dialog [data-section="connect"]');
+      await page.locator('.settings-dialog [data-section="devices"]').getByRole("button", { name: language === "en" ? "Add a connection" : "연결 추가", exact: true }).click();
+      const sheet = page.locator(".connect-phone-dialog");
+      await sheetRisen(page, ".connect-phone-dialog");
+      await sheet.locator('.connect-tabs [data-tab="relay"]').click();
       // signed out of a PC in an account: the sign-in alone, no line above it and never the Add from account prompt (owner, 0.5.10)
       const signin = sheet.getByTestId("connect-signin");
       const provider = signin.getByRole("button", { name: /GitHub/ });

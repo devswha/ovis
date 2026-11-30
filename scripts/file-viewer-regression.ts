@@ -8,7 +8,7 @@ import { chromium, errors as playwrightErrors, type BrowserContext, type Locator
 import { createServer } from "../server/index.ts";
 import { forgetPageMedia, PAGE_MEDIA_LIFETIME_MS, pageFileHooks, pageMediaResponse } from "../server/file-view.ts";
 import { herdrRpc, workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
-import { openOtherWay, openSettingsPage } from "./settings-page.ts";
+import { openSettingsPage } from "./settings-page.ts";
 
 /**
  * Opens Settings from the keyboard with no pointer resting where it draws a row. A mouse left by an earlier click on a
@@ -522,9 +522,10 @@ try {
   await openSettingsByKeys(page);
   const settingsOverPreview = page.getByRole("dialog", { name: "Settings", exact: true });
   await settingsOverPreview.waitFor();
-  // the ways to add a PC are PCs & devices' Tailscale · SSH fold, under its Other PCs
   await openSettingsPage(page, "PCs & devices");
-  const connectDevice = await openOtherWay(page, "ssh");
+  await settingsOverPreview.getByRole("button", { name: "Add a connection", exact: true }).click();
+  const connectDevice = page.getByRole("dialog", { name: "Add a connection", exact: true });
+  await connectDevice.locator('.connect-tabs [data-tab="ssh"]').click();
   await connectDevice.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
   await connectDevice.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true }).click();
   const addPc = page.locator("dialog.machine-dialog");

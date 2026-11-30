@@ -478,12 +478,13 @@ async function checkStatuslineSwitch(browser: Browser, origin: string): Promise<
     const statusline = page.getByRole("switch", { name: "Read Claude's limits from its status line", exact: true });
     await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Read Claude\'s limits from its status line"]')?.getAttribute("aria-checked") === "true");
     await statusline.click();
-    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Read Claude\'s limits from its status line"]')?.getAttribute("aria-checked") === "false");
+    // the row is there only while the status line is on, to turn it off: turning it on is the popover's offer
+    await statusline.waitFor({ state: "detached" });
     assert.deepEqual(posted, [{ enabled: true }, { enabled: false }]);
   } finally {
     await context.close();
   }
-  console.log("PASS a refused Claude sign-in offers the status line in place; Settings' switch shows and undoes it, sending only on or off");
+  console.log("PASS a refused Claude sign-in offers the status line in place; Settings' switch, shown only while it is on, undoes it, sending only on or off");
 }
 
 /** Each failed read says what it ran into; Claude's on this PC offers its status line for a failure and a 429 too. */

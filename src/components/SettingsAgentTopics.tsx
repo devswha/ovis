@@ -17,8 +17,8 @@ import { UsageWindowRows } from "./UsageMeters.tsx";
 import { PROVIDER_NAME } from "../lib/usage-provider-names.ts";
 import { SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 
-/** the coding agents Ovis supports, as this PC's catalog lists them (null until it answers) */
-function useHarnesses(): { agents: AgentCatalogRow[] | null; failed: boolean; retry: () => void } {
+/** the agents this PC's catalog lists, harnesses and assistants such as Hermes alike (null until it answers) */
+function useCatalogAgents(): { agents: AgentCatalogRow[] | null; failed: boolean; retry: () => void } {
   const machineId = useMachineId();
   const [agents, setAgents] = useState<AgentCatalogRow[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -28,7 +28,7 @@ function useHarnesses(): { agents: AgentCatalogRow[] | null; failed: boolean; re
     setAgents(null);
     setFailed(false);
     fetchAgentCatalog(machineId, abort.signal).then(
-      (answer) => setAgents(answer.agents.filter((agent) => agent.kind === "harness")),
+      (answer) => setAgents(answer.agents),
       () => { if (!abort.signal.aborted) setFailed(true); },
     );
     return () => abort.abort();
@@ -54,7 +54,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
   const t = useT();
   const { settings, update } = useSettings();
   const local = useMachineId() === "local";
-  const { agents, failed, retry } = useHarnesses();
+  const { agents, failed, retry } = useCatalogAgents();
   const [confirming, setConfirming] = useState(false);
   const mark = (id: string): ReactNode => <AgentMark agent={id} size={16} />;
   const choose = (id: string, value: string): void => update((latest) => withPermission(latest, id, value));
@@ -127,7 +127,7 @@ function listed(agents: readonly AgentCatalogRow[] | null, saved: readonly strin
 /** Settings → Models: the model and effort a new agent starts with, one row per agent whose launch takes them */
 export function ModelsPage() {
   const { settings, update } = useSettings();
-  const { agents } = useHarnesses();
+  const { agents } = useCatalogAgents();
   const name = (id: string, fallback: string): string => agents?.find((agent) => agent.id === id)?.name ?? fallback;
   return (
     <SettingsBare.Provider value="rows">
