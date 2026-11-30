@@ -56,6 +56,9 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   agent's send, interrupt and close; only a person answers a permission card (G8); a start on
   another PC waits for the owner's card or his Always allow (G3); a person's device acts as that
   person, with its own principal in the audit log.
+- **Late frames**: an attached agent's frame that carries a `turn_id` naming another turn is dropped,
+  and before the agent acks a prompt only its `session` frame is read, so a late `turn_ended` never
+  ends the next (queued) turn. `turn_id` on agent frames is optional.
 - **Attached agents**: an agent that speaks FAP itself is attached with a spec file in
   `~/.config/ovis/drivers/` (only `wire: "fap"`; a `wire: "terminal"` file is listed under `rejected`,
   since Ovis cannot hold its permission mode). The file alone grants nothing: a lead agent may open it
