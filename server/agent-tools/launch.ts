@@ -64,8 +64,8 @@ export function personHeldReceipt(pane: string, who: string): object | null {
   catch (error) { console.warn(`Agent tools: the Stop could not be recorded (${error instanceof Error ? error.message : String(error)}).`); return null; }
 }
 /** Types a line of the agent's own into a terminal pane (AgentToolHub.typeCommand); null where agent tools are not running, so nothing can type it safely. */
-export function typeAgentCommand(pane: string, harness: string, text: string, atPrompt: () => Promise<boolean>): Promise<ReturnType<typeof refuse> | null> | null {
-  return hub?.typeCommand(pane, harness, text, atPrompt) ?? null;
+export function typeAgentCommand(pane: string, harness: string, text: string, runs: () => Promise<boolean>): Promise<ReturnType<typeof refuse> | null> | null {
+  return hub?.typeCommand(pane, harness, text, runs) ?? null;
 }
 /** A person typed into `pane` through Ovis: a FAP terminal child there becomes theirs (G9). */
 export function personTypedInto(pane: string): void { hub?.personTyped(pane); }

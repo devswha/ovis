@@ -4,7 +4,6 @@ import type { HerdrPane } from "../../../shared/protocol.ts";
 import * as codex from "../../approvals/codex.ts";
 import * as dataSend from "../../command-data-send.ts";
 import * as conversation from "../../conversation.ts";
-import * as composer from "../../core/composer.ts";
 import * as herdr from "../../herdr/client.ts";
 import * as control from "../../omo-control.ts";
 import * as launch from "../launch.ts";
@@ -77,7 +76,6 @@ it("drives a Claude pane by its own /model only where agent tools run, and types
   let model = "claude-haiku-5-5";
   spyOn(conversation, "paneConversation").mockImplementation(async () => ({ metadata: { model, reasoning_effort: null } }) as Awaited<ReturnType<typeof conversation.paneConversation>>);
   typed.length = 0;
-  spyOn(composer, "claudeDialogClosed").mockResolvedValue(true);
   // the hub asks the pane again in its queue, right before the keys
   spyOn(launch, "typeAgentCommand").mockImplementation(async (pane, harness, text, atPrompt) => {
     if (!await atPrompt()) return refuse("busy", "The agent is not at its own prompt.");

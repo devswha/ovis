@@ -9,7 +9,6 @@ import { servedModelChange, servedModels, servedStatus } from "../../approvals/c
 import { codexDisagrees, omoPaneSocket } from "../../command-data-send.ts";
 import { refuse } from "../../../shared/harness-tool.ts";
 import { paneConversation } from "../../conversation.ts";
-import { claudeDialogClosed } from "../../core/composer.ts";
 import { paneGet } from "../../herdr/client.ts";
 import { fapRunning, typeAgentCommand } from "../launch.ts";
 import { claudeModelControl, claudeModelList } from "./claude-model.ts";
@@ -46,10 +45,10 @@ function claudeTerminalControl(paneId: string): ModelControl {
       const { metadata } = await paneConversation(paneId, undefined, { prompts: 1 });
       return { model: metadata.model, effort: metadata.reasoning_effort };
     },
-    // asked again in the pane's queue: the pane may have left Claude since it was read, and a dialog Claude opened has no
-    // input box at the screen's live bottom (claudeDialogClosed), whatever its PID record could tell
+    // asked again in the pane's queue (with Claude's box drawn and empty, AgentToolHub.typeCommand): the pane may have
+    // left Claude since it was read
     type: async (text) => {
-      const typing = typeAgentCommand(paneId, "claude", text, async () => (await paneGet(paneId)).agent === "claude" && await claudeDialogClosed(paneId).catch(() => false));
+      const typing = typeAgentCommand(paneId, "claude", text, async () => (await paneGet(paneId)).agent === "claude");
       return typing === null ? refuse("unavailable", "Agent tools are not running on this PC") : await typing;
     },
   });

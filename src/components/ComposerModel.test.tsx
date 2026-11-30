@@ -427,6 +427,7 @@ describe("the composer's model switch", () => {
   it("leaves a newer change alone when the answer to one it stopped waiting for comes late", async () => {
     let first = (): void => {};
     holds = new Promise<void>((resolve) => { first = resolve; });
+    const posts = spyOn(api, "changePaneModel");
     await open();
     jest.useFakeTimers();
     try {
@@ -442,7 +443,8 @@ describe("the composer's model switch", () => {
     await press(efforts()[0]);
     await until(() => changes === 2 && pill().getAttribute("aria-busy") === "true");
     first();
-    for (let turn = 0; turn < 5; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    // the pill takes the first answer on the very promise it was handed (its finally, then its then): one as deep settles after it
+    await act(async () => { await (posts.mock.results[0]!.value as Promise<unknown>).finally(() => {}).then(() => {}, () => {}); });
     expect(pill().getAttribute("aria-busy")).toBe("true");
     second();
     await until(() => pill().getAttribute("aria-busy") === null);
@@ -471,12 +473,14 @@ describe("the composer's model switch", () => {
     // only after the change
     readHolds = new Promise<void>((resolve) => { answerRead = resolve; });
     const before = reads;
+    const read = spyOn(api, "fetchPaneModel");
     await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
     await until(() => reads > before);
     answerChange();
     await until(() => pill().textContent === "sonnet high");
     answerRead();
-    for (let turn = 0; turn < 5; turn += 1) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    // the pill takes the read on the very promise it was handed: one as deep settles after it
+    await act(async () => { await (read.mock.results.at(-1)!.value as Promise<unknown>).then(() => {}, () => {}); });
     await press(pill());
     await until(() => menu() !== null);
     expect(checks(models())).toEqual([["Opus 5.5", "false"], ["Sonnet 5", "true"]]);
