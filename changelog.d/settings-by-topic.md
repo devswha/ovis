@@ -1,14 +1,16 @@
 ### Changed
-- Settings is laid out as T3 Code's: a page of its own with its pages grouped down the left. What
-  concerns every agent is set by topic, each page listing every agent with its mark: Permissions,
-  Models, Usage and Browser, each with one action for all agents where it has one. Environments
-  shows this PC's terminal runtime and the other PCs with their actions; Connect devices opens on
-  the relay's code.
+- Settings groups its pages down the left, as T3 Code does, in a dialog a quarter larger. What
+  concerns every agent is set by topic, each page listing the agents with their marks:
+  Permissions, Models, Usage and Browser. Runtime shows this PC's herdr-core and herdr TUI and the
+  move to herdr-core. Devices and PCs is now PCs & devices, and its More settings drops the access
+  facts and the explanations. Usage draws each account's limits as bars.
 
 ### Added
+- Settings → Permissions keeps a permission for each agent whose command line takes one (Copilot,
+  OpenCode, Devin, Grok, Antigravity, Kiro, Oh My Pi, OmO, Command Code, Muse, Droid, Gemini,
+  Qwen, Kimi), started with it from New workspace, New tab and New worktree, which can change it
+  for that launch. Ovis adds the flag; the agents' own settings files are not touched.
+- Settings → Models sets the model, and the effort where the CLI has an effort flag, for every
+  agent whose launch takes `--model`, not only Claude Code and Codex.
 - Factory's Droid is one of the agents Settings → Agents lists, installs and starts. Command Code
   wears its own mark.
-- Settings → Permissions keeps a permission for each agent whose command line takes one (Copilot,
-  OpenCode, Devin, Grok, Antigravity, Kiro, Oh My Pi, OmO, Command Code, Muse, Droid, Gemini, Qwen, Kimi), started with it from
-  New workspace, New tab and New worktree, which can change it for that launch. Ovis adds the
-  flag; the agents' own settings files are not touched.

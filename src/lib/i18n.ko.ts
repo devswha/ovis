@@ -669,7 +669,7 @@ const BASE: Record<string, string> = {
   "Remove PC…": "PC 제거…",
   "Remove PC {name}?": "{name} PC를 제거할까요?",
   "Removes this registration. Remote sessions keep running.": "이 등록만 지웁니다. 원격 세션은 계속 돕니다.",
-  "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC.": "이 PC에서만 지웁니다. 접근까지 끊으려면 그 PC의 폰 및 기기에서 취소하세요.",
+  "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC.": "이 PC에서만 지웁니다. 접근까지 끊으려면 그 PC의 설정 → PC와 기기에서 취소하세요.",
   "Added": "추가됨",
   "Theme": "테마",
   "Dark": "어둡게",

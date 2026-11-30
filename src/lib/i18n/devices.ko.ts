@@ -26,7 +26,7 @@ export const DEVICES_KO: Record<string, string> = {
   "Token does not match.": "토큰이 맞지 않습니다.",
   "Tailscale says this device belongs to someone other than this PC's owner. The owner can still let it in with a pairing code.": "Tailscale에 따르면 이 기기는 이 PC 주인이 아닌 다른 사람의 것입니다. 주인이 페어링 코드로 들여보낼 수는 있습니다.",
   "This server requires an access token or a pairing code.": "이 서버는 접속 토큰이나 페어링 코드가 필요합니다.",
-  "Pair this device with a code from the PC: Settings → Devices there, or the pair command in its terminal.": "PC에서 받은 코드로 이 기기를 페어링하세요. 코드는 PC의 설정 → 기기에서, 또는 PC 터미널의 pair 명령으로 받습니다.",
+  "Pair this device with a code from the PC: Settings → PCs & devices there, or the pair command in its terminal.": "PC에서 받은 코드로 이 기기를 페어링하세요. 코드는 PC의 설정 → PC와 기기에서, 또는 PC 터미널의 pair 명령으로 받습니다.",
   "Pairing…": "페어링 중…",
   "Pair this device": "이 기기 페어링",
   "Have an access token instead?": "접속 토큰이 있나요?",

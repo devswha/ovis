@@ -671,7 +671,7 @@ const BASE: Record<string, string> = {
   "Remove PC…": "PC を削除…",
   "Remove PC {name}?": "PC {name} を削除しますか？",
   "Removes this registration. Remote sessions keep running.": "この登録のみを削除します。リモートのセッションは実行されたままです。",
-  "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC.": "この PC からだけ削除します。アクセスも止めるには、その PC の スマートフォンとデバイス で取り消してください。",
+  "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC.": "この PC からだけ削除します。アクセスも止めるには、その PC の 設定 → PCとデバイス で取り消してください。",
   "Added": "追加",
   "Theme": "テーマ",
   "Dark": "ダーク",

@@ -26,7 +26,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "Token does not match.": "Token 不匹配。",
   "Tailscale says this device belongs to someone other than this PC's owner. The owner can still let it in with a pairing code.": "Tailscale 显示此设备属于此 PC 所有者以外的其他人。所有者仍可通过配对码让其访问。",
   "This server requires an access token or a pairing code.": "此服务器需要访问 Token 或配对码。",
-  "Pair this device with a code from the PC: Settings → Devices there, or the pair command in its terminal.": "使用 PC 提供的代码配对此设备：在 PC 的“设置 → 设备”中获取，或在其终端中运行 pair 命令。",
+  "Pair this device with a code from the PC: Settings → PCs & devices there, or the pair command in its terminal.": "使用 PC 提供的代码配对此设备：在 PC 的“设置 → 电脑和设备”中获取，或在其终端中运行 pair 命令。",
   "Pairing…": "正在配对…",
   "Pair this device": "配对此设备",
   "Have an access token instead?": "有访问 Token？",

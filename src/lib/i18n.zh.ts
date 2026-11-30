@@ -676,7 +676,7 @@ const BASE: Record<string, string> = {
   "Remove PC…": "移除 PC…",
   "Remove PC {name}?": "移除 PC {name}？",
   "Removes this registration. Remote sessions keep running.": "仅移除此注册。远程会话会继续运行。",
-  "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC.": "仅从这台 PC 移除。要同时取消它的访问权限，请在那台 PC 的 手机和设备 中撤销。",
+  "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC.": "仅从这台 PC 移除。要同时取消它的访问权限，请在那台 PC 的 设置 → 电脑和设备 中撤销。",
   "Added": "新增",
   "Theme": "主题",
   "Dark": "深色",

@@ -26,7 +26,7 @@ export const DEVICES_JA: Record<string, string> = {
   "Token does not match.": "トークンが一致しません。",
   "Tailscale says this device belongs to someone other than this PC's owner. The owner can still let it in with a pairing code.": "Tailscale によると、このデバイスはこの PC の所有者以外のユーザーのものです。所有者はペアリングコードでアクセスを許可できます。",
   "This server requires an access token or a pairing code.": "このサーバーにはアクセストークンまたはペアリングコードが必要です。",
-  "Pair this device with a code from the PC: Settings → Devices there, or the pair command in its terminal.": "PC から取得したコードでこのデバイスをペアリングしてください。コードは PC の 設定 → デバイス、または PC のターミナルの pair コマンドで取得できます。",
+  "Pair this device with a code from the PC: Settings → PCs & devices there, or the pair command in its terminal.": "PC から取得したコードでこのデバイスをペアリングしてください。コードは PC の 設定 → PCとデバイス、または PC のターミナルの pair コマンドで取得できます。",
   "Pairing…": "ペアリングしています…",
   "Pair this device": "このデバイスをペアリング",
   "Have an access token instead?": "アクセストークンをお持ちですか?",
