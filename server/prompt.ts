@@ -918,8 +918,8 @@ async function kiroOwnsInput(paneId: string): Promise<boolean> {
 }
 
 /**
- * Whether an idle shell holds the pane's input: Antigravity exited or was suspended, and its last question can stay
- * above a shell row shaped like its model footer, where a key answered would go to the shell. The test of an idle
+ * Whether an idle shell holds the pane's input: Antigravity or Devin exited or was suspended, and its last dialog can
+ * stay above a shell row shaped like its own last row, where a key answered would go to the shell. The test of an idle
  * shell in front that a typed command makes (shell-agent.ts): an agy the terminal started as its first program is its
  * own group's leader too, so the group alone does not tell. An unknown answer (Windows, a failed read) keeps the card.
  */
@@ -1230,12 +1230,12 @@ async function readKnownPrompt(
     return { prompt: publicPrompt(parsed) };
   }
 
-  // Antigravity's question and Kiro V3's tool approval have readers (dialogs/agy.ts, dialogs/kiro.ts); their other
-  // screens (agy's folder trust at start, Kiro V2's approval rows) stay with the fallback card and the picker guard, so
-  // they are named here and not in SCREEN_READ_AGENTS; dsh-tui's ask_user_question has a reader too (dialogs/dsh.ts),
-  // read only while herdr says the pane waits on the user, as its fallback card is: a panel's text on the screen of a
-  // dsh that is not asking takes no Enter
-  if (!SCREEN_READ_AGENTS.has(agent) && agent !== "agy" && agent !== "kiro" && !(agent === "dsh-tui" && pane.agent_status === "blocked")) return { prompt: null };
+  // Antigravity's question, approval and folder trust, Devin's folder trust and Kiro V3's tool approval have readers
+  // (dialogs/agy.ts, dialogs/devin.ts, dialogs/kiro.ts); their other screens (agy's first-start menus, Kiro V2's
+  // approval rows) stay with the fallback card and the picker guard, so they are named here and not in
+  // SCREEN_READ_AGENTS; dsh-tui's ask_user_question has a reader too (dialogs/dsh.ts), read only while herdr says the
+  // pane waits on the user, as its fallback card is: a panel's text on the screen of a dsh that is not asking takes no Enter
+  if (!SCREEN_READ_AGENTS.has(agent) && agent !== "agy" && agent !== "devin" && agent !== "kiro" && !(agent === "dsh-tui" && pane.agent_status === "blocked")) return { prompt: null };
   const piTranscript = agent === "pi" ? await piTranscriptPath(paneId).catch(() => null) : null;
   // pi-ask's ask_user form, as the web UI's pi extension reports it: answered through pi-ask, never keys
   if (piTranscript && "path" in piTranscript) {
@@ -1321,7 +1321,7 @@ async function readKnownPrompt(
     return heldOnly(parsed) && !approvalHub?.held(paneId).length ? null : parsed;
   };
   let prompt = piNative ? publicPrompt(piNative) : parseDrawn(screen);
-  if ((agent === "letta" || agent === "agy" || agent === "kiro") && prompt && !parsedByPublicPrompt.get(prompt)?.responder.startsWith(`${agent}-`)) prompt = null;
+  if ((agent === "letta" || agent === "agy" || agent === "devin" || agent === "kiro") && prompt && !parsedByPublicPrompt.get(prompt)?.responder.startsWith(`${agent}-`)) prompt = null;
   let rebind = (card: InteractivePrompt): InteractivePrompt | null => card;
   if (prompt && agent === "omp") {
     const read = await withOmpMarkdown(paneId, pane.cwd ?? "", prompt, markdown === true, ompBindings);
@@ -1357,9 +1357,8 @@ async function readKnownPrompt(
   if (agent === "kiro" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "kiro-approval" && !(await kiroOwnsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
-  // Antigravity's question and approval answer by keys too: not offered while an idle shell holds the input
-  const agyResponder = agent === "agy" && prompt !== null ? parsedByPublicPrompt.get(prompt)?.responder : undefined;
-  if ((agyResponder === "agy-question" || agyResponder === "agy-approval") && (await idleShellHoldsInput(paneId))) {
+  // Antigravity's and Devin's cards answer by keys too: not offered while an idle shell holds the input
+  if ((agent === "agy" || agent === "devin") && prompt !== null && (await idleShellHoldsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
   // Kiro V3's tool approval, with the verbatim command its session record holds when the dialog shows it whole (record-cards.ts)
@@ -1680,7 +1679,7 @@ export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], optio
 const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
   "claude-approval", "claude-confirm", "claude-plan", "claude-question", "claude-submit", "cmd-question",
   "codex-approval", "codex-question", "codex-async-question", "codex-queued-question", "codex-menu",
-  "agy-question", "agy-approval", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
+  "agy-question", "agy-approval", "agy-trust", "devin-trust", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
   "omp-approval", "omp-form", "omp-question", "omp-submit", "opencode-v1-question", "opencode-question", "opencode-permission",
 ]);
 

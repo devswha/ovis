@@ -72,7 +72,6 @@ test.each([
   ["copilot", "copilot-1.0.109-trust-logo-a", "Do you trust the files in this folder?"],
   ["copilot", "copilot-1.0.109-ask-32s", "Which color?"],
   ["grok", "grok-1.0.77-ask", "┃  Option A or option B?"],
-  ["agy", "agy-1.5.6-trust", "Do you trust the contents of this project?"],
 ])("answers %s's fallback card on a screen that stands still (%s)", async (agent, name, question) => {
   await withPane(agent, "blocked", recorded(name), async (pane) => {
     const prompt = (await card())!;
@@ -444,13 +443,29 @@ test("tells a picker whose worded key hint wraps inside a word", () => {
   expect(agentPickerOwnsScreen(screen)).toBe(true);
 });
 
-test("offers and answers Devin's folder trust while herdr reports Devin at rest", async () => {
-  await withPane("devin", "idle", recorded("devin-3000.12.43-trust"), async (pane) => {
+// Antigravity's and Devin's folder trust at start: a card of its two answers in the user's words, over the folder, the
+// row under the agent's cursor highlighted; herdr reports Devin at rest meanwhile
+test.each([
+  ["agy", "blocked", "agy-1.5.20-trust", "/home/user/projects/new-app"],
+  ["agy", "blocked", "agy-1.5.6-trust", "/home/user/scratch/agy"],
+  ["devin", "idle", "devin-3000.12.43-trust", "~/scratch/devin"],
+])("offers %s's folder trust as a trust card and trusts with Enter (%s, %s)", async (agent, status, name, folder) => {
+  await withPane(agent, status, recorded(name), async (pane) => {
     const prompt = (await card())!;
-    expect(prompt.fallback).toBe(true);
-    expect(prompt.question).toBe("\u2731 Do you trust the authors of this directory?");
-    expect(await answer(prompt.id, { option_index: labels(prompt).indexOf("Enter") })).toEqual({ status: 200, code: undefined });
+    expect(prompt.fallback).not.toBe(true);
+    expect(prompt.own_text?.question).toEqual({ key: "Trust this folder?" });
+    expect(Object.values(prompt.own_text?.labels ?? {})).toEqual([{ key: "Trust this folder" }, { key: "Cancel (exit)" }]);
+    expect(prompt.default_option_index).toBe(0);
+    expect(prompt.body?.split("\n")[0]).toBe(folder);
+    expect(await answer(prompt.id, { option_index: 0 })).toEqual({ status: 200, code: undefined });
     expect(pane.sent).toEqual(["enter"]);
+  });
+});
+
+// agy's first start draws its color scheme over the trust's own hint: it stays with the fallback card
+test("offers no trust card for agy's first-start color scheme", async () => {
+  await withPane("agy", "blocked", recorded("agy-1.5.20-color-scheme"), async () => {
+    expect((await card())!.fallback).toBe(true);
   });
 });
 

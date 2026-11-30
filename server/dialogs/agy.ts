@@ -4,6 +4,7 @@ import {
   ANSI_RE,
   CARD_BODY_MAX,
   KEY,
+  SELECTED_RE,
   SOLID_RULE_RE,
   cleanLine,
   findLastIndex,
@@ -19,6 +20,7 @@ import {
   type ParsedPrompt,
   type PromptDraft,
 } from "./shared.ts";
+import { folderTrustPrompt, trustRows } from "./trust.ts";
 
 /**
  * Antigravity CLI's (`agy`) `ask_question` TUI (`third_party/jetski/cli/model/ask_question.go`):
@@ -474,6 +476,51 @@ export function parseAgyApproval(screen: string): ParsedPrompt | null {
   });
 }
 
+/**
+ * Antigravity's folder trust, drawn at start in a folder not yet trusted (1.5.6, 1.5.20):
+ *
+ *   Accessing workspace:
+ *
+ *   /home/user/project
+ *
+ *   Do you trust the contents of this project?
+ *
+ *   Antigravity CLI requires permission to read, edit, and execute files here.
+ *
+ *   > Yes, I trust this folder
+ *     No, exit
+ *
+ *     ↑/↓ Navigate · enter Confirm
+ *                                                              Gemini 4 Neon · high
+ *
+ * Its first start draws its color scheme and terms over the same hint: only the folder's header and question make
+ * it the trust.
+ */
+const AGY_TRUST_HINT_RE = /^\s*↑\/↓\s+Navigate\s*·\s*enter\s+Confirm\s*$/i;
+const AGY_TRUST_QUESTION_RE = /^Do you trust\b.*\?$/i;
+
+export function parseAgyTrust(screen: string): ParsedPrompt | null {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = findLastIndex(lines, (line) => /^↑\/↓\s+Navigate\b/i.test(cleanLine(line)));
+  if (hintIndex < 0 || !agyHintEndsScreen(lines, hintIndex, AGY_TRUST_HINT_RE)) return null;
+  let end = hintIndex - 1;
+  while (end >= 0 && !cleanLine(lines[end]!)) end -= 1;
+  let start = end;
+  while (start > 0 && cleanLine(lines[start - 1]!)) start -= 1;
+  const rows = lines.slice(start, end + 1).map(cleanLine);
+  const named = trustRows(rows.map((row) => row.replace(SELECTED_RE, "")));
+  const selectedIndex = rows.findIndex((row) => SELECTED_RE.test(row));
+  if (named === null || selectedIndex < 0 || rows.filter((row) => SELECTED_RE.test(row)).length !== 1) return null;
+
+  const questionIndex = findLastIndex(lines.slice(0, start), (line) => AGY_TRUST_QUESTION_RE.test(cleanLine(line)));
+  const headerIndex = findLastIndex(lines.slice(0, Math.max(0, questionIndex)), (line) => cleanLine(line) === "Accessing workspace:");
+  if (questionIndex < 0 || headerIndex < 0) return null;
+  const folder = lines.slice(headerIndex + 1, questionIndex).map(cleanLine).join("");
+  const note = joinWrapped(lines.slice(questionIndex + 1, start), screenWidth(lines));
+  if (!folder || !note) return null;
+  return folderTrustPrompt("agy", "agy-trust", { folder, note, ...named, selectedIndex });
+}
+
 export const readers: readonly DialogReader[] = [{
   id: "agy-question",
   agents: ["agy"],
@@ -491,5 +538,14 @@ export const readers: readonly DialogReader[] = [{
   list: "none",
   parse(screen) {
     return parseAgyApproval(screen);
+  },
+}, {
+  id: "agy-trust",
+  agents: ["agy"],
+  priority: 10,
+  reread: "before-commit",
+  list: "none",
+  parse(screen) {
+    return parseAgyTrust(screen);
   },
 }];
