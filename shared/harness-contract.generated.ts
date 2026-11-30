@@ -52,7 +52,7 @@ export interface AuditRecord {
   run: string;
   stop_reason: string | null;
   turn_id: string | null;
-  verb: "answer" | "approve" | "close" | "interrupt" | "open" | "send" | "start" | "stop" | "turn" | (string & {});
+  verb: "answer" | "approve" | "claim" | "close" | "interrupt" | "model" | "open" | "report" | "send" | "start" | "stop" | "turn" | (string & {});
   via: Wire;
 }
 
@@ -68,9 +68,9 @@ export interface Receipt {
   via: Wire;
 }
 
-export type Wire = "acp" | "sdk" | "terminal" | (string & {});
+export type Wire = "acp" | "fap" | "sdk" | "terminal" | (string & {});
 
-export type EndFrom = "acp" | "hook" | "reader" | "screen" | "sdk" | "terminal" | (string & {});
+export type EndFrom = "acp" | "fap" | "hook" | "process" | "reader" | "screen" | "sdk" | "terminal" | (string & {});
 
 export interface Screen {
   cols: number;
@@ -124,7 +124,9 @@ export interface SessionRef {
   agent_session_id: string | null;
   drive: Wire;
   harness: string;
+  lead?: boolean;
   machine: string;
+  mode?: "ordinary" | "write" | (string & {});
   owner: "agent" | null | "user" | (string & {});
   parent: string | null;
   place: PlaceRef | null;
@@ -161,27 +163,41 @@ export interface FapEvent {
   at: string;
   end_from?: EndFrom;
   epoch: string;
+  report_id?: number;
   seq: number;
   session: string;
   state?: SessionState;
   stop_reason?: string;
   turn_end?: "strong" | "weak" | (string & {});
   turn_id?: string;
-  type: "session_closed" | "session_opened" | "state" | "turn_ended" | "turn_started" | (string & {});
+  type: "claimed" | "report" | "session_closed" | "session_opened" | "state" | "turn_ended" | "turn_started" | (string & {});
 }
 
 export interface MissedSession {
+  report_id?: number;
   session: string;
   state: SessionState;
   turn_id: string | null;
 }
 
 export interface AgentDescription {
+  fap?: 1;
   id: string;
+  label?: string;
   wires: AgentWire[];
 }
 
-export type AgentWire = AcpWire | TerminalWire;
+export type AgentWire = AcpWire | TerminalWire | FapWire;
+
+export interface FapWire {
+  command: string[];
+  default_model?: string;
+  env?: Record<string, string>;
+  resume?: boolean;
+  steer?: boolean;
+  usage?: "none" | "tokens" | "tokens+cost" | (string & {});
+  wire: "fap";
+}
 
 export interface VersionWindow {
   below: string;
@@ -229,6 +245,7 @@ export interface TerminalWire {
   input: {
     box: "agent" | "claude" | (string & {});
     max_chars: number;
+    multiline?: "bracketed" | (string & {});
     refuse_prefixes: string[];
   };
   interrupt: null | {
@@ -238,6 +255,7 @@ export interface TerminalWire {
     binary: string;
     mode_args: string[];
     via?: "codex-server" | (string & {});
+    write_args?: string[];
   };
   mode: {
     none?: true;
@@ -249,6 +267,7 @@ export interface TerminalWire {
   sdk?: "codex-server" | "opencode-service" | (string & {});
   tested: {
     agent: VersionWindow;
+    multiline?: VersionWindow;
     sdk?: VersionWindow;
   };
   transcript: null | {
@@ -261,9 +280,10 @@ export interface TerminalWire {
 export type InterruptOutcome = "already_ended" | "exited" | "still_working" | "stopped" | "unknown" | (string & {});
 
 export interface TurnResult {
-  answer_from: "acp" | null | "reader" | "sdk" | "terminal" | (string & {});
+  answer_from: "acp" | "fap" | null | "reader" | "sdk" | "terminal" | (string & {});
   end_from: EndFrom;
   error: Untrusted | null;
+  failures?: number;
   fidelity: "derived" | "exact" | "guess" | (string & {});
   final_message: Untrusted | null;
   model: string | null;
@@ -271,10 +291,15 @@ export interface TurnResult {
   turn_end: "strong" | "weak" | (string & {});
   turn_id: string | null;
   usage: {
+    cache_read_tokens?: number;
     cost?: {
       amount: number;
       currency: string;
     };
+    cost_usd?: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    thinking_tokens?: number;
     tokens?: number;
   } | null;
 }

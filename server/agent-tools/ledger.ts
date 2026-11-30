@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isRecord } from "../../shared/harness-tool.ts";
-import { writePrivate } from "./runs.ts";
+import { privateDir, writePrivate } from "./runs.ts";
 import type { AcpChildren } from "../acp/children.ts";
-import type { AuditRecord, Receipt, SessionRef, Wire } from "../../shared/harness-contract.generated.ts";
+import type { AuditRecord, Receipt, SessionRef, TurnResult, Wire } from "../../shared/harness-contract.generated.ts";
+import type { NativeThread } from "./drivers/fap.ts";
 
 export interface ToolChild {
   id: string;
@@ -18,6 +19,7 @@ export interface ToolChild {
   held: boolean;
   /** Absent on rows written before fap/1: those are ACP children started by an agent run. */
   readonly drive?: Wire;
+  readonly native?: NativeThread;
   readonly principal?: AuditRecord["principal"];
   /** where a terminal child shows; an ACP child follows its parent's tab */
   readonly place?: SessionRef["place"];
@@ -31,8 +33,18 @@ export interface ToolChild {
   readonly remote?: SessionRef;
   /** the "Always allow" it was opened under (cards.ts): once the owner takes that back, it takes no more tasks */
   grant?: string;
+  /** opened by a lead agent (FAP design 11): its long limit, its reports and its claim are while Lead agents is on */
+  readonly lead?: boolean;
+  /** a lead's child pinned to the mode that edits and runs commands (design 11.1); absent: the ordinary mode */
+  readonly mode?: "write";
+  /** sha256 of the secret that claims this lead child for a new run of its lead (design 11.5), rotated by each claim */
+  claim?: string;
+  /** the open key a lead's child was opened under, kept with it so that a claim carries it to the new run (design 11.9) */
+  open_key?: string;
+  /** the name its owner gave it in FAP (`thread_create`, `thread_rename`): a thread selector for that owner */
+  name?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
-  turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
+  turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn; task?: string; result?: TurnResult }[];
 }
 /**
  * What the terminal driver keeps of one of its turns (drivers/terminal.ts): hc's turn number before the send, when it
@@ -45,15 +57,21 @@ export interface TermTurn {
   /** sent as data through the agent's own server (turn/start), whose end for this turn alone ends it while it is up */
   sdk?: boolean; sdk_lost?: boolean;
 }
+/** One report a lead child gave its lead (FAP design 11.4). */
+export interface Report { readonly id: number; readonly at: string; readonly text: string; readonly key?: string }
+/** the reports kept per child, and the most bytes they may take: the oldest go first */
+const REPORTS_KEPT = 64, REPORT_BYTES = 256 * 1024;
 type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote" | "grant">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
-    && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane" || v.principal === "device" || v.principal === "pc")
+    && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal" || v.drive === "fap") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane" || v.principal === "device" || v.principal === "pc")
     && (v.machine === undefined || typeof v.machine === "string") && (v.grant === undefined || typeof v.grant === "string") && (v.remote === undefined || isRecord(v.remote) && typeof v.remote.address === "string")
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
+const isLeadPart = (v: Record<string, unknown>) => (v.lead === undefined || typeof v.lead === "boolean") && (v.mode === undefined || v.mode === "write")
+  && (v.claim === undefined || typeof v.claim === "string" && /^[0-9a-f]{64}$/.test(v.claim)) && (v.open_key === undefined || typeof v.open_key === "string");
 /** A terminal turn as saved: every fact its end is decided from, so that one missing is never read as one that came. */
 function isTermTurn(term: unknown): boolean {
   return isRecord(term) && typeof term.text === "string" && typeof term.base === "number" && typeof term.at === "number"
@@ -62,9 +80,12 @@ function isTermTurn(term: unknown): boolean {
 }
 function isChild(row: unknown): row is ToolChild {
   return isRecord(row) && typeof row.id === "string" && typeof row.terminal === "string" && typeof row.held === "boolean"
+    && (row.native === undefined ? row.drive !== "fap" || row.remote !== undefined : row.drive === "fap" && isRecord(row.native) && row.native.thread === row.id
+      && ["cwd","model","preset","reasoning","specHash"].every(k => typeof (row.native as Record<string, unknown>)[k] === "string")
+      && (row.native.session === undefined || isRecord(row.native.session) && typeof row.native.session.id === "string" && (row.native.session.file === undefined || typeof row.native.session.file === "string")))
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
       && (t.term === undefined || isTermTurn(t.term)))
-    && isLaunch(row);
+    && (row.name === undefined || typeof row.name === "string") && isLaunch(row) && isLeadPart(row);
 }
 /** What an answer that changed something carries: its audit row, named by the row's id (G6). */
 export function receiptOf(record: AuditRecord, verb: Receipt["verb"], key: string | null, duplicate: boolean, delivery: Receipt["delivery"]): Receipt {
@@ -73,6 +94,7 @@ export function receiptOf(record: AuditRecord, verb: Receipt["verb"], key: strin
 export class Ledger {
   readonly children = new Map<string, ToolChild>();
   readonly launches = new Map<string, Launch>();
+  private hasNativeFile = false;
   constructor(private readonly dir: string) {
     const pending = join(dir, "launches.json");
     if (existsSync(pending)) {
@@ -80,13 +102,26 @@ export class Ledger {
       if (!Array.isArray(items) || !items.every(isLaunch)) throw new Error("Unreadable launch intents.");
       for (const item of items) this.launches.set(item.run, item);
     }
-    const path = join(dir, "children.json");
-    if (!existsSync(path)) return;
-    const rows: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!Array.isArray(rows) || !rows.every(isChild)) throw new Error("Cannot read agent tool children.");
-    for (const row of rows) this.children.set(row.terminal, row);
+    for (const name of ["children.json", "fap-children.json"]) {
+      const path = join(dir, name), native = name === "fap-children.json";
+      if (!existsSync(path)) continue;
+      const rows: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (!Array.isArray(rows) || !rows.every(isChild)) throw new Error("Cannot read agent tool children.");
+      for (const row of rows) {
+        if ((row.drive === "fap") !== native || this.children.has(row.terminal)) throw new Error("Conflicting agent tool children.");
+        this.children.set(row.terminal, row);
+      }
+      if (native) this.hasNativeFile = true;
+    }
   }
-  save(): void { writePrivate(join(this.dir, "children.json"), JSON.stringify([...this.children.values()])); }
+  save(): void {
+    // Older bridges reject an unfamiliar wire in children.json, which would hide even their own ACP and terminal children.
+    const rows = [...this.children.values()], native = rows.filter(r => r.drive === "fap");
+    if (native.length || this.hasNativeFile) {
+      writePrivate(join(this.dir, "fap-children.json"), JSON.stringify(native)); this.hasNativeFile = true;
+    }
+    writePrivate(join(this.dir, "children.json"), JSON.stringify(rows.filter(r => r.drive !== "fap")));
+  }
   async reconcile(acp: AcpChildren) {
     const terminals = await acp.terminals();
     const found = new Set<string>();
@@ -111,8 +146,8 @@ export class Ledger {
   finish(run: string): void { if (this.launches.delete(run)) this.saveLaunches(); }
   private saveLaunches(): void { writePrivate(join(this.dir, "launches.json"), JSON.stringify([...this.launches.values()])); }
   /** `start` and `stop` are an ovis-harness/0 caller's own names for open and close, kept in its rows as before */
-  audit(row: ToolChild, verb: "open" | "close" | "start" | "stop" | "send" | "answer" | "interrupt" | "turn", turn: number | null, end: string | null = null): AuditRecord {
-    return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
+  audit(row: ToolChild, verb: "open" | "close" | "start" | "stop" | "send" | "answer" | "interrupt" | "turn" | "model" | "report" | "claim", turn: number | null, end: string | null = null, extra: Pick<AuditRecord, "asked_by"> = {}): AuditRecord {
+    return this.write({ ...extra, id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
       run: row.starter, parent: row.parent, child: row.terminal, machine: row.machine ?? "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end });
   }
   /** A person's answer to a start on another PC (the G3 card): which device, for which run and pane, where and what. Never the task. */
@@ -125,6 +160,29 @@ export class Ledger {
     return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: caller.principal, via: "terminal", run: caller.run, parent: caller.self,
       child: terminal, machine: "local", harness, verb, turn_id: null, stop_reason: null, refusal: "not_owner" });
   }
+  /** A lead child's reports (FAP design 11.4), its own file, newest last; empty when it has none. */
+  reports(uid: string): Report[] {
+    const path = this.reportFile(uid);
+    if (!existsSync(path)) return [];
+    return readFileSync(path, "utf8").split("\n").flatMap(line => {
+      try { const r: unknown = JSON.parse(line); return isRecord(r) && Number.isSafeInteger(r.id) && typeof r.at === "string" && typeof r.text === "string" ? [r as unknown as Report] : []; }
+      catch { return []; }
+    });
+  }
+  /** Keeps `text` as the child's next report, or answers the one its key already made; the oldest go past the caps. */
+  report(uid: string, text: string, key: string | null): { report: Report; duplicate: boolean } {
+    const kept = this.reports(uid);
+    const same = key === null ? undefined : kept.find(r => r.key === key);
+    if (same) return { report: same, duplicate: true };
+    const report: Report = { id: (kept.at(-1)?.id ?? 0) + 1, at: new Date().toISOString(), text, ...(key !== null && { key }) };
+    const all = [...kept, report].slice(-REPORTS_KEPT);
+    while (all.length > 1 && all.reduce((bytes, r) => bytes + Buffer.byteLength(JSON.stringify(r)) + 1, 0) > REPORT_BYTES) all.shift();
+    privateDir(join(this.dir, "reports"));
+    writePrivate(this.reportFile(uid), `${all.map(r => JSON.stringify(r)).join("\n")}\n`);
+    return { report, duplicate: false };
+  }
+  dropReports(uid: string): void { rmSync(this.reportFile(uid), { force: true }); }
+  private reportFile(uid: string): string { return join(this.dir, "reports", `${uid.replace(/[^0-9A-Za-z_-]/g, "_")}.jsonl`); }
   private write(record: AuditRecord): AuditRecord {
     const file = join(this.dir, "audit.jsonl");
     if ((statSync(file, { throwIfNoEntry: false })?.size ?? 0) >= 10 * 1024 * 1024) renameSync(file, join(this.dir, "audit.1.jsonl"));
