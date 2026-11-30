@@ -5,6 +5,7 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
 import { modeHeld, terminalWire } from "../../../shared/agent-descriptions.ts";
 import { childTier } from "../harnesses.ts";
+import { HOOK_GRACE_MS, sendingToSidebar, type SidebarObserver } from "../sidebar-turn.ts";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
 import { SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../herdr-core/snapshot.ts";
@@ -57,8 +58,6 @@ function wireOf(kind: string): TerminalWire | null {
 }
 /** how long an opened TUI has to report its first status before the open fails */
 const READY_MS = 45_000;
-/** how long a turn hc reports ended may wait for the hook that ends it before the hc report alone ends it (weak) */
-const HOOK_GRACE_MS = 15_000;
 /** how long the hook's end waits for a second source (hc or the transcript) before it stands alone, as weak */
 const CONFIRM_MS = 3_000;
 /** how long a result whose end is known waits, in real time, for the transcript to hold the answer */
@@ -108,7 +107,7 @@ function traced(options: TerminalDriverOptions, trace: (entry: TraceEntry) => vo
     ...options,
     core: { ...core,
       get: async pane => { const t = await core.get(pane); note({ pane, kind: "hc", terminal: t && { reported: t.reported, status: t.status, turn: t.turn, finished_ms: t.finished_ms } }); return t; },
-      send: async (pane, text) => { const result = await core.send(pane, text); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
+      send: async (pane, text, only) => { const result = await core.send(pane, text, only); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
       events: core.events.bind(core), run: core.run.bind(core), interrupt: core.interrupt.bind(core), kill: core.kill.bind(core) },
     conversation: async pane => { const turns = await options.conversation(pane); note({ pane, kind: "conversation", turns }); return turns; },
     ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may) => {
@@ -131,6 +130,7 @@ interface TerminalDriverOptions {
   readonly conversation: (paneId: string) => Promise<readonly ConversationTurn[]>;
   readonly answerGraceMs?: number;
   readonly events?: FapEvents;
+  readonly sidebar?: SidebarObserver;
   readonly servers?: { readonly codex?: AgentServer };
   /** records what the driver sees (TraceEntry), for a fixture */
   readonly trace?: (entry: TraceEntry) => void;
@@ -262,6 +262,7 @@ export class TerminalDriver implements SessionDriver {
     const turn: ToolChild["turns"][number] = { key: null, n, seq: 0, end: null, term: { base: Number.MAX_SAFE_INTEGER, at, text, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
     const record = this.options.ledger.audit({ ...row, starter: by }, "send", n);
+    sendingToSidebar(this.options.sidebar, row)?.();
     void this.options.core.get(row.terminal).then(t => {
       turn.seq = t?.turn ?? 0; turn.term!.base = t?.turn ?? 0;
       if (t?.status?.state === "working" && turn.end === null) this.started(row, turn);
@@ -342,6 +343,7 @@ export class TerminalDriver implements SessionDriver {
     turn.end = stop; term.end_from = from; term.turn_end = strong ? "strong" : "weak";
     this.options.ledger.save();
     this.options.ledger.audit(row, "turn", turn.n, stop);
+    this.options.sidebar?.ended(row.terminal, `${row.id}.${turn.n}`);
     this.options.events?.emit({ session: row.terminal, type: "turn_ended", turn_id: `${row.id}.${turn.n}`, stop_reason: stop, end_from: from, turn_end: term.turn_end });
   }
 
@@ -531,6 +533,7 @@ export class TerminalDriver implements SessionDriver {
     if (signal?.aborted) return refuse("unavailable", "The request ended before anything was typed.");
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
+    const confirmSidebar = sendingToSidebar(this.options.sidebar, row);
     if (c.sdk) {
       const served = await this.server(row)!.startTurn(row.terminal, task, `fap-${row.id}-${n}`, () => !row.held);
       if (served === "unknown") return refuse("unavailable", "Delivery could not be confirmed. Read before sending again.");
@@ -544,6 +547,7 @@ export class TerminalDriver implements SessionDriver {
           else { turn.term!.sdk_lost = true; this.options.ledger.save(); }
         });
         const record = this.options.ledger.audit(row, "send", n);
+        confirmSidebar?.();
         this.started(row, turn);
         return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false, receipt: receiptOf(record, "send", key, false, "confirmed") });
       }
@@ -564,10 +568,42 @@ export class TerminalDriver implements SessionDriver {
     }
     turn.seq = sent.turn; this.options.ledger.save();
     const record = this.options.ledger.audit(row, "send", n);
+    confirmSidebar?.();
     // a start hc saw; one only typed is told once hc reports the TUI working (observe)
     if (sent.started === true) this.started(row, turn);
     return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
       receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") });
+  }
+  /**
+   * One line of the agent's own (Claude's `/model sonnet`) typed into pane `pane` for its model switch (claude-model.ts),
+   * through every check a person's task passes (not ended, nothing a person must answer, no turn running, at its prompt,
+   * an empty input box: nothing in it is cleared, not even a task Claude put back after an interrupt), and kept as no
+   * turn: it starts none. `atPrompt` says the pane still runs that agent at its own prompt (no dialog over it), asked
+   * once the program in the pane's foreground is read; that program must still be the one there, at rest, on a fresh
+   * read right before the keys, and where that read says idle hc itself types only while it still is (hc has no
+   * compare-and-type for a program done with its turn, so this narrows the window as an interrupt does; it cannot close
+   * it). Null once typed; the refusal where a check stands.
+   */
+  async command(pane: string, harness: string, text: string, atPrompt: () => Promise<boolean>): Promise<Refusal | null> {
+    const row = this.options.ledger.children.get(pane) ?? this.adopt(pane, harness);
+    const t = await this.options.core.get(pane);
+    const program = t?.foreground?.pid;
+    if (!await atPrompt()) return refuse("busy", "The agent is not at its own prompt.");
+    const last = row.turns.at(-1);
+    const c: SendCheck = { row, task: text, agent: personWire(harness), t, last, duplicate: undefined, now: this.options.now(), approvals: this.options.approvals,
+      settled: () => last !== undefined && t !== null && this.settle(row, last, t), freeInput: () => this.freeInput(row, undefined), sdk: false, multiline: false };
+    for (const guard of (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !PERSON_SKIPS.has(guard.id))) {
+      const refused = await guard.check(c);
+      if (refused) return "error" in refused ? refused : refuse("busy", "The agent is not at its prompt.");
+    }
+    const now = await this.options.core.get(pane);
+    if (!now || now.finished_ms != null || program === undefined || now.foreground?.pid !== program) return refuse("unsupported", "The agent no longer runs in this pane.");
+    if (now.status?.state !== "idle" && now.status?.state !== "done") return refuse("busy", "The agent is not at its prompt.");
+    try { await this.options.core.send(pane, text, now.status.state === "idle" ? "idle" : undefined); return null; }
+    catch (error) {
+      return error instanceof Error && /is blocked/.test(error.message) ? refuse("waiting_human", "A person must answer the agent first.")
+        : refuse("unavailable", "The command could not be typed. Check the agent's terminal.");
+    }
   }
   async answer(): Promise<object> { return refuse("unsupported", "A terminal child's questions are answered by a person in Ovis."); }
 
