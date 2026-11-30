@@ -9,7 +9,7 @@ import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import type { InputRowState } from "./inputRow.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
-import { cursorRow, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
+import { beforeCursor, cursorRow, echoed, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
@@ -221,9 +221,12 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     const sent = modified
       ? socket.sendKeys(pane, [terminalChord("Enter", modifiersRef.current)!]) : socket.sendInput(pane, "\r");
     if (modified) consumeModifiers();
-    termRef.current?.scrollToBottom();
+    // the input row's Enter ends the line typed straight in, as a typed Enter does (sentHistory.ts)
+    const term = termRef.current;
+    if (sent && !modified && term) noteTyped(machineId, paneStorageId(machineId, pane), "\r", false, (line) => echoed(beforeCursor(term.buffer.active), line));
+    term?.scrollToBottom();
     return sent;
-  }, []);
+  }, [machineId]);
 
   const toggleDirect = useCallback(() => {
     if (composingRef.current || lineComposingRef.current) return;

@@ -166,7 +166,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
   try {
     const items: KeyBarItem[] = [{ type: "key", key: "Escape" }, { type: "text", text: "git status", enter: false, label: "gs" }];
     const page = await openPane(custom, baseUrl, items);
-    const key = page.locator(".key-bar-row").getByRole("button", { name: "Type git status", exact: true });
+    const key = page.locator(".key-bar-row").getByRole("button", { name: "gs, Type git status", exact: true });
     assert.equal((await key.textContent())?.trim(), "gs", "the key shows its own name");
     const before = (await framesOf(page)).length;
     await key.tap();

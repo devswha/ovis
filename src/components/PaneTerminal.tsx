@@ -801,10 +801,12 @@ export function PaneTerminal({
   const typeText = useCallback((item: KeyBarTextItem) => {
     if (item.enter) { sendReply(item.text); return; }
     if (inputLineRef.current) { putInLine(item.text); return; }
+    // a Safari preedit still open types first, as before any key-bar key
+    commitPendingText();
     const typed = insertTerminalText(item.text);
     if (typed === false) setInputError(t("Not sent. Reconnect and try again."));
     else void typed.then((result) => { if (result !== true) setInputError(result); });
-  }, [insertTerminalText, putInLine, sendReply, t]);
+  }, [commitPendingText, insertTerminalText, putInLine, sendReply, t]);
   // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
   // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
   const holdDictation = useCallback((text: string, owner: string) => {

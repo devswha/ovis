@@ -95,6 +95,8 @@ describe("a line typed straight into the terminal", () => {
     expect(typeAll(["git ch", "\t", "\r"])).toEqual([]);
     expect(typeAll(["\x1b[A", "\r"])).toEqual([]);
     expect(typeAll(["\x1b[200~a\nb\x1b[201~", "\r"])).toEqual([]);
+    // the same paste where the terminal does not bracket it: nothing of it is kept, the next line is
+    expect(typeAll(["echo first\recho second", "\r", "ls\r"])).toEqual(["ls"]);
     expect(typeAll(["\x1b[A", "\r", "ls\r"])).toEqual(["ls"]);
     expect(typeAll(["\x1b[A", "\x15", "pwd\r"])).toEqual(["pwd"]);
     expect(typeAll(["oops", "\x03", "make\r"])).toEqual(["make"]);

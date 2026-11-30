@@ -132,6 +132,8 @@ export function foldTyped(line: TypedLine, data: string, secret: boolean): { lin
     return /[\r\n]/.test(pasted) || !line.known ? { line: { text: "", known: false }, ended: [] } : { line: { text: line.text + pasted, known: true }, ended: [] };
   }
   if (data.includes("\x1b")) return { line: { text: "", known: false }, ended: [] };
+  // a paste with line breaks inside, unbracketed: lines a program ran as they came, never one typed
+  if (/[\r\n]/.test(data.slice(0, -1))) return { line: { text: "", known: false }, ended: [] };
   let { text, known } = line;
   const ended: string[] = [];
   for (const key of data) {

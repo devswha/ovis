@@ -444,7 +444,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   };
   const renderText = (item: KeyBarTextItem) =>
     <Key key={keyBarItemId(item)} disabled={disabled || onText === undefined} holdsKeyboard dataKey={keyBarItemId(item)}
-      label={item.enter ? t("Send {text}", { text: item.text }) : t("Type {text}", { text: item.text })} onPress={() => { onNoteDismiss?.(); onText?.(item); }}>
+      label={[item.label, item.enter ? t("Send {text}", { text: item.text }) : t("Type {text}", { text: item.text })].filter(Boolean).join(", ")} onPress={() => { onNoteDismiss?.(); onText?.(item); }}>
       <span className="key-label">{keyBarItemLabel(item)}</span>
     </Key>;
   const renderModifier = (modifier: keyof StickyModifiers) => {
