@@ -6,7 +6,8 @@ describe("modelMakerMark", () => {
     expect(modelMakerMark("team-claude/claude-sonnet-5-5")).toBe("claude");
     expect(modelMakerMark("teamproxy/axwith/gpt-6.1-sol")).toBe("codex");
     expect(modelMakerMark("gemini-3.5-pro")).toBe("gemini");
-    for (const id of ["axwith-gpt", "glm-5.3", "sonnet", "gpt/claude"]) expect(modelMakerMark(id)).toBeNull();
+    for (const id of ["openai/o3", "o4-mini", "openai/codex-mini-latest"]) expect(modelMakerMark(id)).toBe("codex");
+    for (const id of ["axwith-gpt", "glm-5.3", "sonnet", "gpt/claude", "opus", "omni-1"]) expect(modelMakerMark(id)).toBeNull();
   });
 });
 
