@@ -156,6 +156,9 @@ describe("the calls", () => {
   it("forks only the caller's own thread of the same harness, once its agent told a session", async () => {
     expect(await face("thread_create", { harness: "omo", cwd: dir, fork_from: "t6" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
     expect(await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, fork_from: "t5" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
+    // a thread a person took over is theirs: its session is not the caller's to copy
+    hub.personTyped("t5");
+    expect(await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, fork_from: "t5" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "taken_over" } } });
     expect(sent).toEqual([]);
   });
   it("keeps a child's events in its events file, and drops the file with the child", async () => {

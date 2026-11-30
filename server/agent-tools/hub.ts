@@ -620,7 +620,8 @@ export class AgentToolHub {
     const offered = await control?.read().catch(() => null);
     if (!control || !offered) return refuse("unsupported", "This agent offers no model or reasoning level to pick here: open its terminal.");
     const model = typeof args.model === "string" ? args.model : null, effort = typeof args.effort === "string" ? args.effort : null;
-    if (model === null && effort === null) return answer("model", { session: row.terminal, ...offered });
+    // the lookup took a while: a person who took the child over, or a grant that went, ends what it read
+    if (model === null && effort === null) return held() ? refuse("taken_over", "A person holds this session.") : mine() ? answer("model", { session: row.terminal, ...offered }) : refuse("not_owner", "Not your child.");
     if (model !== null && !offered.models.some(m => m.id === model)) return refuse("bad_request", "The agent does not offer that model: read the models it offers first.");
     // a level is checked against what is offered now before anything changes; a new model may offer other levels
     if (effort !== null && model === null && !offered.efforts.some(e => e.id === effort)) return refuse("bad_request", "The agent does not offer that reasoning level for its model.");
@@ -769,7 +770,7 @@ export class AgentToolHub {
       seq: () => this.events.seq,
       epoch: () => this.events.epoch,
       wire: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : driver.wire; },
-      childOf: harness => mine().find(row => row.harness === harness && !row.remote)?.terminal ?? null,
+      childrenOf: harness => mine().filter(row => row.harness === harness && !row.remote && !row.held).map(row => row.terminal).reverse(),
     };
   }
   /** One call of the face (fap-face.ts), counted as one call of the run however many of Ovis's own it takes. */
@@ -1003,6 +1004,8 @@ export class AgentToolHub {
     if (typeof args.key !== "string") return refuse("bad_request", "A start on another PC needs a key: a person answers its card, and the same key reads the outcome.");
     if (args.place !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals: leave place out.");
     if (args.mode !== undefined || args.env !== undefined) return refuse("unsupported", "A lead's write mode and variables are for children on this PC.");
+    // the card shows no fork, and that PC holds no session of this one: a fork there would open an unforked child
+    if (args.fork_from !== undefined) return refuse("unsupported", "A fork goes on in a session of this PC: fork without device.");
     if (typeof args.task === "string" && !cardShows(args.task)) return refuse("bad_request", "A task for another PC must show in full on its card: at most 4000 characters, no control characters.");
     if (run.started_by !== null && this.now() - (this.ledger.children.get(run.self)?.created ?? run.created_ms) >= this.limitMs(this.ledger.children.get(run.self))) return refuse("time_limit", "This child no longer starts new work.");
     // a machine with no Ovis has only what hc tells: an agent whose mode no launch argument pins cannot be held there
@@ -1188,6 +1191,10 @@ export class AgentToolHub {
       if (!source || source.starter !== run.id) return refuse("unknown_session", "Fork only a thread you started.");
       if (source.harness !== kind || source.remote) return refuse("bad_request", "Fork a thread of the same harness on this PC.");
       if (driver !== this.terminal) return refuse("unsupported", "Only a child in a terminal forks: name wire terminal.");
+      // the source is a live terminal child of this run that no person holds: an ACP or app-server session is not one its launch forks
+      if (source.held) return refuse("taken_over", "A person holds that thread: its session is theirs.");
+      if (source.drive !== "terminal" || source.sdk || source.machine) return refuse("unsupported", "Only a terminal child's session on this PC can be forked.");
+      if (!(await this.terminal.ready(source))) return refuse("unknown_session", "That thread has ended.");
       const session = this.driverOf(source).ref(source).agent_session_id;
       if (!session) return refuse("unsupported", "That thread's agent has told no session yet: send it a turn first.");
       args = { ...args, fork_session: session };

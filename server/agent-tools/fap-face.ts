@@ -39,7 +39,7 @@ export interface FacePort {
   /** why a queued turn of the caller's own child was never sent, or null */
   refusedQueued?(session: string, turn: string): string | null;
   /** the caller's own running child of a harness on this PC, whose agent can tell its models; null when there is none */
-  childOf?(harness: string): string | null;
+  childrenOf?(harness: string): string[];
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -277,13 +277,17 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
     }
     case "models": {
       // Ovis learns a harness's models from its running agent, never from a list of its own
-      const harness = String(params.harness), from = port.childOf?.(harness) ?? null;
+      const harness = String(params.harness), candidates = port.childrenOf?.(harness) ?? [];
       const unlisted = (why: string) => fail("unsupported", why, "Create a thread with this harness, then call models again; thread_create also takes the model name as is.", { reason: "models_unlisted", harness });
-      if (from === null) return unlisted("Ovis reads a harness's models from a running agent, and you run no child of this harness here.");
-      const r = await port.exec("model", { session: from });
-      if (refused(r) || !Array.isArray(r.models)) return unlisted("The running agent offers no models to pick.");
-      const current = isRecord(r.current) && typeof r.current.model === "string" ? r.current.model : undefined;
-      return ok({ harness, ...(current && { default: current }), models: r.models.filter(isRecord).map(m => ({ id: m.id, label: m.label ?? m.id })), ovis: { from_thread: from, via: r.via ?? null } });
+      if (candidates.length === 0) return unlisted("Ovis reads a harness's models from a running agent, and you run no child of this harness here.");
+      // the newest child first; one that ended or offers nothing gives way to the next
+      for (const from of candidates) {
+        const r = await port.exec("model", { session: from });
+        if (refused(r) || !Array.isArray(r.models)) continue;
+        const current = isRecord(r.current) && typeof r.current.model === "string" ? r.current.model : undefined;
+        return ok({ harness, ...(current && { default: current }), models: r.models.filter(isRecord).map(m => ({ id: m.id, label: m.label ?? m.id })), ovis: { from_thread: from, via: r.via ?? null } });
+      }
+      return unlisted("No running agent of this harness offers models to pick.");
     }
     case "thread_set_model": {
       const model = typeof params.provider === "string" ? `${params.provider}/${String(params.model)}` : String(params.model);
