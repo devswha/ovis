@@ -515,3 +515,72 @@ describe("a key-bar key over a composition (commitNow, flushCommits, markComposi
     expect(e.helper.unsentComposition()).toBe("");
   });
 });
+
+// Samsung Keyboard types each Latin letter as keydown(229) and insertText (its on-device trace in stablyai/orca#50460)
+// and composes the word before the caret again, on space or for a suggestion. Chrome 133 on Android 16 reports that
+// as a compositionstart with the word selected and as its data.
+describe("a composition an Android keyboard starts on the word it already let out", () => {
+  function samsung() {
+    const e = fixture({ platform: { platform: "Linux armv8l", userAgent: "Mozilla/5.0 (Linux; Android 16) Chrome/133.0.0.0 Mobile Safari/537.36" } });
+    editors.push(e);
+    const { textarea } = e.term;
+    const set = (value: string, start = value.length, end = start) => {
+      textarea.value = value;
+      textarea.selectionStart = start;
+      textarea.selectionEnd = end;
+    };
+    const letter = (data: string) => {
+      dispatch(textarea, "keydown", { key: "Unidentified", keyCode: 229 });
+      dispatch(textarea, "beforeinput", { inputType: "insertText", data });
+      set(textarea.value + data);
+      dispatch(textarea, "input", { inputType: "insertText", data });
+      dispatch(textarea, "keyup", { key: "Unidentified", keyCode: 229 });
+      jest.runAllTimers();
+    };
+    const recompose = (word: string, updates: string[]) => {
+      const head = textarea.value.slice(0, -word.length);
+      textarea.selectionStart = head.length;
+      dispatch(textarea, "compositionstart", { data: word });
+      const drawn: string[] = [];
+      for (const data of updates) {
+        dispatch(textarea, "compositionupdate", { data });
+        dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data, isComposing: true });
+        set(head + data);
+        dispatch(textarea, "input", { inputType: "insertCompositionText", data, isComposing: true });
+        drawn.push(e.view.textContent ?? "");
+        jest.runOnlyPendingTimers();
+      }
+      dispatch(textarea, "compositionend", { data: updates.at(-1) });
+      return drawn;
+    };
+    return { e, letter, recompose };
+  }
+
+  it("draws and sends only what follows the word, when Korean goes on from an English word", () => {
+    const { e, letter, recompose } = samsung();
+    for (const data of "hello") letter(data);
+    const drawn = recompose("hello", ["helloㅎ", "hello하", "hello한"]);
+    letter(" ");
+    expect(drawn).toEqual(["ㅎ", "하", "한"]);
+    expect(e.sent.join("")).toBe("hello한 ");
+  });
+
+  it("sends nothing for the word checked again on space, and the edit for a suggestion that replaced it", () => {
+    const { e, letter, recompose } = samsung();
+    for (const data of "wrold") letter(data);
+    expect(recompose("wrold", ["wrold"])).toEqual([""]);
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("wrold");
+    recompose("wrold", ["world"]);
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("wrold\x7f\x7f\x7f\x7forld");
+  });
+
+  it("sends a word whose commit is still deferred before a composition takes it over", () => {
+    const { e, recompose } = samsung();
+    recompose("", ["한", "한글"]);
+    recompose("한글", ["한글"]);
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("한글");
+  });
+});

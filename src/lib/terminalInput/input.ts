@@ -259,7 +259,7 @@ export class TerminalInput {
     textarea.addEventListener("keyup", (ev) => this._keyUp(ev), capture);
     textarea.addEventListener("keydown", (ev) => this._keyDown(ev), capture);
     textarea.addEventListener("keypress", (ev) => this._keyPress(ev), capture);
-    textarea.addEventListener("compositionstart", () => this._composition.compositionstart(), { signal });
+    textarea.addEventListener("compositionstart", (ev) => this._composition.compositionstart(ev), { signal });
     textarea.addEventListener("compositionupdate", (ev) => this._composition.compositionupdate(ev), { signal });
     textarea.addEventListener("compositionend", () => this._composition.compositionend(), { signal });
     textarea.addEventListener("beforeinput", (ev: InputEvent) => {

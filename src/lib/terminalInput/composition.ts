@@ -24,6 +24,15 @@ interface IPosition {
   end: number;
 }
 
+/** How many code points two texts share at their start: an emoji is never split into surrogate halves. */
+function sharedPrefix(a: string, b: string): number {
+  const before = Array.from(a);
+  const after = Array.from(b);
+  let prefix = 0;
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+  return prefix;
+}
+
 /**
  * Encapsulates the logic for handling compositionstart, compositionupdate and compositionend
  * events, displaying the in-progress composition to the UI and forwarding the final composition
@@ -60,6 +69,12 @@ export class CompositionHelper {
    * Data already sent due to keydown event.
    */
   private _dataAlreadySent: string;
+  /**
+   * The text before the caret that the composition in progress took over: an Android keyboard starts one on the
+   * word it already let out (Samsung Keyboard re-checks each word on space, a suggestion tap replaces it). The pty
+   * holds that text, so it is neither drawn again nor sent again; a commit that changed it sends the edit.
+   */
+  private _recomposed = '';
 
   /** The 229 fallback's deferred textarea diff, until it runs or a following key flushes it. */
   private _pendingTextareaChange: ((keepIfUnchanged?: boolean, lineBreak?: boolean) => boolean) | undefined;
@@ -97,6 +112,7 @@ export class CompositionHelper {
     this._isComposing = false;
     this._sentUpTo = 0;
     this._dataAlreadySent = '';
+    this._recomposed = '';
     this._compositionPosition = { start: 0, end: 0 };
     this._textarea.value = '';
     this._compositionView.textContent = '';
@@ -303,13 +319,20 @@ export class CompositionHelper {
   }
 
   /**
-   * Handles the compositionstart event, activating the composition view.
+   * Handles the compositionstart event, activating the composition view. Chrome selects the text a composition
+   * starts on and names it as the event's data: the word before the caret when a keyboard composes it again.
    */
-  public compositionstart(): void {
+  public compositionstart(ev?: Pick<CompositionEvent, 'data'>): void {
     this.finishReplacement();
     this._isComposing = true;
-    this._compositionPosition = { start: this._textarea.value.length, end: this._textarea.value.length };
-    this._sentUpTo = Math.min(this._sentUpTo, this._compositionPosition.start);
+    const value = this._textarea.value;
+    const taken = ev?.data && this._textarea.selectionEnd === value.length
+      && value.substring(this._textarea.selectionStart, value.length) === ev.data ? ev.data : '';
+    // a word ended just before and taken over now goes out first: from here on it counts as sent
+    if (taken) this.flushCommits();
+    this._recomposed = taken;
+    this._compositionPosition = { start: value.length - taken.length, end: value.length };
+    this._sentUpTo = taken ? value.length : Math.min(this._sentUpTo, value.length);
     this._compositionView.textContent = '';
     this._dataAlreadySent = '';
     this._compositionView.classList.add('active');
@@ -322,7 +345,8 @@ export class CompositionHelper {
    */
   public compositionupdate(ev: Pick<CompositionEvent, 'data'>): void {
     if (!this._isComposing) return;
-    this._compositionView.textContent = ev.data;
+    // the word taken over is on the screen already: only what follows its unchanged start is drawn
+    this._compositionView.textContent = Array.from(ev.data).slice(sharedPrefix(this._recomposed, ev.data)).join('');
     this.updateCompositionElements();
     const generation = this._generation;
     setTimeout(() => {
@@ -428,12 +452,14 @@ export class CompositionHelper {
     // what was composed is sent: the hidden view keeps none of it (a password typed at a prompt included)
     this._compositionView.textContent = '';
     this._isComposing = false;
+    const recomposed = this._recomposed;
+    this._recomposed = '';
 
     if (!waitForPropagation) {
       // Drain older commits before the key that interrupts the current composition.
       for (const send of this._pendingSends.splice(0)) send();
       const end = Math.max(this._compositionPosition.end, this._textarea.selectionEnd ?? 0);
-      const input = this._sliceUnsent(this._compositionPosition.start, end);
+      const input = this._sliceComposed(this._compositionPosition.start, end, recomposed);
       if (input) this.send(input);
     } else {
       const start = this._compositionPosition.start;
@@ -443,7 +469,7 @@ export class CompositionHelper {
         const from = start + this._dataAlreadySent.length;
         const end = this._compositionPosition.start > from
           ? this._compositionPosition.start : this._textarea.value.length;
-        const input = this._sliceUnsent(from, end);
+        const input = this._sliceComposed(from, end, from === start ? recomposed : '');
         if (input) this.send(input);
       };
       this._pendingSends.push(send);
@@ -455,6 +481,19 @@ export class CompositionHelper {
         }
       }, 0);
     }
+  }
+
+  /**
+   * What a commit from start to end sends. A composition that took over a word the pty holds (recomposed) sends only
+   * what follows it, or, when the keyboard changed that word (a suggestion), DELs back to where they differ and the
+   * rest, as the 229 diff below does.
+   */
+  private _sliceComposed(start: number, end: number, recomposed: string): string {
+    const text = this._textarea.value.substring(start, end);
+    if (!recomposed || text.startsWith(recomposed)) return this._sliceUnsent(start, end);
+    const kept = sharedPrefix(recomposed, text);
+    this._sentUpTo = Math.max(this._sentUpTo, end);
+    return C0.DEL.repeat(Array.from(recomposed).length - kept) + Array.from(text).slice(kept).join('');
   }
 
   private _sliceUnsent(start: number, end: number): string {
@@ -504,8 +543,7 @@ export class CompositionHelper {
         // points so an emoji is never split into two surrogate halves.
         const before = Array.from(oldValue);
         const after = Array.from(newValue);
-        let prefix = 0;
-        while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+        const prefix = sharedPrefix(oldValue, newValue);
         let inserted = after.slice(prefix).join('');
         if (lineBreak && inserted.endsWith('\n')) inserted = inserted.slice(0, -1) + C0.CR;
         this._dataAlreadySent = inserted;
