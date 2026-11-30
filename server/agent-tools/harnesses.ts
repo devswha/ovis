@@ -114,6 +114,8 @@ export function terminalOpens(kind: string): boolean {
  * pins (full-access), and the presets whose own mode its launch pins (accept-edits, auto). The wider ones are a lead's.
  */
 export function harnessPresets(kind: string): string[] {
+  // an agent that runs every action without asking has no mode a preset could name
+  if (UNASKED_HARNESSES.includes(kind)) return [];
   const wire = terminalWire(kind);
   if (!wire || !terminalOpens(kind)) return ["read-only"];
   return ["read-only", ...(wire.launch.write_args && !wire.mode.told_by ? ["full-access"] : []), ...Object.keys(wire.launch.preset_args ?? {})];

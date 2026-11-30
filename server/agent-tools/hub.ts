@@ -6,7 +6,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
-import { FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, FAP_STREAM_SCHEMAS, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, fapCallName, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, FAP_STREAM_SCHEMAS, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, UNASKED_HARNESSES, VIEW_VERBS, answer, fapCallName, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { eventLine, faceAnswer, faceCall, faceEvents, turnView, type FacePort } from "./fap-face.ts";
 import { fail } from "./fap-errors.ts";
 import { FapFiles } from "./fap-files.ts";
@@ -421,7 +421,9 @@ export class AgentToolHub {
       if (!isRefusal(driver) && driver.wire === "fap" && args.place !== undefined) return refuse("unsupported", "A native FAP child has no terminal to place.");
       if (!isRefusal(driver) && driver.wire !== "fap" && (args.model !== undefined || args.reasoning !== undefined)) return refuse("unsupported", "This wire does not apply FAP launch settings.");
       // a terminal pins a preset's own mode by its launch; another wire holds no preset
-      if (!isRefusal(driver) && driver.wire !== "fap" && driver.wire !== "terminal" && args.permission_preset !== undefined && args.permission_preset !== "read-only") return refuse("unsupported", "This wire holds no permission preset: name wire terminal.");
+      // (nor read-only for an agent that runs every action without asking: it has no mode that asks)
+      if (!isRefusal(driver) && driver.wire !== "fap" && driver.wire !== "terminal" && args.permission_preset !== undefined
+        && (args.permission_preset !== "read-only" || UNASKED_HARNESSES.includes(String(args.harness)))) return refuse("unsupported", "This wire holds no permission preset: name wire terminal.");
       if (!isRefusal(driver) && driver.wire === "acp" && args.place !== undefined && !(isRecord(args.place) && args.place.in === "parent")) {
         return refuse("unsupported", "An ACP child shows under its parent's tab; it cannot be placed elsewhere.");
       }
@@ -884,6 +886,8 @@ export class AgentToolHub {
     if (typeof args.key !== "string") return refuse("bad_request", "A start on another PC needs a key: a person answers its card, and the same key reads the outcome.");
     if (args.place !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals: leave place out.");
     if (args.mode !== undefined || args.env !== undefined) return refuse("unsupported", "A lead's write mode and variables are for children on this PC.");
+    // the card shows no preset, and that PC holds no mode this one pins: a start there is its ordinary mode or nothing
+    if (args.permission_preset !== undefined && args.permission_preset !== "read-only") return refuse("unsupported", "A preset wider than read-only is for children on this PC.");
     if (typeof args.task === "string" && !cardShows(args.task)) return refuse("bad_request", "A task for another PC must show in full on its card: at most 4000 characters, no control characters.");
     if (run.started_by !== null && this.now() - (this.ledger.children.get(run.self)?.created ?? run.created_ms) >= this.limitMs(this.ledger.children.get(run.self))) return refuse("time_limit", "This child no longer starts new work.");
     // a machine with no Ovis has only what hc tells: an agent whose mode no launch argument pins cannot be held there

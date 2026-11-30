@@ -16,6 +16,7 @@ export interface Harness {
   capabilities: Capabilities;
   installed: boolean | null;
   kind: string;
+  presets?: ("accept-edits" | "auto" | "full-access" | "read-only" | (string & {}))[];
   signed_in: boolean | null;
   tier?: "A" | "B" | "C" | null | (string & {});
   version: string | null;

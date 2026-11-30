@@ -45,7 +45,7 @@ function personWire(kind: string): TerminalWire {
  * person's Stop is for whatever hc says runs, not only a turn kept here (one typed in the terminal, or before a restart).
  */
 /** the mode a child's hook must tell: the one its preset's launch pinned, else the agent's ordinary one */
-const pinnedMode = (agent: TerminalWire, row: ToolChild) => row.mode === "accept-edits" || row.mode === "auto" ? agent.launch.preset_args?.[row.mode]?.pinned : agent.mode.pinned;
+const pinnedMode = (agent: TerminalWire, row: ToolChild) => row.preset ? agent.launch.preset_args?.[row.preset]?.pinned : agent.mode.pinned;
 const PERSON_SKIPS = new Set(["taken_over", "command_prefix", "time_limit", "mode_changed", "mode_unknown", "no_turn"]);
 /** the panes a device drives that are kept at once, and the turns kept of each: the oldest go first */
 const ADOPTED_PANES = 64, ADOPTED_TURNS = 16;
@@ -69,6 +69,8 @@ export interface TerminalApprovals {
   held(paneId: string): readonly unknown[];
   toldMode(paneId: string): { mode: string; session: string } | null;
   toldSession(paneId: string, kind?: string): { session: string } | null;
+  /** the mode a preset's launch pinned: a prompt the hook tells in another is refused before it runs */
+  pinMode?(paneId: string, mode: string): void;
 }
 /** A TUI's own server Ovis starts beside it (the Codex app server, server/approvals/codex.ts): the terminal wire's `sdk` source. */
 export interface AgentServer {
@@ -346,9 +348,12 @@ export class TerminalDriver implements SessionDriver {
     const executable = wire ? this.options.which(wire.launch.binary) : null;
     if (!wire || !executable) return refuse("unsupported", "This agent cannot be opened in a terminal for an agent here.");
     const { machine } = this.options;
-    const write = args.mode === "write";
+    // the FAP preset full-access is the write mode, so a caller that names it never gets the ordinary mode instead
+    const write = args.mode === "write" || args.permission_preset === "full-access";
     // a FAP preset the agent's own mode can hold (accept-edits, auto), pinned by its launch like the write mode
     const presetName = args.permission_preset === "accept-edits" || args.permission_preset === "auto" ? args.permission_preset : null;
+    // one launch mode: the write mode and another preset at once would pin one and report the other
+    if (args.mode === "write" && args.permission_preset !== undefined && args.permission_preset !== "full-access") { key.cancel(); return refuse("bad_request", "mode write is the preset full-access: name one of them."); }
     const preset = presetName ? wire.launch.preset_args?.[presetName] : undefined;
     if (presetName && !preset) { key.cancel(); return refuse("unsupported", `This agent has no ${presetName} mode Ovis can pin.`); }
     if ((write || preset || args.env !== undefined || isRecord(args.place) && args.place.workspace === NEW_WORKSPACE) && (!lead || machine)) {
@@ -373,6 +378,8 @@ export class TerminalDriver implements SessionDriver {
     const modeArgs = write ? wire.launch.write_args! : preset ? preset.args : wire.launch.mode_args;
     const withHook = wire.approvals?.hook ? this.options.approvals?.launchArgs(kind, pending, [...modeArgs], version ?? null, cwd) : undefined;
     const hooked = withHook !== undefined && withHook.length > modeArgs.length;
+    // its hook tells no mode before the first prompt: the hub refuses that prompt, and every later one, in another mode
+    if (hooked && preset) this.options.approvals?.pinMode?.(pending, preset.pinned);
     // a pin is measured on an agent that says what version it is: a program that does not cannot be held to it
     if (version === undefined) { key.cancel(); return refuse("unsupported", "This program did not tell its version, so its permission mode cannot be held."); }
     // a mode only the hook tells cannot be known without it: this version, or this launch, takes no hook
@@ -394,7 +401,7 @@ export class TerminalDriver implements SessionDriver {
     if (program) this.options.servers?.codex?.rebind(pending, terminal.address);
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
       principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }),
-      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write ? { mode: "write" as const } : presetName && { mode: presetName }) };
+      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write ? { mode: "write" as const } : presetName && { preset: presetName }) };
     if (typeof args.key === "string") {
       // a run that ended while hc started its child (agent tools turned off) keeps nothing running for it
       try { this.options.runs.rememberStart(run.id, args.key, key.id); }
@@ -472,7 +479,7 @@ export class TerminalDriver implements SessionDriver {
   ref(row: ToolChild): SessionRef {
     return { address: row.terminal, uid: row.id, drive: "terminal", tier: row.machine ? "C" : childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: row.machine ?? "local", harness: row.harness,
       ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent",
-      ...(row.lead && { lead: true, mode: row.mode ?? "ordinary" }) };
+      ...(row.lead && { lead: true, mode: row.mode ?? row.preset ?? "ordinary" }) };
   }
 
   async state(row: ToolChild): Promise<SessionState> {

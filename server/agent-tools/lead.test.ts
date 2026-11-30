@@ -152,6 +152,17 @@ describe("a lead agent", () => {
       expect(opened.session).toMatchObject({ lead: true, mode: preset });
     }
   });
+  it("opens the write mode for the preset full-access, never the ordinary mode in its place", async () => {
+    const { opened } = await openLane({ harness: "omo", wire: "terminal", permission_preset: "full-access" });
+    expect(runs.at(-1)!.argv).toEqual(["/bin/omo", "--permission-preset", "full-access"]);
+    expect(opened.session).toMatchObject({ lead: true, mode: "write" });
+  });
+  it("creates an accept-edits thread through the FAP calls and reads it back as that preset and mode", async () => {
+    setting = { ...setting, lead: true };
+    const made = await lineCall(hub.address, { contract: "fap", id: 1, token, verb: "thread_create", args: { harness: "omo", wire: "terminal", cwd: repo, permission_preset: "accept-edits" } }, 5000) as Record<string, any>;
+    expect(made).toMatchObject({ kind: "ok", thread: { permission_preset: "accept-edits", ovis: { mode: "accept-edits" } } });
+    expect(runs.at(-1)!.argv).toEqual(["/bin/omo", "--permission-preset", "accept-edits"]);
+  });
   it("gives a lead child tasks of several lines for hours, and none once Lead agents is off", async () => {
     const { opened } = await openLane();
     now += 3 * 3_600_000;

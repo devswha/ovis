@@ -57,7 +57,8 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
     turns: state?.turn ?? 0, queued: 0,
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
-    ovis: { session: child?.ref ?? ref, state },
+    // the spec's read-only declines every ask; Ovis's ordinary mode asks a person, so the mode itself is told here
+    ovis: { session: child?.ref ?? ref, state, mode: child?.preset ?? ref?.mode ?? child?.ref.mode ?? "ordinary" },
   };
 }
 
