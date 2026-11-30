@@ -255,6 +255,7 @@ export interface TerminalWire {
   sdk?: "codex-server" | "opencode-service" | (string & {});
   tested: {
     agent: VersionWindow;
+    multiline?: VersionWindow;
     sdk?: VersionWindow;
   };
   transcript: null | {

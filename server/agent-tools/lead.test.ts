@@ -239,6 +239,13 @@ describe("a lead's restart", () => {
     expect(await call("open", { ...lane, cwd: repo }, other)).toMatchObject({ kind: "session", session: { address: opened.session.address } });
     expect(runs).toHaveLength(1);
   });
+  it("gives no run a second child under a key it already opened one with", async () => {
+    terminals.set("t2", { address: "t2", labels: {}, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
+    expect(await call("open", { harness: "omo", wire: "terminal", cwd: repo, key: "lane-a" }, other)).toMatchObject({ kind: "session" });
+    const { opened } = await openLane();
+    expect(await call("claim", { session: opened.session.address, secret: opened.claim }, other)).toMatchObject({ error: { code: "bad_request" } });
+    expect(await call("send", { session: opened.session.address, task: "still mine" })).toMatchObject({ kind: "accepted" });
+  });
   it("is not a way for an agent without Lead agents, nor into a session a person holds", async () => {
     const { opened } = await openLane();
     const session = opened.session.address;

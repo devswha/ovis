@@ -145,6 +145,17 @@ describe("send", () => {
     expect(await driver.send(row, { task: brief.replaceAll("\n", "\r\n") })).toMatchObject({ kind: "accepted" });
     expect(core.sent).toEqual([{ terminal: row.terminal, text: brief }]);
   });
+  it("gives a lead's write-mode child no checkout that holds the home folder, by whole folder names", async () => {
+    versionOut = "omo 5.1.86 (engine: senpi 2026.11.23)";
+    const checkout = { repo_key: "/work/.git", repo_name: "work", repo_root: "/work", checkout: "/work", git_dir: "/work/.git", checkouts: [] };
+    const opening = (home: string) => new TerminalDriver({ core, ledger, runs, now: () => now, address: join(dir, "hub.sock"), which: binary => `/bin/${binary}`, version: async () => versionOut,
+      approvals, conversation: async () => turns, answerGraceMs: 0, events, repository: async () => checkout, home })
+      .open({ run, kind: "omo", cwd: "/work/lane", key: runs.reserve(1), args: { mode: "write" }, regranted: () => null, lead: true });
+    expect(await opening("/work/..alice")).toMatchObject({ error: { code: "bad_request" } });
+    expect(await opening("/work")).toMatchObject({ error: { code: "bad_request" } });
+    expect(core.runs).toEqual([]);
+    expect(await opening("/home/alice")).toMatchObject({ mode: "write", lead: true });
+  });
   it("types one line only into an OmO whose version was never recorded taking a paste of several", async () => {
     versionOut = "omo 5.2.3 (engine: senpi 2027.01.01)";
     const row = await driver.open({ run, kind: "omo", cwd: dir, key: runs.reserve(1), args: {}, regranted: () => null });

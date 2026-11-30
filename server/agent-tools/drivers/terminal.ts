@@ -11,7 +11,7 @@ import { SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../herdr-core/s
 import { OWNER_LABEL, newLayoutId, newShellLabels } from "../../herdr-core/layout-ops.ts";
 import { WORKTREE_LABEL, factsOf, realPath, repositoryOf, worktreeLabel, type Repository } from "../../herdr-core/worktrees.ts";
 import { homedir } from "node:os";
-import { relative, isAbsolute } from "node:path";
+import { relative, isAbsolute, sep } from "node:path";
 import type { TurnEvent } from "../../approvals/hub.ts";
 import { receiptOf, type Ledger, type ToolChild } from "../ledger.ts";
 import { PANE_RUN, PEER_RUN, type RunStore } from "../runs.ts";
@@ -422,7 +422,7 @@ export class TerminalDriver implements SessionDriver {
   private async worktreeOf(cwd: string, write: boolean): Promise<{ labels: Record<string, string> } | Refusal> {
     const repository = await (this.options.repository ?? repositoryOf)(cwd).catch(() => null);
     const home = realPath(this.options.home ?? homedir());
-    const holdsHome = (folder: string) => { const up = relative(realPath(folder), home); return up === "" || !up.startsWith("..") && !isAbsolute(up); };
+    const holdsHome = (folder: string) => { const up = relative(realPath(folder), home); return up === "" || up !== ".." && !up.startsWith(`..${sep}`) && !isAbsolute(up); };
     if (write && (!repository || holdsHome(cwd) || holdsHome(repository.checkout))) return refuse("bad_request", "A child that edits works in a git checkout, never in the home folder or above it: name its checkout as cwd.");
     if (!repository) return { labels: {} };
     const own = repository.checkout === repository.repo_root ? repository.repo_key : repository.git_dir;
@@ -490,7 +490,8 @@ export class TerminalDriver implements SessionDriver {
     const person = row.principal === "device";
     const agent = person ? personWire(row.harness) : wireOf(row.harness);
     if (!agent) return refuse("unsupported", "This agent cannot be driven in a terminal.");
-    const window = terminalWire(row.harness)?.tested.agent;
+    // the versions a paste of several lines was recorded on, not the wire's whole tested window
+    const window = terminalWire(row.harness)?.tested.multiline;
     const multiline = agent.input.multiline === "bracketed" && !!row.version && !!window && meetsMinVersion(row.version, window.from) && !meetsMinVersion(row.version, window.below);
     // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
     const task = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
