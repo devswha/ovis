@@ -165,8 +165,8 @@ export function scene(width: number, height: number, { now, needYou, load, shipp
   const ph = phaseOf(now), P = PHASES[ph.name];
   const L: Px[] = [], labels: Label[] = [];
 
-  // back wall: a lighter band, a dark skirting and a dark line under the ceiling
-  L.push(r(0, 0, W, yH, ROOM.wall), r(0, 0, W, 4, ROOM.ceiling), r(0, yH - 32, W, 24, ROOM.band), r(0, yH - 32, W, 4, ROOM.bandTop), r(0, base, W, 8, ROOM.skirting));
+  // back wall: a lighter band and a dark skirting (Pixel HQ's ceiling line is left out: inside Ovis's bordered card it drew a black bar)
+  L.push(r(0, 0, W, yH, ROOM.wall), r(0, yH - 32, W, 24, ROOM.band), r(0, yH - 32, W, 4, ROOM.bandTop), r(0, base, W, 8, ROOM.skirting));
 
   // windows onto the city: the sky of the hour, stars at night, the sun or the moon crossing from the left window to the right
   for (const wn of wins) {

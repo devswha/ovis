@@ -194,7 +194,7 @@ async function wide(browser: Browser, origin: string, theme: "light" | "dark"): 
 }
 
 async function crowded(browser: Browser, origin: string): Promise<void> {
-  // eight tabs in the Browser group, and the split taken to the PCs' minimum: the first PC row still shows
+  // eight tabs in the Browser group, and the split taken to the PCs' minimum: the PCs go out of sight, and a step back brings them
   const page = await open(browser, origin, 1280, "light", true);
   await page.getByRole("region", { name: "브라우저", exact: true }).waitFor();
   await page.evaluate(() => {
@@ -206,9 +206,11 @@ async function crowded(browser: Browser, origin: string): Promise<void> {
   const line = page.getByRole("separator", { name: "PC와 에이전트 높이 조절", exact: true });
   await line.focus();
   await page.keyboard.press("Home");
-  const listHeight = await page.locator(".machine-list").evaluate((list) => list.getBoundingClientRect().height);
-  assert.ok(listHeight >= 24, `1280 crowded: the PC list keeps a row at the split's minimum (${listHeight}px)`);
-  assert.ok(await page.locator(".machine-list .workspace-group").first().isVisible(), "1280 crowded: a PC row stays in view");
+  const pcsHeight = () => page.locator(".machine-list").evaluate((list) => list.getBoundingClientRect().height);
+  assert.ok(await pcsHeight() <= 1, `1280 crowded: the PCs go out of sight at the split's minimum (${await pcsHeight()}px)`);
+  // the Browser group's eight tabs sit under the list, so it takes a few steps for the list to show again
+  for (let step = 0; step < 12 && await pcsHeight() < 24; step++) await page.keyboard.press("ArrowDown");
+  assert.ok(await pcsHeight() >= 24, `1280 crowded: stepping down brings the PCs back (${await pcsHeight()}px)`);
   await page.context().close();
 }
 

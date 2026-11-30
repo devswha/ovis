@@ -7,7 +7,8 @@ import { yHorizon } from "./scene.ts";
 /** the office's height Pixel HQ lays its desks out for, the sidebar's default: the wall takes 30% of it */
 export const OFFICE_HEIGHT = 640;
 export const HORIZON = yHorizon(OFFICE_HEIGHT);
-const FIELD_TOP = HORIZON + 20;
+/** the shortest office a wall is laid out for: the board still fits under its windows (scene.ts) */
+const LEAST_WALL = 440;
 /** duck.js's pet: 250 units of body behind 118 of room to its left, 240 tall */
 export const petWidth = (height: number): number => Math.round((height * 368) / 240);
 export const PET_CENTER = (118 + 125) / 368;
@@ -22,29 +23,89 @@ export interface DeskPlan {
   cols: number;
   /** the office's height for that many desks: the floor holds their rows, every desk shows */
   height: number;
+  /** the grid: as many rows as fit what the office shows, more when the desks need them; the desks' top */
+  rows: number;
+  top: number;
+  /** the height the wall is laid out for (scene.ts's room): Pixel HQ's wall is 30% of the office it shows */
+  wall: number;
+  horizon: number;
+  /** a nameplate's width, wider than its desk: it hangs out over both sides */
+  plateW: number;
   /** the top left corner of the k-th desk, row by row */
   at(k: number): [number, number];
 }
 
 const SCALES = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42];
 
-/** The more desks, the smaller they get (never below 0.42), until all of them fit; past that the floor grows. */
-export function deskPlan(width: number, desks: number, withBranch: boolean): DeskPlan {
+/**
+ * The more desks, the smaller they get (never below 0.42), until all of them fit in `room`, the height the office has to
+ * show (Pixel HQ's 640 at most); past that the floor grows.
+ */
+export function deskPlan(width: number, desks: number, withBranch: boolean, room = OFFICE_HEIGHT): DeskPlan {
+  const shows = Math.min(room, OFFICE_HEIGHT), wall = Math.max(LEAST_WALL, shows), horizon = yHorizon(wall), FIELD_TOP = horizon + 20;
   const plan = (scale: number) => {
     const pet = Math.round(46 * scale), petW = petWidth(pet), cellW = Math.max(petW + Math.round(24 * scale), 76);
     const cellH = pet + Math.round(28 * scale) + 26 + (withBranch ? 15 : 0);
-    return { scale, pet, petW, cellW, cellH, cols: Math.max(1, Math.floor((width - 8) / cellW)), rows: Math.max(1, Math.floor((OFFICE_HEIGHT - FIELD_TOP - 4) / cellH)) };
+    return { scale, pet, petW, cellW, cellH, cols: Math.max(1, Math.floor((width - 8) / cellW)), rows: Math.max(1, Math.floor((shows - FIELD_TOP - 4) / cellH)) };
   };
   const plans = SCALES.map(plan);
   const pick = plans.find((p) => p.cols * p.rows >= desks) ?? plans.at(-1)!;
-  const { scale, pet, petW, cellW, cellH, cols } = pick;
+  const { scale, pet, petW, cellW, cellH, cols } = pick, rows = Math.max(pick.rows, Math.ceil(desks / cols));
   const kk = (v: number): number => Math.round(v * scale);
+  const plateW = Math.max(petW + 22, cellW - 4), overhang = Math.ceil((plateW - petW) / 2) + 2;
   return {
-    scale, pet, petW, cellW, cellH, cols,
+    scale, pet, petW, cellW, cellH, cols, rows, top: FIELD_TOP, plateW, wall, horizon,
     height: FIELD_TOP + Math.max(1, Math.ceil(desks / cols)) * cellH + 4,
-    // room for the cubicle panels either side, so an edge desk shows them
-    at: (k) => [Math.max(kk(10), Math.min(width - petW - kk(12), ((k % cols) + 0.5) * (width / cols) - petW / 2)), FIELD_TOP + Math.floor(k / cols) * cellH],
+    // room for the cubicle panels and the nameplate either side, so an edge desk shows them whole
+    at: (k) => [Math.max(kk(10), overhang, Math.min(width - petW - Math.max(kk(12), overhang), ((k % cols) + 0.5) * (width / cols) - petW / 2)), FIELD_TOP + Math.floor(k / cols) * cellH],
   };
+}
+
+/** where a desk was put by hand: its middle as a share of the office's width, and its row, as rows of desks */
+export type Seat = readonly [number, number];
+
+/**
+ * main.js's desktop grid: each desk at a cell. A desk put by hand takes the free cell nearest where it was put; the
+ * others fill the free cells left to right, top to bottom, in their order. `held` is the desk being dragged: it has no cell.
+ */
+export function seatDesks(keys: readonly string[], plan: DeskPlan, width: number, seats: Readonly<Record<string, Seat>>, held?: string): Map<string, number> {
+  const cells = plan.cols * plan.rows;
+  const taken = new Set<number>(), cellOf = new Map<string, number>();
+  const claim = (key: string, k: number): void => { taken.add(k); cellOf.set(key, k); };
+  for (const key of keys) {
+    const seat = seats[key];
+    if (seat === undefined || key === held) continue;
+    const k = nearestCell(plan, seatPoint(plan, width, seat), taken, cells);
+    if (k >= 0) claim(key, k);
+  }
+  let next = 0;
+  for (const key of keys) {
+    if (cellOf.has(key) || key === held) continue;
+    while (taken.has(next)) next++;
+    claim(key, next);
+  }
+  return cellOf;
+}
+
+/** the top left corner a seat stands for */
+export function seatPoint(plan: DeskPlan, width: number, [x, row]: Seat): [number, number] {
+  return [x * width - plan.petW / 2, plan.top + row * plan.cellH];
+}
+
+/** the seat of a desk whose top left corner is at [x, y] */
+export function seatAt(plan: DeskPlan, width: number, [x, y]: readonly [number, number]): Seat {
+  return [(x + plan.petW / 2) / Math.max(1, width), (y - plan.top) / plan.cellH];
+}
+
+/** the free cell nearest [x, y], among the first `cells`; -1 when none is free */
+export function nearestCell(plan: DeskPlan, [x, y]: readonly [number, number], taken: ReadonlySet<number>, cells: number): number {
+  let best = -1, far = Infinity;
+  for (let k = 0; k < cells; k++) {
+    if (taken.has(k)) continue;
+    const [cx, cy] = plan.at(k), d = (cx - x) ** 2 + (cy - y) ** 2;
+    if (d < far) { far = d; best = k; }
+  }
+  return best;
 }
 
 /** main.js's duration(): how long ago, in the nameplate */
@@ -58,31 +119,43 @@ export function since(ms: number): string {
 
 export interface BoardAgent { name: string; status: "blocked" | "done" | string; changedAt?: number }
 
+/** what the board rests on: the workspace the office shows and, when known, how many of its pull requests merged today */
+export interface BoardRest { place: string; merged?: number }
+
 /**
- * main.js's wallBoard() panels, from what Ovis knows: who needs you, else the last three agents that finished and
- * when, and the sub-agents at work. Each is a run of 250 ms frames: a short one holds 3 s, a long one scrolls by.
- * `still` is what the board shows without motion: the first panel, in a short form when it does not fit. `lines` are
- * the panels whole, for its tooltip, its label and its open state.
+ * main.js's wallBoard() panels, from what Ovis knows: who needs you, red; else the news, the last three agents that
+ * finished and when and the sub-agents at work, between which the board shows what it rests on. Resting, it holds still:
+ * the workspace's name, and its pull requests merged today at its right end; an office of every workspace says ALL QUIET.
+ * Each panel is a run of 250 ms frames: a short one holds 3 s, a long one scrolls by. `still` is what the board shows
+ * without motion: the first panel, in a short form when it does not fit. `lines` are the panels whole, for its tooltip,
+ * its label and its open state.
  */
-export function boardFrames(agents: readonly BoardAgent[], load: number, width: number, now: number): { needs: boolean; frames: string[]; still: string; lines: string[] } {
+export function boardFrames(agents: readonly BoardAgent[], load: number, width: number, now: number, rest?: BoardRest): { needs: boolean; frames: string[]; still: string; lines: string[] } {
   const ago = (at: number): string => { const m = Math.max(0, Math.round((now - at) / 60000)); return m < 1 ? "NOW" : m < 60 ? `${m}M` : `${Math.floor(m / 60)}H`; };
   const upper = (name: string): string => name.replace(/\s+/g, " ").trim().toUpperCase();
+  const fit = Math.max(8, Math.floor((width - 2) / 4.55));
   const blocked = agents.filter((a) => a.status === "blocked");
   const needs = blocked.length > 0;
   const shipped = agents.filter((a) => a.status === "done" && a.changedAt !== undefined && now - a.changedAt < 6 * 3600000)
     .sort((a, b) => b.changedAt! - a.changedAt!).slice(0, 3);
-  const panels = needs
-    ? [`! ${[...new Set(blocked.map((a) => upper(a.name)))].filter(Boolean).join(", ") || blocked.length} NEED${blocked.length > 1 ? "" : "S"} YOU`]
-    : [...shipped.map((a) => `${upper(a.name)} SHIPPED ${ago(a.changedAt!)}`), ...(load ? [`${load} HELPER${load > 1 ? "S" : ""} AT WORK`] : [])];
-  const fit = Math.max(8, Math.floor((width - 2) / 4.55));
+  const news = [...shipped.map((a) => `${upper(a.name)} SHIPPED ${ago(a.changedAt!)}`), ...(load ? [`${load} HELPER${load > 1 ? "S" : ""} AT WORK`] : [])];
+  // the name at the left, the count at the right; a name too long for both gives way
+  const count = rest?.merged === undefined ? "" : `${rest.merged} PR${rest.merged === 1 ? "" : "S"} SHIPPED`;
+  const place = rest === undefined ? "" : upper(rest.place);
+  const resting = place === "" ? null : count === "" ? place : place.slice(0, Math.max(0, fit - count.length - 1)).padEnd(fit - count.length) + count;
+  const restLine = place === "" ? null : [place, count].filter(Boolean).join(" · ");
+  const panels: { text: string; line: string }[] = needs
+    ? [{ text: `! ${[...new Set(blocked.map((a) => upper(a.name)))].filter(Boolean).join(", ") || blocked.length} NEED${blocked.length > 1 ? "" : "S"} YOU`, line: "" }]
+    : [...(resting !== null ? [{ text: resting, line: restLine! }] : news.length === 0 ? [{ text: "ALL QUIET", line: "ALL QUIET" }] : []), ...news.map((text) => ({ text, line: text }))];
+  for (const panel of panels) if (panel.line === "") panel.line = panel.text;
   const frames: string[] = [];
-  for (const text of panels) {
+  for (const { text } of panels) {
     if (text.length <= fit) { frames.push(...Array<string>(12).fill(text)); continue; }
     frames.push(...Array<string>(6).fill(text.slice(0, fit)));
     for (let i = 1; i <= text.length - fit; i++) frames.push(text.slice(i, i + fit));
     frames.push(...Array<string>(6).fill(text.slice(text.length - fit)));
   }
-  const short = needs ? `! ${blocked.length} NEED${blocked.length > 1 ? "" : "S"} YOU` : shipped[0] ? `${shipped.length} SHIPPED ${ago(shipped[0].changedAt!)}` : panels[0] ?? "";
-  const first = panels[0] ?? "";
-  return { needs, frames: frames.slice(0, 240), still: (first.length <= fit ? first : short).slice(0, fit), lines: panels };
+  const first = panels[0]!.text;
+  const short = needs ? `! ${blocked.length} NEED${blocked.length > 1 ? "" : "S"} YOU` : first;
+  return { needs, frames: frames.slice(0, 240), still: (first.length <= fit ? first : short).slice(0, fit), lines: panels.map((panel) => panel.line) };
 }

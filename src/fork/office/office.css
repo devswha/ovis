@@ -2,14 +2,42 @@
    MIT, see THIRD_PARTY_NOTICES.md) in the Agents section. scene.ts, Desk.tsx and Pet.tsx draw it with the original's
    rectangles; the colors of everything but the pets are Ovis's tokens (palette.ts), so any theme, light, dark or
    Omarchy, recolors the room live. Every endless motion moves in steps, as pixel art does. */
+
+/* edge to edge: the list it stands in runs out over the section's side gutters (it clips what overflows it), and the
+   office has no frame, so the room takes the sidebar's whole width as Pixel HQ's does */
+.agent-list-contents:has(> .fork-office) { margin-inline: calc(-1 * var(--side-gutter)); }
+
 .fork-office {
   position: relative;
-  margin-block: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0;
+  /* its height is the desks' room (Office.tsx), stretched to all the section gives it, less its margins; a section capped to
+     its content sizes to the desks alone, since a percentage counts for nothing there */
+  min-height: calc(100% - var(--space-1));
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  /* its layers stack among themselves, under the sidebar's foot laid over it */
+  isolation: isolate;
   /* the floor's color (palette.ts): what shows before the room's svg is drawn */
   background: var(--bg-panel);
+}
+
+/* the sidebar's foot right under the open office has no strip of its own: it lies over the office's bottom, the gear,
+   the inbox and the meters standing on the floor. The office keeps the foot's height under its last desks (Office.tsx). */
+.sidebar-shell:has(> .agents-sidebar > .agent-list-contents:not([hidden]) > .fork-office) { position: relative; }
+.agents-sidebar:has(> .agent-list-contents:not([hidden]) > .fork-office) + .sidebar-footer {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+/* a thin wash of the theme's background over the whole office, pets and labels too, so Pixel HQ's bright props and pets
+   sit in the theme's atmosphere: one static layer, no filter or blend, so it costs next to nothing to draw */
+.fork-office::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: var(--bg-panel);
+  opacity: 0.14;
 }
 
 .fork-office-room {
@@ -116,6 +144,13 @@
 }
 
 .fork-office-seat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* a desk is held and dragged as a home screen's icon: no text selection or callout under a held finger */
+:is(.fork-office-seat, .fork-office-intern) { -webkit-touch-callout: none; user-select: none; }
+/* a held finger lifts it a step; the dragged one rides over the others */
+:is(.fork-office-desk, .fork-office-intern).is-lifted { translate: 0 -3px; }
+.fork-office-desk.is-dragging { z-index: 1; }
+.fork-office-desk.is-dragging > .fork-office-seat { cursor: grabbing; }
 .fork-office-seat:disabled { cursor: default; opacity: 0.5; }
 
 .fork-office-cubicle { position: relative; display: block; }
@@ -241,8 +276,8 @@
   .fork-office-board-still { display: block; }
 }
 
-/* A pet where a friend would stand (PetFace.tsx), whole as Pixel HQ's avatars draw it: it fills the friend's slot, on
-   their dark plate, so it reads on any theme. It moves in its mood as at its desk, but resting it keeps still, so an idle list holds no
+/* A pet where a friend would stand (PetFace.tsx), whole as Pixel HQ's avatars draw it: it fills the friend's slot, with
+   no plate, on the row's own background. It moves in its mood as at its desk, but resting it keeps still, so an idle list holds no
    running animation; an offline row stills it too. */
 .agent-friend.is-pet > .office-pet {
   position: absolute;
@@ -262,7 +297,3 @@
 @supports (width: round(down, 100%, 22px)) {
   .agent-friend.is-pet > .office-pet { width: max(22px, round(down, 100%, 22px)); height: max(22px, round(down, 100%, 22px)); }
 }
-
-/* a split tab's two pets stand side by side, at their full 22px, instead of overlapping as the friends' cut-outs do: a pet
-   overlapped by half would hide its face. */
-.tab-strip-faces.is-split > .agent-friend.is-pet { margin: 0; }

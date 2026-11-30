@@ -131,16 +131,28 @@ describe("the office's layout and board", () => {
     expect([crowd.scale, crowd.height > deskPlan(268, 12, true).height]).toEqual([0.42, true]);
   });
 
-  it("says who needs you, else who shipped and how long ago", () => {
+  it("says who needs you, else rests on the workspace and its merged pull requests, cycling only the news", () => {
     const now = Date.UTC(2026, 10, 30, 12);
     const agents = [{ name: "ovis", status: "done", changedAt: now - 14 * 60000 }, { name: "site", status: "idle" }];
-    expect(boardFrames(agents, 0, 260, now).frames[0]).toBe("OVIS SHIPPED 14M");
-    expect(boardFrames([...agents, { name: "api", status: "blocked" }], 0, 260, now)).toEqual({ needs: true, frames: Array<string>(12).fill("! API NEEDS YOU"), still: "! API NEEDS YOU", lines: ["! API NEEDS YOU"] });
-    expect(boardFrames([{ name: "site", status: "idle" }], 0, 260, now).frames).toEqual([]);
+    const idle = [{ name: "site", status: "idle" }];
+    expect(boardFrames([...agents, { name: "api", status: "blocked" }], 0, 260, now, { place: "checkout-api", merged: 3 })).toEqual({ needs: true, frames: Array<string>(12).fill("! API NEEDS YOU"), still: "! API NEEDS YOU", lines: ["! API NEEDS YOU"] });
+    // resting, it holds still: the name at the left, the count at the right end
+    const resting = boardFrames(idle, 0, 260, now, { place: "checkout-api", merged: 3 });
+    expect(new Set(resting.frames).size).toBe(1);
+    expect([resting.frames[0]!.startsWith("CHECKOUT-API "), resting.frames[0]!.endsWith(" 3 PRS SHIPPED"), resting.lines]).toEqual([true, true, ["CHECKOUT-API · 3 PRS SHIPPED"]]);
+    expect(boardFrames(idle, 0, 260, now, { place: "checkout-api", merged: 1 }).lines).toEqual(["CHECKOUT-API · 1 PR SHIPPED"]);
+    expect(boardFrames(idle, 0, 260, now, { place: "checkout-api" }).lines).toEqual(["CHECKOUT-API"]);
+    // news cycles between the resting line, which comes first
+    expect(boardFrames(agents, 0, 260, now, { place: "checkout-api", merged: 3 }).lines).toEqual(["CHECKOUT-API · 3 PRS SHIPPED", "OVIS SHIPPED 14M"]);
+    // every workspace's office: the news alone, else ALL QUIET
+    expect(boardFrames(agents, 2, 260, now).lines).toEqual(["OVIS SHIPPED 14M", "2 HELPERS AT WORK"]);
+    expect(boardFrames(idle, 0, 260, now).lines).toEqual(["ALL QUIET"]);
     // a long name scrolls by to its end, and holds still in a short form that fits
     const long = boardFrames([{ name: "Investigate the authentication failure", status: "blocked" }], 0, 90, now);
     expect([long.frames.at(-1)?.endsWith("NEEDS YOU"), long.still]).toEqual([true, "! 1 NEEDS YOU"]);
-    expect(boardFrames(agents, 0, 260, now).still).toBe("OVIS SHIPPED 14M");
+    // a narrow board gives the name way to the count
+    const narrow = boardFrames(idle, 0, 90, now, { place: "a-very-long-workspace-name", merged: 12 });
+    expect([narrow.frames[0]!.length, narrow.frames[0]!.endsWith("12 PRS SHIPPED")]).toEqual([19, true]);
   });
 
   it("gives the board's whole lines to a tap, a key or a screen reader, without motion", async () => {
@@ -210,12 +222,13 @@ describe("one identity with Pixel office", () => {
     </SettingsProvider>);
   }
 
-  it("draws the agent's harness pet, in its mood, in the inbox row and the tab instead of its mark or friend", async () => {
+  it("draws the agent's harness pet, in its mood, in the inbox row, and keeps the tab's mark as Pixel HQ's tabs do", async () => {
     await face("office");
     const pets = all(".agent-friend.is-pet > .office-pet");
     expect(pets.map((pet) => [pet.closest(".inbox-avatar-face, .tab-strip-faces")?.className, pet.dataset["species"]]))
-      .toEqual([["inbox-avatar-face", "crab"], ["tab-strip-faces", "crab"]]);
-    expect(all(".agent-friend img, .tab-mark")).toEqual([]);
+      .toEqual([["inbox-avatar-face", "crab"]]);
+    expect(all(".agent-friend img")).toEqual([]);
+    expect(all(".tab-mark")).toHaveLength(1);
     expect(pets[0]!.dataset["mood"]).toBe("stab");
     await page.render(null);
 
@@ -228,14 +241,14 @@ describe("one identity with Pixel office", () => {
     await face("office", true);
     const pets = all(".agent-friend.is-pet > .office-pet");
     // pets/*.svg's frame, its body's origin at 0,0: claws, legs and lanyard badge in, the desk's props out
-    expect(pets.map((pet) => pet.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275", "-12.5 -25 275 275"]);
+    expect(pets.map((pet) => pet.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275"]);
     expect(all(".agent-friend-badge, .agent-friend .agent-mark")).toEqual([]);
     // typing, as pets/*.svg it shows its mood by its own pose: no laptop, '!' or coffee of the desk's
     expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 0]);
     await page.render(null);
   });
 
-  it("draws a split tab's two panes as pets even when the server has told a friend for one, so no friend overlaps a pet", async () => {
+  it("keeps a split tab's marks with the office even when the server has told a friend for one", async () => {
     const lead = { ...pane, agent: "claude" }, second = { ...pane, pane_id: "w1C:p9", agent: "codex" };
     const known: Machine[] = structuredClone(machines);
     known[0]!.snapshot!.panes.push(second);
@@ -246,14 +259,19 @@ describe("one identity with Pixel office", () => {
       const Probe = () => { useAgentFriends(known); return <TabFriends panes={[lead, second]}><span className="tab-mark" /></TabFriends>; };
       localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "friends" }));
       await page.render(<SettingsProvider><Probe /></SettingsProvider>);
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      const deadline = Date.now() + 5_000;
+      while (all(".tab-strip-faces .agent-friend img").length === 0) {
+        if (Date.now() > deadline) throw new Error("the friend never arrived");
+        await Bun.sleep(10);
+        await act(async () => { await Promise.resolve(); });
+      }
       expect(all(".tab-strip-faces .agent-friend img")).toHaveLength(1);
       await page.render(null);
-      // ...and keeps it when the office is chosen, yet draws no friend there
+      // ...and keeps it when the office is chosen, yet draws no friend there: the tab keeps its marks
       localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "office" }));
       await page.render(<SettingsProvider><Probe /></SettingsProvider>);
-      expect(all(".tab-strip-faces .agent-friend").map((face) => face.classList.contains("is-pet"))).toEqual([true, true]);
-      expect(all(".tab-strip-faces img")).toEqual([]);
+      expect(all(".tab-strip-faces, .agent-friend")).toEqual([]);
+      expect(all(".tab-mark")).toHaveLength(1);
     } finally {
       globalThis.fetch = real;
     }

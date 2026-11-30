@@ -9,7 +9,7 @@ import { focusInOtherModal, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { KeyBarSettings } from "./KeyBarSettings.tsx";
 import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
 import { ForkPage } from "../fork/settings/SettingsRows.tsx";
-import { FORK_PAGE, forkPageLabel, forkPageNote } from "../fork/settings/page.ts";
+import { FORK_PAGE, forkPageLabel, forkPageNote, revealForkSection } from "../fork/settings/page.ts";
 import { SettingsQuery, settingsQueryWords } from "./SettingsControls.tsx";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
@@ -220,6 +220,8 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const openFromSearch = (id: SettingsPage, groups: string[] = []): void => {
     if (id === page && !searching && !keyBarOpen) return;
     landing.current = { page: id, sections: groups }; setQuery(""); openPage(id);
+    // the Fork page's tab that holds the group, in the same render
+    if (groups[0] !== undefined) revealForkSection(groups[0]);
   };
   const openKeyBar = (): void => {
     settingsScrollRef.current = settingsBodyRef.current?.scrollTop ?? 0;
@@ -269,7 +271,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
         following.current = { group: pointed, page };
       } else {
         tab(page)?.focus();
-        if (named) awaited.current = { named, page };
+        if (named) { awaited.current = { named, page }; revealForkSection(named); }
       }
     } else if (before.page !== page && narrow) {
       if (page !== null) backRef.current?.focus();

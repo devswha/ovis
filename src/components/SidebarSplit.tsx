@@ -45,14 +45,11 @@ function measure({ top, bottom, footer }: Parts, line: HTMLElement, order: Split
   const end = footer.parentElement?.getBoundingClientRect().bottom ?? foot.bottom;
   const row = Math.round(above.row || under.row) || 1;
   const rowHeight = (section: HTMLElement, side: SplitSide) => {
+    // the workspaces have no head to fold to: dragged all the way, only the section's own padding above its list is left,
+    // and a drag back brings them
     if (sectionAt(side, order) === "pcs") {
       const list = section.querySelector(".machine-list");
-      const first = list?.querySelector(":is(.machine-header, .workspace-header, .machine-new-row)");
-      if (!list || !first) return row;
-      // the built-in browser's tab group sits under the list in this section (MachineSidebar.tsx): its height comes on top,
-      // so the first PC row still shows at the minimum
-      const browser = section.querySelector(".browser-tabs")?.getBoundingClientRect().height ?? 0;
-      return Math.ceil(list.getBoundingClientRect().top - section.getBoundingClientRect().top + first.getBoundingClientRect().height + browser);
+      return list ? Math.ceil(list.getBoundingClientRect().top - section.getBoundingClientRect().top) : 0;
     }
     const agent = section.querySelector(".agent-row");
     return agent ? parseFloat(getComputedStyle(agent).minHeight) || row : row;

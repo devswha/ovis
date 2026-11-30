@@ -1445,6 +1445,8 @@ async function route(url: URL, method: string, init: RequestInit | undefined, in
   }
 
   if (path === "/api/fork/notes" || path === "/api/fork/notes/file") return demoNotes(method, url, init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined);
+  // the Pixel office's board, resting on one workspace: two of its pull requests merged today
+  if (path === "/api/fork/github/merged") return method === "GET" ? json({ repository: "acme/checkout-api", merged: 2 }) : error("method_not_allowed", "use GET", 400);
   if (path === "/api/fork/github/pulls") return method === "GET" ? json(demoGithubPulls(snapshot().workspaces)) : error("method_not_allowed", "use GET", 400);
   if (path === "/api/fork/github/pull") {
     const pull = demoGithubPull(snapshot().workspaces, url.searchParams.get("repo") ?? "", Number(url.searchParams.get("number")));

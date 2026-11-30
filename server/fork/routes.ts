@@ -6,7 +6,7 @@ import { handleScreenOpen, handleScreenRequest, isScreenPath } from "./screen.ts
 import { handlePiVoiceRequest } from "./pi-voice.ts";
 import { handleFriendReposRequest, handleFriendsRequest } from "./friends.ts";
 import { handleSpeechRequest } from "./speech.ts";
-import { handleGithubAction, handleGithubFiles, handleGithubPull, handleGithubPulls } from "./github.ts";
+import { handleGithubAction, handleGithubFiles, handleGithubMerged, handleGithubPull, handleGithubPulls } from "./github.ts";
 import { handleGithubClone } from "./github-clone.ts";
 import { handleNotes } from "./notes.ts";
 import { handleInboxWidget } from "./inbox-widget.ts";
@@ -37,6 +37,7 @@ export function routeForkApi(request: Request, url: URL, ctx: ServerContext, cal
   if (pathname === "/api/fork/github/pull/action") { setRequestRoute(pathname); ctx.timeout(request, 45); return handleGithubAction(request, caller.readOnly); }
   if (pathname === "/api/fork/github/pull/files") { setRequestRoute(pathname); ctx.timeout(request, 45); return handleGithubFiles(request, caller.readOnly); }
   if (pathname === "/api/fork/github/pull") { setRequestRoute(pathname); ctx.timeout(request, 45); return handleGithubPull(request, caller.readOnly); }
+  if (pathname === "/api/fork/github/merged") { setRequestRoute(pathname); ctx.timeout(request, 45); return handleGithubMerged(request, url, () => ctx.services.core.clientSnapshot(), caller.readOnly); }
   if (pathname === "/api/fork/github/pulls") { setRequestRoute(pathname); ctx.timeout(request, 75); return handleGithubPulls(request, () => ctx.services.core.clientSnapshot(), caller.readOnly); }
   if (pathname === "/api/fork/notes" || pathname === "/api/fork/notes/file") { setRequestRoute(pathname); return handleNotes(request, url, caller.readOnly); }
   if (pathname === FORK_PANE_VIEW_PATH) { setRequestRoute(pathname); return handlePaneView(request, caller.readOnly, (id) => ctx.services.core.machines?.endpoint(id)); }

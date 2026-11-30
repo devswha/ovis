@@ -1,7 +1,7 @@
 import type { Machine } from "../../../shared/machines.ts";
 import { isPiVoice, PI_VOICES } from "../../../shared/pi-voice.ts";
 import { SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
-import { useContext } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
@@ -10,6 +10,7 @@ import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, T
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
 import { AGENTS_VIEWS, NAVIGATIONS, type ForkSettings } from "./settings.ts";
+import { FORK_TABS, forkPageLabel, forkTab, onForkTab, pickForkTab, type ForkTab } from "./page.ts";
 
 /** Settings → Fork: the rows only this fork has, by what they change, kept apart from SettingsDialog.tsx. */
 export function ForkPage({ assistantMachines }: { assistantMachines?: readonly Machine[] }) {
@@ -18,19 +19,27 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
   const toggle = (key: ForkSwitch, label: string, icon: LucideIcon, description: string) => <SettingsRow icon={icon} label={label} description={description} reset={[key]}>
     <Toggle label={label} checked={settings[key]} onChange={(checked) => update({ [key]: checked })} />
   </SettingsRow>;
-  // a search finds both Agents section tabs' rows, not only the picked one's
+  // a search finds both Agents section tabs' rows, not only the picked one's, and every tab's groups
   const searching = useContext(SettingsQuery).length > 0;
   const friends = searching || settings.agentsView === "friends", office = searching || settings.agentsView === "office";
+  // tabs as Memory's: one group at a time
+  const [tab, setTab] = useState<ForkTab>(forkTab);
+  useEffect(() => { onForkTab(setTab); return () => onForkTab(null); }, []);
+  const shows = (group: ForkTab): boolean => searching || tab === group;
+  const tabName = (group: ForkTab): string => t(group === "fork-places" ? "Places|fork" : group === "fork-chat" ? "Chat" : group === "fork-agents" ? "Agents" : "Look|fork");
   return <>
-    <SettingsGroup title={t("Places|fork")} section="fork-places">
+    {!searching && <div className="fork-settings-tabs">
+      <Segmented label={forkPageLabel(t)} value={tab} onChange={pickForkTab} options={FORK_TABS.map((group) => ({ value: group, label: tabName(group) }))} />
+    </div>}
+    {shows("fork-places") && <SettingsGroup title={t("Places|fork")} section="fork-places">
       <SettingsRow icon={PanelLeft} label={t("Navigation|fork")} description={t("How a wide screen moves between the workspaces, the agent inbox, Pull requests and Notes: the rail in the inbox only, or the rail in both. A phone keeps the Default layout.")} wide reset={["navigation"]}>
         <Segmented label={t("Navigation|fork")} value={settings.navigation} onChange={(navigation) => update({ navigation })}
           options={NAVIGATIONS.map((navigation) => ({ value: navigation, label: t(navigation === "upstream" ? "Default|fork" : "Rail|fork") }))} />
       </SettingsRow>
       {toggle("pullRequests", t("Pull requests"), GitPullRequest, t("Your pull requests and the ones waiting for your review, from every GitHub account gh is signed in to on this PC."))}
       {toggle("notes", t("Notes"), Notebook, t("Markdown notes in ~/Notes on this PC, for you and your agents."))}
-    </SettingsGroup>
-    <SettingsGroup title={t("Chat")} section="fork-chat">
+    </SettingsGroup>}
+    {shows("fork-chat") && <SettingsGroup title={t("Chat")} section="fork-chat">
       {toggle("chatMotion", t("Animated replies"), Sparkles, t("A reply's new words fade in as the agent writes them."))}
       <SettingsRow icon={ListCollapse} label={t("Open work while the agent runs")} description={t("Off, a running turn shows only its Working… row until tapped")} reset={["openLiveWork"]}>
         <Toggle label={t("Open work while the agent runs")} checked={settings.openLiveWork} onChange={(openLiveWork) => update({ openLiveWork })} />
@@ -41,8 +50,8 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {toggle("piLiveVoice", t("Pi live voice"), AudioLines, t("A call button in a Pi pane, to talk with it live."))}
       {settings.piLiveVoice && <LiveVoiceRow />}
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}
-    </SettingsGroup>
-    <SettingsGroup title={t("Agents")} section="fork-agents">
+    </SettingsGroup>}
+    {shows("fork-agents") && <SettingsGroup title={t("Agents")} section="fork-agents">
       <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, with a friend's face and name, or at their desks in a pixel office, with their pets in the lists and tabs.")} wide reset={["agentsView"]}
         keywords={[t("Default|fork"), t("Friends|fork"), t("Pixel office"), t("Agent friends")].join(" ")}>
         <Segmented label={t("Agents section|fork")} value={settings.agentsView} onChange={(agentsView) => update({ agentsView })}
@@ -53,13 +62,13 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {office && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, it shows every agent the Agents section shows."))}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show only their title."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
-    </SettingsGroup>
-    <SettingsGroup title={t("Look|fork")} section="fork-look">
+    </SettingsGroup>}
+    {shows("fork-look") && <SettingsGroup title={t("Look|fork")} section="fork-look">
       {toggle("squareCorners", t("Square corners"), Square, t("Buttons, cards and panels with square corners."))}
       {toggle("moreViewToggle", t("View toggle in More"), SquareTerminal, t("Chat and terminal switch from the More menu, not from a button in the header."))}
       {toggle("hideBrand", t("Hide logo"), PanelTopClose, t("The Ovis logo leaves the sidebar and the inbox header; the inbox has a back arrow instead."))}
       {toggle("computerView", t("Computer view"), Monitor, t("A PC's desktop in Ovis, opened from its screen button in the sidebar."))}
-    </SettingsGroup>
+    </SettingsGroup>}
   </>;
 }
 

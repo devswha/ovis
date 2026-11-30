@@ -192,7 +192,7 @@ await withDemoBrowser({ tempPrefix: "ovis-sidebar-split-access-", prefix: "/" },
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".agents-sidebar")!).opacity === "1");
   });
   for (const grouped of [false, true]) {
-    await check(`the PCs minimum holds their first row whole (${grouped ? "agents" : "pcs"} first)`, { settings: { sidebarRows: "two" }, storage: { "ovis:agent-groups": String(grouped) } }, async (page) => {
+    await check(`the PCs minimum takes their rows out of sight (${grouped ? "agents" : "pcs"} first)`, { settings: { sidebarRows: "two" }, storage: { "ovis:agent-groups": String(grouped) } }, async (page) => {
       const line = page.getByRole("separator", { name: "Resize PCs and Agents", exact: true });
       await line.focus();
       await page.keyboard.press(grouped ? "End" : "Home");
@@ -202,7 +202,8 @@ await withDemoBrowser({ tempPrefix: "ovis-sidebar-split-access-", prefix: "/" },
         const row = document.querySelector(".machine-list .workspace-group")!.getBoundingClientRect();
         return { section: { top: section.top, bottom: section.bottom }, row: { top: row.top, bottom: row.bottom, height: row.height } };
       });
-      assert.ok(fit.row.height > 0 && fit.row.top >= fit.section.top - 0.5 && fit.row.bottom <= fit.section.bottom + 0.5, `the first PC row is whole inside the PCs: ${JSON.stringify(fit)}`);
+      // only the section's padding is left: its first row starts where the section ends
+      assert.ok(fit.row.top >= fit.section.bottom - 0.5, `no PC row shows at the PCs' minimum: ${JSON.stringify(fit)}`);
     });
   }
   for (const density of ["comfortable", "compact"]) for (const grouped of [false, true]) {

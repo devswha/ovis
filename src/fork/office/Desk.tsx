@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { PET_CENTER, petWidth, type DeskPlan } from "./layout.ts";
 import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
+import { usePress, type PressActions } from "./press.ts";
 
 /** [x, y, w, h, color, corner radius, only the top corners rounded] */
 type Shape = readonly [number, number, number, number, string, number?, boolean?];
@@ -43,7 +44,7 @@ const DROPS = [[0.1, 900], [0.22, 1300], [0.34, 1000], [0.46, 1500], [0.58, 1100
 // the branch's pixel glyph, in the branch line's color (office.css)
 const BRANCH_MARK: Shape[] = [[0, 0, 2, 2, "currentColor"], [0, 8, 2, 2, "currentColor"], [5, 2, 2, 2, "currentColor"], [0, 2, 1, 6, "currentColor"], [1, 4, 5, 1, "currentColor"]];
 
-export interface Intern { key: string; species: Species; mood: Mood; label: string; selected: boolean; onSelect(): void }
+export interface Intern { key: string; species: Species; mood: Mood; label: string; selected: boolean; onSelect(): void; onMenu: PressActions["onMenu"] }
 
 export interface DeskProps {
   plan: DeskPlan;
@@ -62,20 +63,25 @@ export interface DeskProps {
   /** the desk's PC, pane and state, for tests and the browser */
   data: { machine: string; pane: string; state?: string };
   onSelect(): void;
+  /** its menu, and its drag across the floor */
+  press: PressActions;
+  /** following the pointer, off the grid */
+  dragging: boolean;
 }
 
 /** main.js's desk at one cell of the grid: the chair, the cubicle, the pet typing faster with each intern, its nameplate */
-export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, interns, online, selected, label, tooltip, data, onSelect }: DeskProps) {
-  const { scale, pet: P, petW, cellW } = plan;
+export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
+  const seat = usePress(press);
+  const { scale, pet: P, petW, plateW } = plan;
   const k = (v: number): number => Math.round(v * scale);
-  const seatH = P + k(28), plateW = Math.max(petW + 22, cellW - 4);
+  const seatH = P + k(28);
   const ih = Math.max(12, Math.round(P * 0.38)), iw = petWidth(ih), step = Math.round(iw * 0.62), internTop = P * 0.84 + k(22) - ih;
   // three interns at the front, the one you are on among them; +N opens the next one it hides
   const on = interns.findIndex((intern) => intern.selected), start = on >= 3 ? on - 2 : 0;
   const shown = interns.slice(start, start + 3), hidden = interns.filter((intern) => !shown.includes(intern)), next = interns[(start + 3) % interns.length];
   const [plateBg, plateInk] = PLATE[plate];
-  return <li className="fork-office-desk" data-machine={data.machine} data-pane={data.pane} data-state={data.state} style={{ left: at[0], top: at[1], width: petW }}>
-    <button type="button" className="fork-office-seat" disabled={!online} aria-current={selected ? "true" : undefined} aria-label={label} title={tooltip} onClick={onSelect}>
+  return <li className={`fork-office-desk${dragging ? " is-dragging" : ""}${seat.lifted ? " is-lifted" : ""}`} data-machine={data.machine} data-pane={data.pane} data-state={data.state} style={{ left: at[0], top: at[1], width: petW }}>
+    <button ref={seat.ref} type="button" className="fork-office-seat" disabled={!online} aria-current={selected ? "true" : undefined} aria-label={label} title={tooltip} onClick={onSelect} {...seat.handlers}>
       <span className="fork-office-cubicle" aria-hidden="true" style={{ width: petW, height: seatH }}>
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={backShapes(P, petW, k)} /></svg>
         <Pet species={species} mood={mood} height={P} pace={1 + Math.min(1, 0.25 * interns.length)} />
@@ -89,12 +95,18 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
         <span>{branch}</span>
       </span>}
     </button>
-    {shown.map((intern, j) => <button type="button" key={intern.key} className="fork-office-intern" disabled={!online} aria-current={intern.selected ? "true" : undefined}
-      aria-label={intern.label} title={intern.label} style={{ left: k(2) + j * step, top: internTop }} onClick={intern.onSelect}>
-      <Pet species={intern.species} mood={intern.mood} height={ih} />
-    </button>)}
+    {shown.map((intern, j) => <InternSeat key={intern.key} intern={intern} online={online} height={ih} left={k(2) + j * step} top={internTop} />)}
     {hidden.length > 0 && next !== undefined && <button type="button" className="fork-office-more" disabled={!online} aria-label={hidden.map((intern) => intern.label).join(", ")}
       title={hidden.map((intern) => intern.label).join("\n")} onClick={next.onSelect}
       style={{ left: k(2) + shown.length * step + Math.round(iw * 0.45), top: internTop + Math.round(ih * 0.3), fontSize: Math.max(8, k(9)), background: PLATE.plain[0], color: PLATE.plain[1] }}>+{hidden.length}</button>}
   </li>;
+}
+
+/** a sub-agent at the front of its agent's desk: a tap opens it, a right click or a held finger its own menu */
+function InternSeat({ intern, online, height, left, top }: { intern: Intern; online: boolean; height: number; left: number; top: number }) {
+  const press = usePress({ onMenu: intern.onMenu });
+  return <button ref={press.ref} type="button" className={`fork-office-intern${press.lifted ? " is-lifted" : ""}`} disabled={!online} aria-current={intern.selected ? "true" : undefined}
+    aria-label={intern.label} title={intern.label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
+    <Pet species={intern.species} mood={intern.mood} height={height} />
+  </button>;
 }
