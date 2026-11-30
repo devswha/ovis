@@ -9,6 +9,7 @@ import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import type { InputRowState } from "./inputRow.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
+import { noteSentLine, noteTyped } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
@@ -168,11 +169,15 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     consumeModifiers();
     const releaseSubmit = submitRetention?.retain(pane);
     term.scrollToBottom();
-    return sent.then((result) => (result.ok ? true : submitNote(result.code, result.message))).finally(() => {
+    return sent.then((result) => {
+      if (!result.ok) return submitNote(result.code, result.message);
+      noteSentLine(machineId, paneStorageId(machineId, pane), text);
+      return true;
+    }).finally(() => {
       releaseSubmit?.();
       if (paneRef.current === pane && socketRef.current === socket) releaseRef.current();
     });
-  }, [submitRetention]);
+  }, [submitRetention, machineId]);
 
   const insertTerminalText = useCallback((text: string): false | Promise<true | string> => {
     const term = termRef.current;
@@ -185,11 +190,16 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     if (sent === null) return false;
     const releaseInsert = submitRetention?.retain(pane);
     term.scrollToBottom();
-    return sent.then((result) => (result.ok ? true : insertNote(result.code, result.message))).finally(() => {
+    return sent.then((result) => {
+      if (!result.ok) return insertNote(result.code, result.message);
+      // typed into the line being typed straight in: its Enter keeps it with the rest (sentHistory.ts)
+      noteTyped(machineId, paneStorageId(machineId, pane), text, false);
+      return true;
+    }).finally(() => {
       releaseInsert?.();
       if (paneRef.current === pane && socketRef.current === socket) releaseRef.current();
     });
-  }, [submitRetention]);
+  }, [submitRetention, machineId]);
 
   const reassertGrid = useCallback(() => {
     if (keyboardToggleFocusRef.current) return;

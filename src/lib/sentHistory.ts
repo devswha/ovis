@@ -1,0 +1,161 @@
+import { looksLikeKey } from "../../shared/secret-prompt.ts";
+
+/**
+ * What the person sent to a PC's terminals from this device, newest first, for the key bar's History
+ * key: lines sent from the input line (a quick reply and a text key's line too) and lines typed
+ * straight into the terminal and ended with Enter.
+ *
+ * - Per PC, not per pane: a pane's id is gone when it closes, and the same commands go to its others.
+ * - On this device only (localStorage), never sent to the server or another device.
+ * - At most SENT_HISTORY_MAX lines a PC, the same line kept once, at its newest place; a line longer
+ *   than SENT_HISTORY_LINE_MAX is not kept.
+ * - Never a password: nothing typed while a masked prompt shows (the typing path's `secret`), nor
+ *   anything through the secret field, which never reaches these calls, nor a line that looks like
+ *   an API key or token (looksLikeKey, as the input line's own draft).
+ */
+export const SENT_HISTORY_STORAGE_KEY = "ovis:sent-history";
+export const SENT_HISTORY_MAX = 50;
+export const SENT_HISTORY_LINE_MAX = 1000;
+/** PCs kept, the most recently used first: a PC not used for long falls off */
+const MACHINES_MAX = 16;
+
+interface Stored { machine: string; lines: string[] }
+
+const EMPTY: readonly string[] = Object.freeze([]);
+const listeners = new Set<() => void>();
+// parsed again only when the stored text changes, so a PC's lines stay the same array until then
+let parsed: { stored: string | null; all: Stored[] } | null = null;
+const snapshots = new Map<string, readonly string[]>();
+
+function readAll(): Stored[] {
+  let stored: string | null = null;
+  try { stored = window.localStorage.getItem(SENT_HISTORY_STORAGE_KEY); } catch { /* storage refused: nothing kept */ }
+  if (parsed?.stored === stored) return parsed.all;
+  snapshots.clear();
+  parsed = { stored, all: parse(stored) };
+  return parsed.all;
+}
+
+function parse(stored: string | null): Stored[] {
+  let raw: unknown;
+  try { raw = JSON.parse(stored ?? "[]"); } catch { return []; }
+  if (!Array.isArray(raw)) return [];
+  const result: Stored[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { machine, lines } = entry as Partial<Stored>;
+    if (typeof machine !== "string" || !Array.isArray(lines) || result.some((kept) => kept.machine === machine)) continue;
+    const kept = [...new Set(lines.filter((line): line is string => typeof line === "string" && keepable(line) === line))].slice(0, SENT_HISTORY_MAX);
+    result.push({ machine, lines: kept });
+    if (result.length === MACHINES_MAX) break;
+  }
+  return result;
+}
+
+function writeAll(all: Stored[]): void {
+  try { window.localStorage.setItem(SENT_HISTORY_STORAGE_KEY, JSON.stringify(all.filter((entry) => entry.lines.length > 0))); } catch { /* storage full or refused: not kept */ }
+  for (const listener of listeners) listener();
+}
+
+/** the line as kept, or null when it is not kept: blank, too long, or shaped like a key */
+function keepable(text: string): string | null {
+  const line = text.trim();
+  if (line === "" || line.length > SENT_HISTORY_LINE_MAX || looksLikeKey(line)) return null;
+  return line;
+}
+
+export function subscribeSentHistory(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** the PC's lines, newest first; the same array until they change (for useSyncExternalStore) */
+export function sentHistory(machine: string): readonly string[] {
+  const all = readAll();
+  let lines = snapshots.get(machine);
+  if (lines === undefined) {
+    lines = all.find((entry) => entry.machine === machine)?.lines ?? EMPTY;
+    snapshots.set(machine, lines);
+  }
+  return lines;
+}
+
+export function rememberSent(machine: string, text: string): void {
+  const line = keepable(text);
+  if (line === null) return;
+  const all = readAll();
+  const previous = all.find((entry) => entry.machine === machine)?.lines ?? [];
+  const lines = [line, ...previous.filter((kept) => kept !== line)].slice(0, SENT_HISTORY_MAX);
+  writeAll([{ machine, lines }, ...all.filter((entry) => entry.machine !== machine)].slice(0, MACHINES_MAX));
+}
+
+export function clearSentHistory(machine: string): void {
+  writeAll(readAll().filter((entry) => entry.machine !== machine));
+}
+
+// another tab of this device sent or cleared
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== SENT_HISTORY_STORAGE_KEY && event.key !== null) return;
+    for (const listener of listeners) listener();
+  });
+}
+
+/**
+ * The line being typed straight into a pane, followed from what is typed there, so Enter can keep it.
+ * Only a line whose text is known is kept: an arrow, Tab, a key sequence or a multi-line paste may
+ * change it in ways this cannot see (completion, a recalled line, a moved cursor), so the line is
+ * then let go until the next Enter, Ctrl+C or Ctrl+U starts a fresh one.
+ */
+export interface TypedLine { text: string; known: boolean }
+
+const BRACKETED_PASTE = /^\x1b\[200~([\s\S]*)\x1b\[201~$/;
+
+/** folds one typed chunk into the line; returns the lines Enter ended, in order */
+export function foldTyped(line: TypedLine, data: string, secret: boolean): { line: TypedLine; ended: string[] } {
+  // a password: nothing of this line is kept, and its Enter ends it unkept
+  if (secret) return { line: { text: "", known: /[\r\n]/.test(data) }, ended: [] };
+  const pasted = BRACKETED_PASTE.exec(data)?.[1];
+  if (pasted !== undefined) {
+    return /[\r\n]/.test(pasted) || !line.known ? { line: { text: "", known: false }, ended: [] } : { line: { text: line.text + pasted, known: true }, ended: [] };
+  }
+  if (data.includes("\x1b")) return { line: { text: "", known: false }, ended: [] };
+  let { text, known } = line;
+  const ended: string[] = [];
+  for (const key of data) {
+    if (key === "\r" || key === "\n") {
+      if (known && text.trim() !== "") ended.push(text);
+      text = "";
+      known = true;
+    } else if (key === "\x03" || key === "\x15") {
+      text = "";
+      known = true;
+    } else if (key === "\x7f" || key === "\b") {
+      text = Array.from(text).slice(0, -1).join("");
+    } else if (key === "\x17") {
+      text = text.replace(/\S+\s*$/u, "");
+    } else if (/[\x00-\x1f\x7f-\x9f]/.test(key)) {
+      text = "";
+      known = false;
+    } else if (known) {
+      text += key;
+    }
+  }
+  if (text.length > SENT_HISTORY_LINE_MAX) return { line: { text: "", known: false }, ended };
+  return { line: { text, known }, ended };
+}
+
+const typed = new Map<string, TypedLine>();
+
+/** what was typed straight into `owner` (paneStorageId) of `machine`; a line Enter ends is kept */
+export function noteTyped(machine: string, owner: string, data: string, secret: boolean): void {
+  const { line, ended } = foldTyped(typed.get(owner) ?? { text: "", known: true }, data, secret);
+  typed.set(owner, line);
+  for (const text of ended) rememberSent(machine, text);
+}
+
+/** a line sent whole from the input line: kept, and what was typed straight before it is let go */
+export function noteSentLine(machine: string, owner: string, text: string): void {
+  typed.delete(owner);
+  rememberSent(machine, text);
+}

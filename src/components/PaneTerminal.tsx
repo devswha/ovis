@@ -52,8 +52,9 @@ import type { PaneControls, PaneView } from "../lib/actions.ts";
 import { usePaneLane } from "../lib/chatLane.ts";
 import { quickReplyButtons, secretFieldOn, useSettings } from "../lib/settings.ts";
 import { createDoubleTap } from "../lib/doubleTap.ts";
-import { keyBarLayoutOf, type KeyBarItem } from "../lib/keyBar.ts";
+import { keyBarLayoutOf, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
 import { readTerminalDraft, TERMINAL_LINE_LIMIT, writeTerminalDraft } from "../lib/terminalDraft.ts";
+import { clearSentHistory, sentHistory, subscribeSentHistory } from "../lib/sentHistory.ts";
 import { KeyBarMic } from "./KeyBarMic.tsx";
 import type { TerminalColors } from "../lib/themes.ts";
 import { learnFromSend } from "../lib/tabLabels.ts";
@@ -778,6 +779,25 @@ export function PaneTerminal({
   }, [floatingBar, machineId, pasteIntoLine, t, toggleDirect]);
   // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
   // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
+  // the key bar's History and text keys: text put into the input line, opened for it when typing goes
+  // straight to the terminal, after what the line already holds; nothing is sent
+  const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
+  const putInLine = useCallback((text: string) => {
+    const pane = paneRef.current;
+    if (pane === null || secretActiveRef.current) return;
+    const owner = paneStorageId(machineId, pane);
+    const held = readTerminalDraft(owner);
+    writeTerminalDraft(owner, (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT));
+    if (inputLineRef.current) lineRef.current?.focus();
+    else toggleDirect();
+  }, [machineId, toggleDirect]);
+  const typeText = useCallback((item: KeyBarTextItem) => {
+    if (item.enter) { sendReply(item.text); return; }
+    if (inputLineRef.current) { putInLine(item.text); return; }
+    const typed = insertTerminalText(item.text);
+    if (typed === false) setInputError(t("Not sent. Reconnect and try again."));
+    else void typed.then((result) => { if (result !== true) setInputError(result); });
+  }, [insertTerminalText, putInLine, sendReply, t]);
   const holdDictation = useCallback((text: string, owner: string) => {
     const pane = paneRef.current;
     if (pane !== null && owner === paneStorageId(machineId, pane) && secretActiveRef.current) return;
@@ -1447,8 +1467,9 @@ export function PaneTerminal({
           note: pasteGuidance ? t("Tap Input line to paste.") : null, onNoteDismiss: dismissPasteGuidance,
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
-        replies={quickReplyButtons(settings)} onReply={sendReply} haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active}
-        mic={floatingBar && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
+        replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
+        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active}
+        mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
       {presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
         modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}
