@@ -16,7 +16,7 @@ import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { ApiError } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
-import { modelLabel, type ModelLabel } from "../lib/modelName.ts";
+import { modelLabel, modelMakerMark, type ModelLabel } from "../lib/modelName.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { typeAheadFocused } from "../lib/typeAhead.ts";
 import { userErrorMessage } from "../lib/userError.ts";
@@ -379,13 +379,15 @@ function ModelMenu({ anchor, agent, state, drawn, refused, onChange, onClose }: 
     const home = Math.max(0, choices.findIndex((choice) => choice.id === chosen));
     return choices.map((choice, index) => {
       const checked = choice.id === chosen;
+      const mark = which === "model" ? modelMakerMark(choice.id) ?? agent : null;
       return (
         <button key={choice.id} type="button" role="menuitemradio" aria-checked={checked} tabIndex={index === home ? 0 : -1} title={choice.label}
           // a model with no name but its id is drawn as the pill draws one, in the identifier face
           className={`menu-item${which === "model" && choice.label === choice.id ? " is-id" : ""}`}
           onClick={() => { onClose(); if (!checked) onChange(which === "model" ? { model: choice.id } : { effort: choice.id }); }}>
-          {/* every row is the pane's own agent, which the pill names: its mark is drawn per row and read on none */}
-          {which === "model" && agent !== null && <span className="composer-model-mark" aria-hidden="true"><AgentMark agent={agent} size={16} /></span>}
+          {/* each row draws its model's maker (an agent such as OmO runs several makers' models), else the pane's own
+              agent; the name beside it says which model it is, so the mark is read on none */}
+          {mark !== null && <span className="composer-model-mark" aria-hidden="true"><AgentMark agent={mark} size={16} /></span>}
           <span className="menu-item-main">{choice.label}</span>
           {/* on the level in force the check stands where Default would, and Default is still read */}
           {choice.default && <span className={`composer-model-default${checked ? " visually-hidden" : ""}`}>{t("Default")}</span>}
