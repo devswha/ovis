@@ -92,10 +92,9 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const closesGate = security.state === "known" && security.summary.pairing_gate === "open" && !security.summary.token_configured;
   const [connecting, setConnecting] = useState(false);
   const [connectAsked, setConnectAsked] = useState<AddConnectionTab | null>(null);
-  const [shownAccount, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true });
+  const [account, setAccount] = useState<AccountState>({ signedIn: false, account: null, pcs: null, provider: null, noPcs: false, reachable: true });
   const [accountChecks, setAccountChecks] = useState(0);
   // AccountSection, drawn below, reads the account's state for the relay card and the PCs
-  const account = shownAccount;
   // the setup checklist's Connect your phone: Add a connection, on the tab it asked for, as soon as this page is up
   useEffect(() => {
     const open = (): void => {

@@ -27,7 +27,8 @@ describe("newSessionLaunch", () => {
   });
 
   it("names the first choice an agent's launch does not take, and queues nothing for it", () => {
-    expect(newSessionLaunch({ agent: "omp", model: "gpt-5", effort: "", prompt: "" }, plain)).toEqual({ fault: "model" });
+    expect(newSessionLaunch({ agent: "opencode", model: "gpt-5", effort: "", prompt: "" }, plain)).toEqual({ fault: "model" });
+    expect(newSessionLaunch({ agent: "omp", model: "gpt-5", effort: "", prompt: "" }, plain)).toEqual({ agent: { kind: "omp", args: ["--model", "gpt-5"] }, prompt: null });
     expect(newSessionLaunch({ agent: "omp", model: "", effort: "high", prompt: "" }, plain)).toEqual({ fault: "effort" });
     expect(newSessionLaunch({ agent: "codex", model: "", effort: "ultracode", prompt: "" }, plain)).toEqual({ fault: "effort" });
     // Ultracode is no level of Claude Code's effort list, and no agent but Claude Code takes the switch

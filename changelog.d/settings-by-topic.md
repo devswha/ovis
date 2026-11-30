@@ -6,11 +6,11 @@
   facts and the explanations. Usage draws each account's limits as bars.
 
 ### Added
-- Settings → Permissions keeps a permission for each agent whose command line takes one (Copilot,
-  OpenCode, Devin, Grok, Antigravity, Kiro, Oh My Pi, OmO, Command Code, Muse, Droid, Gemini,
-  Qwen, Kimi), started with it from New workspace, New tab and New worktree, which can change it
-  for that launch. Ovis adds the flag; the agents' own settings files are not touched.
+- Settings → Permissions keeps a permission for each agent Ovis starts whose command line takes
+  one (Copilot, OpenCode, Devin, Grok, Antigravity, Oh My Pi, OmO, Command Code), started with it
+  from New workspace, New tab and New worktree, which can change it for that launch. Ovis adds the
+  flag; the agents' own settings files are not touched.
 - Settings → Models sets the model, and the effort where the CLI has an effort flag, for every
-  agent whose launch takes `--model`, not only Claude Code and Codex.
-- Factory's Droid is one of the agents Settings → Agents lists, installs and starts. Command Code
-  wears its own mark.
+  agent Ovis starts whose launch takes `--model`, not only Claude Code and Codex.
+- Factory's Droid is one of the agents Settings → Agents lists and installs. Command Code wears
+  its own mark.

@@ -346,5 +346,5 @@ export const DEVICES_JA: Record<string, string> = {
   "This PC did not take the request. Try again.": "この PC は要求を受け付けませんでした。もう一度お試しください。",
   "Not paired": "未ペアリング",
   "Access token": "アクセストークン",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "まだ何もペアリングされていないため、このブラウザーはアクセスできています。このアドレスに到達できる場所からなら、誰でも同様にアクセスできます。",
+  "Anyone who can reach this address gets in until a device is paired.": "デバイスを 1 台ペアリングするまで、このアドレスに届く人は誰でも入れます。",
 };

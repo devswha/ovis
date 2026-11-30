@@ -7,6 +7,8 @@ import { useMachineId } from "../lib/machineContext.tsx";
 import { fetchAgentCatalog } from "../lib/api.ts";
 import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CODEX_EFFORTS, launchCapabilities, PERMISSION_ON, skipPermission, withPermission } from "../lib/agentLaunchMode.ts";
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
+import { agentDisplayName } from "../../shared/agent-names.ts";
+import { SUPPORTED_AGENT_KINDS } from "../../shared/supported-agents.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, permissionOptions, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -55,11 +57,11 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
   const { agents, failed, retry } = useHarnesses();
   const [confirming, setConfirming] = useState(false);
   const mark = (id: string): ReactNode => <AgentMark agent={id} size={16} />;
-  const choose = (id: string, value: string): void => update(withPermission(settings, id, value));
+  const choose = (id: string, value: string): void => update((latest) => withPermission(latest, id, value));
   const skipAll = (): void => update({
     claudeLaunchMode: "bypassPermissions",
     codexLaunchMode: "fullAccess",
-    agentPermissions: Object.fromEntries(Object.entries(AGENT_PERMISSIONS).map(([id, permission]) => [id, skipPermission(permission)])),
+    agentPermissions: Object.fromEntries(Object.entries(AGENT_PERMISSIONS).filter(([id]) => SUPPORTED_AGENT_KINDS.has(id)).map(([id, permission]) => [id, skipPermission(permission)])),
     ...(local ? { piApprovals: false } : {}),
   });
   const row = (agent: AgentCatalogRow): ReactNode => {
@@ -89,7 +91,7 @@ export function PermissionsPage({ watching }: { watching: boolean }) {
   };
   // Ovis's own three are drawn whatever the catalog answers: a failed read must not hide what Ovis keeps
   const own: AgentCatalogRow[] = (["claude", "codex", "pi"] as const).map((id) => agents?.find((agent) => agent.id === id) ?? ({ id, name: OWN_NAMES[id] } as AgentCatalogRow));
-  const ordered = agents === null ? own : [...own, ...agents.filter((agent) => !SAVED.has(agent.id))].sort((a, b) => rank(a.id) - rank(b.id));
+  const ordered = [...own, ...listed(agents, Object.keys(settings.agentPermissions)).filter((agent) => !SAVED.has(agent.id))].sort((a, b) => rank(a.id) - rank(b.id));
   return (
     <SettingsBare.Provider value="rows">
       {/* the one action for every agent, small at the list's head: the riskiest choice is not the page's first control */}
@@ -111,6 +113,17 @@ function rank(id: string): number {
   return SAVED.has(id) ? 0 : Object.hasOwn(AGENT_PERMISSIONS, id) ? 1 : 2;
 }
 
+/**
+ * The agents a topic page lists: the ones New workspace, New tab and New worktree can start (a setting for any other
+ * would do nothing), from the catalog, and those with a saved value even while the catalog cannot be read, so a value
+ * that still applies to every launch can always be seen and reset.
+ */
+function listed(agents: readonly AgentCatalogRow[] | null, saved: readonly string[]): AgentCatalogRow[] {
+  const shown = (agents ?? []).filter((agent) => SUPPORTED_AGENT_KINDS.has(agent.id));
+  const missing = saved.filter((id) => SUPPORTED_AGENT_KINDS.has(id) && !shown.some((agent) => agent.id === id));
+  return [...shown, ...missing.map((id) => ({ id, name: agentDisplayName(id) }) as AgentCatalogRow)];
+}
+
 /** Settings → Models: the model and effort a new agent starts with, one row per agent whose launch takes them */
 export function ModelsPage() {
   const { settings, update } = useSettings();
@@ -126,7 +139,7 @@ export function ModelsPage() {
           onModel={(codexLaunchModel) => update({ codexLaunchModel })} onEffort={(effort) => update({ codexLaunchEffort: CODEX_EFFORTS.find((level) => level === effort) ?? "" })}
           onReset={() => update({ codexLaunchModel: "", codexLaunchEffort: "" })} />
         {/* every other agent whose launch takes a model (agentLaunchMode.ts CAPABILITIES), in the catalog's order */}
-        {(agents ?? []).filter((agent) => agent.id !== "claude" && agent.id !== "codex" && launchCapabilities(agent.id).model).map((agent) => {
+        {listed(agents, Object.keys(settings.agentModels)).filter((agent) => agent.id !== "claude" && agent.id !== "codex" && launchCapabilities(agent.id).model).map((agent) => {
           const chosen = settings.agentModels[agent.id] ?? { model: "", effort: "" };
           const save = (next: { model: string; effort: string }): void => update((latest) => {
             const { [agent.id]: _dropped, ...others } = latest.agentModels;
@@ -165,7 +178,7 @@ export function UsagePage({ watching }: { watching: boolean }) {
                 <span className="usage-provider-name">{PROVIDER_NAME[entry.id]}</span>
                 {entry.plan && <span className="usage-plan">{entry.plan}</span>}
                 {entry.account && <span className="usage-account" title={entry.account}>{entry.account}</span>}
-                <span className="usage-read-on">{entry.readOn === undefined ? t("this PC") : entry.readOn.pc}</span>
+                <span className="usage-read-on" title={entry.readOn?.pc}>{entry.readOn === undefined ? t("this PC") : entry.readOn.pc}</span>
               </header>
               {entry.windows.length === 0 && !entry.credits && !entry.resets ? <p className="usage-note">{t("No limits read")}</p> : <UsageWindowRows usage={entry} now={now} count={settings.usageCount} />}
             </section>

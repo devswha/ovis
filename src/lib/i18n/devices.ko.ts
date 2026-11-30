@@ -346,5 +346,5 @@ export const DEVICES_KO: Record<string, string> = {
   "This PC did not take the request. Try again.": "이 PC가 요청을 받지 않았어요. 다시 해 보세요.",
   "Not paired": "페어링 안 됨",
   "Access token": "접속 토큰",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "아직 페어링된 기기가 없어 로그인 없이 접속된 상태입니다. 이 주소로 접속할 수 있는 사람은 누구나 똑같이 들어올 수 있습니다.",
+  "Anyone who can reach this address gets in until a device is paired.": "기기를 하나 페어링하기 전까지는 이 주소에 닿는 누구나 들어올 수 있습니다.",
 };

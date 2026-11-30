@@ -338,16 +338,6 @@
   white-space: nowrap;
 }
 
-/* Settings → Permissions: an agent whose launch takes no permission flag, or one this PC could not check */
-.permissions-none .settings-label,
-.permissions-none .settings-fact {
-  color: var(--text-dim);
-}
-
-.permissions-none .settings-row-mark {
-  opacity: 0.7;
-}
-
 /* Settings → Models: one agent's model and effort side by side on its row */
 .models-controls {
   display: inline-flex;
@@ -374,22 +364,11 @@
   }
 }
 
-/* a greyed row's reason or a usage line placed under the name on a phone reads from the left, words kept whole */
-.permissions-none .settings-fact,
-.usage-line {
-  word-break: keep-all;
-}
-
 @media (max-width: 640px) {
   .settings-row.is-wide > .settings-fact {
     max-width: none;
     text-align: start;
   }
-}
-
-.models-others {
-  margin: 0;
-  padding: 0 var(--space-4);
 }
 
 /* Settings → Permissions: one width for every agent's choice, so the column's edge is straight */

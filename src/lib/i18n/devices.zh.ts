@@ -346,5 +346,5 @@ export const DEVICES_ZH: Record<string, string> = {
   "This PC did not take the request. Try again.": "这台 PC 没有接受该请求。请重试。",
   "Not paired": "未配对",
   "Access token": "访问 Token",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "此浏览器能够访问，仅因为尚未配对任何设备：任何能访问此地址的人都同样可以进入。",
+  "Anyone who can reach this address gets in until a device is paired.": "在配对一台设备之前，任何能访问此地址的人都能进入。",
 };

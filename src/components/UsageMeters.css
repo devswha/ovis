@@ -297,7 +297,11 @@
 
 .usage-read-on {
   margin-left: auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
   color: var(--text-dim);
   font-size: var(--fs-xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }

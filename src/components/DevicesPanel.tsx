@@ -297,10 +297,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
           {currentAction}
         </div>
       )}
-      {/* nothing paired yet: one row for this browser, why it is in kept for its tooltip */}
+      {/* nothing paired yet: one row for this browser */}
       {auth?.via === "open" && (
-        <div className="devices-row devices-self" title={t("This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.")}>
-          <div className="devices-name"><span className="settings-label">{t("This device")} · {t("Not paired")}</span></div>
+        <div className="devices-row devices-self">
+          <div className="devices-name">
+            <span className="settings-label">{t("This device")} · {t("Not paired")}</span>
+            {/* why this browser is in, and what the press changes for everyone else, where it is pressed and seen */}
+            <span className="settings-description">{t("Anyone who can reach this address gets in until a device is paired.")}</span>
+          </div>
           <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
         </div>
       )}
