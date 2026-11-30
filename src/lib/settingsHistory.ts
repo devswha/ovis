@@ -134,7 +134,7 @@ function reconcile(): void {
     opening = Math.random().toString(36).slice(2);
     openedOver = undefined;
     // A deep link belongs to the entries that show Settings, not the entry closing it returns to.
-    // The address bar may not yet have a roster when Settings creates these entries.
+    // The address bar can still show the link's own address here: it rewrites it only once it has the workspaces.
     const location = globalThis.location;
     const query = new URLSearchParams(location && pageSearch(location));
     let baseUrl: string | undefined;
