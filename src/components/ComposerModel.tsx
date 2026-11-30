@@ -99,7 +99,8 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
     fetchPaneModel(paneId, controller.signal).then(
       (next) => { if (!controller.signal.aborted && sent === changes.current && seen === landed.current) { setLists({ pane: paneId, agent, state: next }); setTroubled(null); } },
       (error: unknown) => {
-        if (controller.signal.aborted) return;
+        // a failed read that went out before a change, or before one landed, says nothing of what the change left
+        if (controller.signal.aborted || sent !== changes.current || seen !== landed.current) return;
         const code = error instanceof ApiError ? error.code : null;
         if (code === "no_model_control" || code === "model_in_terminal") {
           setLists(null);
@@ -326,7 +327,8 @@ function ModelMenu({ anchor, agent, state, trouble, refused, onChange, onClose, 
       const panel = surface.current;
       // a finger gets no keyboard it did not ask for: the field waits for a tap there
       const field = window.matchMedia?.("(pointer: coarse)").matches === true ? null : panel?.querySelector<HTMLElement>("input");
-      (field ?? panel?.querySelector<HTMLElement>('[role="menu"] [tabindex="0"], .composer-model-retry'))?.focus({ preventScroll: true });
+      // a panel with nothing to press (why the agent is picked in its terminal) takes the focus itself, so a sheet holds it
+      (field ?? panel?.querySelector<HTMLElement>('[role="menu"] [tabindex="0"], .composer-model-retry') ?? panel)?.focus({ preventScroll: true });
     });
   }, []);
   useLayoutEffect(() => () => {
@@ -535,7 +537,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, onChange, onClose, 
       <div className="modal-scrim" onPointerDown={(event) => { pressedScrim.current = event.target === event.currentTarget; }}
         onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}
         onClick={(event) => { if (event.target === event.currentTarget && pressedScrim.current) onClose(); }}>
-        <div ref={surface} className="modal row-sheet composer-model-menu" role="dialog" aria-modal="true" aria-label={t("Model and reasoning")} aria-describedby={described}
+        <div ref={surface} className="modal row-sheet composer-model-menu" role="dialog" aria-modal="true" tabIndex={-1} aria-label={t("Model and reasoning")} aria-describedby={described}
           onKeyDown={onKeyDown} onMouseDown={keepFocus} onTouchMove={(event) => byHand(event.target as Element)}>
           <span className="row-sheet-grip" aria-hidden="true" />
           {body}
@@ -545,7 +547,7 @@ function ModelMenu({ anchor, agent, state, trouble, refused, onChange, onClose, 
     );
   }
   return createPortal(
-    <div ref={surface} className="menu composer-model-menu" role="dialog" aria-label={t("Model and reasoning")} aria-describedby={described} style={place ?? { visibility: "hidden" }}
+    <div ref={surface} className="menu composer-model-menu" role="dialog" tabIndex={-1} aria-label={t("Model and reasoning")} aria-describedby={described} style={place ?? { visibility: "hidden" }}
       onKeyDown={onKeyDown} onBlur={onBlur} onWheel={(event) => byHand(event.target as Element)} onTouchMove={(event) => byHand(event.target as Element)} onMouseDown={keepFocus}>
       {body}
     </div>,

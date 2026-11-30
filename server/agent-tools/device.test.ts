@@ -91,6 +91,20 @@ it("types the model switch's line into a person's Claude only where its own box 
   expect(sent).toEqual([{ terminal: "t7", text: "/model claude-sonnet-5-5" }]);
 });
 
+it("types nothing for a model switch that waited in the pane's queue while the hub closed", async () => {
+  terminals.set("t7", { ...terminals.get("t7"), foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } });
+  let release = (): void => {};
+  const entered = Promise.withResolvers<void>();
+  const first = hub.typeCommand("t7", "claude", "/effort high", () => { entered.resolve(); return new Promise<boolean>((resolve) => { release = () => resolve(false); }); });
+  const second = hub.typeCommand("t7", "claude", "/model claude-sonnet-5-5", async () => true);
+  // the first holds the pane's queue in its checks, the second waits behind it, then the hub closes
+  await entered.promise;
+  hub.close();
+  release();
+  expect([await first, await second]).toMatchObject([{ error: { code: "busy" } }, { error: { code: "unavailable" } }]);
+  expect(sent).toEqual([]);
+});
+
 const audit = () => readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
 
 it("a person's Stop presses the key while the agent works, also on a turn not kept here, and never at rest", async () => {

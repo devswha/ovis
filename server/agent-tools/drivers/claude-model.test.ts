@@ -73,11 +73,15 @@ it("types nothing for what Claude reports already: a value that stood before the
   expect(typed).toEqual(["/model claude-sonnet-5-5"]);
 });
 
-it("waits out a transcript read that is not ready yet, and fails a read where Claude listed nothing", async () => {
-  let pending = 1;
-  const { control, typed } = recordedClaude({ reported: async () => { if (pending-- > 0) throw new Error("not ready"); return { model: "claude-sonnet-5-5", effort: null }; } });
+it("types nothing without a read of what Claude runs before it, waits out a later read that is not ready, and fails a read where Claude listed nothing", async () => {
+  const unread = recordedClaude({ reported: async () => { throw new Error("not ready"); } });
+  expect(await unread.control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
+    .toEqual(new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment"));
+  expect(unread.typed).toEqual([]);
+  const reads = [{ model: "claude-haiku-5-5", effort: null }, null, { model: "claude-sonnet-5-5", effort: null }];
+  const { control, typed } = recordedClaude({ confirmMs: 1_000, reported: async () => { const next = reads.shift(); if (next === null) throw new Error("not ready"); return next!; } });
   await control.change({ model: "claude-sonnet-5-5" });
-  expect(typed).toEqual(["/model claude-sonnet-5-5"]);
+  expect([typed, reads]).toEqual([["/model claude-sonnet-5-5"], []]);
   expect(await recordedClaude({ offered: async () => null }).control.read().catch((error: unknown) => String(error))).toBe("Error: Claude Code did not list its models");
 });
 

@@ -657,7 +657,8 @@ export class AgentToolHub {
     if (this.closed) return Promise.resolve(refuse("unavailable", "The Ovis server did not answer."));
     // still that agent, and its own box drawn and empty: no dialog stands where it would be typed
     const atPrompt = async () => await runs() && await this.options.inputEmpty?.(pane, harness) === true;
-    return this.serial(`pane:${pane}`, () => this.terminal.command(pane, harness, text, atPrompt));
+    // a command that waited in the queue while the hub closed types nothing
+    return this.serial(`pane:${pane}`, async () => this.closed ? refuse("unavailable", "The Ovis server did not answer.") : this.terminal.command(pane, harness, text, atPrompt));
   }
   /** A person's Stop on an ACP child (the chat's hold, design 2.5 step 2), written as their interrupt: its receipt. */
   personHeld(pane: string, who: string): object | null {

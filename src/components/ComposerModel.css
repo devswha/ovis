@@ -131,6 +131,11 @@
   flex-direction: column;
 }
 
+/* the panel takes the focus itself only where it has nothing to press: it is a container, not a control */
+.composer-model-menu:focus {
+  outline: none;
+}
+
 .menu.composer-model-menu {
   position: fixed;
   z-index: calc(var(--z-drawer) + 1);

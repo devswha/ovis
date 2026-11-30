@@ -126,7 +126,10 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       if ("model" in change && !claudeChoices(await sources.offered() ?? []).has(change.model)) throw new ModelChangeFailed("Claude Code does not offer that model now");
       const asked = "model" in change ? change.model : change.effort;
       const says = (now: { model: string | null; effort: string | null } | null) => now !== null && ("model" in change ? now.model : now.effort) === asked;
-      if (says(await reported())) return;
+      // a value read after the command can confirm it only against one read before it
+      const before = await reported();
+      if (before === null) throw new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment");
+      if (says(before)) return;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`);
       if (refused) throw new ModelChangeFailed(NOT_TYPED[refused.error.code] ?? refused.error.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);

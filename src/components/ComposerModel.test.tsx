@@ -75,14 +75,15 @@ describe("the composer's model switch", () => {
     spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://localhost/");
       if (pathname !== "/api/pane/model") return new Response(null, { status: 404 });
-      if (!takesChange) return Response.json({ error: noControl }, { status: 404 });
       if (init?.method !== "POST") {
         reads += 1;
         const asked = structuredClone(agent);
         await readHolds;
+        if (!takesChange) return Response.json({ error: noControl }, { status: 404 });
         if (readHolds !== null) return Response.json(asked);
         return breaks ? Response.json({ error: { code: "internal", message: "the server could not ask the agent" } }, { status: 500 }) : Response.json(agent);
       }
+      if (!takesChange) return Response.json({ error: noControl }, { status: 404 });
       changes += 1;
       await holds;
       if (refuses !== null) return Response.json({ error: { code: "model_change_failed", message: refuses } }, { status: 409 });
@@ -484,6 +485,39 @@ describe("the composer's model switch", () => {
     await press(pill());
     await until(() => menu() !== null);
     expect(checks(models())).toEqual([["Opus 5.5", "false"], ["Sonnet 5", "true"]]);
+  });
+
+  it("keeps what a change confirmed when a read that went out before it fails after it", async () => {
+    await open();
+    let answerRead = (): void => {};
+    readHolds = new Promise<void>((resolve) => { answerRead = resolve; });
+    const read = spyOn(api, "fetchPaneModel");
+    await page.render(<SettingsProvider><Pill kind="claude" status="working" /></SettingsProvider>);
+    await until(() => read.mock.results.length > 0);
+    await press(models()[1]);
+    await until(() => pill().textContent === "sonnet high");
+    takesChange = false;
+    noControl = { code: "model_in_terminal", message: "pick one in its terminal" };
+    answerRead();
+    // the pill takes the read on the very promise it was handed: one as deep settles after it
+    await act(async () => { await (read.mock.results.at(-1)!.value as Promise<unknown>).then(() => {}, () => {}); });
+    await press(pill());
+    await until(() => menu() !== null);
+    expect([checks(models()), all(".composer-model-note").length]).toEqual([[["Opus 5.5", "false"], ["Sonnet 5", "true"]], 0]);
+  });
+
+  it("gives the focus to a phone sheet that has nothing to press, so it holds it", async () => {
+    page.window.innerWidth = 390;
+    takesChange = false;
+    noControl = { code: "model_in_terminal", message: "pick one in its terminal" };
+    // the panel's focus is placed on its first frame: run that one frame
+    let frames = 0;
+    window.requestAnimationFrame = (frame: FrameRequestCallback) => { if (frames++ === 0) frame(0); return 0; };
+    await page.render(<SettingsProvider><Pill kind="omp" status="idle" /></SettingsProvider>);
+    await until(() => switches() === 1);
+    await press(pill());
+    await until(() => menu() !== null);
+    await until(() => document.activeElement === menu());
   });
 
   it("keeps Tab inside the phone sheet, which comes round from its last part to its first", async () => {
