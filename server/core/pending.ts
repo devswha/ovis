@@ -1118,7 +1118,12 @@ export function createPendingDelivery({ options, clients, attachments, sight, se
     // a paste left in the input line (#511) is uncertain like a delivery not confirmed: the pane's queue stops behind it, and
     // only the user copies or discards it
     const { keepTurnGate, ...result } = reply;
-    pending.settle(item, fault, keepTurnGate ? "preserve-turn" : reply.code === "submit_changed" || reply.code === "pasted_not_sent", retry && left === undefined);
+    // a message sent from the queue is a turn the terminal driver keeps, as one typed at once is: its id and receipt go with its removal
+    const sentAt = Date.parse(item.message.sending_at ?? "");
+    const fap = reply.ok && item.identity.agent ? chatSentThroughFap(item.paneId, item.identity.agent, item.message.text,
+      isClient(item.owner) ? item.owner.data.deviceId ?? "window" : "window", Number.isFinite(sentAt) ? sentAt : arrivedAt) : null;
+    pending.settle(item, fault, keepTurnGate ? "preserve-turn" : reply.code === "submit_changed" || reply.code === "pasted_not_sent", retry && left === undefined,
+      fap ? { turn_id: fap.turn_id, receipt: fap.receipt as Record<string, unknown> } : undefined);
     // The messages queued behind one held for a screen of Codex's own are held with it, in the same step: tried one
     // by one, a later one would be typed ahead of it if the screen closed between two tries.
     if (automatic && reply.unannounced === true && fault !== undefined) pending.holdPane(item.paneId, fault);

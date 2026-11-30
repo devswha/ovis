@@ -1,0 +1,57 @@
+import { afterEach, beforeEach, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { useAgentToolHub } from "./agent-tools/launch.ts";
+import type { AgentToolHub } from "./agent-tools/hub.ts";
+import { handlePaneRequest } from "./pane-routes.ts";
+
+// A person typing into a pane over HTTP (/api/pane/input, /api/pane/keys) holds an agent's FAP child there, as the chat
+// and the terminal already do (G9): the parent's next send is refused taken_over.
+let root: string;
+let listener: ReturnType<typeof Bun.listen>;
+let socketBefore: string | undefined;
+let held: string[];
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ovis-input-takeover-"));
+  held = [];
+  socketBefore = process.env["HERDR_SOCKET"];
+  const socket = join(root, "herdr.sock");
+  process.env["HERDR_SOCKET"] = socket;
+  listener = Bun.listen<{ buffer: string }>({
+    unix: socket,
+    socket: {
+      open(socket) { socket.data = { buffer: "" }; },
+      data(socket, chunk) {
+        socket.data.buffer += chunk.toString();
+        if (!socket.data.buffer.includes("\n")) return;
+        const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
+        const id = String(request.params?.["pane_id"] ?? "");
+        const result = request.method === "pane.get" ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: root, focused: false, revision: 0, agent: "codex", agent_status: "idle" } } : {};
+        socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
+      },
+    },
+  });
+  useAgentToolHub({ personTyped: (pane: string) => { held.push(pane); } } as unknown as AgentToolHub);
+});
+
+afterEach(() => {
+  useAgentToolHub(null);
+  listener.stop(true);
+  if (socketBefore === undefined) delete process.env["HERDR_SOCKET"];
+  else process.env["HERDR_SOCKET"] = socketBefore;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const post = async (path: string, body: unknown) => {
+  const url = new URL(`http://localhost${path}`);
+  return (await handlePaneRequest(new Request(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }), url, path, {}))!.status;
+};
+
+it("text or keys a person sends over HTTP make an agent's child in that pane theirs, and a refused request does not", async () => {
+  expect(await post("/api/pane/input", { pane_id: "w:p1", text: "hello" })).toBe(200);
+  expect(await post("/api/pane/keys", { pane_id: "w:p2", keys: ["esc"] })).toBe(200);
+  expect(await post("/api/pane/keys", { pane_id: "w:p3", keys: "esc" })).toBe(400);
+  expect(held).toEqual(["w:p1", "w:p2"]);
+});

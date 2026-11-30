@@ -24,6 +24,7 @@ import { claudeRewindOpen } from "./prompt.ts";
 import { expandedDirectory } from "./directories.ts";
 import { ConversationDiagnostics } from "./conversation-diagnostics.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
+import { personTypedInto } from "./agent-tools/launch.ts";
 
 const conversationDiagnostics = new ConversationDiagnostics();
 
@@ -459,6 +460,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
         if (!Array.isArray(payload.keys) || !payload.keys.every((key) => typeof key === "string")) return badRequest("missing_keys", "keys must be an array");
         await paneSendKeys(payload.pane_id, payload.keys);
       }
+      // a person typed here, as through the chat or the terminal: an agent's FAP child in this pane is theirs from now on (G9)
+      personTypedInto(payload.pane_id);
       return jsonResponse({ ok: true });
     } catch (error) {
       return errorResponse(error);
