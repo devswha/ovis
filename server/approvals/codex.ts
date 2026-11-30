@@ -444,12 +444,14 @@ class Connection {
    * The pane's own thread's model and effort as `thread/read` says them now, taken into its settings. A client the
    * thread does not count as a subscriber hears no `thread/settings/updated`: on 0.171.0 a thread with no turn yet has no
    * rollout and refuses Ovis's thread/resume, so a change made from Ovis or from the TUI's /model reaches Ovis this way
-   * only. Plan mode, which thread/read does not name, stays as last told. Nothing changes where the read fails.
+   * only. Plan mode, which thread/read does not name, stays as last told. Nothing changes where the read fails, nor
+   * where settings Codex told while the read was out are newer than its reply (as subscribe keeps them).
    */
   private async readSettings(threadId: string): Promise<void> {
+    const before = this.settings;
     const read = await this.within("thread/read", { threadId, includeTurns: false });
     const thread = read !== "unknown" && isObject(read["result"]) && isObject(read["result"]["thread"]) ? read["result"]["thread"] : null;
-    if (thread === null || thread["id"] !== threadId || this.thread !== threadId) return;
+    if (thread === null || thread["id"] !== threadId || this.thread !== threadId || this.settings !== before) return;
     const plan = this.settings?.plan ?? null;
     this.tellSettings({ model: thread["model"], effort: thread["reasoningEffort"], ...(plan === null ? {} : { collaborationMode: { mode: plan ? "plan" : "default" } }) }, "update");
   }
@@ -482,7 +484,8 @@ class Connection {
     const ready = (): boolean => !this.closed && this.sure && this.thread === threadId;
     if (!ready()) return "unsent";
     const loaded = await this.within("thread/loaded/list", {});
-    const ids = loaded !== "unknown" && isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
+    // a list with more pages may hold another main thread: only a whole list shows the thread alone
+    const ids = loaded !== "unknown" && isObject(loaded["result"]) && loaded["result"]["nextCursor"] == null && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : null;
     const alone = ids !== null && ids.includes(threadId) && ids.every((id) => id === threadId || (typeof id === "string" && this.subagents.has(id)));
     if (!alone || !ready()) return "unsent";
     const answer = await this.within("thread/settings/update", { threadId, ...change });

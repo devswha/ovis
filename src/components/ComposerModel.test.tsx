@@ -272,6 +272,18 @@ describe("the composer's model switch", () => {
     expect(pill().textContent).toBe("claude-opus-5-5 low");
   });
 
+  it("keeps the model a change confirmed through a later change of level, while the conversation still reports the one before", async () => {
+    reports = { model: "opus", reasoning_effort: "high" };
+    await open();
+    await press(models()[1]);
+    await until(() => pill().textContent === "sonnet high");
+    await press(pill());
+    await until(() => menu() !== null);
+    await press(efforts()[0]);
+    await until(() => pill().getAttribute("aria-busy") === null && changes === 2);
+    expect(pill().textContent).toBe("sonnet low");
+  });
+
   it("shows the model an OmO agent answers with by the id its conversation will report, without the provider", async () => {
     agent = { ...agent, via: "omo", models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
     reports = { model: "claude-opus-5-5", reasoning_effort: "high" };

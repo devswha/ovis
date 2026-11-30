@@ -10,7 +10,7 @@ import { Check, ChevronDown, LoaderCircle, Search, TriangleAlert } from "lucide-
 import "./ComposerModel.css";
 
 import type { ConversationMetadata } from "../../shared/protocol.ts";
-import type { PaneModelChoice, PaneModelEffort, PaneModelSelection, PaneModelState, PaneModelVia } from "../../shared/pane-model.ts";
+import type { PaneModelChoice, PaneModelEffort, PaneModelState, PaneModelVia } from "../../shared/pane-model.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { useRowMenuPosition } from "./useRowMenuPosition.ts";
 import { ApiError } from "../lib/api.ts";
@@ -58,15 +58,22 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   const { fetchPaneModel, changePaneModel } = useMachineApi();
   const [lists, setLists] = useState<{ pane: string; agent: string | null; state: PaneModelState } | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const [answered, setAnswered] = useState<{ current: PaneModelSelection; of: "model" | "effort"; reported: string } | null>(null);
+  /** what the agent answered the last change with; `model` is the model a change of model confirmed, kept through later changes of level, null before one */
+  const [answered, setAnswered] = useState<{ effort: string | null; model: string | null; reported: string } | null>(null);
   const reported = `${paneId}\0${agent ?? ""}\0${metadata?.model ?? ""}\0${metadata?.reasoning_effort ?? ""}`;
   const [again, setAgain] = useState(0);
+  /** counts the changes sent: a read that went out before one would put back what the change replaced */
+  const changes = useRef(0);
+  /** the pane and agent the pill shows now: a change's answer that comes back after either moved is not theirs */
+  const now = useRef({ paneId, agent });
+  now.current = { paneId, agent };
 
   useEffect(() => {
     if (!enabled) { setLists(null); return; }
     const controller = new AbortController();
+    const sent = changes.current;
     fetchPaneModel(paneId, controller.signal).then(
-      (next) => { if (!controller.signal.aborted) setLists({ pane: paneId, agent, state: next }); },
+      (next) => { if (!controller.signal.aborted && sent === changes.current) setLists({ pane: paneId, agent, state: next }); },
       (error: unknown) => { if (!controller.signal.aborted && error instanceof ApiError && error.code === "no_model_control") setLists(null); },
     );
     return () => controller.abort();
@@ -78,11 +85,17 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
     // one change at a time: a second choice made while the agent has not answered the first is not sent
     if (phase.kind === "changing") return;
     setPhase({ kind: "changing", of: "model" in wanted ? "model" : "effort" });
+    changes.current += 1;
+    const moved = () => now.current.paneId !== paneId || now.current.agent !== agent;
     changePaneModel({ pane_id: paneId, ...wanted }).then((after) => {
+      if (moved()) { setPhase({ kind: "idle" }); return; }
       setLists({ pane: paneId, agent, state: after });
-      setAnswered({ current: { model: conversationId(after.via, after.current.model), effort: after.current.effort }, of: "model" in wanted ? "model" : "effort", reported });
+      const confirmed = conversationId(after.via, after.current.model);
+      setAnswered((before) => ({ effort: after.current.effort, reported,
+        model: "model" in wanted ? confirmed : before !== null && before.reported === reported ? before.model : null }));
       setPhase(after.applied ? { kind: "idle" } : { kind: "failed", reason: "" });
     }, (error: unknown) => {
+      if (moved()) { setPhase({ kind: "idle" }); setAgain((count) => count + 1); return; }
       const { message, detail } = userErrorMessage(error);
       setPhase({ kind: "failed", reason: detail ?? message });
       setAgain((count) => count + 1);
@@ -94,7 +107,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   const told = { model: metadata?.model ?? state?.current.model ?? null, effort: metadata?.reasoning_effort ?? state?.current.effort ?? null };
   const held = answered !== null && answered.reported === reported ? answered : null;
   const shown = held === null ? told
-    : { model: held.of === "effort" || sameModel(held.current.model, told.model) ? told.model : held.current.model, effort: held.current.effort };
+    : { model: held.model === null || sameModel(held.model, told.model) ? told.model : held.model, effort: held.effort };
   return { agent, state, phase, shown, change, settle };
 }
 
