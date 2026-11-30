@@ -509,6 +509,18 @@ describe("events", () => {
     now += 15_000;
     expect(await ended).toMatchObject({ turn_id: `${row.id}.1`, stop_reason: "unknown", end_from: "terminal", turn_end: "weak" });
   });
+  it("give a turn's answer only up to the turn the agent began itself right after it", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "start a job" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null }); driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    now += 10_000;
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    const at = (ms: number) => new Date(ms).toISOString();
+    turns = [user("start a job", now - 9_990), { ...said("STARTED"), ts: at(now - 9_000) }, { ...said("DONE"), ts: at(now + 5) }];
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ final_message: { text: "STARTED" } });
+  });
   it("keep no turn of its own for a child a person holds", async () => {
     const row = await opened();
     driver.personTyped(row.terminal);
