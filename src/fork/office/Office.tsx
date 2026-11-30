@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { LOCAL_MACHINE, type Machine } from "../../../shared/machines.ts";
 import { getJson } from "../../lib/api.ts";
@@ -17,6 +18,7 @@ import { moodOf, speciesOf } from "./Pet.tsx";
 import { OfficeBoard, OfficeRoom, type BoardPlace } from "./Room.tsx";
 import { lastViewedPane } from "../../lib/lastViewedPane.ts";
 import type { PressActions } from "./press.ts";
+import { TalkButton, TalkUnsent, TalkContext, useTalk, useTalkMode, type TalkTarget } from "./talk.tsx";
 import "./office.css";
 
 interface OfficeProps {
@@ -204,6 +206,7 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const workspace = on && settings.officeThisWorkspace ? selectedWorkspace(machines, selected) : null;
   const finished = workspace === null ? 0 : rows.filter((row) => row.machine.id === workspace.machineId && row.entry.pane.workspace_id === workspace.id && agentGroup(status(row)) === "done").length;
   const merged = useMergedToday(workspace, finished, minute);
+  const talk = useTalkMode(on && settings.readAloud, selected.paneId === null ? null : { key: sidebarPinKey(selected.machineId, selected.paneId), machineId: selected.machineId, paneId: selected.paneId });
   if (!on) return <>{children}</>;
   const shown = settings.officeThisWorkspace ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id) : rows;
   const desks = seatRows(shown);
@@ -224,7 +227,9 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
   const needYou = board.filter((agent) => agent.status === "blocked").length;
-  return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ height: needed }}>
+  // talk mode lays it over the whole screen, out of the sidebar (talk.tsx)
+  const drawn = <div ref={measure} className={`fork-office${talk.open ? " is-talking" : ""}`} role="group" aria-label={t("Pixel office")} style={talk.open ? undefined : { height: needed }}>
+    <TalkContext.Provider value={talk}>
     <OfficeRoom width={width} height={height} minute={minute} room={plan.wall} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
     <OfficeBoard width={width} room={plan.wall} office={height} agents={board} load={load} now={minute} rest={workspace?.label === undefined ? undefined : { place: workspace.label, merged }}
@@ -263,7 +268,12 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
             }} />;
         })}
       </ul>}
+    </TalkContext.Provider>
+    {settings.readAloud && <TalkButton talk={talk} />}
+    {talk.open && talk.note !== null && <p className="fork-office-talk-note" role="status">{talk.note}</p>}
+    {talk.open && <TalkUnsent talk={talk} />}
   </div>;
+  return talk.open ? createPortal(drawn, document.body) : drawn;
 }
 
 /**
@@ -334,17 +344,20 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
   const name = title(row);
   const ago = entry.pane.changed_at === undefined || plan.cellW < 90 ? null : since(now - entry.pane.changed_at);
   const speaks = useSpeaksReplies(keyOf(row)), speaking = useSpeaking(keyOf(row));
-  const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t), speaking ? t("Speaking") : speaks ? t("Speaks replies") : null].filter(Boolean);
+  const talk = useTalk(), aim = (at: AgentRow): TalkTarget => ({ key: keyOf(at), machineId: at.machine.id, paneId: at.entry.pane.pane_id });
+  const listening = talk?.listening === keyOf(row), heard = talk?.heard?.key === keyOf(row) ? talk.heard.text : null;
+  const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t), listening ? t("Listening") : speaking ? t("Speaking") : speaks ? t("Speaks replies") : null].filter(Boolean);
   const pets: Intern[] = interns.map((intern) => ({
     key: keyOf(intern), species: speciesOf(intern.entry.canonicalAgent ?? intern.entry.pane.agent), mood: moodOf(groupOf(intern)),
     label: `${title(intern)} · ${online ? inboxStateWord(groupOf(intern), t) : t("Offline")}`, selected: intern.machine.id === selectedPane.machineId && intern.entry.pane.pane_id === selectedPane.paneId,
-    onSelect: () => onSelect(intern.machine.id, intern.entry.pane.pane_id),
+    onSelect: talk === null ? () => onSelect(intern.machine.id, intern.entry.pane.pane_id) : () => talk.tap(aim(intern)),
+    listening: talk?.listening === keyOf(intern), heard: talk?.heard?.key === keyOf(intern) ? talk.heard.text : null,
     onMenu: (anchor, point) => onMenu(intern, anchor, point),
   }));
   return <OfficeDesk plan={plan} at={at} species={speciesOf(entry.canonicalAgent ?? entry.pane.agent)} mood={moodOf(group)} done={online && group === "done"}
-    plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch} speaks={speaks} speaking={speaking}
+    plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch} speaks={speaks} speaking={speaking} listening={listening} heard={heard}
     interns={pets} online={online} selected={selected} label={words.join(" · ")} tooltip={words.join("\n")}
-    data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={() => onSelect(machine.id, entry.pane.pane_id)}
+    data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={talk === null ? () => onSelect(machine.id, entry.pane.pane_id) : () => talk.tap(aim(row))}
     press={{ onMenu: (anchor, point) => onMenu(row, anchor, point), onDrag: online ? onDrag : undefined }} dragging={dragging} />;
 }
 

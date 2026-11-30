@@ -6,6 +6,7 @@ import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
 import { useLoop } from "./loop.ts";
 import { usePress, type PressActions } from "./press.ts";
+import { TalkRing } from "./talk.tsx";
 
 /** [x, y, w, h, color, corner radius, only the top corners rounded] */
 type Shape = readonly [number, number, number, number, string, number?, boolean?];
@@ -46,7 +47,7 @@ const DROPS = [[0.1, 900], [0.22, 1300], [0.34, 1000], [0.46, 1500], [0.58, 1100
 // the branch's pixel glyph, in the branch line's color (office.css)
 const BRANCH_MARK: Shape[] = [[0, 0, 2, 2, "currentColor"], [0, 8, 2, 2, "currentColor"], [5, 2, 2, 2, "currentColor"], [0, 2, 1, 6, "currentColor"], [1, 4, 5, 1, "currentColor"]];
 
-export interface Intern { key: string; species: Species; mood: Mood; label: string; selected: boolean; onSelect(): void; onMenu: PressActions["onMenu"] }
+export interface Intern { key: string; species: Species; mood: Mood; label: string; selected: boolean; onSelect(): void; onMenu: PressActions["onMenu"]; listening?: boolean; heard?: string | null }
 
 export interface DeskProps {
   plan: DeskPlan;
@@ -61,6 +62,10 @@ export interface DeskProps {
   speaks?: boolean;
   /** a reply it reads by itself plays now: sound waves at its pet's head */
   speaking?: boolean;
+  /** talk mode (talk.tsx) listens to it now: a ring pulses around its pet */
+  listening?: boolean;
+  /** talk mode's words last sent to it, one line under its desk */
+  heard?: string | null;
   interns: readonly Intern[];
   online: boolean;
   selected: boolean;
@@ -76,7 +81,7 @@ export interface DeskProps {
 }
 
 /** main.js's desk at one cell of the grid: the chair, the cubicle, the pet typing faster with each intern, its nameplate */
-export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, speaks = false, speaking = false, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
+export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, speaks = false, speaking = false, listening = false, heard = null, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
   const seat = usePress(press);
   const { scale, pet: P, petW, plateW } = plan;
   const k = (v: number): number => Math.round(v * scale);
@@ -90,6 +95,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
     <button ref={seat.ref} type="button" className="fork-office-seat" disabled={!online} aria-current={selected ? "true" : undefined} aria-label={label} title={tooltip} onClick={onSelect} {...seat.handlers}>
       <span className="fork-office-cubicle" aria-hidden="true" style={{ width: petW, height: seatH }}>
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={backShapes(P, petW, k)} /></svg>
+        {listening && <TalkRing />}
         <Pet species={species} mood={mood} height={P} pace={1 + Math.min(1, 0.25 * interns.length)} speaking={speaking} />
         {done && DROPS.map(([x, ms], j) => <Confetti key={j} left={petW * x} color={CONFETTI[j]!} from={-22 - (j % 3) * 6} to={P * 0.55} ms={ms} />)}
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={frontShapes(P, petW, k)} /></svg>
@@ -99,6 +105,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
         <svg width={8} height={10} viewBox="0 0 8 10" shapeRendering="crispEdges" aria-hidden="true" focusable="false"><Shapes list={BRANCH_MARK} /></svg>
         <span>{branch}</span>
       </span>}
+      {heard !== null && <span className="fork-office-heard" style={{ maxWidth: plateW }}>{heard}</span>}
     </button>
     {shown.map((intern, j) => <InternSeat key={intern.key} intern={intern} online={online} height={ih} left={k(2) + j * step} top={internTop} />)}
     {hidden.length > 0 && next !== undefined && <button type="button" className="fork-office-more" disabled={!online} aria-label={hidden.map((intern) => intern.label).join(", ")}
@@ -110,10 +117,12 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
 /** a sub-agent at the front of its agent's desk: a tap opens it, a right click or a held finger its own menu */
 function InternSeat({ intern, online, height, left, top }: { intern: Intern; online: boolean; height: number; left: number; top: number }) {
   const press = usePress({ onMenu: intern.onMenu });
-  const t = useT(), speaking = useSpeaking(intern.key), label = speaking ? `${intern.label} · ${t("Speaking")}` : intern.label;
+  const t = useT(), speaking = useSpeaking(intern.key), label = intern.listening === true ? `${intern.label} · ${t("Listening")}` : speaking ? `${intern.label} · ${t("Speaking")}` : intern.label;
   return <button ref={press.ref} type="button" className={`fork-office-intern${press.lifted ? " is-lifted" : ""}${speaking ? " is-speaking" : ""}`} disabled={!online} aria-current={intern.selected ? "true" : undefined}
     aria-label={label} title={label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
+    {intern.listening === true && <TalkRing />}
     <Pet species={intern.species} mood={intern.mood} height={height} speaking={speaking} />
+    {intern.heard != null && <span className="fork-office-heard">{intern.heard}</span>}
   </button>;
 }
 

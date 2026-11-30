@@ -21,6 +21,16 @@ type Update = (change: Partial<Settings> | ((current: Settings) => Partial<Setti
 
 const speaks = (settings: Speaking, key: string): boolean => settings.readAloud && settings.speakingAgents.includes(key);
 
+// the agents talked to in the office's talk mode (office/talk.tsx): they speak while it is open, their switch untouched
+const talking = new Set<string>();
+/** Agent `key` speaks its replies while talk mode is open; `null` closes it, stopping the replies only it asked for. */
+export function talkTo(key: string | null, settings: Speaking): void {
+  if (key !== null) { talking.add(key); return; }
+  for (const held of talking) if (!speaks(settings, held)) dropSpeech(held);
+  talking.clear();
+}
+const speaksNow = (settings: Speaking, key: string): boolean => speaks(settings, key) || (settings.readAloud && talking.has(key));
+
 /** An agent row menu's Speak replies switch (AgentSidebar's menu, which the office's desks open too): only with Read aloud on. */
 export function forkSpeakRepliesItem(key: string, settings: Speaking, update: Update, t: Translate): RowMenuItem[] {
   if (!settings.readAloud) return [];
@@ -98,9 +108,9 @@ export function useSpeakReplies(machines: readonly Machine[]): void {
       dropSpeech(key);
     }
     for (const pane of observed.ended) {
-      if (!speaks(now.current.settings, pane.key)) continue;
+      if (!speaksNow(now.current.settings, pane.key)) continue;
       const turn = turns.get(pane.key) ?? 0;
-      const current = () => turns.get(pane.key) === turn && speaks(now.current.settings, pane.key);
+      const current = () => turns.get(pane.key) === turn && speaksNow(now.current.settings, pane.key);
       void (async () => {
         for (let read = 0; read < READS && current(); read++) {
           if (read > 0) await new Promise((resolve) => setTimeout(resolve, READ_AGAIN_MS));
@@ -121,7 +131,7 @@ export function useSpeakReplies(machines: readonly Machine[]): void {
   useEffect(() => { if (!readAloud) stopSpeech(); }, [readAloud]);
   const before = useRef(speakingAgents);
   useEffect(() => {
-    for (const key of before.current) if (!speakingAgents.includes(key)) dropSpeech(key);
+    for (const key of before.current) if (!speakingAgents.includes(key) && !talking.has(key)) dropSpeech(key);
     before.current = speakingAgents;
   }, [speakingAgents]);
 

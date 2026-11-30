@@ -120,6 +120,9 @@ function rest(): void {
   void context?.suspend().catch(() => undefined);
 }
 
+/** Whether a reply is being read now: loading, playing or paused. */
+export const speechBusy = (): boolean => playback.status === "loading" || playback.status === "playing" || playback.status === "paused";
+
 export function stopSpeech(): void {
   queue = [];
   halt();

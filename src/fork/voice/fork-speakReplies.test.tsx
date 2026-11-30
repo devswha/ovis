@@ -4,7 +4,7 @@ import type { Machine } from "../../../shared/machines.ts";
 import type { Translate } from "../../lib/i18n.ts";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider, type Settings } from "../../lib/settings.ts";
-import { forkSpeakRepliesItem, useSpeakReplies } from "./speakReplies.tsx";
+import { forkSpeakRepliesItem, talkTo, useSpeakReplies } from "./speakReplies.tsx";
 import { stopSpeech } from "./speech.ts";
 
 const t = ((key: string) => key) as Translate;
@@ -101,6 +101,22 @@ describe("agents that speak their replies", () => {
     await show({ a: "idle" });
     await settle();
     expect(read).toEqual([]);
+  });
+
+  it("speaks for the agent talked to in talk mode while it is open, its own switch untouched", async () => {
+    window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakingAgents: [] }));
+    talkTo("pc:t", { readAloud: true, speakingAgents: [] });
+    await show({ t: "idle" });
+    await show({ t: "working" });
+    await show({ t: "done" });
+    await until(() => spoken.length > 0);
+    expect(spoken).toEqual(["Reply 1 of t."]);
+    talkTo(null, { readAloud: true, speakingAgents: [] });
+    await show({ t: "working" });
+    await show({ t: "done" });
+    await settle();
+    expect(read).toEqual(["t"]);
+    expect(JSON.parse(window.localStorage.getItem("ovis:fork-settings")!).speakingAgents).toEqual([]);
   });
 
   it("forgets the agents whose panes are gone", async () => {
