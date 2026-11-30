@@ -101,7 +101,7 @@ describe("the tab strip folds job agents into their parent's tab (Fold sub-agent
     expect(page.container.querySelectorAll(".tab-strip-label")).toHaveLength(2);
   });
 
-  for (const [agentsView, drawn] of [["default", "mark"], ["friends", "mark"], ["office", "pet"]] as const) it(`draws the ${agentsView} Agents choice's face on a tab: the ${drawn}`, async () => {
+  for (const [agentsView, drawn] of [["default", "mark"], ["friends", "mark"], ["office", "mark"]] as const) it(`draws the ${agentsView} Agents choice's face on a tab: the ${drawn}`, async () => {
     const claude = { ...parent, agent: "claude" };
     localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: true, agentsView }));
     await draw(OVIS_CORE, { selectedPane: claude }, snapshotOf([claude, child]));

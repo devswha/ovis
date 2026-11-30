@@ -163,11 +163,10 @@ export async function originRepository(repoRoot: string): Promise<string> {
 const REFUSED = /not found|could not resolve|404|403|401|bad credentials|authentication|requires authentication|saml|forbidden/i;
 
 /**
- * The open pull requests of the repository at `repoRoot`, with the checkouts of their branches among
- * `worktrees`, read with the first signed-in account that can see the repository.
+ * `gh` run with the first signed-in account that can see `repository`: the one that read it last, then the one named
+ * like its owner, then the others. Its output, and the account.
  */
-export async function listPullRequests(repoRoot: string, worktrees: readonly WorktreeEntry[]): Promise<PullRequestListing> {
-  const repository = await originRepository(repoRoot);
+async function readRepository(repository: string, args: readonly string[], failure: string): Promise<{ account: string; stdout: string }> {
   const status = await run([options.gh, "auth", "status"], {}, undefined, options.deadlineMs);
   if (status === null) throw new PullRequestError("gh_missing", "The GitHub CLI (gh) is not installed on this PC");
   const signedIn = ghAccounts(`${status.stdout}\n${status.stderr}`);
@@ -179,21 +178,40 @@ export async function listPullRequests(repoRoot: string, worktrees: readonly Wor
   for (const account of order) {
     const token = await run([options.gh, "auth", "token", "--user", account], {}, undefined, options.deadlineMs);
     if (token?.code !== 0 || !token.stdout.trim()) continue;
-    const listed = await run(
-      [options.gh, "pr", "list", "--repo", repository, "--state", "open", "--limit", String(PULL_REQUEST_LIMIT), "--json", PR_FIELDS],
-      { GH_TOKEN: token.stdout.trim(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" }, undefined, options.deadlineMs,
-    );
+    const listed = await run([options.gh, ...args], { GH_TOKEN: token.stdout.trim(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1" }, undefined, options.deadlineMs);
     if (listed === null) throw new PullRequestError("gh_missing", "The GitHub CLI (gh) is not installed on this PC");
     if (listed.code === 0) {
       accountOf.set(repository, account);
-      return { repository, account, pull_requests: parsePullRequests(listed.stdout, worktrees) };
+      return { account, stdout: listed.stdout };
     }
     const said = `${listed.stderr}${listed.stdout}`.trim();
     if (/rate limit/i.test(said)) throw new PullRequestError("rate_limited", "GitHub is limiting requests from this account; try again in a few minutes");
-    if (!REFUSED.test(said)) throw new PullRequestError("gh_failed", said.split("\n")[0]?.slice(0, 300) || "gh could not list the pull requests");
+    if (!REFUSED.test(said)) throw new PullRequestError("gh_failed", said.split("\n")[0]?.slice(0, 300) || failure);
     refusal = said;
   }
   throw new PullRequestError("repository_unreachable", refusal ? `No signed-in GitHub account can see ${repository}` : `The GitHub CLI has no usable token for ${repository}`);
+}
+
+/**
+ * The open pull requests of the repository at `repoRoot`, with the checkouts of their branches among
+ * `worktrees`, read with the first signed-in account that can see the repository.
+ */
+export async function listPullRequests(repoRoot: string, worktrees: readonly WorktreeEntry[]): Promise<PullRequestListing> {
+  const repository = await originRepository(repoRoot);
+  const { account, stdout } = await readRepository(repository,
+    ["pr", "list", "--repo", repository, "--state", "open", "--limit", String(PULL_REQUEST_LIMIT), "--json", PR_FIELDS], "gh could not list the pull requests");
+  return { repository, account, pull_requests: parsePullRequests(stdout, worktrees) };
+}
+
+/** How many of the repository at `repoRoot`'s pull requests were merged at or after `since` (a time GitHub's search reads). */
+export async function countMerged(repoRoot: string, since: string): Promise<{ repository: string; merged: number }> {
+  const repository = await originRepository(repoRoot);
+  const { stdout } = await readRepository(repository,
+    ["pr", "list", "--repo", repository, "--state", "merged", "--search", `merged:>=${since}`, "--limit", "100", "--json", "number"], "gh could not count the merged pull requests");
+  let rows: unknown;
+  try { rows = JSON.parse(stdout); } catch { throw new PullRequestError("gh_unreadable", "GitHub's answer could not be read"); }
+  if (!Array.isArray(rows)) throw new PullRequestError("gh_unreadable", "GitHub's answer could not be read");
+  return { repository, merged: rows.length };
 }
 
 /**

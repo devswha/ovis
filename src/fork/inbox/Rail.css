@@ -46,8 +46,15 @@
 /* The rail has the gear, so the sidebar's foot drops its own, and the gear's row when the plan meters leave it empty */
 .sidebar:not(.inbox-column):has(> .inbox-rail) .sidebar-footer-settings,
 .sidebar:not(.inbox-column):has(> .inbox-rail) .sidebar-footer-row:not(:has(> :not(.sidebar-footer-settings))),
-.sidebar:not(.inbox-column):has(> .inbox-rail) .sidebar-footer:not(:has(> :not(.sidebar-footer-row:not(:has(> :not(.sidebar-footer-settings)))))) {
+/* the empty foot itself: only rows, holding only the gear (a :has inside a :has is invalid, so this one stays flat) */
+.sidebar:not(.inbox-column):has(> .inbox-rail) .sidebar-footer:not(:has(> :not(.sidebar-footer-row), > .sidebar-footer-row > :not(.sidebar-footer-settings))) {
   display: none;
+}
+
+/* the rail took the foot's gear, so the Agents section keeps the room the foot gave it (a folded head, a list's last row),
+   all but the open office, whose floor runs to the bottom */
+.sidebar:not(.inbox-column):has(> .inbox-rail) .agents-sidebar:not(:has(> .agent-list-contents:not([hidden]) > .fork-office)) {
+  padding-bottom: calc(2 * var(--space-2) + env(safe-area-inset-bottom, 0px));
 }
 
 /* In Rail mode the current place has a heavier glyph alone. Default and presses keep InboxRail.css's fill. */

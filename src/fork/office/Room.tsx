@@ -1,6 +1,6 @@
 import { memo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 
-import type { BoardAgent } from "./layout.ts";
+import type { BoardAgent, BoardRest } from "./layout.ts";
 import { boardFrames } from "./layout.ts";
 import { BOARD } from "./palette.ts";
 import { scene, sceneLayout, type Px, type SceneOptions } from "./scene.ts";
@@ -26,6 +26,15 @@ export const OfficeRoom = memo(function OfficeRoom({ width, height, minute, ...o
   </svg>;
 });
 
+/**
+ * The board's frames, stepped by the clock as main.js's are: a run starts at the frame the time of day is on, so new
+ * words come in where the cycle is, not from its first frame. A new run is a new element, its own start.
+ */
+function BoardFrames({ frames }: { frames: readonly string[] }) {
+  const [delay] = useState(() => -(Date.now() % (frames.length * 250)));
+  return <span className="fork-office-board-frames" style={{ animationDelay: `${delay}ms` }}>{frames.map((frame, i) => <span key={i}>{frame}</span>)}</span>;
+}
+
 /** how far each key that scrolls a list moves the open board's lines: the board keeps the focus, its panel scrolls */
 function boardScroll(panel: HTMLElement, key: string): number | null {
   const page = panel.clientHeight * 0.875;
@@ -41,18 +50,17 @@ function boardScroll(panel: HTMLElement, key: string): number | null {
 }
 
 /**
- * main.js's wallBoard(): an amber dot-matrix strip under the windows, cycling through who finished and when, red
- * while someone needs you. Its 250 ms frames are one column of lines that office.css steps through. A tap or a key opens
+ * main.js's wallBoard(): an amber dot-matrix strip under the windows, cycling through who finished and when, red and
+ * still while someone needs you. Its 250 ms frames are one column of lines that office.css steps through. A tap or a key opens
  * its lines whole under it, as its tooltip and label give them, scrolling what the office has no room for, by the
  * wheel, a finger or the arrow, Page, Home and End keys.
  */
-export function OfficeBoard({ width, room, office, agents, load, now }: { width: number; room: number; office: number; agents: readonly BoardAgent[]; load: number; now: number }) {
+export function OfficeBoard({ width, room, office, agents, load, now, rest }: { width: number; room: number; office: number; agents: readonly BoardAgent[]; load: number; now: number; rest?: BoardRest }) {
   const [open, setOpen] = useState(false);
   const full = useRef<HTMLSpanElement>(null);
   const B = sceneLayout(width, room, room).board;
   if (B === null) return null;
-  const { needs, frames, still, lines } = boardFrames(agents, load, B.w - 8, now);
-  if (frames.length === 0) return null;
+  const { needs, frames, still, lines } = boardFrames(agents, load, B.w - 8, now, rest);
   return <button type="button" className="fork-office-board" data-needs={needs ? "true" : undefined} aria-label={lines.join(" · ")} title={lines.join("\n")}
     aria-expanded={open} onClick={() => setOpen(!open)} onBlur={() => setOpen(false)} onKeyDown={(event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
@@ -65,14 +73,12 @@ export function OfficeBoard({ width, room, office, agents, load, now }: { width:
     <svg width={B.w + 4} height={B.h + 8} viewBox={`${-2} ${-6} ${B.w + 4} ${B.h + 8}`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
       <rect x={-2} y={-2} width={B.w + 4} height={B.h + 4} fill={BOARD.bezel} />
       <rect x={0.5} y={0.5} width={B.w - 1} height={B.h - 1} fill={BOARD.face} stroke={needs ? BOARD.edgeNeeds : BOARD.edge} />
-      {needs && <rect className="office-blink" x={-1.5} y={-1.5} width={B.w + 3} height={B.h + 3} fill="none" stroke={BOARD.needs}
-        style={{ "--office-from": 0.2, "--office-to": 1, "--office-period": "900ms" } as CSSProperties} />}
       {[4, 8, 12].map((y) => <rect key={y} x={1} y={y} width={B.w - 2} height={1} fill={BOARD.scan} />)}
       <rect x={1} y={-5} width={2} height={2} fill={BOARD.stud} />
       <rect x={B.w - 3} y={-5} width={2} height={2} fill={BOARD.stud} />
     </svg>
     <span className="fork-office-board-text" aria-hidden="true" style={{ color: needs ? BOARD.needs : BOARD.text }}>
-      <span className="fork-office-board-frames">{frames.map((frame, i) => <span key={i}>{frame}</span>)}</span>
+      <BoardFrames key={frames.join("\n")} frames={frames} />
       <span className="fork-office-board-still">{still}</span>
     </span>
     {open && <span ref={full} className="fork-office-board-full" aria-hidden="true" style={{ maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: BOARD.face, borderColor: needs ? BOARD.edgeNeeds : BOARD.edge, color: needs ? BOARD.needs : BOARD.text }}>

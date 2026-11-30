@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import type { Machine } from "../../../shared/machines.ts";
+import { LOCAL_MACHINE, type Machine } from "../../../shared/machines.ts";
+import { getJson } from "../../lib/api.ts";
 import { agentGroup, type AgentGroup, type AgentRow } from "../../lib/agentRoster.ts";
 import type { AgentStatus } from "../../../shared/protocol.ts";
 import { useT, type Translate } from "../../lib/i18n.ts";
@@ -9,9 +10,10 @@ import { DETACHED, usePaneBranch } from "../../lib/paneBranch.ts";
 import { sidebarPinKey } from "../../lib/sidebarPins.ts";
 import { useSettings } from "../../lib/settings.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
-import { deskPlan, HORIZON, OFFICE_HEIGHT, since, type DeskPlan } from "./layout.ts";
+import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
 import { moodOf, speciesOf } from "./Pet.tsx";
 import { OfficeBoard, OfficeRoom } from "./Room.tsx";
+import type { PressActions } from "./press.ts";
 import "./office.css";
 
 interface OfficeProps {
@@ -23,6 +25,8 @@ interface OfficeProps {
   status: (row: AgentRow) => AgentStatus | undefined;
   selected: { machineId: string; paneId: string | null };
   onSelect: (machineId: string, paneId: string) => void;
+  /** the agent's menu, its row's (AgentSidebar.tsx) */
+  onMenu: (row: AgentRow, anchor: HTMLElement, point: { x: number; y: number }) => void;
   /** the Agents section's own list, drawn unless Fork settings → Agents section is on Pixel office */
   children: ReactNode;
 }
@@ -66,57 +70,202 @@ function useMinute(): number {
   return minute;
 }
 
-/** the section's width, the office's own: Pixel HQ lays its wall and desks out for it */
-function useWidth(): [(node: HTMLDivElement | null) => void, number] {
-  const [width, setWidth] = useState(268);
-  const observer = useRef<ResizeObserver | null>(null);
-  const ref = useCallback((node: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    if (node === null || typeof ResizeObserver === "undefined") return;
-    observer.current = new ResizeObserver(([entry]) => { const next = Math.floor(entry?.contentRect.width ?? 0); if (next > 0) setWidth(next); });
-    observer.current.observe(node);
-  }, []);
-  return [ref, width];
+interface OfficeBox {
+  width: number;
+  /** what the section stretches the office to */
+  height: number;
+  /** the sidebar's foot when it stands right under the section: office.css lays it over the floor */
+  foot: number;
+  /** the height the desks have to fit in, once they did not fit what the list shows; null lays them out as Pixel HQ does */
+  room: number | null;
 }
+
+/** how far the office was scrolled, so a trip to the inbox or a fold of the section comes back to the same desks */
+let scrolled = 0;
+
+/**
+ * The office's own size and its list's: its width is the section's, which Pixel HQ lays its wall and desks out for, and
+ * its height what the section gives it (office.css stretches it to the section), so the floor runs down to the bottom as
+ * Pixel HQ's does. Once the desks overflow what the list shows, `room` is that height, and they shrink to fit it. A drag of the divider resizes it once a frame.
+ */
+function useBox(): [(node: HTMLDivElement | null) => void, OfficeBox, { current: HTMLDivElement | null }] {
+  const [box, setBox] = useState<OfficeBox>({ width: 268, height: 0, foot: 0, room: null });
+  const done = useRef<(() => void) | null>(null);
+  const list = useRef<HTMLElement | null>(null);
+  const office = useRef<HTMLDivElement | null>(null);
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    done.current?.();
+    done.current = null;
+    office.current = node;
+    list.current = node?.parentElement ?? null;
+    const scroller = list.current;
+    if (node === null || scroller === null || typeof ResizeObserver === "undefined") return;
+    const below = node.closest(".agents-sidebar")?.nextElementSibling;
+    const foot = below?.matches(".sidebar-footer") ? below : null;
+    const read = () => setBox((was) => {
+      const width = node.clientWidth, height = node.clientHeight, under = foot === null ? 0 : Math.ceil(foot.getBoundingClientRect().height);
+      if (width === 0) return was;
+      const shows = scroller.clientHeight - under - node.offsetTop;
+      // it follows a list that overflows or grows, and keeps still while the section shrinks to the desks it fits
+      const room = scroller.scrollHeight > scroller.clientHeight + 1 || (was.room !== null && shows > was.room) ? shows : was.room;
+      return was.width === width && was.height === height && was.foot === under && was.room === room ? was : { width, height, foot: under, room };
+    });
+    const observer = new ResizeObserver(read);
+    for (const target of [node, scroller, foot]) if (target !== null) observer.observe(target);
+    const keep = () => { scrolled = scroller.scrollTop; };
+    scroller.addEventListener("scroll", keep, { passive: true });
+    done.current = () => { observer.disconnect(); scroller.removeEventListener("scroll", keep); };
+  }, []);
+  // put back once the list shows again, after a mount or an unfold, which start at its top; never while it shows
+  const showing = useRef(false);
+  useLayoutEffect(() => {
+    const scroller = list.current, shows = scroller !== null && scroller.clientHeight > 0;
+    if (shows && !showing.current) scroller.scrollTop = scrolled;
+    showing.current = shows;
+  });
+  return [ref, box, office];
+}
+
+/** where this device's desks were put by hand, by agent (lib/sidebarPins.ts's key) */
+const SEATS_KEY = "ovis:office-seats";
+type Seats = Readonly<Record<string, DeskSeat>>;
+
+function readSeats(): Seats {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(SEATS_KEY) ?? "{}");
+    if (saved === null || typeof saved !== "object") return {};
+    return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, DeskSeat] =>
+      Array.isArray(entry[1]) && entry[1].length === 2 && entry[1].every((n) => typeof n === "number" && Number.isFinite(n))));
+  } catch { return {}; }
+}
+
+function useSeats(): [Seats, (next: Seats, save: boolean) => void] {
+  const [seats, setSeats] = useState(readSeats);
+  const change = useCallback((next: Seats, save: boolean) => {
+    setSeats(next);
+    if (save) try { window.localStorage.setItem(SEATS_KEY, JSON.stringify(next)); } catch {}
+  }, []);
+  return [seats, change];
+}
+
+/** GitHub's search reads a local midnight with its offset: 2026-11-30T00:00:00-06:00 */
+function localMidnight(at: number): string {
+  const day = new Date(at), pad = (n: number): string => String(n).padStart(2, "0");
+  const offset = -day.getTimezoneOffset(), sign = offset < 0 ? "-" : "+";
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}T00:00:00${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+
+/** the last count read for each workspace and day, so an office drawn again (back from the inbox, an unfold) shows it at once */
+const mergedSeen = new Map<string, number>();
+
+/**
+ * How many pull requests of the workspace's repository merged today, for the board: read through this PC's gh when the
+ * office shows one of its workspaces, again whenever one of its agents finishes and when the day turns. Unknown
+ * (another PC's workspace, no gh, no GitHub repository) it is undefined, and the board shows the name alone.
+ */
+function useMergedToday(workspace: { machineId: string; id: string } | null, finished: number, minute: number): number | undefined {
+  const [merged, setMerged] = useState<{ key: string; count: number } | null>(null);
+  const local = workspace !== null && workspace.machineId === LOCAL_MACHINE;
+  const since = localMidnight(minute);
+  const key = local ? `${workspace.id}\n${since}` : "";
+  useEffect(() => {
+    if (!local) return;
+    let live = true;
+    getJson<{ merged: number }>(`/api/fork/github/merged?workspace_id=${encodeURIComponent(workspace.id)}&since=${encodeURIComponent(since)}`, { cache: "no-store" })
+      .then(({ merged: count }) => {
+        if (typeof count !== "number") return;
+        mergedSeen.set(key, count);
+        if (live) setMerged({ key, count });
+      }, () => {});
+    return () => { live = false; };
+  }, [local, workspace?.id, since, key, finished]);
+  return merged !== null && merged.key === key ? merged.count : mergedSeen.get(key);
+}
+
+interface Drag { key: string; grab: readonly [number, number]; at: readonly [number, number]; lastRow: number }
 
 /**
  * Fork settings → Agents section → Pixel office: the Agents section drawn as Pixel HQ's office (mods/company-agents/scene.js,
  * main.js and duck.js, MIT, see THIRD_PARTY_NOTICES.md), a desk per agent with its sub-agents at the front.
  * The room's base surfaces take Ovis's tokens (office.css); the props and the pets keep their own colors.
  */
-export function ForkAgentsOffice({ rows, machines, title, status, selected, onSelect, children }: OfficeProps) {
+export function ForkAgentsOffice({ rows, machines, title, status, selected, onSelect, onMenu, children }: OfficeProps) {
   const { settings } = useSettings();
   const t = useT();
-  const [measure, width] = useWidth();
+  const [measure, { width, height: given, foot, room }, office] = useBox();
   const minute = useMinute();
-  if (settings.agentsView !== "office") return <>{children}</>;
+  const [seats, setSeats] = useSeats();
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const on = settings.agentsView === "office";
   // like Pixel HQ's floors: only the agents of the workspace the selected pane is in
-  const workspace = settings.officeThisWorkspace ? selectedWorkspace(machines, selected) : null;
+  const workspace = on && settings.officeThisWorkspace ? selectedWorkspace(machines, selected) : null;
+  const finished = workspace === null ? 0 : rows.filter((row) => row.machine.id === workspace.machineId && row.entry.pane.workspace_id === workspace.id && agentGroup(status(row)) === "done").length;
+  const merged = useMergedToday(workspace, finished, minute);
+  if (!on) return <>{children}</>;
   const shown = settings.officeThisWorkspace ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id) : rows;
   const desks = seatRows(shown);
   const groupOf = (row: AgentRow): AgentGroup => row.machine.state === "connected" ? agentGroup(status(row)) : "idle";
-  const plan = deskPlan(width, desks.length, true);
-  const height = desks.length === 0 ? HORIZON + 48 : plan.height;
+  const plan = deskPlan(width, desks.length, true, room ?? undefined);
+  const cells = seatDesks(desks.map(({ lead }) => keyOf(lead)), plan, width, seats, drag?.key);
+  // the desks' rows (the one a dragged desk left too) and the foot's room under them at least; more when the section has
+  // more to give, the floor reaching its bottom
+  const lastRow = Math.max(drag?.lastRow ?? 0, ...[...cells.values()].map((k) => Math.floor(k / plan.cols)));
+  const needed = (desks.length === 0 ? plan.horizon + 48 : plan.top + (lastRow + 1) * plan.cellH + 4) + foot;
+  const height = Math.max(needed, given);
   const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
   const needYou = board.filter((agent) => agent.status === "blocked").length;
-  return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ height }}>
-    <OfficeRoom width={width} height={height} minute={minute} room={OFFICE_HEIGHT} needYou={needYou} load={load}
+  return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ height: needed }}>
+    <OfficeRoom width={width} height={height} minute={minute} room={plan.wall} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
-    <OfficeBoard width={width} room={OFFICE_HEIGHT} office={height} agents={board} load={load} now={minute} />
+    <OfficeBoard width={width} room={plan.wall} office={height} agents={board} load={load} now={minute} rest={workspace?.label === undefined ? undefined : { place: workspace.label, merged }} />
     {desks.length === 0
-      ? <p className="fork-office-empty" style={{ top: HORIZON + 12 }}>{t("No agents in this workspace")}</p>
+      ? <p className="fork-office-empty" style={{ top: plan.horizon + 12 }}>{t("No agents in this workspace")}</p>
       : <ul className="fork-office-floor">
-        {desks.map(({ lead, interns }, k) => <Seat key={keyOf(lead)} row={lead} interns={interns} plan={plan} at={plan.at(k)} title={title} groupOf={groupOf} now={minute}
-          selectedPane={selected} onSelect={onSelect} />)}
+        {desks.map(({ lead, interns }) => {
+          const key = keyOf(lead), held = drag?.key === key;
+          return <Seat key={key} row={lead} interns={interns} plan={plan} at={held ? drag.at : plan.at(cells.get(key) ?? 0)} title={title} groupOf={groupOf} now={minute}
+            selectedPane={selected} onSelect={onSelect} onMenu={onMenu} dragging={held} onDrag={{
+              // every desk is pinned where it stands first, so a drag never shuffles the others
+              start: (from) => {
+                const box = office.current?.getBoundingClientRect(), k = cells.get(key);
+                if (box === undefined || k === undefined) return;
+                const [x, y] = plan.at(k);
+                setSeats({ ...seats, ...Object.fromEntries([...cells].map(([other, cell]) => [other, seatAt(plan, width, plan.at(cell))])) }, false);
+                setDrag({ key, grab: [from.x - box.left - x, from.y - box.top - y], at: [x, y], lastRow });
+              },
+              move: (to) => setDrag((was) => was === null ? null : { ...was, at: dropAt(office.current, was, to, plan, width, height) }),
+              // into the free cell nearest where it was let go, and kept for this device; agents that are gone lose theirs
+              drop: (to) => {
+                if (drag === null) return;
+                const taken = new Set([...cells].filter(([other]) => other !== key).map(([, cell]) => cell));
+                const k = nearestCell(plan, dropAt(office.current, drag, to, plan, width, height), taken, plan.cols * Math.max(plan.rows, lastRow + 2));
+                const known = new Set(rows.map(keyOf));
+                const next = Object.fromEntries(Object.entries({ ...seats, [key]: seatAt(plan, width, plan.at(k)) }).filter(([other]) => known.has(other)));
+                setSeats(next, true);
+                setDrag(null);
+              },
+              cancel: () => setDrag(null),
+            }} />;
+        })}
       </ul>}
   </div>;
 }
 
-function selectedWorkspace(machines: readonly Machine[], { machineId, paneId }: OfficeProps["selected"]): { machineId: string; id: string } | null {
+/** a dragged desk's top left corner, under the pointer where it took the desk, kept on the floor */
+function dropAt(office: HTMLElement | null, { grab }: Drag, to: { x: number; y: number }, plan: DeskPlan, width: number, height: number): [number, number] {
+  const box = office?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const x = to.x - box.left - grab[0], y = to.y - box.top - grab[1];
+  return [Math.max(0, Math.min(width - plan.petW, x)), Math.max(plan.top, Math.min(height - plan.cellH, y))];
+}
+
+/** the selected pane's workspace, and its name for the board */
+function selectedWorkspace(machines: readonly Machine[], { machineId, paneId }: OfficeProps["selected"]): { machineId: string; id: string; label: string | undefined } | null {
   const machine = machines.find((candidate) => candidate.id === machineId);
   const pane = machine?.snapshot?.panes.find((candidate) => candidate.pane_id === paneId);
-  return pane === undefined ? null : { machineId, id: pane.workspace_id };
+  if (pane === undefined) return null;
+  const label = machine?.snapshot?.workspaces.find((candidate) => candidate.workspace_id === pane.workspace_id)?.label;
+  return { machineId, id: pane.workspace_id, label };
 }
 
 interface SeatProps {
@@ -129,9 +278,12 @@ interface SeatProps {
   now: number;
   selectedPane: OfficeProps["selected"];
   onSelect: OfficeProps["onSelect"];
+  onMenu: OfficeProps["onMenu"];
+  dragging: boolean;
+  onDrag: NonNullable<PressActions["onDrag"]>;
 }
 
-function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSelect }: SeatProps) {
+function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSelect, onMenu, dragging, onDrag }: SeatProps) {
   const t = useT();
   const { machine, entry } = row;
   const selected = machine.id === selectedPane.machineId && entry.pane.pane_id === selectedPane.paneId;
@@ -146,11 +298,13 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
     key: keyOf(intern), species: speciesOf(intern.entry.canonicalAgent ?? intern.entry.pane.agent), mood: moodOf(groupOf(intern)),
     label: `${title(intern)} · ${online ? inboxStateWord(groupOf(intern), t) : t("Offline")}`, selected: intern.machine.id === selectedPane.machineId && intern.entry.pane.pane_id === selectedPane.paneId,
     onSelect: () => onSelect(intern.machine.id, intern.entry.pane.pane_id),
+    onMenu: (anchor, point) => onMenu(intern, anchor, point),
   }));
   return <OfficeDesk plan={plan} at={at} species={speciesOf(entry.canonicalAgent ?? entry.pane.agent)} mood={moodOf(group)} done={online && group === "done"}
     plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch}
     interns={pets} online={online} selected={selected} label={words.join(" · ")} tooltip={words.join("\n")}
-    data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={() => onSelect(machine.id, entry.pane.pane_id)} />;
+    data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={() => onSelect(machine.id, entry.pane.pane_id)}
+    press={{ onMenu: (anchor, point) => onMenu(row, anchor, point), onDrag: online ? onDrag : undefined }} dragging={dragging} />;
 }
 
 const internsWord = (count: number, t: Translate): string | null => count === 0 ? null : count === 1 ? t("1 sub-agent") : t("{count} sub-agents", { count });

@@ -98,13 +98,12 @@ const WIDTH = ROOM + 250;
 const HEIGHT = 240;
 
 /**
- * Pixel HQ's avatar of a pet (pets/*.svg): the whole pet, its claws, legs and lanyard badge, on the svgs' dark rounded plate
- * (which keeps the sheep and the herald clear on a light or a dark theme), without the desk's props: as there, its own pose
+ * Pixel HQ's avatar of a pet (pets/*.svg): the whole pet, its claws, legs and lanyard badge, on no plate (the row is its
+ * background), without the desk's props: as there, its own pose
  * and motion show its mood (the row's status mark says blocked or idle). Their 296 by 280
  * frame, made a 275-unit square about the body: 12.5 units a pixel in a 22px slot, with the body's edges on whole pixels (office.css).
  */
 const AVATAR = "-12.5 -25 275 275";
-const PLATE = "#181825";
 
 const boxes = (list: readonly Box[]): ReactNode => list.map(([x, y, w, h, fill], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />);
 /** duck.js's .loop("top"): moved between two offsets from where it is drawn */
@@ -192,7 +191,6 @@ export function Pet({ species, mood, height, avatar = false, pace = 1 }: { speci
   const bob = cheer ? { from: 0, to: -18, ms: 300 } : typing ? { from: 0, to: 3, ms: fast(480) } : { from: 0, to: 7, ms: 1200 };
   const size = avatar ? { viewBox: AVATAR } : { viewBox: `${-ROOM} 0 ${WIDTH} ${HEIGHT}`, width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height };
   return <svg className="office-pet" data-species={species} data-mood={mood} {...size} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
-    {avatar && <rect x={-12.5} y={-25} width={275} height={275} rx={26} fill={PLATE} />}
     {legs}
     <Move {...bob}>{claws}{body}{helmet}{eyes}{badge}{!avatar && props}</Move>
   </svg>;

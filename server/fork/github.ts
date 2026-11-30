@@ -1,7 +1,7 @@
 import type { GithubCheck, GithubEntry, GithubFilePatch, GithubPull, GithubPullDetail, GithubPulls, GithubStack, GithubThread } from "../../shared/github.ts";
 import type { SessionSnapshot } from "../../shared/protocol.ts";
 import { conflictResponse, jsonResponse } from "../http.ts";
-import { ghAccounts, originRepository, parsePullRequests, PullRequestError, runGithub } from "./pull-requests.ts";
+import { countMerged, ghAccounts, originRepository, parsePullRequests, PullRequestError, runGithub } from "./pull-requests.ts";
 
 // Search ideas and failure states: ricardofelixb/omarchy-github (MIT),
 // Service.qml / omarchy-github-fetch. No code copied. Every signed-in account is read, each with its own
@@ -547,6 +547,7 @@ export async function handleGithubAction(request: Request, readOnly: boolean, ru
     // the next read shows what changed, whatever GitHub answered
     readPull.forget(repository, number, account);
     readPulls.forget();
+    mergedCounts.clear();
   }
   return jsonResponse({ ok: true });
 }
@@ -562,5 +563,39 @@ export async function handleGithubPulls(request: Request, snapshot: () => Promis
     return jsonResponse({ ...listing, review: listing.review.map(match), yours: listing.yours.map(match), team: listing.team.map(match) });
   } catch (error) {
     return conflictResponse(error instanceof PullRequestError ? error.code : "gh_failed", error instanceof PullRequestError ? error.message : "Could not read GitHub pull requests");
+  }
+}
+
+/** the merged counts read in the last 20 seconds, and those being read, by repository folder and time */
+const mergedCounts = new Map<string, { until: number; value: Promise<{ repository: string; merged: number }> }>();
+
+/**
+ * GET /api/fork/github/merged?workspace_id=…&since=…: how many pull requests of the workspace's repository were merged
+ * since `since` (Settings → Fork → Pixel office's board, for the workspace it shows). Read at most every 20 seconds.
+ */
+export async function handleGithubMerged(request: Request, url: URL, snapshot: () => Promise<SessionSnapshot>, readOnly: boolean): Promise<Response> {
+  if (readOnly) return jsonResponse({ error: { code: "read_only", message: "This device only watches" } }, 403);
+  if (request.method !== "GET") return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET" } }, 405);
+  const workspaceId = url.searchParams.get("workspace_id"), since = url.searchParams.get("since") ?? "";
+  // what GitHub's search reads: a day, or a time with its offset
+  if (!workspaceId || !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2})?$/.test(since)) {
+    return jsonResponse({ error: { code: "bad_request", message: "Name a workspace and a time" } }, 400);
+  }
+  try {
+    const shown = await snapshot();
+    const workspace = shown.workspaces.find((candidate) => candidate.workspace_id === workspaceId);
+    const folder = workspace?.worktree?.repo_root ?? shown.panes.find((pane) => pane.workspace_id === workspaceId)?.cwd;
+    if (!folder) return jsonResponse({ error: { code: "not_found", message: "No such workspace" } }, 404);
+    const key = `${folder}\n${since}`, now = Date.now();
+    for (const [old, entry] of mergedCounts) if (entry.until <= now) mergedCounts.delete(old);
+    let entry = mergedCounts.get(key);
+    if (entry === undefined) {
+      entry = { until: now + 20_000, value: countMerged(folder, since) };
+      mergedCounts.set(key, entry);
+      entry.value.catch(() => mergedCounts.delete(key));
+    }
+    return jsonResponse(await entry.value);
+  } catch (error) {
+    return conflictResponse(error instanceof PullRequestError ? error.code : "gh_failed", error instanceof PullRequestError ? error.message : "Could not count the merged pull requests");
   }
 }

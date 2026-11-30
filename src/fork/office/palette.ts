@@ -22,9 +22,9 @@ const tone = (step: number): string => step < 0 ? mix(STRONG, DARK, -step) : ste
 /** the gear's near-black, from the border so it keeps the theme's cast */
 const deep = (share: number): string => mix(EDGE, DARK, share);
 
-/** the back wall, the ceiling line, the band, the skirting, the window frames and sills, the tiled floor */
+/** the back wall, the band, the skirting, the window frames and sills, the tiled floor */
 export const ROOM = {
-  wall: RAISED, ceiling: mix(BG, DARK, 30), band: mix(HOVER, LIGHT, 6), bandTop: mix(HOVER, LIGHT, 16), skirting: mix(PANEL, DARK, 35),
+  wall: RAISED, band: mix(HOVER, LIGHT, 6), bandTop: mix(HOVER, LIGHT, 16), skirting: mix(PANEL, DARK, 35),
   frame: mix(BG, DARK, 55), sill: mix(STRONG, LIGHT, 30), floor: PANEL, tile: mix(PANEL, DARK, 14),
 } as const;
 

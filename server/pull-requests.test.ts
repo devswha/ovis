@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { WorktreeEntry } from "../shared/protocol.ts";
-import { checksOf, fetchPullRequestBranch, forgetPullRequestAccounts, ghAccounts, githubRepository, listPullRequests, parsePullRequests, PullRequestError, setPullRequestOptions } from "./pull-requests.ts";
+import { checksOf, countMerged, fetchPullRequestBranch, forgetPullRequestAccounts, ghAccounts, githubRepository, listPullRequests, parsePullRequests, PullRequestError, setPullRequestOptions } from "./pull-requests.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "herdr-pull-requests-")));
 const gh = join(scratch, "gh");
@@ -104,6 +104,12 @@ describe("listPullRequests", () => {
     standInGh(["acme", "ana"], ["ana"]);
     expect((await listPullRequests("/r", worktrees)).account).toBe("ana");
     expect((await Bun.file(log).text()).trim().split("\n")).toEqual(["token-for-acme", "token-for-ana"]);
+  });
+
+  it("counts the pull requests merged since a time, with the account that can see the repository", async () => {
+    standInGit("git@github.com:acme/app.git");
+    standInGh(["ana", "acme"], ["ana"], [{ number: 7 }, { number: 8 }]);
+    expect(await countMerged(scratch, "2026-11-30T00:00:00-06:00")).toEqual({ repository: "acme/app", merged: 2 });
   });
 
   it("says so when no account can see it, when none is signed in, when gh is missing and when the remote is not GitHub", async () => {
