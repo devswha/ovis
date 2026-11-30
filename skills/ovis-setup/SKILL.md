@@ -46,7 +46,7 @@ So, without the account's id:
 - `--add` installs and then only prints the command to add the PC;
 - a join (`--join-file`, `OVIS_JOIN`) is refused before anything is installed: `a join where nobody can answer
   needs the account the invite is for: add --account <id> …`;
-- `ovis add` and `ovis join` run alone refuse in one line (`ovis join` exits 4).
+- `ovis add` and `ovis join` without `--account` refuse in one line (`ovis join` exits 4).
 
 `--account <id>` (Windows `-Account <id>`) is that confirmation: the id the person gave you. Never pipe
 `yes` or anything else into Ovis to answer a question. If a line says the step **needs a terminal** (over
@@ -75,13 +75,15 @@ SSH, `ssh -t`), the person runs it at the PC themselves.
 
    (Keep the `-ArgumentList` string free of double quotes: Windows PowerShell joins it unquoted.) Read the
    log every few seconds (`tail -n 30 ~/ovis-install.log`; Windows `Get-Content $HOME\ovis-install.log
-   -Tail 30`) until its last line is `install-exit=<n>`, for at most 15 minutes.
+   -Tail 30`) until its last line is `install-exit=<n>`. The sign-in waits up to 10 minutes, and the **Add**
+   after it up to 10 more, so keep reading for up to 25 minutes.
    - As soon as it shows `1. On any device, open: <address>` and `2. Enter this code: <code>` (or `Opening
      your browser at:` on a PC with a desktop), give the person both in one message: they open the address
      on any device, check the code, sign in with GitHub or Google, and then press **Add** for this PC in Ovis
      on a phone or computer signed in to that account.
-   - `install-exit=0` and `Added. Open (this PC) from My PCs.`: go on.
-   - Anything else: [When it fails](#when-it-fails), by the last `Ovis:` line.
+   - `install-exit=0`: go on to step 4, whatever the add printed (`Added. Open (this PC) from My PCs.`,
+     `Added: …` when its relay is slow, or `This PC is already in an Ovis account …` on a rerun).
+   - Anything else: [When it fails](#when-it-fails).
 4. **Check.** `ovis status --json` as in step 2. Done when all of these hold:
    - `"running": true`;
    - `"account_known": true`, and `account` is the person's id (all of it, or it starts with the 12
@@ -109,8 +111,8 @@ already in the account, tell them the invite stays unused and runs out by itself
    of `-Add -Account <id>`). The PC joins with no sign-in.
    - It says `press Add for <name>`: tell the person to open Ovis on a phone or computer signed in to that
      account and press **Add** for `<name>` (its card shows for 10 minutes).
-   - `install-exit=0`, and the last `Ovis:` line reads `this PC is in the Ovis account the invite is for`:
-     go on.
+   - `install-exit=0` (its `Ovis:` line reads `this PC is in the Ovis account the invite is for`): go on
+     to step 4.
    - Anything else: [When it fails](#when-it-fails). An invite that cannot work (used, expired, refused):
      do not ask for a new one; add the PC with step 3 instead.
 3. **Delete the invite file** (`rm -f ~/.ovis-invite`; Windows `Remove-Item $HOME\.ovis-invite`) once the PC
@@ -120,13 +122,14 @@ already in the account, tell them the invite stays unused and runs out by itself
 ## When it fails
 
 The installer exits 1 (on Windows it throws: `install-exit=1`) whenever the PC was not added, or did not
-join; its last `Ovis:` line says why, and the lines above it hold what `ovis add` or `ovis join` said. The
+join; its last `Ovis:` line that matches a row below says why (on a first install, lines about a GitHub
+star may follow it: skip them), and the lines above it hold what `ovis add` or `ovis join` said. The
 Windows lines read the same with `-Add`, `-Account`, and `Settings -> Updates`; there, what is refused before
 anything is installed is the error line itself, just before `install-exit=1`, with no `Ovis:` and a capital
 first letter (`That is not an Ovis invite`, `A join where nobody can answer …`). Match the lines regardless
 of case.
 
-| The last `Ovis:` line starts with | What to do |
+| The `Ovis:` line starts with | What to do |
 | --- | --- |
 | `this PC was not added to your Ovis account` | Quote the add's own line above it. A sign-in or **Add** that did not come in 10 minutes: run the line again, and give the person the new code. |
 | `the app is not running`, `the app stopped running`, `herdr did not start` | Read the installer's herdr lines above. On Windows, `nobody of this account is signed in at this PC`: ask the person to sign in at the PC, or ask before `-Headless`. Once `ovis status --json` says `"running": true`, run the `ovis add --account …` (or `ovis join --invite-file …`) the line names. |
@@ -135,10 +138,10 @@ of case.
 | `… needs a terminal` (in `ovis add`'s or `ovis join`'s line) | The person runs that step at the PC, in a terminal (over SSH, `ssh -t`). |
 | `that is not an Ovis invite` (nothing installed) | The file does not hold one whole line: the copy lost a part, or broke it. Ask the person to give the line again, or add the PC with step 3. |
 | `a join where nobody can answer needs the account` (nothing installed) | Add `--account <id>`; ask for the id if you do not have it. |
-| `give the invite one way only`, `--join-file names no file`, `a join adds this PC with an invite, and --add` (nothing installed) | Fix the line: one `--join-file` with the path of the file you wrote, and no `--add` or `OVIS_ADD`. |
+| `give the invite one way only`, `--join-file names no file` (Windows `-JoinFile names no file`), `a join adds this PC with an invite, and --add` (nothing installed) | Fix the line: one `--join-file` with the path of the file you wrote, and no `--add` or `OVIS_ADD`. |
 | `the invite did not work: it is mistyped, used or expired` | Never run the same one again: add the PC with step 3. |
 | `the invite is for another Ovis account than --account names` | Stop and ask: the id and the invite do not belong together (a mistyped id, or someone else's invite). Nothing was used. |
-| `this PC is in another Ovis account` | Stop and ask, naming the first 12 characters of `account` from `ovis status --json`. Only on the person's word for this PC: `ovis logout`, then the same line again within the invite's 15 minutes (it was not used). |
+| `this PC is in another Ovis account` | Stop and ask, naming the first 12 characters of `account` from `ovis status --json`. Only on the person's word for this PC, the person takes it out (`ovis logout` at a terminal on the PC, where it asks for a typed `yes`; on Windows **Settings → PCs & devices → Revoke all** in Ovis on the PC); then run step 3 again (with an invite, the same line within its 15 minutes: it was not used). |
 | `the account service did not answer` | Run the same line again in a minute, while the invite's 15 minutes last; after that, add the PC with step 3. |
 | `the account service asks this PC to wait` | Wait as long as the line above it says, then run it again; once the invite's 15 minutes are gone, step 3. |
 | `your Ovis account has added as many PCs as it may for now` | Tell the person; it works again later (with step 3). |

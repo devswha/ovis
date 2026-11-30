@@ -88,8 +88,9 @@ Then read the file every few seconds (`tail -n 30 ~/ovis-install.log`). As soon 
 `1. On any device, open: <address>` and `2. Enter this code: <code>` (or `Opening your browser at:`
 on a PC with a desktop), give the user that address and code at once: they sign in there with GitHub
 or Google, then press **Add** for this PC in Ovis on a device of that account. Keep reading until the
-file ends with `install-exit=<n>`, for at most 15 minutes: `install-exit=0` means the PC was added
-(`Added. Open (this PC) from My PCs.`), anything else means it was not, and the lines above it say why.
+file ends with `install-exit=<n>`, for up to 25 minutes (10 for the sign-in, 10 more for **Add**):
+`install-exit=0` means the PC was added (`Added. Open (this PC) from My PCs.`, or `Added: …` while its
+relay comes online), anything else means it was not, and the lines above it say why.
 After `install-exit=0` the user sees the PC in **My PCs** on their devices, and the installer's last
 lines say what runs (`Ovis runs now at …`). To confirm it yourself, run `ovis status --json` on the PC:
 `account` is the account's id (compare it with the one the user gave you), and `relay.connected` turns
@@ -202,7 +203,8 @@ command line would lose them.)
 
 Then read `~\ovis-install.log` every few seconds, give the user the address and code as soon as it
 shows `1. On any device, open: <address>` and `2. Enter this code: <code>`, and keep reading until it
-ends with `install-exit=<n>`, for at most 15 minutes: `install-exit=0` means the PC was added, and
+ends with `install-exit=<n>`, for up to 25 minutes (10 for the sign-in, 10 more for **Add**):
+`install-exit=0` means the PC was added, and
 `ovis status --json` on it then names the account (`account`) and says when its relay is online
 (`relay.connected`). `-Add` alone runs `ovis add` at a terminal, where the user answers it.
 

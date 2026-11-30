@@ -1867,7 +1867,7 @@ challenge its own proof answers in the same request, each length-prefixed
 After a plain invite's redeem, the PC's card (**Add this PC to your account?**) offers Add for 10
 minutes, and the PC asks `POST /v1/pc/admission` for it as after `ovis add`: 404 `no_admission`
 until a device presses Add, 409 `listing_expired` after the 10 minutes (the PC answers its own
-one-press ask with `listing_expired` then, and `ovis join` stops waiting); a new invite opens the
+one-press ask with `listing_expired` then, and `ovis join` stops waiting); redeeming another invite opens the
 card again. An auto invite's admission is there at once, for 10 minutes. An invite lives with the
 sign-in that made it: once that ends (a sign-out, a removed device or method, the account deleted),
 an unused invite redeems nothing (`invite_invalid`), and an auto admission not yet taken ends too
