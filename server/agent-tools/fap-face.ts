@@ -10,7 +10,9 @@ import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
  */
 type Json = Record<string, unknown>;
 /** The caller's own child at a session, as a thread view names it. */
-export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string }
+export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string;
+  /** the turn ids of its messages still queued, oldest first */
+  readonly queued?: readonly string[] }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json): Promise<Json>;
@@ -32,6 +34,8 @@ export interface FacePort {
   wire?(harness: string, wire: unknown): string | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
+  /** the turn id a queued turn id of the caller's own child was sent as; null while it waits, or for any other id */
+  sentAs?(session: string, turn: string): string | null;
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -52,7 +56,7 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
     thread: session, name: child?.name ?? session, harness,
     status: !state ? "idle" : state.state === "gone" ? "archived" : WORKING.has(state.state) ? "running" : "idle",
     model: child?.model || "default", permission_preset: child?.preset ?? ((ref?.mode ?? child?.ref.mode) === "write" ? "full-access" : "read-only"),
-    turns: state?.turn ?? 0, queued: 0,
+    turns: state?.turn ?? 0, queued: child?.queued?.length ?? 0,
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
     ovis: { session: child?.ref ?? ref, state },
@@ -199,10 +203,11 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const message = String(params.message);
       if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) return fail("message_too_large", `The message is ${Buffer.byteLength(message)} bytes; the limit is ${MAX_MESSAGE_BYTES}.`, "Write the long part to a file and name the file in the message.");
-      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(params.delivery === "steer" && { delivery: "steer" }) });
+      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), delivery: params.delivery ?? "auto" });
       if (refused(r)) return fromRefusal(r);
-      // the delivery is what the agent confirmed, not what was asked
-      return ok(receipt(port, session, String(r.turn_id), r.delivery === "steer" ? "steer" : "new_turn", { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
+      // the delivery is what the agent confirmed, or that the message waits behind the running turn; not what was asked
+      const delivery = r.delivery === "steer" || r.delivery === "follow_up" ? r.delivery : "new_turn";
+      return ok(receipt(port, session, String(r.turn_id), delivery, { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
     }
     case "thread_read": {
       const waitS = typeof params.wait_ms === "number" ? Math.min(WAIT_S, Math.ceil(params.wait_ms / 1000)) : undefined;
@@ -212,13 +217,17 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         return refused(r) ? fromRefusal(r) : ok({ thread: session, ovis: { kind: r.kind, ...body(r) } });
       }
       const began = Date.now();
+      const child = port.child(session);
+      // a turn still waiting in the queue has no result yet: it reads as queued
+      if (typeof params.turn === "string" && child?.queued?.includes(params.turn)) {
+        return ok({ address: session, thread: threadView(session, null, null, child, { turn_id: params.turn, status: "queued" }), items: [], truncated: false, turn: { turn_id: params.turn, status: "queued" } });
+      }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
       if (refused(state)) return fromRefusal(state);
       const now = isRecord(state.state) ? state.state as unknown as SessionState : null;
       // a person's own pane offers no result, and a child waiting on a card shows no text (G8): both read as none
       const result = await port.exec("read", { session, what: "result", ...(params.turn !== undefined && { turn: params.turn }) });
       const transcript = await port.exec("read", { session, what: "transcript", ...(params.cursor !== undefined && { cursor: params.cursor }) });
-      const child = port.child(session);
       const ref = child ? null : (await port.exec("ls", {})).sessions;
       const found = Array.isArray(ref) ? ref.filter(isRecord).find(row => row.address === session) as Partial<SessionRef> | undefined : undefined;
       const turn = result.kind === "result" ? turnView(result, typeof result.turn_id === "string" ? port.files(session, result.turn_id) : null)
@@ -347,7 +356,8 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
       }
       if (l.kind !== "event" || l.session !== thread || typeof l.seq === "number" && l.seq <= since) return;
       const state = isRecord(l.state) ? l.state : null;
-      if (l.type === "turn_ended" && (!turn || l.turn_id === turn)) ended(String(l.turn_id));
+      // a queued turn ends under the turn id it was sent as, or under its own when it could not be sent
+      if (l.type === "turn_ended" && (!turn || l.turn_id === turn || l.turn_id === port.sentAs?.(thread ?? "", turn))) ended(String(l.turn_id));
       else if (l.type === "session_closed") idle();
       else if (l.type === "state" && (waits(state) || !turn && state && state.state !== "working")) idle(state);
     }, stop.signal);

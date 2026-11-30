@@ -222,15 +222,43 @@ describe("an agent that speaks FAP itself", () => {
     expect(JSON.parse(readFileSync(made.prompt.result_path, "utf8"))).toMatchObject({ turn_id: turn, status: "success" });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
   });
-  it("steers a running turn when the agent said it can, and is refused a second turn meanwhile", async () => {
+  it("queues sends behind a running turn, steers it meanwhile, and runs the queued ones in order once it ends", async () => {
     const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
     const thread = made.thread.thread as string, turn = made.prompt.turn_id as string;
-    expect(await call("thread_send", { thread, message: "regular" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "busy" } } });
+    const first = await call("thread_send", { thread, message: "first queued" });
+    const second = await call("thread_send", { thread, message: "second queued", delivery: "follow_up", idempotency_key: "k2" });
+    const firstId = String(first.turn_id), secondId = String(second.turn_id), secondPath = String(second.result_path);
+    expect([first.kind, first.delivery, second.kind, second.delivery]).toEqual(["ok", "follow_up", "ok", "follow_up"]);
+    expect(firstId).toMatch(/\.q1$/);
+    expect(secondId).toMatch(/\.q2$/);
+    expect(await call("thread_send", { thread, message: "second queued", delivery: "follow_up", idempotency_key: "k2" })).toMatchObject({ kind: "ok", turn_id: secondId, ovis: { duplicate: true } });
+    expect(await call("thread_read", { thread, turn: secondId })).toMatchObject({ kind: "ok", thread: { queued: 2 }, turn: { turn_id: secondId, status: "queued" } });
     expect(await call("thread_send", { thread, message: "adjust", delivery: "steer" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
+    const watched = stream({ thread, until_idle: true, from_turn: secondId });
     expect(await call("thread_interrupt", { thread, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true, ovis: { outcome: "stopped" } });
-    await call("thread_read", { thread, wait_ms: 2000 });
+    const lines = await watched;
+    expect(lines.at(-2)).toMatchObject({ kind: "turn_ended", thread, status: "success" });
+    expect(lines.at(-1)).toEqual({ kind: "idle", thread });
+    const one = await call("thread_read", { thread, turn: firstId }), two = await call("thread_read", { thread, turn: secondId });
+    expect(JSON.parse(one.turn.response)).toMatchObject({ task: "first queued" });
+    expect(JSON.parse(two.turn.response)).toMatchObject({ task: "second queued" });
+    expect(two.thread.queued).toBe(0);
+    // the queued receipt's file is where it said, under the queued turn id, and the turn ran after the first one
+    const result = JSON.parse(readFileSync(secondPath, "utf8"));
+    expect(result).toMatchObject({ turn_id: secondId, status: "success" });
+    expect(Number(result.ovis.sent_as.split(".").at(-1))).toBeGreaterThan(Number(one.turn.turn_id.split(".").at(-1)));
     expect(await call("thread_send", { thread, message: "nothing runs", delivery: "steer" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok" });
+  });
+  it("holds at most eight queued messages, and drops them with the thread", async () => {
+    const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
+    const thread = made.thread.thread as string;
+    for (let n = 1; n <= 8; n++) expect(await call("thread_send", { thread, message: `queued ${n}`, delivery: "follow_up" })).toMatchObject({ kind: "ok", delivery: "follow_up" });
+    expect(await call("thread_send", { thread, message: "one too many" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "queue_full" } } });
+    const watched = stream({ thread, until_idle: true });
+    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
+    expect((await watched).at(-1)).toEqual({ kind: "idle", thread });
+    expect(await call("thread_send", { thread, message: "after close" })).toMatchObject({ kind: "error", error: { code: "not_found" } });
   });
 });
 

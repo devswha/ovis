@@ -38,6 +38,7 @@ import { paneModelControl } from "../pane-model.ts";
 import { FAP_LABEL, NEW_WORKSPACE, TerminalDriver, childLimitMs, type AgentServer, type TerminalApprovals, type TraceEntry } from "./drivers/terminal.ts";
 import { hasNoControlCharacters } from "../../shared/launch-rules.ts";
 import { untrusted } from "./turns.ts";
+import { dropQueued, enqueue, markSent, pending, queueAhead, queuedAs, sentAs } from "./send-queue.ts";
 import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
 
 /** event streams one run may hold open at once */
@@ -144,6 +145,8 @@ export class AgentToolHub {
   private leadStarting = 0;
   /** the open keys of starts under way, run and key: a claim does not give a run a second child under one of them */
   private readonly opening = new Set<string>();
+  /** children whose oldest queued message is being sent */
+  private readonly pumping = new Set<string>();
   constructor(private readonly options: Options) {
     this.address = join(options.dir, "hub.sock");
     this.runs = new RunStore(options.dir, options.paneRunEpoch);
@@ -181,6 +184,12 @@ export class AgentToolHub {
       if (this.closedBy.size > 4096) this.closedBy.delete(this.closedBy.keys().next().value!);
     });
     this.events.listen(event => this.record(event));
+    // a turn's end, or a child back at rest, sends the next message queued behind it
+    this.events.listen(event => {
+      const rests = event.type === "turn_ended" || event.type === "state" && (event.state?.state === "idle" || event.state?.state === "done");
+      const row = rests ? this.ledger.children.get(event.session) : undefined;
+      if (row) this.pump(row);
+    });
     // turns a FAP agent left open when Ovis stopped end now, once their ends reach the child's files
     this.fap.recover();
     if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
@@ -457,12 +466,14 @@ export class AgentToolHub {
     if (!(await driver.ready(row, signal))) return verb === "close" && !call.legacy && mine() ? this.drop(row) : refuse("unknown_session", "The child has ended.");
     if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
     if (verb === "read") {
+      // a queued turn id names the turn it was sent as
+      const turn = typeof args.turn === "string" ? sentAs(row, args.turn) ?? args.turn : args.turn;
       if (args.what === "state" || args.wait_s !== undefined) {
-        const waited = await this.wait(run, row, args.turn, Number(args.wait_s ?? 0), signal);
+        const waited = await this.wait(run, row, turn, Number(args.wait_s ?? 0), signal);
         if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
         if (args.what === "state" || !("state" in waited)) return waited;
       }
-      const result = await driver.result(row, args.turn);
+      const result = await driver.result(row, turn);
       return mine() ? result : allowed() ? refuse("not_owner", "Not your child.") : deny();
     }
     if (verb === "model") return this.serial(run.id, async () => mine() ? this.model(row, args, mine) : allowed() ? refuse("not_owner", "Not your child.") : deny());
@@ -485,8 +496,20 @@ export class AgentToolHub {
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
       if (verb === "send") {
         if (args.delivery === "steer" && driver !== this.fap) return refuse("unsupported", "This wire cannot steer a running turn.");
-        return isRecord(args.answer) ? driver.answer(row, args.answer) : driver === this.fap
-          ? this.fap.send(row, args, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true)) : driver.send(row, args);
+        if (isRecord(args.answer)) return driver.answer(row, args.answer);
+        // only a send that asks for it waits (the FAP face always says auto or follow_up); an earlier caller hears busy as before
+        const follows = args.delivery === "auto" || args.delivery === "follow_up", task = String(args.task), key = typeof args.key === "string" ? args.key : null;
+        const queued = follows ? queueAhead(row, task, key, this.now()) : null;
+        if (queued) { this.ledger.save(); return queued; }
+        if (args.delivery === undefined && pending(row).length > 0) return refuse("busy", "Messages queued before this one go first.");
+        const sent = await (driver === this.fap
+          ? this.fap.send(row, args, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true)) : driver.send(row, args));
+        // a running turn, or a card a person answers first: the message waits behind it (FAP follow_up)
+        if (!follows || !isRefusal(sent) || sent.error.code !== "busy" && sent.error.code !== "waiting_human") return sent;
+        const held = enqueue(row, task, key, this.now());
+        this.ledger.save();
+        this.pump(row);
+        return held;
       }
       const refused = await driver.close(row, signal);
       if (refused) return refused;
@@ -616,8 +639,40 @@ export class AgentToolHub {
     // a watch that sees this end waits for the file, so the result_path it was given exists when it wakes the caller
     const key = `${event.session}\0${turn}`;
     this.writing.set(key, this.driverOf(row).result(row, turn).then(result => {
-      if (isRecord(result) && result.kind === "result" && this.ledger.children.get(event.session) === row) keep(() => this.files.result(event.session, turn, turnView(result, this.files.paths(event.session, turn))));
+      if (!isRecord(result) || result.kind !== "result" || this.ledger.children.get(event.session) !== row) return;
+      keep(() => this.files.result(event.session, turn, turnView(result, this.files.paths(event.session, turn))));
+      // a turn that waited in the queue: its result is also where its queued receipt said it would be
+      const queued = queuedAs(row, turn);
+      if (queued) keep(() => { const view = turnView(result, this.files.paths(event.session, queued)); this.files.result(event.session, queued, { ...view, turn_id: queued, ovis: { ...view.ovis as object, sent_as: turn } }); });
     }, () => undefined).finally(() => this.writing.delete(key)));
+  }
+  /** Sends the oldest queued message of a child once nothing runs, in its owner's queue, after the checks a send has. */
+  private pump(row: ToolChild): void {
+    if (pending(row).length === 0 || this.pumping.has(row.terminal)) return;
+    this.pumping.add(row.terminal);
+    // a turn that ended while its own send was still answering told no one: whatever moved the queue looks again
+    void this.serial(row.starter, () => this.sendQueued(row)).catch(() => false)
+      .then(moved => { this.pumping.delete(row.terminal); if (moved) this.pump(row); });
+  }
+  /** Whether the oldest queued message left the queue (sent, or ended as refused); false while it still waits. */
+  private async sendQueued(row: ToolChild): Promise<boolean> {
+    const head = pending(row)[0];
+    if (!head || this.closed || this.ledger.children.get(row.terminal) !== row) return false;
+    const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true);
+    const args = { task: head.task, ...(head.key !== null && { key: head.key }) };
+    const blocked = row.held ? refuse("taken_over", "A person took this session over before the queued message was sent.")
+      : this.revokedGrant(row) ?? (granted() ? null : refuse("not_granted", "The grant ended before the queued message was sent."));
+    const sent = blocked ?? await (driver === this.fap ? this.fap.send(row, args, granted) : driver.send(row, args));
+    // still running, or a card first: the next turn end or rest sends it
+    if (isRefusal(sent) && (sent.error.code === "busy" || sent.error.code === "waiting_human")) return false;
+    if (!isRefusal(sent) && isRecord(sent) && typeof sent.turn_id === "string") { markSent(row, head, sent.turn_id); this.ledger.save(); return true; }
+    // it can never go (or may have gone, unconfirmed): it ends as refused, never sent twice, and the next one is tried
+    dropQueued(row, head); this.ledger.save();
+    const message = isRefusal(sent) ? sent.error.message : "The queued message was not accepted.";
+    try { this.files.result(row.terminal, head.id, { turn_id: head.id, status: "error", error: message, ...this.files.paths(row.terminal, head.id), ovis: { stop_reason: "refused" } }); }
+    catch (error) { console.warn(`Agent tools: a FAP file could not be written (${error instanceof Error ? error.message : String(error)}).`); }
+    this.events.emit({ session: row.terminal, type: "turn_ended", turn_id: head.id, stop_reason: "refused" });
+    return true;
   }
   /** A child's name in the face: the one its owner gave it, else its harness and the end of its id. */
   private threadName(row: ToolChild): string { return row.name ?? `${row.harness}-${row.id.slice(-8)}`; }
@@ -628,7 +683,8 @@ export class AgentToolHub {
     return {
       exec: async (verb, args) => await exec(verb, args) as Record<string, unknown>,
       resolve: thread => this.ledger.children.has(thread) ? thread : mine().find(row => this.threadName(row) === thread)?.terminal ?? thread,
-      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
+      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
+      sentAs: (session, turn) => { const row = own(session); return row ? sentAs(row, turn) : null; },
       named: name => this.ledger.children.has(name) ? name : mine().find(row => this.threadName(row) === name)?.terminal ?? null,
       rename: (session, name) => {
         const row = own(session);
