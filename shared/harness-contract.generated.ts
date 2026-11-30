@@ -253,6 +253,7 @@ export interface TerminalWire {
   };
   launch: {
     binary: string;
+    fork_args?: string[];
     mode_args: string[];
     via?: "codex-server" | (string & {});
     write_args?: string[];

@@ -44,6 +44,8 @@ function personWire(kind: string): TerminalWire {
  * The checks that are an agent caller's alone: a person is the one who takes over, and their mode is their own. A
  * person's Stop is for whatever hc says runs, not only a turn kept here (one typed in the terminal, or before a restart).
  */
+/** an agent's session id as a fork names it on the agent's command line: never a flag */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 const PERSON_SKIPS = new Set(["taken_over", "command_prefix", "time_limit", "mode_changed", "mode_unknown", "no_turn"]);
 /** the panes a device drives that are kept at once, and the turns kept of each: the oldest go first */
 const ADOPTED_PANES = 64, ADOPTED_TURNS = 16;
@@ -365,6 +367,9 @@ export class TerminalDriver implements SessionDriver {
     const uid = randomBytes(8).toString("hex");
     const pending = `fap-${uid}`;
     const modeArgs = write ? wire.launch.write_args! : wire.launch.mode_args;
+    // a fork opens a copy of the source child's stored session (FAP fork_from), where the agent's launch can
+    const forkArgs = typeof args.fork_session === "string" ? wire.launch.fork_args?.map(arg => arg === "{session}" ? String(args.fork_session) : arg) : [];
+    if (!forkArgs || typeof args.fork_session === "string" && !SESSION_ID.test(args.fork_session)) { key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
     const withHook = wire.approvals?.hook ? this.options.approvals?.launchArgs(kind, pending, [...modeArgs], version ?? null, cwd) : undefined;
     const hooked = withHook !== undefined && withHook.length > modeArgs.length;
     // a pin is measured on an agent that says what version it is: a program that does not cannot be held to it
@@ -373,7 +378,8 @@ export class TerminalDriver implements SessionDriver {
     if (!hooked && wire.mode.pinned === undefined && wire.mode.none !== true) { key.cancel(); return refuse("unsupported", "This version of the agent takes no hook to tell its permission mode, so it cannot be a child here."); }
     // on the agent's own server where this version runs on one (rank a), else the TUI alone
     const program = wire.launch.via === "codex-server" ? this.options.servers?.codex?.launch(pending, modeArgs, version ?? null) ?? null : null;
-    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs)];
+    if (program && forkArgs.length > 0) { this.options.servers?.codex?.forget(pending); key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
+    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs), ...forkArgs];
     let terminal: Terminal;
     try {
       // no_notify: hc would otherwise type a note into the parent agent when this child ends

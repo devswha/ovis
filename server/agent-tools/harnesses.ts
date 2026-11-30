@@ -109,6 +109,9 @@ export function terminalOpens(kind: string): boolean {
   return wire !== null && modeHeld(wire) && onPath(wire.launch.binary) !== null;
 }
 
+/** Whether a child of `kind` can go on in a copy of another child's session here: its terminal launch forks one. */
+export const harnessForks = (kind: string): boolean => terminalWire(kind)?.launch.fork_args !== undefined && terminalOpens(kind);
+
 /**
  * What `agent_harnesses` announces for one harness on this PC, built in this one place: its description file (what
  * could work) intersected with what Ovis can prove here (an ACP launch it resolves, a TUI it can open with its mode

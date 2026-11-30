@@ -86,10 +86,18 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   by the name their owner gave them, which is never a session's address. A prefix names nothing.
   `alias` is refused. `max_bytes` is accepted and not applied: a read pages the transcript its own way.
 - **Waits** last at most 45 seconds per call; `wait.ended: false` says to read again.
-- **Not offered**: `fork_from`, `json_schema`, `skills`, `handover`, `memory`, `writes`, `checks`,
-  `models`, `thread_retract`, `thread_receipt`, `install`, the fleet calls and `threadPort`. A
-  harness row's `capabilities` holds only what Ovis can say (`steer`, `resume`, `presets`,
-  `placement`, `live_reconfigure`); the rest of Ovis's flags are under `ovis.capabilities`.
+- **Models** are read from a running agent, never from a list of Ovis's own: `models` answers with
+  what the caller's running child of that harness offers (`ovis.from_thread` names it), and with
+  `unsupported`, `reason: models_unlisted`, while the caller runs none.
+- **Forks**: `fork_from` names one of the caller's own threads of the same harness on this PC, whose
+  agent already told its session; the new child opens in a terminal on a copy of that session where
+  the agent's launch can fork one (Claude Code `--resume <session> --fork-session`), which
+  `capabilities.fork` says per harness. Any other answers `unsupported`.
+- **Not offered**: `json_schema`, `skills`, `handover`, `memory`, `writes`, `checks`,
+  `thread_retract`, `thread_receipt`, the fleet calls and `threadPort`; `install` installs the
+  reference host itself and is no FAP call (the spec says so). A harness row's `capabilities` holds
+  only what Ovis can say (`steer`, `resume`, `fork`, `presets`, `placement`, `live_reconfigure`); the
+  rest of Ovis's flags are under `ovis.capabilities`.
 - **Files**: `result_path`, `events_path` and `watch_command` come only for the caller's own children
   on this PC (a child on another PC tells its turns there), and are deleted when the child is closed.
   The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller

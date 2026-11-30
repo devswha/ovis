@@ -67,7 +67,7 @@ const face = (verb: string, args: object = {}) => lineCall(hub.address, { contra
 describe("the calls", () => {
   it("lists the spec's calls for what the run may do, and still answers fap/1 in its own envelope", async () => {
     expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename",
-      "thread_interrupt", "thread_close", "thread_set_model", "thread_set_reasoning"], stream: ["events"] });
+      "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"], stream: ["events"] });
     expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "scope", args: {} }, 5000)).toMatchObject({ contract: "fap/1", kind: "scope" });
   });
   it("answers every refusal as the spec's error, with what to do next and Ovis's own code", async () => {
@@ -145,6 +145,18 @@ describe("the calls", () => {
     expect(await face("thread_set_model", { thread: "t5", model: "made-up" })).toMatchObject({ kind: "error", error: { code: "model_not_found" } });
     expect(await face("thread_set_reasoning", { thread: "t5", level: "high" })).toMatchObject({ kind: "ok", reasoning: "high", ovis: { current: { effort: "high" } } });
     expect(await face("thread_set_reasoning", { thread: "t5", level: "max" })).toMatchObject({ kind: "error", error: { code: "thinking_level_unsupported" } });
+  });
+  it("lists a harness's models as the caller's running child of it offers them, and says when it runs none", async () => {
+    expect(await face("models", { harness: "omo" })).toEqual({ kind: "ok", harness: "omo", default: "anthropic/claude-haiku-4-5",
+      models: [{ id: "anthropic/claude-haiku-4-5", label: "Haiku" }], ovis: { from_thread: "t5", via: "omo" } });
+    expect(await face("models", { harness: "claude" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { reason: "models_unlisted", harness: "claude" } } });
+    offered = { ...offered, models: [] };
+    expect(await face("models", { harness: "omo" })).toMatchObject({ kind: "ok", models: [] });
+  });
+  it("forks only the caller's own thread of the same harness, once its agent told a session", async () => {
+    expect(await face("thread_create", { harness: "omo", cwd: dir, fork_from: "t6" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
+    expect(await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, fork_from: "t5" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
+    expect(sent).toEqual([]);
   });
   it("keeps a child's events in its events file, and drops the file with the child", async () => {
     hub.events.emit({ session: "t5", type: "turn_started", turn_id: "c5.1" });

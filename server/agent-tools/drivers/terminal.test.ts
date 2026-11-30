@@ -163,6 +163,16 @@ describe("send", () => {
     expect(await driver.send(row, { task: "two\nlines" })).toMatchObject({ error: { code: "bad_request" } });
     expect(core.sent).toEqual([]);
   });
+  it("opens a copy of a stored session where the agent's launch forks one, and nothing else", async () => {
+    const open = (kind: string, fork_session: string) => driver.open({ run, kind, cwd: dir, key: runs.reserve(1), args: { fork_session }, regranted: () => null });
+    const row = await open("claude", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77");
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(core.runs.at(-1)!.argv).toEqual(["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "default", "--resume", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77", "--fork-session"]);
+    expect(await open("claude", "--dangerously-skip-permissions")).toMatchObject({ error: { code: "unsupported" } });
+    versionOut = "omp 1.0.0";
+    expect(await open("omp", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77")).toMatchObject({ error: { code: "unsupported" } });
+    expect(core.runs).toHaveLength(1);
+  });
   it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
     const row = await opened();
     core.report(row.terminal, "blocked", 0, "permission");
