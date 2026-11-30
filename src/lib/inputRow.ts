@@ -45,6 +45,7 @@ export interface FrameStamp {
   readonly whole: boolean;
   readonly synchronized: boolean;
   readonly geometry: boolean;
+  readonly historyPaint: boolean;
 }
 
 type GateParse = "ground" | "can" | "can-esc" | "can-csi" | "can-bang" | "esc" | "csi" | "bang" | "private";
@@ -118,6 +119,7 @@ export class FrameGate {
     let syncWhole = false;
     let paintWhole = false;
     let stalePaintClose = false;
+    let historyPaint = this.painting;
     for (let i = 0; i < data.length; i++) {
       const code = data.charCodeAt(i);
       if (code === 0x18) {
@@ -158,6 +160,7 @@ export class FrameGate {
           break;
         case "can-bang":
           if (code === 0x70) {
+            historyPaint = true;
             this.painting = true;
             this.paintEpoch = this.epoch;
             this.paintGeometry = geometry;
@@ -237,6 +240,7 @@ export class FrameGate {
       whole: syncWhole || paintWhole || (!this.synced && !stalePaintClose),
       synchronized: syncWhole,
       geometry,
+      historyPaint,
     };
   }
 
@@ -278,6 +282,12 @@ export class FrameGate {
 
   get current(): boolean {
     return this.last;
+  }
+
+  canDismissPrompt(stamp: FrameStamp, liveProgram: boolean): boolean {
+    // A paint can arrive without a replay flag, including its last chunk on stale geometry.
+    // Only genuine program bytes may bypass synchronized framing.
+    return !this.reflowing && (this.last || (liveProgram && !stamp.historyPaint));
   }
 
   /**

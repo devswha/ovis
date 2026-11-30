@@ -1368,7 +1368,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
               setParsedTarget(target);
             }
             followCursor();
-            const frameSettled = frameGateRef.current.settle(stamp, lifetime === outputLifetime && recoveringPane !== owner && gridMatches());
+            const currentOutput = lifetime === outputLifetime && recoveringPane !== owner;
+            const frameGate = frameGateRef.current;
+            const frameSettled = frameGate.settle(stamp, currentOutput && gridMatches());
             // A masked prompt does not close the grid: a desktop answers it there, as in any terminal,
             // and the masked input stands by for a phone (#1031). onData keeps what is typed then out
             // of every draft.
@@ -1378,9 +1380,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             // would leave every later chunk inside one, and a later prompt unread
             const rawOutput = socket.hasTerminalHistory();
             if (stamp.boundary || rawOutput) {
-              const prompt = secretScreen.read(owner, frameSettled || rawOutput);
+              const mayDismiss = frameGate.canDismissPrompt(stamp, rawOutput && currentOutput && message.replay !== true);
+              const prompt = secretScreen.read(owner, mayDismiss);
               secretRef.current = prompt;
-              if (promptUnknownFor === owner && (frameSettled || rawOutput) && lifetime === outputLifetime && recoveringPane !== owner) promptUnknownFor = null;
+              if (promptUnknownFor === owner && mayDismiss) promptUnknownFor = null;
               showSecret(owner, prompt);
             }
             term.options.disableStdin = observeRef.current || heldRef.current;
