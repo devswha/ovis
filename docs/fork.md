@@ -2,6 +2,23 @@
 
 This fork is `ricardofelixb/ovis`; upstream is `devswha/ovis`. The current upstream merge base is `211b7657914422d1209dd17f13e62b142db56653`. The starting-file inventory and older verification entries below are historical: they compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
 
+## Pixel office
+
+Upstream candidate (A), behind Settings → Friends → **Pixel office** (`agentsView: "office"`,
+device scope, default `"friends"`, so nothing changes until it is picked). The new Friends page
+(`src/fork/settings/FriendsPage.tsx`, wired by `FRIENDS_PAGE` in `src/fork/settings/page.ts`) holds
+the Agent friends, Harness badge and Repository friends rows moved from the Fork page, under a
+Friends / Pixel office segmented control; Pixel office has **Only this workspace**
+(`officeThisWorkspace`, off). `src/fork/office/Office.tsx` (`ForkAgentsOffice`) replaces the Agents
+section's list body with a desk per row (name, branch from `usePaneBranch`, an accessible button that
+calls the row's `onSelect`), the room from Pixel HQ's `scene.js` in Ovis tokens (`office.css`) and the
+pets from its `duck.js` (`Pet.tsx`, harness colours, moods as CSS keyframes, off under reduced motion).
+Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
+Upstream hooks: `src/components/AgentSidebar.tsx` one import and the list body wrapped in
+`<ForkAgentsOffice>`; `src/components/SettingsDialog.tsx` the page in `PAGES`, its label, note and
+body; `src/lib/paletteSettings.ts` the page id and its search entry.
+Regression coverage: `src/fork/office/Office.test.tsx`, `src/fork/settings/settings.test.ts`.
+
 ## Grouped sub-agent tabs
 
 Upstream candidate (A), behind **Fold sub-agents** (off by default), which also folds the sidebar's and inbox's helper rows.

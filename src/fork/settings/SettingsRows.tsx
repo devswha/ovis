@@ -3,10 +3,9 @@ import { isPiVoice, PI_VOICES } from "../../../shared/pi-voice.ts";
 import { SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BadgeCheck, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
-import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
 import { NAVIGATIONS, type ForkSettings } from "./settings.ts";
 
 /** Settings → Fork: the rows only this fork has, by what they change, kept apart from SettingsDialog.tsx. */
@@ -38,9 +37,6 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}
     </SettingsGroup>
     <SettingsGroup title={t("Agents")} section="fork-agents">
-      {toggle("agentFriends", t("Agent friends"), Smile, t("Each agent has a friend's face and name in the lists and its alerts."))}
-      {toggle("friendBadge", t("Harness badge"), BadgeCheck, t("Each friend wears its agent's harness logo on its corner."))}
-      {settings.agentFriends && <RepoFriendsRows />}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show only their title."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>

@@ -41,6 +41,7 @@ import { ForkRolePicture } from "../fork/friends/AgentRole.tsx";
 import { ForkFoldCount, ForkHelpersFace } from "../fork/inbox/HelpersFace.tsx";
 import { forkAgentsRoster } from "../fork/sidebar/treeRows.ts";
 import { forkHideItem } from "../fork/hidden/hideItem.ts";
+import { ForkAgentsOffice } from "../fork/office/Office.tsx";
 import { RowMenu } from "./RowMenu.tsx";
 import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./Sidebar.tsx";
 import "./AgentSidebar.css";
@@ -726,7 +727,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     </button>
     <div ref={listRef} className="agent-list-contents" id={listId} hidden={folded}>
       <p className={shownEmpty === null ? "visually-hidden" : "agent-empty"} role="status">{shownEmpty}</p>
-      {rows.length > 0 && <>
+      {rows.length > 0 && <ForkAgentsOffice rows={rows} machines={machines} title={(row) => describe(row).title} status={rowStatus} selected={{ machineId: selectedMachineId, paneId: selectedPaneId }} onSelect={onSelect}>
         {split.pinned.length > 0 && <>
           <p className="sidebar-pinned-label" aria-hidden="true"><span><Pin />{t("Pinned")}</span></p>
           <ul className="agent-list agent-list-pinned sidebar-pinned" aria-label={t("Pinned")}>{split.pinned.map((row) => agentItem(row))}</ul>
@@ -749,7 +750,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
             ...listItems(parts.background, backgroundFolded),
           ]]}
         </ul>}
-      </>}
+      </ForkAgentsOffice>}
     </div>
     {stopError !== null && <p className="sidebar-inline-error" role="alert">{stopError}</p>}
     {menu && menuShown && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={menuShown.title} subtitle={menuShown.place} alert={menuBlocked ?? undefined} detail={menuShown.tokens.join(" · ") || undefined} onClose={closeMenu}

@@ -55,6 +55,18 @@ forgotten. The behaviour was written anew for this app; no code was copied. Lice
 Apache License, Version 2.0 (<http://www.apache.org/licenses/LICENSE-2.0>), copyright the Herdr
 app's authors.
 
+## Pixel HQ office
+
+The fork's pixel office in the Agents section (`src/fork/office/`) ports drawings from Pixel HQ, a
+Herdr desktop layout (<https://github.com/ricardofelixb/pixel-hq>, commit `37c8c65`): the pets and
+their moods from `mods/company-agents/duck.js` (the crab, robot, penguin, herald, arch and sheep, their
+rectangles and motions, in `src/fork/office/Pet.tsx`) and the room from `mods/company-agents/scene.js`
+(the wall, windows, server rack and floor, redrawn in Ovis's theme colours in
+`src/fork/office/office.css`). Under the MIT License printed under Legend List below, with this
+copyright notice: `Copyright (c) 2026 bnhan2710`. Claude, Codex, OpenCode, Antigravity and Hermes are
+names and marks of their owners; the pets are fan-made drawings, not affiliated with or endorsed by
+any of them.
+
 ## Agent of Empires request correlation
 
 `server/request-log.ts` adapts the request-completion boundary and client correlation-ID

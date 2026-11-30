@@ -78,6 +78,14 @@ describe("fork settings compatibility", () => {
     expect(loadSettings().piModelPicker).toBe(false);
   });
 
+  it("keeps the Agents list until the pixel office is picked, and keeps that choice", () => {
+    records.set("ovis:settings", JSON.stringify({ contextCircle: true, agentFriends: true }));
+    expect(loadSettings()).toMatchObject({ agentsView: "list", officeThisWorkspace: false });
+    records.set("ovis:fork-settings", JSON.stringify({ agentsView: "office", officeThisWorkspace: true }));
+    expect(loadSettings()).toMatchObject({ agentsView: "office", officeThisWorkspace: true, agentFriends: true });
+    expect(sanitizeSettings({ agentsView: "floor", officeThisWorkspace: "yes" })).toMatchObject({ agentsView: "list", officeThisWorkspace: false });
+  });
+
   it("keeps explicit choices through saving, reload and reset", () => {
     records.set("ovis:settings", JSON.stringify({ contextCircle: false, phoneTabs: "header", squareCorners: false }));
     records.set(PHONE_TABS_STORAGE_KEY, JSON.stringify("row"));

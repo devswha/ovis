@@ -7,6 +7,10 @@ import { DEFAULT_KEY_BAR_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
 export const NAVIGATIONS = ["upstream", "rail"] as const;
 export type Navigation = typeof NAVIGATIONS[number];
 
+/** How the sidebar draws its Agents section: upstream's list, or Pixel HQ's pixel office (src/fork/office/). */
+export const AGENTS_VIEWS = ["list", "office"] as const;
+export type AgentsView = typeof AGENTS_VIEWS[number];
+
 const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.flatMap((item): KeyBarItem[] =>
   item.type === "modifier" && item.modifier === "shift" ? [item, { type: "modifier", modifier: "super" }] : [item]);
 
@@ -31,6 +35,8 @@ export interface ForkSettings {
   readAloud: boolean;
   muteSubAgents: boolean;
   notes: boolean;
+  agentsView: AgentsView;
+  officeThisWorkspace: boolean;
 }
 
 export const FORK_DEFAULTS: ForkSettings = {
@@ -40,7 +46,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   foldSubAgents: false, hideBrand: false,
   piModelPicker: false, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false,
-  muteSubAgents: true, notes: false,
+  muteSubAgents: true, notes: false, agentsView: "list", officeThisWorkspace: false,
 };
 
 export const FORK_SCOPE = {
@@ -52,7 +58,7 @@ export const FORK_SCOPE = {
 export function sanitizeForkSettings(record: Record<string, unknown>): ForkSettings {
   const settings = { ...FORK_DEFAULTS };
   for (const key of Object.keys(FORK_DEFAULTS) as (keyof ForkSettings)[]) {
-    if (key === "speechVoice" || key === "liveVoice" || key === "navigation") continue;
+    if (key === "speechVoice" || key === "liveVoice" || key === "navigation" || key === "agentsView") continue;
     settings[key] = typeof record[key] === "boolean" ? record[key] : FORK_DEFAULTS[key];
   }
   // Composer extras was renamed Pi model picker once it held only the pi model menu
@@ -60,6 +66,7 @@ export function sanitizeForkSettings(record: Record<string, unknown>): ForkSetti
   settings.speechVoice = SPEECH_VOICES.find((voice) => voice === record["speechVoice"]) ?? FORK_DEFAULTS.speechVoice;
   settings.liveVoice = isPiVoice(record["liveVoice"]) ? record["liveVoice"] : FORK_DEFAULTS.liveVoice;
   settings.navigation = NAVIGATIONS.find((navigation) => navigation === withNavigation(record)["navigation"]) ?? FORK_DEFAULTS.navigation;
+  settings.agentsView = AGENTS_VIEWS.find((view) => view === record["agentsView"]) ?? FORK_DEFAULTS.agentsView;
   return settings;
 }
 
