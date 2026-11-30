@@ -581,13 +581,12 @@ describe("a composition an Android keyboard starts on the word it already let ou
 
   it("draws and sends nothing for the word checked again on space, nor DELs for a suggestion that changed it", () => {
     const { e, letter, recompose } = samsung();
-    for (const data of "wrold") letter(data);
-    expect(recompose("wrold", [], "region")).toEqual([""]);
+    for (const data of "helo") letter(data);
+    expect(recompose("helo", [], "region")).toEqual([""]);
     jest.runAllTimers();
-    expect(recompose("wrold", ["world"], "region")).toEqual(["", ""]);
-    jest.runAllTimers();
+    expect(recompose("helo", ["hello"], "region")).toEqual(["", ""]);
     letter(" ");
-    expect(e.sent.join("")).toBe("wrold ");
+    expect(e.sent.join("")).toBe("helo ");
   });
 
   it("sends what follows the word once when a key-bar key commits it before the keyboard does", () => {

@@ -402,10 +402,13 @@ export class CompositionHelper {
     this._drawPreedit();
   }
 
-  /** The word taken over is on the screen already: only what the preedit holds past it is drawn. */
+  /**
+   * The word taken over is on the screen already: only what the preedit adds after it is drawn. A preedit that
+   * changed the word draws nothing, as its commit sends nothing (_sliceComposed).
+   */
   private _drawPreedit(): void {
     const taken = this._placed ? this._recomposed : this._takenText(false);
-    this._compositionView.textContent = Array.from(this._preedit).slice(Array.from(taken).length).join('');
+    this._compositionView.textContent = this._preedit.startsWith(taken) ? this._preedit.slice(taken.length) : '';
   }
 
   /**
@@ -505,10 +508,13 @@ export class CompositionHelper {
       // Drain older commits before the key that interrupts the current composition.
       for (const send of this._pendingSends.splice(0)) send();
       const end = Math.max(this._compositionPosition.end, this._textarea.selectionEnd ?? 0);
-      const input = this._sliceComposed(this._compositionPosition.start, end, recomposed);
+      const start = this._compositionPosition.start;
+      const input = this._sliceComposed(start, end, recomposed, this._textarea.value.substring(start, end));
       if (input) this.send(input);
     } else {
       const start = this._compositionPosition.start;
+      // what the composition ended with, before a key after it (a space) adds to the textarea
+      const composed = this._textarea.value.substring(start);
       // Read the textarea after DOM edits propagate. compositionend.data can still contain
       // the previous final consonant when Korean moves it to the following syllable.
       const send = (): void => {
@@ -516,7 +522,7 @@ export class CompositionHelper {
         // a composition begun since owns the text from its start, even one begun where this one did
         const end = this._compositions !== composition
           ? this._compositionPosition.start : this._textarea.value.length;
-        const input = this._sliceComposed(from, end, from === start ? recomposed : '');
+        const input = this._sliceComposed(from, end, from === start ? recomposed : '', composed);
         if (input) this.send(input);
       };
       this._pendingSends.push(send);
@@ -532,14 +538,15 @@ export class CompositionHelper {
 
   /**
    * What a commit from start to end sends. A composition that took over a word the pty holds (recomposed) sends what
-   * follows that word. A word the keyboard changed (a suggestion) stays as the pty has it, as before: nothing shows
-   * which text a DEL would erase there (a right-click's copy, an arrow key, a cleared textarea).
+   * it adds after that word. A word the keyboard changed (a suggestion) stays as the pty has it, as before: nothing
+   * shows which text a DEL would erase there (a right-click's copy, an arrow key, a cleared textarea). Only what was
+   * typed after the composition (composed) goes then.
    */
-  private _sliceComposed(start: number, end: number, recomposed: string): string {
+  private _sliceComposed(start: number, end: number, recomposed: string, composed: string): string {
     const text = this._textarea.value.substring(start, end);
     if (!recomposed || text.startsWith(recomposed)) return this._sliceUnsent(start, end);
     this._sentUpTo = Math.max(this._sentUpTo, end);
-    return Array.from(text).slice(Array.from(recomposed).length).join('');
+    return text.startsWith(composed) ? text.substring(composed.length) : '';
   }
 
   private _sliceUnsent(start: number, end: number): string {
