@@ -6031,8 +6031,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   keys at least `--touch-target` wide and high, growing to fill the row: Ctrl (its latch drawn as
   on every bar), Esc and Tab as text, then Arrow pad (`Move`), Quick replies (`TextQuote`),
   History (`History`) and Paste; the mic and the keyboard control (`KeyboardOff` / `Keyboard`)
-  are pinned at its right end. It has
-  no Input line switch (Settings → Terminal input mode keeps it), so with typing going straight to
+  are pinned at its right end. It shows the Input line switch only while the input line is on
+  (Settings → Terminal input mode keeps it), so with typing going straight to
   the terminal its Paste reads the clipboard in the tap and opens the input line with the text in
   it, never typing into the grid and sending nothing. Its mic (`KeyBarMic`) shows only where
   dictation is on; while typing goes straight to the terminal it holds what is said until the take
@@ -6182,8 +6182,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   device setting `terminalAttachButton`, off by default and offered on a touch screen only, so the
   input line and the key bar stay as they were). On, the input line gets **Attach**
   (`.terminal-input-attach`, lucide paperclip, caption "Attach") before Insert, outlined as Insert
-  is, and direct typing gets a key (`[data-key="attach"]`, "Attach files") right after the
-  keyboard control; both live in rows that already exist, so no height is added. Each opens the
+  is, and direct typing gets a key (`[data-key="attach"]`, "Attach files") in the row that scrolls,
+  before the pinned keyboard control; both live in rows that already exist, so no height is added. Each opens the
   system picker (`<input type="file" multiple>`); the picked files take the paths a paste or a drop
   already takes: into the line at its caret under the paste's staleness rule with "Uploading
   file…" meanwhile, or pasted into the grid as a drop is, never with Enter. It follows the
