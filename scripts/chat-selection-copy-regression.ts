@@ -32,23 +32,24 @@ async function readClipboard(page: Page): Promise<string> {
   return value;
 }
 
-// A copy button writes the clipboard asynchronously: each write is counted once it settles, so a read waits for it
-// (the button that was pressed can be redrawn meanwhile, so its own Copied mark is no signal).
+// A copy button writes the clipboard asynchronously: each write is counted once it is done, so a read waits for it
+// (the button that was pressed can be redrawn meanwhile, so its own Copied mark is no signal). A refused write is not
+// counted: the previous copy's text left on the clipboard must not pass for this one.
 const countCopies = (): void => {
   const clipboard = navigator.clipboard;
   const write = clipboard.writeText.bind(clipboard);
-  const counted = window as unknown as { copiesSettled: number };
-  counted.copiesSettled = 0;
-  clipboard.writeText = (text) => write(text).finally(() => { counted.copiesSettled++; });
+  const counted = window as unknown as { copiesDone: number };
+  counted.copiesDone = 0;
+  clipboard.writeText = (text) => write(text).then(() => { counted.copiesDone++; });
 };
-const copiesSettled = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { copiesSettled: number }).copiesSettled);
+const copiesDone = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { copiesDone: number }).copiesDone);
 // A desktop's copy row takes pointer events only while its message is hovered: the pointer goes there first, and the
 // click, not forced, waits until the button takes it (a forced click before the hover applies lands on the message).
 async function copyWith(page: Page, button: Locator): Promise<void> {
-  const before = await copiesSettled(page);
+  const before = await copiesDone(page);
   await button.hover({ force: true });
   await button.click();
-  await page.waitForFunction((count) => (window as unknown as { copiesSettled: number }).copiesSettled > count, before);
+  await page.waitForFunction((count) => (window as unknown as { copiesDone: number }).copiesDone > count, before);
 }
 try {
   const build = await Bun.build({ entrypoints: ["scripts/chat-virtual-fixture.tsx"], outdir: root, target: "browser", define: { "process.env.NODE_ENV": '"development"' } });

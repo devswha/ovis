@@ -127,7 +127,7 @@ sys.stdout.flush()
   holdMetrics = true;
   try {
     const returned = page.locator(shownRows(), { hasText: "paging_shell_back" }).waitFor({ timeout: 5000 });
-    await Promise.all([returned, input((text) => text.endsWith("q"), "the program read its quit key", "q")]);
+    await Promise.all([returned, input((text) => text === "\x1b[5~\x1b[6~\x1b[5~\x1b[5~\x1b[6~q", "the program read its quit key and nothing else", "q")]);
     assert.ok(((await paneScrollInfo(paneId))?.max_offset_from_bottom ?? 0) > 0, "the shell's history is back once the program left its screen");
     const scrolled = page.waitForResponse((response) => scrollRoute(new URL(response.url())) && response.request().method() === "POST", { timeout: 5000 });
     await Promise.all([scrolled, (async () => {
