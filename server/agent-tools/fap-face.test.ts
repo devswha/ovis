@@ -291,6 +291,8 @@ describe("an agent that speaks FAP itself", () => {
     expect(JSON.parse(one.turn.response)).toMatchObject({ task: "first queued" });
     expect(JSON.parse(two.turn.response)).toMatchObject({ task: "second queued" });
     expect(two.thread.queued).toBe(0);
+    // a retry of a queued key, after the message went, still answers with the id its first receipt named
+    expect(await call("thread_send", { thread, message: "second queued", delivery: "follow_up", idempotency_key: "k2" })).toMatchObject({ kind: "ok", turn_id: secondId, ovis: { duplicate: true } });
     // the queued receipt's file is where it said, under the queued turn id, and the turn ran after the first one
     const result = JSON.parse(readFileSync(secondPath, "utf8"));
     expect(result).toMatchObject({ turn_id: secondId, status: "success" });

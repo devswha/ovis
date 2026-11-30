@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, rmSync, statSync, appendFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, rmSync, statSync, appendFileSync } from "node:fs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -527,8 +527,9 @@ export class AgentToolHub {
           const steered = await this.fap.send(row, { ...args, delivery: "steer" }, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
           if (!isRefusal(steered) || steered.error.code !== "busy" && steered.error.code !== "unsupported") return steered;
         }
-        // a key that already named a sent turn is a retry of it: the driver answers the first
-        const retry = keySent(row, key);
+        // a key that already named a sent turn is a retry of it: the driver answers the first; one a queued message took
+        // answers with that message's queued id, as its first receipt did
+        const retry = keySent(row, key) && !row.queue?.some(entry => entry.key === key);
         const queued = follows && !retry ? queueAhead(row, task, key, this.now(), run.id) : null;
         if (queued) { this.ledger.save(); return queued; }
         if (args.delivery === undefined && !retry && pending(row).length > 0) return refuse("busy", "Messages queued before this one go first.");
@@ -686,8 +687,18 @@ export class AgentToolHub {
     if (this.queuedTold.has(told)) return;
     this.queuedTold.add(told);
     if (this.queuedTold.size > 4096) this.queuedTold.delete(this.queuedTold.values().next().value!);
-    void (this.writing.get(`${row.terminal}\0${sent}`) ?? Promise.resolve()).then(() =>
-      this.events.emit({ session: row.terminal, type: "turn_ended", turn_id: queued, stop_reason: stop }));
+    void (this.writing.get(`${row.terminal}\0${sent}`) ?? Promise.resolve()).then(async () => {
+      // a turn that ended before its send answered had its result written under the driver's id alone: the queued receipt's file comes first
+      const path = this.files.paths(row.terminal, queued).result_path;
+      if (typeof path === "string" && !existsSync(path)) {
+        const result = await this.driverOf(row).result(row, sent).catch(() => null);
+        if (isRecord(result) && result.kind === "result" && this.ledger.children.get(row.terminal) === row) {
+          try { const view = turnView(result, this.files.paths(row.terminal, queued)); this.files.result(row.terminal, queued, { ...view, turn_id: queued, ovis: { ...view.ovis as object, sent_as: sent } }); }
+          catch (error) { console.warn(`Agent tools: a FAP file could not be written (${error instanceof Error ? error.message : String(error)}).`); }
+        }
+      }
+      this.events.emit({ session: row.terminal, type: "turn_ended", turn_id: queued, stop_reason: stop });
+    });
   }
   /** Sends the oldest queued message of a child once nothing runs, in its owner's queue, after the checks a send has. */
   private pump(row: ToolChild): void {
@@ -707,12 +718,11 @@ export class AgentToolHub {
   private async sendQueued(row: ToolChild): Promise<boolean> {
     const head = pending(row)[0];
     if (!head || this.closed || this.ledger.children.get(row.terminal) !== row) return false;
-    const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true);
-    // the run that sent it must still be the child's owner and still allowed to send now, as a send of its own would be
-    const sender = head.run === undefined ? undefined : this.runs.run(head.run);
-    if (head.run !== undefined && (!sender || row.starter !== head.run || !this.verbs(sender).includes("send"))) {
-      return this.refuseQueued(row, head, "The run that sent this message may no longer send to this thread.");
-    }
+    // the run that sent it must still be the child's owner and still allowed to send, as a send of its own would be:
+    // read here and again at every check the driver makes before the message goes
+    const senderMay = () => { if (head.run === undefined) return true; const sender = this.runs.run(head.run); return !!sender && row.starter === head.run && this.verbs(sender).includes("send"); };
+    const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true) && senderMay();
+    if (!senderMay()) return this.refuseQueued(row, head, "The run that sent this message may no longer send to this thread.");
     const args = { task: head.task, ...(head.key !== null && { key: head.key }) };
     const blocked = row.held ? refuse("taken_over", "A person took this session over before the queued message was sent.")
       : this.revokedGrant(row) ?? (granted() ? null : refuse("not_granted", "The grant ended before the queued message was sent."));
