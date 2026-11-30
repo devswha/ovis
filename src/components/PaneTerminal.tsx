@@ -750,12 +750,21 @@ export function PaneTerminal({
   // the Lean layout's bar floats over the keyboard without the Input line switch, so its Paste,
   // with typing going straight to the terminal, reads the clipboard in the tap and opens the input
   // line with the text in it: still never typed into the grid, and nothing sent
+  // (a browser that cannot read the clipboard opens the line all the same, for the keyboard's own paste)
   const floatingBar = coarse && keyBarLayoutOf(settings.keyBarItems) === "lean";
+  // a password prompt that shows while the clipboard answers gets nothing either: the draft is kept in the clear
+  const secretActiveRef = useRef(secretActive);
+  secretActiveRef.current = secretActive;
   const pasteFromBar = useCallback(() => {
     const pane = paneRef.current;
-    const read = navigator.clipboard?.readText;
-    if (inputLineRef.current || !floatingBar || pane === null || typeof read !== "function") {
+    if (inputLineRef.current || !floatingBar || pane === null) {
       pasteIntoLine();
+      return;
+    }
+    const read = navigator.clipboard?.readText;
+    if (typeof read !== "function") {
+      toggleDirect();
+      setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line."));
       return;
     }
     const owner = paneStorageId(machineId, pane);
@@ -763,14 +772,15 @@ export function PaneTerminal({
     toggleDirect();
     void reading.then((text) => {
       const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
-      if (paneRef.current !== pane || clean === "") return;
+      if (paneRef.current !== pane || secretActiveRef.current || clean === "") return;
       writeTerminalDraft(owner, (readTerminalDraft(owner) + clean).slice(0, TERMINAL_LINE_LIMIT));
     }, () => setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")));
   }, [floatingBar, machineId, pasteIntoLine, t, toggleDirect]);
-  const holdDictation = useCallback((text: string) => {
+  // a terminal asking for a password takes nothing that was said: kept in the draft, it would be
+  // stored in the clear, so it is dropped (the mic is hidden while one asks, but a take can end there)
+  const holdDictation = useCallback((text: string, owner: string) => {
     const pane = paneRef.current;
-    if (pane === null) return;
-    const owner = paneStorageId(machineId, pane);
+    if (pane !== null && owner === paneStorageId(machineId, pane) && secretActiveRef.current) return;
     writeTerminalDraft(owner, (readTerminalDraft(owner) + text).slice(0, TERMINAL_LINE_LIMIT));
   }, [machineId]);
   const doubleTapPaste = coarse && settings.terminalDoubleTapPaste && !chatView;
@@ -788,7 +798,7 @@ export function PaneTerminal({
       if (!touch || event.touches.length > 0 || !taps.end(point(touch, event))) return;
       // the second tap pastes only: no word selection, zoom or focus of its own
       event.preventDefault();
-      pasteIntoLine();
+      pasteFromBar();
     };
     const onCancel = (): void => taps.cancel();
     host.addEventListener("touchstart", onStart, { capture: true, passive: true });
@@ -799,7 +809,7 @@ export function PaneTerminal({
       host.removeEventListener("touchend", onEnd, { capture: true });
       host.removeEventListener("touchcancel", onCancel, { capture: true });
     };
-  }, [doubleTapPaste, pasteIntoLine]);
+  }, [doubleTapPaste, pasteFromBar]);
   const keyboardShown = useSyncExternalStore(keyboardControl.subscribe, keyboardUp, () => false);
 
   // the key bar's keyboard control: the soft keyboard for the current input mode, shown or put away
@@ -1431,11 +1441,11 @@ export function PaneTerminal({
           note: pasteGuidance ? t("Tap Input line to paste.") : null, onNoteDismiss: dismissPasteGuidance,
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
-        replies={quickReplyButtons(settings)} onReply={sendReply} haptics={coarse && settings.keyBarHaptics} floating={floatingBar}
-        mic={floatingBar && directTyping && !viewOnly ? <KeyBarMic active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
+        replies={quickReplyButtons(settings)} onReply={sendReply} haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active}
+        mic={floatingBar && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
       {presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
-        modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} />}
+        modifiers={NO_STICKY_MODIFIERS} onToggleModifier={toggleModifier} items={CHAT_KEY_ROW} haptics={settings.keyBarHaptics} active={active} />}
     </div>
   );
 }

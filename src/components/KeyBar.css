@@ -182,7 +182,9 @@
 }
 
 @media (max-width: 359px) {
-  .key-bar {
+  /* the floating bar never scrolls (its keys share the row), and a scroller would clip the
+     recording pill above it */
+  .key-bar:not(.is-floating) {
     align-items: center;
     overflow-x: auto;
     overflow-y: hidden;
@@ -190,7 +192,7 @@
     scrollbar-width: none;
   }
 
-  .key-bar .key-bar-row {
+  .key-bar:not(.is-floating) .key-bar-row {
     display: contents;
   }
 }
@@ -303,6 +305,9 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   max-width: calc(100vw - 4 * var(--space-2));
+  max-height: 45dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .key-panel-replies .key {

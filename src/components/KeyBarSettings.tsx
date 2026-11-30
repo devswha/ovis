@@ -5,7 +5,7 @@ import "./KeyBarSettings.css";
 
 import { chooseKeyBarLayout, DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, KEY_BAR_KEYS, KEY_BAR_LEAN_ITEMS, KEY_BAR_PANELS, KEY_BAR_STEPS_MAX, keyBarInputSequence, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, type KeyBarItem, type KeyBarLayout, type KeyBarPanel, type KeyBarStep } from "../lib/keyBar.ts";
 import { NO_STICKY_MODIFIERS, type StickyModifiers } from "../lib/keys.ts";
-import { useSettings } from "../lib/settings.ts";
+import { loadSettings, useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { edgeScrollStep, rowAt } from "../lib/touchReorder.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -52,7 +52,9 @@ export function KeyBarLayouts({ onEdit }: { onEdit: () => void }) {
       onEdit();
       return;
     }
-    if (layout !== current) update(chooseKeyBarLayout(layout, settings.keyBarItems, settings.keyBarCustomItems));
+    // from what is stored now: another tab may have saved a custom bar since this one rendered
+    const stored = loadSettings();
+    if (layout !== keyBarLayoutOf(stored.keyBarItems)) update(chooseKeyBarLayout(layout, stored.keyBarItems, stored.keyBarCustomItems));
   };
   const layouts: { value: KeyBarLayout; name: string; items: readonly KeyBarItem[] | null }[] = [
     { value: "lean", name: t("Lean|key bar layout"), items: KEY_BAR_LEAN_ITEMS },

@@ -104,6 +104,12 @@ describe("saved theme migration", () => {
     expect(loadSettings().terminalFontSize).toBe(18);
   });
 
+  it("lets an older tab's edit of the plain keys win over the stored key bar", () => {
+    saveSettings(sanitizeSettings({ keyBarItems: [{ type: "key", key: "Escape" }, { type: "panel", panel: "arrows" }] }));
+    oldSaveSettings({ ...readOld(), keyBarItems: [{ type: "key", key: "Escape" }, { type: "key", key: "F5" }] });
+    expect(loadSettings().keyBarItems).toEqual([{ type: "key", key: "Escape" }, { type: "key", key: "F5" }]);
+  });
+
   it("survives an old sanitizer and whole-record unrelated save (f)", () => {
     saveSettings(sanitizeSettings({ darkTheme: "tokyo-night" }));
     const old = readOld();

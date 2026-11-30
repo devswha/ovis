@@ -42,11 +42,13 @@ export interface KeyBarProps {
   haptics?: boolean;
   /**
    * the Lean layout's bar: a rounded row floating over the keyboard, its keys first, then Paste, the
-   * mic and the keyboard control, without the Input line switch
+   * mic and the keyboard control; the Input line switch shows only while the line is on, to put it away
    */
   floating?: boolean;
   /** the floating bar's mic, between Paste and the keyboard control; absent where dictation is off */
   mic?: ReactNode;
+  /** the pane is the one in front: a panel of a pane switched away from closes, so it cannot send there */
+  active?: boolean;
 }
 
 const HapticsContext = createContext(false);
@@ -310,6 +312,14 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
       window.visualViewport?.removeEventListener("resize", measure);
     };
   }, [anchor, bar]);
+  // opened from a keyboard (its launcher had the focus), the panel takes the focus, and gives it back
+  useEffect(() => {
+    const launcher = anchor();
+    // a tap keeps the focus in the terminal (keepFocus), so only a keyboard leaves it on the launcher
+    if (launcher === null || document.activeElement !== launcher) return;
+    ref.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    return () => { if (launcher.isConnected) launcher.focus(); };
+  }, [anchor]);
   useEffect(() => {
     const onPointerDown = (event: globalThis.PointerEvent): void => {
       const target = event.target;
@@ -317,7 +327,11 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
       onClose();
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && !event.isComposing) onClose();
+      if (event.key !== "Escape" || event.isComposing) return;
+      // the Escape that closes the panel is the panel's: it never reaches the terminal under it
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -340,7 +354,7 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, haptics = false, floating = false, mic }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, haptics = false, floating = false, mic, active = true }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -363,7 +377,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
     window.addEventListener("resize", place);
     return () => { observer.disconnect(); window.removeEventListener("resize", place); };
   }, []);
-  const panelShown = panel !== null && !disabled && items.some((item) => item.type === "panel" && item.panel === panel);
+  const panelShown = panel !== null && !disabled && active && items.some((item) => item.type === "panel" && item.panel === panel);
   useEffect(() => {
     if (panel !== null && !panelShown) setPanel(null);
   }, [panel, panelShown]);
@@ -429,7 +443,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   };
   const renderPanelKey = (which: KeyBarPanel) => {
     const id = keyBarItemId({ type: "panel", panel: which });
-    return <Key key={id} disabled={disabled} holdsKeyboard dataKey={id} label={t(which === "arrows" ? "Arrow pad" : "Quick replies")} expanded={panel === which}
+    return <Key key={id} disabled={disabled} command holdsKeyboard dataKey={id} label={t(which === "arrows" ? "Arrow pad" : "Quick replies")} expanded={panel === which}
       onPress={() => { onNoteDismiss?.(); setPanel((open) => open === which ? null : which); }}>
       {which === "arrows" ? <Move aria-hidden="true" /> : <TextQuote aria-hidden="true" />}
     </Key>;
@@ -440,7 +454,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       onPress={() => { onNoteDismiss?.(); for (const step of keyBarStepItems(item.steps)) onKey(step, false); }}>{name}</Key>;
   };
   const padKey = (item: KeyBarKeyItem, label: string, face: ReactNode) =>
-    <Key key={keyBarItemId(item)} disabled={disabled} holdsKeyboard dataKey={item.modifiers === undefined ? item.key : "clear-line"} label={label}
+    <Key key={keyBarItemId(item)} disabled={disabled} command holdsKeyboard dataKey={item.modifiers === undefined ? item.key : "clear-line"} label={label}
       onPress={(repeat) => onKey(item, repeat)} onHoldEnd={item.modifiers === undefined ? onKeyHoldEnd : undefined} repeatable={isRepeatableKeyBarItem(item)} holdScope={holdScope}>
       {face}
     </Key>;
@@ -495,7 +509,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
             onPress={() => { setPanel(null); onReply(reply); }}>{reply}</Key>)}
       </KeyPanel>}
       <div className="key-bar-row" ref={rowRef}>
-        {!floating && directToggle}
+        {(!floating || directTyping === false) && directToggle}
         {!floating && commandKeys}
         {note && <p id={noteId} className="key-bar-note" role="status">{note}</p>}
         {items.map((item) => item.type === "modifier" ? renderModifier(item.modifier)

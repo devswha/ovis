@@ -769,10 +769,17 @@ export const PHONE_INBOX_STORAGE_KEY = "ovis:phone-inbox";
  */
 export const ENTER_SENDS_STORAGE_KEY = "ovis:enter-sends";
 
+function plainKeyBarItems(items: readonly KeyBarItem[]): KeyBarItem[] {
+  return items.filter((item) => item.type === "key" || item.type === "modifier");
+}
+
+/** the main record's plain keys differ from the mirror this code wrote: an older tab edited the bar, and its edit wins */
 function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems">): Pick<Settings, "keyBarItems" | "keyBarCustomItems"> {
   const stored = readStorageJson(KEY_BAR_STORAGE_KEY);
   if (typeof stored !== "object" || stored === null || !Array.isArray((stored as { items?: unknown }).items)) return fallback;
   const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
+  const mirror = plainKeyBarItems(keyBarItems);
+  if (JSON.stringify(mirror) !== JSON.stringify(fallback.keyBarItems)) return { keyBarItems: fallback.keyBarItems, keyBarCustomItems };
   return { keyBarItems, keyBarCustomItems };
 }
 
@@ -935,7 +942,7 @@ export function saveSettings(settings: Settings): boolean {
     if (window.localStorage.getItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) !== null) window.localStorage.removeItem(LEGACY_TERMINAL_IMAGES_STORAGE_KEY);
     window.localStorage.setItem(ENTER_SENDS_STORAGE_KEY, JSON.stringify(mirrored.enterSends));
     window.localStorage.setItem(KEY_BAR_STORAGE_KEY, JSON.stringify({ items: mirrored.keyBarItems, custom: mirrored.keyBarCustomItems }));
-    main["keyBarItems"] = mirrored.keyBarItems.filter((item) => item.type === "key" || item.type === "modifier");
+    main["keyBarItems"] = plainKeyBarItems(mirrored.keyBarItems);
     delete main["keyBarCustomItems"];
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(main));
     return true;

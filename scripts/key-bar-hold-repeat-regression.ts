@@ -277,6 +277,17 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-hold-repeat-", afterTransport
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "the open pad adds no sideways page scroll");
     await page.locator(".pane-terminal").tap({ position: { x: 20, y: 20 } });
     await pad.waitFor({ state: "detached" });
+    // Escape closes the pad and is the pad's alone: the terminal gets no Escape from it
+    await padKey.tap();
+    await pad.waitFor();
+    before = (await framesOf(page)).length;
+    await page.keyboard.press("Escape");
+    await pad.waitFor({ state: "detached" });
+    // a key sent after it marks the end: anything the Escape sent would arrive ahead of it
+    await bar.locator('.key[data-key="Tab"]').tap();
+    await page.waitForFunction((from) => (window as unknown as Recorder).keyBarFrames.length > from, before);
+    const afterEscape = (await framesSince(page, before)).map((frame) => frame.type === "input" ? frame.text : frame.keys.join(" "));
+    assert.deepEqual(afterEscape, ["\t"], `the Escape that closes the pad reaches no pane (${JSON.stringify(afterEscape)})`);
     console.log(`PASS the Arrow pad opens over the bar (Up repeated ${upKeys.length} keys) without taking the focus, and a tap outside closes it`);
 
     if (evidence) {
