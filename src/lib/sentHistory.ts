@@ -173,10 +173,14 @@ export function beforeCursor(buffer: Pick<ScreenRows, "baseY" | "cursorX" | "cur
   return text;
 }
 
-/** the screen's lines from `from` (its top) to the cursor's, the rows a long line wrapped onto joined to it */
+/**
+ * The screen's lines from `from` to the cursor's, the rows a long line wrapped onto joined to it. Never
+ * above the screen's top: a row scrolled away is not read, and scrollback trimmed meanwhile cannot
+ * point `from` at another line.
+ */
 export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getLine">, from = buffer.baseY): string[] {
   const lines: string[] = [];
-  for (let row = Math.max(from, 0); row <= buffer.baseY + buffer.cursorY; row += 1) {
+  for (let row = Math.max(from, buffer.baseY); row <= buffer.baseY + buffer.cursorY; row += 1) {
     const line = buffer.getLine(row);
     const text = line?.translateToString(true) ?? "";
     if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;

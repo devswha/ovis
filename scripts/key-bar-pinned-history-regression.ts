@@ -40,7 +40,10 @@ async function centerOf(key: Locator): Promise<Point> {
   return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
 }
 
-async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[], pane: string = panes.api): Promise<Page> {
+const pageErrors = new WeakMap<Page, string[]>();
+const noPageErrors = (page: Page): void => assert.deepEqual(pageErrors.get(page), [], "no page errors");
+
+async function openPane(context: BrowserContext, baseUrl: string, items: readonly KeyBarItem[], pane: string = panes.api, bar = true): Promise<Page> {
   await context.addInitScript(({ pane, items, main }) => {
     if (sessionStorage.getItem("seeded") !== null) return;
     sessionStorage.setItem("seeded", "1");
@@ -51,10 +54,10 @@ async function openPane(context: BrowserContext, baseUrl: string, items: readonl
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  page.on("close", () => assert.deepEqual(errors, [], "no page errors"));
+  pageErrors.set(page, errors);
   await page.goto(`${baseUrl}?pane=${encodeURIComponent(pane)}`);
   await page.locator(".conn-live").waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar .key[data-key="Escape"]')?.disabled === false, undefined, { timeout: 5_000 });
+  if (bar) await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar .key[data-key="Escape"]')?.disabled === false, undefined, { timeout: 5_000 });
   return page;
 }
 
@@ -106,6 +109,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     if (evidence) await page.screenshot({ path: `${evidence}/key-bar-lean-scrolled-360.png` });
     console.log("PASS a swipe scrolls the row, sends no key, and leaves the pinned control in place");
 
+    noPageErrors(page);
   } finally {
     await lean.close();
   }
@@ -144,6 +148,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await panel.locator(".key-panel-empty").waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:sent-history")), "[]", "Clear history leaves nothing stored");
     console.log("PASS Clear history empties the list and its storage");
+    noPageErrors(page);
   } finally {
     await shell.close();
   }
@@ -157,8 +162,26 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "All keys has no Input line switch while typing goes straight to the terminal");
     assert.equal(await bar.locator('.key-bar-row [data-key="paste"]').count(), 1, "All keys keeps Paste");
     console.log("PASS All keys drops the Input line switch, keeps Paste, and pins the keyboard control");
+    noPageErrors(page);
   } finally {
     await full.close();
+  }
+
+  // A wide desktop window draws no key bar, so no History either: a line typed and run there is not kept
+  const desk = await newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await openPane(desk, baseUrl, DEFAULT_KEY_BAR_ITEMS, panes.shell, false);
+    await page.locator(".xterm-helper-textarea").focus();
+    await page.keyboard.type("echo desk_only");
+    await page.locator(shownRows(), { hasText: "echo desk_only" }).waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Enter");
+    // the shell's answer to the line marks that its Enter was handled
+    await page.locator(shownRows(), { hasText: "bash: echo: command not found" }).or(page.locator(shownRows(), { hasText: /^desk_only/ })).first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.evaluate(() => localStorage.getItem("ovis:sent-history")), null, "a wide desktop window keeps no History");
+    noPageErrors(page);
+    console.log("PASS a wide desktop window, with no key bar, keeps no History");
+  } finally {
+    await desk.close();
   }
 
   // 3. A text key of the person's own types its text into the terminal
@@ -176,6 +199,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     assert.equal(await page.locator(".key-bar-pinned .key[data-key=\"keyboard\"]").count(), 1, "a custom bar pins the keyboard control too");
     assert.equal(await page.locator('.key-bar-row [data-key="direct"]').count(), 1, "a custom bar keeps its Input line switch");
     console.log("PASS a text key types its text, and a custom bar pins the keyboard control");
+    noPageErrors(page);
   } finally {
     await custom.close();
   }

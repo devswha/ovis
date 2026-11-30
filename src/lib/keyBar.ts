@@ -34,6 +34,9 @@ export type KeyBarItem =
   | KeyBarTextItem
   | KeyBarKeyItem;
 
+/** where the terminal key bar is drawn (KeyBar.css): a touch screen or a narrow window */
+export const KEY_BAR_SHOWN_QUERY = "(pointer: coarse), (max-width: 768px)";
+
 export const KEY_BAR_ITEMS_MAX = 64;
 export const KEY_BAR_STEPS_MAX = 4;
 /** a text key's text: one line, no control characters, so it can never carry a terminal sequence */

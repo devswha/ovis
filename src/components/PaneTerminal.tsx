@@ -52,7 +52,7 @@ import type { PaneControls, PaneView } from "../lib/actions.ts";
 import { usePaneLane } from "../lib/chatLane.ts";
 import { quickReplyButtons, secretFieldOn, useSettings } from "../lib/settings.ts";
 import { createDoubleTap } from "../lib/doubleTap.ts";
-import { keyBarLayoutOf, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
+import { KEY_BAR_SHOWN_QUERY, keyBarLayoutOf, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
 import { readTerminalDraft, TERMINAL_LINE_LIMIT, writeTerminalDraft } from "../lib/terminalDraft.ts";
 import { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "../lib/sentHistory.ts";
 import { KeyBarMic } from "./KeyBarMic.tsx";
@@ -782,8 +782,10 @@ export function PaneTerminal({
   // the key bar's History and text keys: text put into the input line, opened for it when typing goes
   // straight to the terminal, after what the line already holds; nothing is sent
   const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
-  // lines are kept only while the bar has a History key to bring them back
-  const historyKey = settings.keyBarItems.some((item) => item.type === "panel" && item.panel === "history");
+  // lines are kept only while the bar shows a History key to bring them back: the bar is drawn on a
+  // touch screen or a narrow window (KeyBar.css), never on a wide desktop window
+  const keyBarShown = useMediaQuery(KEY_BAR_SHOWN_QUERY);
+  const historyKey = keyBarShown && settings.keyBarItems.some((item) => item.type === "panel" && item.panel === "history");
   useEffect(() => { setSentHistoryRecording(historyKey); }, [historyKey]);
   const putInLine = useCallback((text: string) => {
     const pane = paneRef.current;
