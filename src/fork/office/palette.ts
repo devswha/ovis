@@ -71,6 +71,9 @@ export const CHAIR = {
 } as const;
 export const STEEL = { top: tone(22), light: tone(38), front: tone(-12), shade: tone(-28), mouse: tone(60), well: tone(-45) } as const;
 
+/** the sound waves at a pet's head while its reply is read aloud (Pet.tsx) */
+export const WAVES = { inner: mix(ACCENT, BRIGHT, 30), outer: ACCENT } as const;
+
 /** shipped confetti, the nameplates and the board */
 export const CONFETTI = [NOTICE, BLOCKED, DONE, FUNCTION, META, ACCENT, TYPE] as const;
 export const PLATE = {

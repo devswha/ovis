@@ -218,6 +218,8 @@
 }
 
 .fork-office-intern { background: none; }
+/* Raise the seat so its waves paint above its neighbor's animated layers. */
+.fork-office-intern.is-speaking { z-index: 1; }
 /* the intern you are on stands on a short bar in a selected nameplate's color, under its body (the pet's frame keeps
    room at its left: its middle is at 66%, layout.ts's PET_CENTER) */
 .fork-office-intern[aria-current="true"]::after {
@@ -304,6 +306,8 @@
   height: 100%;
   overflow: visible;
 }
+
+.office-wave { pointer-events: none; }
 
 /* duck.js's and scene.js's .loop() motions run on the GPU, none under reduced motion (loop.ts) */
 @media (prefers-reduced-motion: reduce) {

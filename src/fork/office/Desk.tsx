@@ -1,4 +1,6 @@
 import { Volume2 } from "lucide-react";
+import { useT } from "../../lib/i18n.ts";
+import { useSpeaking } from "../voice/speech.ts";
 import { PET_CENTER, petWidth, type DeskPlan } from "./layout.ts";
 import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
@@ -57,6 +59,8 @@ export interface DeskProps {
   branch: string | null;
   /** it reads its replies aloud by itself (voice/speakReplies.tsx): a speaker on its nameplate */
   speaks?: boolean;
+  /** a reply it reads by itself plays now: sound waves at its pet's head */
+  speaking?: boolean;
   interns: readonly Intern[];
   online: boolean;
   selected: boolean;
@@ -72,7 +76,7 @@ export interface DeskProps {
 }
 
 /** main.js's desk at one cell of the grid: the chair, the cubicle, the pet typing faster with each intern, its nameplate */
-export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, speaks = false, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
+export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, speaks = false, speaking = false, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
   const seat = usePress(press);
   const { scale, pet: P, petW, plateW } = plan;
   const k = (v: number): number => Math.round(v * scale);
@@ -86,7 +90,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
     <button ref={seat.ref} type="button" className="fork-office-seat" disabled={!online} aria-current={selected ? "true" : undefined} aria-label={label} title={tooltip} onClick={onSelect} {...seat.handlers}>
       <span className="fork-office-cubicle" aria-hidden="true" style={{ width: petW, height: seatH }}>
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={backShapes(P, petW, k)} /></svg>
-        <Pet species={species} mood={mood} height={P} pace={1 + Math.min(1, 0.25 * interns.length)} />
+        <Pet species={species} mood={mood} height={P} pace={1 + Math.min(1, 0.25 * interns.length)} speaking={speaking} />
         {done && DROPS.map(([x, ms], j) => <Confetti key={j} left={petW * x} color={CONFETTI[j]!} from={-22 - (j % 3) * 6} to={P * 0.55} ms={ms} />)}
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={frontShapes(P, petW, k)} /></svg>
       </span>
@@ -106,9 +110,10 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
 /** a sub-agent at the front of its agent's desk: a tap opens it, a right click or a held finger its own menu */
 function InternSeat({ intern, online, height, left, top }: { intern: Intern; online: boolean; height: number; left: number; top: number }) {
   const press = usePress({ onMenu: intern.onMenu });
-  return <button ref={press.ref} type="button" className={`fork-office-intern${press.lifted ? " is-lifted" : ""}`} disabled={!online} aria-current={intern.selected ? "true" : undefined}
-    aria-label={intern.label} title={intern.label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
-    <Pet species={intern.species} mood={intern.mood} height={height} />
+  const t = useT(), speaking = useSpeaking(intern.key), label = speaking ? `${intern.label} · ${t("Speaking")}` : intern.label;
+  return <button ref={press.ref} type="button" className={`fork-office-intern${press.lifted ? " is-lifted" : ""}${speaking ? " is-speaking" : ""}`} disabled={!online} aria-current={intern.selected ? "true" : undefined}
+    aria-label={label} title={label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
+    <Pet species={intern.species} mood={intern.mood} height={height} speaking={speaking} />
   </button>;
 }
 
