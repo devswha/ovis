@@ -519,7 +519,8 @@ script over every recorded ACP adapter. The rules below were first built for Cla
 - The hook's end is weighed as it comes, not at hc's next report: OmO tells hc it rests 10-20 ms
   before its hook tells the end, and a background job can keep hc quiet for minutes after. A run
   the hook tells began while no turn is open (the agent woke itself) is kept as a turn of its own,
-  ended by its hook with hc at rest, its answer the agent's words written after it began.
+  ended by its hook with hc at rest, its answer the agent's words written after it began; with no
+  hook end (a restart lost the hook), hc's rest for 15 s ends it, weak, as `unknown`.
 - Not built yet: answering the child's questions (`unsupported`; a person answers in Ovis),
   multi-line tasks, handing a child back after a person took it over, reading the mode Codex's
   server tells (`thread/settings/updated`) or OmO's extension can read, and a terminal wire for

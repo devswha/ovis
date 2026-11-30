@@ -85,7 +85,7 @@ function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]
         server.over = resolve;
         return { turn: "started", over: promise };
       },
-    } }, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
+    } }, conversation: async () => turns, answerGraceMs: 0, restCheckMs: 10, events, ...(guards && { guards }),
     // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
     freeInput: async (_pane, _kind, sent) => {
       takeOver?.();
@@ -486,12 +486,28 @@ describe("events", () => {
     await driver.observe(row);
     turns = [user("start a background job", now - 1), said("STARTED"), { ...said("DONE"), ts: new Date(now + 5).toISOString() }];
     const ended = next("turn_ended");
-    core.report(row.terminal, "idle", 2);
+    // hc's count need not move: no count was read before a turn no one sent
+    core.report(row.terminal, "idle", 1);
     driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
     expect(await ended).toMatchObject({ turn_id: `${row.id}.2`, end_from: "hook", turn_end: "strong" });
     expect(await driver.result(row, `${row.id}.2`)).toMatchObject({ final_message: { text: "DONE" } });
     mode = "default";
     expect(await driver.send(row, { task: "next" })).toMatchObject({ kind: "accepted", turn_id: `${row.id}.3` });
+  });
+  it("end a turn the agent began itself whose hook end never came, from hc's rest past the hook's grace, as not known how", async () => {
+    const row = await opened();
+    const started = next("turn_started");
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    await started;
+    core.report(row.terminal, "working", 0);
+    await driver.observe(row);
+    // at rest with no hook end (Ovis restarted and lost the hook, or the run was stopped in the terminal); hc tells nothing more
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    expect(row.turns[0]!.end).toBeNull();
+    const ended = next("turn_ended");
+    now += 15_000;
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.1`, stop_reason: "unknown", end_from: "terminal", turn_end: "weak" });
   });
   it("keep no turn of its own for a child a person holds", async () => {
     const row = await opened();
