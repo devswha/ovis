@@ -1947,6 +1947,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       let touchPane: string | null = null;
       let touchGeneration = -1;
       let touchView = -1;
+      let touchMode = "";
       let selectionHold: number | null = null;
       let touchAnchor: Cell | null = null;
       const selectionCurrent = (): boolean => !disposed && !chatViewRef.current && !fold.active
@@ -2076,6 +2077,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           touchPane = paneRef.current;
           touchGeneration = outputGeneration;
           touchView = viewRef.current.changes;
+          touchMode = touchScrollMode();
           const screen = term.element?.querySelector(".xterm-screen");
           if (!fold.active && event.target instanceof Node && screen?.contains(event.target)) {
             const viewport = terminalScreen(term).viewportY;
@@ -2108,6 +2110,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       const touchStepPixels = (route = touchScrollRoute()): number =>
         cellHeight() * (route === "app-wheel" ? 1 : HERDR_MOUSE_SCROLL_LINES);
+      // everything that decides where a swipe's travel goes: a program that switches its screen or
+      // mouse mode mid-swipe gets none of the travel or queued reports meant for the mode before
+      const touchScrollMode = (): string =>
+        `${touchScrollRoute()}:${terminalScreen(term).alternate}:${term.modes.mouseTrackingMode}`;
       const onTouchMove = (event: TouchEvent): void => {
         if (!pinchStroke && event.touches.length > 1) {
           cancelTouchRef.current();
@@ -2166,6 +2172,15 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
+        const mode = touchScrollMode();
+        if (mode !== touchMode) {
+          touchMode = mode;
+          touchPixels = 0;
+          touchTravel = 0;
+          touchVelocity.reset();
+          touchVelocity.add(event.timeStamp, 0);
+          return;
+        }
         touchTravel += delta;
         touchVelocity.add(event.timeStamp, touchTravel);
         if (scrollsOwnHistory()) {
@@ -2183,12 +2198,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const sendTouchWheels = (steps: number): void => {
         if (steps === 0) return;
         const route = touchScrollRoute();
+        const mode = touchScrollMode();
         if (route === "line-api") {
           lineScroll.current?.(-steps * HERDR_MOUSE_SCROLL_LINES);
           return;
         }
         const target = term.element ?? host;
-        // Drop the rest of a queued swipe if its pane, attach, input role or scroll route changes.
+        // Drop the rest of a queued swipe if its pane, attach, input role or scroll mode changes.
         const pane = paneRef.current;
         const generation = outputGeneration;
         const clientX = touchX;
@@ -2196,7 +2212,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         touchPacer.push(steps, {
           allowed: () => !disposed && pane !== null && paneRef.current === pane && generation === outputGeneration
             && !chatViewRef.current && !observeRef.current && !heldRef.current && !releasedRef.current && !adopted() && socket.canInput(pane)
-            && route === touchScrollRoute(),
+            && mode === touchScrollMode(),
           emit: (sign) => {
             touchWheelDispatching = true;
             try {
@@ -2238,12 +2254,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // the tap that stops a glide only stops it, as on a native scroll view: no click, focus or mouse report
         if (touchStoppedGlide && event.type === "touchend") event.preventDefault();
         touchStoppedGlide = false;
-        if (tracking && event.type === "touchend" && !pinchStroke && (!adopted() || scrollableMirror())) {
+        if (tracking && event.type === "touchend" && !pinchStroke && (!adopted() || scrollableMirror()) && touchMode === touchScrollMode()) {
           const velocity = touchVelocity.release(event.timeStamp);
           const pane = touchPane;
           const generation = touchGeneration;
           const view = touchView;
           let left = touchPixels;
+          const mode = touchMode;
           const route = touchScrollRoute();
           // a one-row step's slow tail is a string of isolated one-row jumps, so that glide stops
           // early; herdr's three-row step keeps its whole glide and its last half step
@@ -2262,7 +2279,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
               delete host.dataset.touchFling;
               return false;
             }
-            if (route !== touchScrollRoute()) {
+            if (mode !== touchScrollMode()) {
               delete host.dataset.touchFling;
               return false;
             }
@@ -2279,7 +2296,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             delete host.dataset.touchFling;
             // Round the finger's release as before, but do not tack one late report on
             // to a completed glide: terminal motion can only land on discrete steps.
-            if (current() && route === touchScrollRoute() && !(oneRow && glided)) sendTouchWheels(finalStep(left, touchStepPixels(route)));
+            if (current() && mode === touchScrollMode() && !(oneRow && glided)) sendTouchWheels(finalStep(left, touchStepPixels(route)));
           }, stopVelocity);
         }
         touchPixels = 0;

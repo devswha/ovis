@@ -5913,8 +5913,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   herdr's own viewport, so herdr-core has neither.
 - An attached touch swipe sends its wheel reports from animation frames, at most 6 per frame and in
   order, with at most 64 waiting: a fast flick that derived up to 24 reports in one frame now spreads
-  them over the next few. Queued steps are discarded if the pane, attach, input role or scroll
-  route changes. The terminal counts queue overflow in `data-touch-wheel-dropped`.
+  them over the next few. Queued steps are discarded if the pane, attach, input role, scroll route,
+  screen or mouse mode changes, and a program that switches its screen or mouse mode mid-swipe gets
+  none of the travel or glide made before the switch. The terminal counts queue overflow in
+  `data-touch-wheel-dropped`.
   The normal three-row step matches herdr's default. On herdr-core, a Codex or Claude Code pane on
   the alternate screen with mouse reporting gets one report per row of touch travel instead: both
   scroll their transcript one row a report, so the three-row step moved the text a third as far as

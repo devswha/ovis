@@ -16,6 +16,7 @@ declare global {
       inputs: Frame[];
       glideFinished?: boolean;
       leaveFullscreen?: () => void;
+      reportMouse?: () => void;
       flushTouchFrame?: () => number;
     };
   }
@@ -26,11 +27,12 @@ function installDragFixture(): void {
   const core = params.get("server") === "core";
   const touch = params.get("touch") === "1";
   const local = params.get("buffer") === "main";
+  const quiet = params.get("buffer") === "quiet";
   // Fullscreen apps use an alternate screen with SGR mouse reporting, unlike local history.
   const history = Array.from({ length: 120 }, (_, i) => `LOCAL-ROW-${i + 1}\r\n`).join("");
   const stream = local
     ? history
-    : `\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[H\x1b[2J${Array.from({ length: 20 }, (_, index) => `CODEX-ROW-${index + 1}`).join("\r\n")}`;
+    : `\x1b[?1049h${quiet ? "" : "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h"}\x1b[H\x1b[2J${Array.from({ length: 20 }, (_, index) => `CODEX-ROW-${index + 1}`).join("\r\n")}`;
   const state: Window["dragFixture"] = { inputs: [] };
   window.dragFixture = state;
   const Demo = window.WebSocket;
@@ -71,6 +73,7 @@ function installDragFixture(): void {
       }
       if (frame.type === "attach" && frame.pane_id) {
         const paint = () => socket.push({ type: "pty-data", fixture: "drag", pane_id: frame.pane_id, data: stream });
+        state.reportMouse = () => socket.push({ type: "pty-data", fixture: "drag", pane_id: frame.pane_id, data: "\x1b[?1000h\x1b[?1006h" });
         state.leaveFullscreen = () => socket.push({
           type: "pty-data", fixture: "drag", pane_id: frame.pane_id,
           data: `\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l${history}`,
@@ -99,6 +102,7 @@ await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<scri
     { pane: panes.api, name: "Claude main screen", local: true, kind: "core" },
     { pane: panes.shell, name: "Shell local history", local: true, kind: "core" },
     { pane: panes.shell, name: "Generic mouse app", kind: "herdr" },
+    { pane: panes.shell, name: "Generic mouse app", kind: "core" },
   ]) {
     const context = await newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
     try {
@@ -170,7 +174,7 @@ await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<scri
         else assert.ok(await reports() >= 8, `${kind}: herdr's three-row step keeps its whole glide (${name}), got ${await reports()}`);
       }
       console.log(`PASS ${kind}: ${name} uses the ${oneRow ? "one" : "three"}-row wheel report step`);
-      if (pane === panes.web && kind === "core") {
+      if (kind === "core") {
         const queuedFrameCount = await page.evaluate(({ x, y, rowHeight }) => {
           const target = document.elementFromPoint(x, y)!;
           const send = (type: string, clientY: number) => target.dispatchEvent(new TouchEvent(type, {
@@ -206,8 +210,49 @@ await withDemoBrowser({ tempPrefix: "codex-drag-demo-", afterTransport: `\n<scri
         const before = await rowNumber();
         assert.equal(await page.evaluate(() => window.dragFixture.flushTouchFrame!()), 0, "queued reports must not cross the mode switch");
         assert.equal(await rowNumber(), before, "stale wheel reports must not scroll local history");
-        console.log("PASS core: switching to local history discards queued fullscreen touch reports");
+        const typed = (await sent(page)).length;
+        // lifting without another move: the fullscreen stroke's speed must not glide the shell
+        await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)!.dispatchEvent(new TouchEvent("touchend", {
+          bubbles: true, cancelable: true, touches: [],
+        })), { x, y });
+        await page.locator("[data-touch-fling]").waitFor({ state: "detached" });
+        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        assert.equal(await rowNumber(), before, "the lift after the mode switch must not glide local history");
+        assert.equal((await sent(page)).length, typed, "the lift after the mode switch must not type into the shell");
+        console.log(`PASS core: ${name} switching to local history discards its queued touch reports`);
       }
+    } finally {
+      await context.close();
+    }
+  }
+  {
+    // Codex turns mouse reporting on mid-swipe: the travel made before it was meant for a screen
+    // without reports, so the lift sends Codex nothing
+    const context = await newContext({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
+    try {
+      await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({
+        language: "en", defaultView: "terminal", terminalInputMode: "direct", alertsOn: false,
+      })));
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.web)}&view=terminal&server=core&touch=1&buffer=quiet`);
+      const rows = page.locator(".pane-frame.is-current .ghostty-row");
+      await rows.filter({ hasText: "CODEX-ROW-1" }).first().waitFor();
+      const box = await page.locator(".pane-frame.is-current .xterm-screen").boundingBox();
+      const row = await rows.first().boundingBox();
+      assert.ok(box && row);
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 3);
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + Math.ceil(row.height * 0.75) }] });
+      await page.evaluate(() => window.dragFixture.reportMouse!());
+      await page.locator(".pane-frame.is-current .xterm.enable-mouse-events").waitFor();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.locator("[data-touch-fling]").waitFor({ state: "detached" });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      assert.equal(((await sent(page)).match(/\x1b\[<6[45];\d+;\d+M/g) ?? []).length, 0, "travel from before mouse reporting must not reach Codex");
+      console.log("PASS core: travel from before a mid-swipe mouse mode switch is dropped");
     } finally {
       await context.close();
     }
