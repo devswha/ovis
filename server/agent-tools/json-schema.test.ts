@@ -16,6 +16,12 @@ it("takes the answer's last fenced block, and calls a broken last block an error
   const fenced = { type: "object", properties: { s: { type: "string" } }, required: ["s"] };
   expect(structuredAnswer(fenced, '```json\n{"s":"a ``` b"}\n```')).toEqual({ output: { s: "a ``` b" } });
   expect(structuredAnswer(verdict, 'I will check.\n{"ok":true,"count":3}')).toEqual({ output: { ok: true, count: 3 } });
+  // a last block left unclosed is the answer's last word: an error, never the earlier block
+  expect(structuredAnswer(verdict, '```json\n{"ok":true,"count":1}\n```\nthen\n```json\n{"ok":')).toEqual({ error: "The answer's last JSON block is not valid JSON." });
+  // a large bare answer with many nested objects is read whole
+  const many = { type: "object", properties: { items: { type: "array", items: { type: "object" } } }, required: ["items"] };
+  const big = { items: Array.from({ length: 300 }, (_, n) => ({ n })) };
+  expect(structuredAnswer(many, JSON.stringify(big))).toEqual({ output: big });
   expect(structuredAnswer(verdict, '```json\n{"ok":true,"count":-1}\n```')).toEqual({ error: "The answer's last JSON block does not match the schema: $.count is below 0." });
 });
 

@@ -136,13 +136,17 @@ function fencedBlocks(answer: string): string[] {
     } else if (new RegExp(`^\\s*\`{${open.ticks},}\\s*$`).test(line)) { blocks.push(open.lines.join("\n")); open = null; }
     else open.lines.push(line);
   }
+  // a block left open at the end is still the answer's last one: checked, never passed over for an earlier one
+  if (open !== null) blocks.push(open.lines.join("\n"));
   return blocks;
 }
 /** the JSON an answer ends with, after any words before it (an agent's commentary ahead of its final JSON), or undefined */
 function trailingJson(answer: string): unknown {
   const text = answer.trim();
-  // from the earliest candidate start, so the whole value wins over a part of it; at most the last 256 starts are tried
-  const starts = [...text.matchAll(/[[{]/g)].map(match => match.index!).slice(-256);
+  try { return JSON.parse(text); } catch { /* words come before it */ }
+  // from the earliest candidate start, so the whole value wins over a part of it; the words before a JSON answer are few,
+  // so the first 256 starts are tried
+  const starts = [...text.matchAll(/[[{]/g)].map(match => match.index!).slice(0, 256);
   for (const start of starts) {
     try { return JSON.parse(text.slice(start)); } catch { /* not a JSON value from here to the end */ }
   }

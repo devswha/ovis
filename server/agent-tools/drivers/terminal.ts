@@ -199,7 +199,7 @@ export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
     return !hasNoControlCharacters(body) || /[\r\n]/.test(body) || c.task.length > Math.min(MAX_FIRST_MESSAGE_CHARS, c.agent.input.max_chars)
       ? refuse("bad_request", (c.multiline ? "A task for this agent is at most 20000 characters with no control characters but line breaks."
         : "A terminal task is one line of at most 20000 characters with no control characters.") + (c.given !== undefined && c.given !== c.task ? " The thread's json_schema line counts toward it." : "")) : null; } },
-  { id: "key_reused", stage: "before", check: c => c.duplicate?.term && c.duplicate.term.text !== c.task && c.duplicate.term.text !== c.given ? refuse("bad_request", "This key was used for another task.") : null },
+  { id: "key_reused", stage: "before", check: c => c.duplicate?.term && ![c.task, c.given, c.given !== undefined && c.row.schema ? schemaPrompt(c.given, c.row.schema) : undefined].includes(c.duplicate.term.text) ? refuse("bad_request", "This key was used for another task.") : null },
   { id: "time_limit", stage: "after", check: c => c.now - c.row.created >= childLimitMs(c.row) ? refuse("time_limit", "This child no longer takes new work.") : null },
   { id: "turn_running", stage: "after", check: async c => c.last && c.last.end === null && !(await c.settled()) ? refuse("busy", "The child's turn is still running.") : null },
   { id: "not_at_prompt", stage: "after", check: c => !c.sdk && c.t?.status?.state !== "idle" && c.t?.status?.state !== "done" ? refuse("busy", "The child is not at its prompt.") : null },

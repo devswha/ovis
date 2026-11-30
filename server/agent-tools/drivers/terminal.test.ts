@@ -563,6 +563,12 @@ describe("a Codex child on its own server", () => {
     await driver.send(strictRow, { task: "again", key: "k2" });
     server.serving = false;
     expect(await driver.send(strictRow, { task: "again", key: "k2" })).toMatchObject({ kind: "accepted", duplicate: true, turn_id: `${strictRow.id}.1` });
+    // and the other way: typed with the line first, through the server once it is back
+    const typedFirst = await codex();
+    typedFirst.schema = strictRow.schema;
+    await driver.send(typedFirst, { task: "third", key: "k3" });
+    server.serving = true;
+    expect(await driver.send(typedFirst, { task: "third", key: "k3" })).toMatchObject({ kind: "accepted", duplicate: true });
   });
   it("ends a turn the server said failed as unknown", async () => {
     const row = await codex();
