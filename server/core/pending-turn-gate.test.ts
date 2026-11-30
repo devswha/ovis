@@ -80,7 +80,7 @@ function pane(argv: string[] = ["codex"], options: Record<string, unknown> = {})
   };
   /** a chat message sent at once: pendingFrames.submit with no delivery */
   const send = async (text: string): Promise<void> => { await delivery.pendingFrames.submit(page as never, { type: "submit", id: ++id, pane_id: "p", text, payload: text } as never); };
-  return { delivery, typed, now, on, settled, event, queue, send, rows, sendNow, turnSeen, frames };
+  return { delivery, typed, now, on, settled, event, queue, send, rows, sendNow, turnSeen, frames, page };
 }
 
 describe("the queue's turn gate (#4118)", () => {
@@ -1119,6 +1119,29 @@ describe("a message the queue types later, in FAP", () => {
       expect(kept).toEqual([{ pane: "p", agent: "codex", text: "X" }]);
       const removed = d.frames.flatMap((frame) => frame.type === "pending-messages" ? frame.removed ?? [] : []);
       expect(removed).toContainEqual(expect.objectContaining({ outcome: "sent", turn_id: "row.1", receipt: { id: "audit-1", verb: "send" } }));
+    } finally { useAgentToolHub(null); }
+  });
+
+  it("a Send now starts no FAP turn of its own (it may join the turn that runs), and a queued message typed at once gets its turn with its answer", async () => {
+    const kept: string[] = [];
+    useAgentToolHub({ chatSent: (_pane: string, _agent: string, text: string) => { kept.push(text); return { turn_id: `row.${kept.length}`, receipt: { id: `audit-${kept.length}` } }; } } as unknown as AgentToolHub);
+    try {
+      const d = pane();
+      d.event("working");
+      // held: only its Send now types it, never the queue
+      await d.delivery.pendingFrames.submit(d.page as never, { type: "submit", id: 900, pane_id: "p", text: "X", payload: "X", delivery: "hold" } as never);
+      d.now.status = "idle"; d.event("idle");
+      await d.settled();
+      await d.sendNow("X");
+      await d.settled();
+      expect(d.typed).toContain("paste:X");
+      expect(kept).toEqual([]);
+      // X's turn is seen to start and end: a message sent with delivery "queue" now finds the agent free and is typed at once
+      await d.turnSeen();
+      await d.queue("Y");
+      await d.settled();
+      expect(kept).toEqual(["Y"]);
+      expect(d.frames).toContainEqual(expect.objectContaining({ type: "submit-result", turn_id: "row.1" }));
     } finally { useAgentToolHub(null); }
   });
 });

@@ -12,10 +12,11 @@ let root: string;
 let listener: ReturnType<typeof Bun.listen>;
 let socketBefore: string | undefined;
 let held: string[];
+let order: string[];
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ovis-input-takeover-"));
-  held = [];
+  held = []; order = [];
   socketBefore = process.env["HERDR_SOCKET"];
   const socket = join(root, "herdr.sock");
   process.env["HERDR_SOCKET"] = socket;
@@ -28,12 +29,13 @@ beforeEach(() => {
         if (!socket.data.buffer.includes("\n")) return;
         const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
         const id = String(request.params?.["pane_id"] ?? "");
+        if (request.method.startsWith("pane.send")) order.push(`write ${id}`);
         const result = request.method === "pane.get" ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: root, focused: false, revision: 0, agent: "codex", agent_status: "idle" } } : {};
         socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
       },
     },
   });
-  useAgentToolHub({ personTyped: (pane: string) => { held.push(pane); } } as unknown as AgentToolHub);
+  useAgentToolHub({ personTyped: (pane: string) => { held.push(pane); order.push(`held ${pane}`); } } as unknown as AgentToolHub);
 });
 
 afterEach(() => {
@@ -54,4 +56,11 @@ it("text or keys a person sends over HTTP make an agent's child in that pane the
   expect(await post("/api/pane/keys", { pane_id: "w:p2", keys: ["esc"] })).toBe(200);
   expect(await post("/api/pane/keys", { pane_id: "w:p3", keys: "esc" })).toBe(400);
   expect(held).toEqual(["w:p1", "w:p2"]);
+});
+
+it("hands the child over before the first key lands, and an empty list of keys hands nothing over", async () => {
+  expect(await post("/api/pane/keys", { pane_id: "w:p4", keys: [] })).toBe(200);
+  expect(held).toEqual([]);
+  expect(await post("/api/pane/keys", { pane_id: "w:p5", keys: ["a"] })).toBe(200);
+  expect(order.filter((line) => line.endsWith("w:p5"))[0]).toBe("held w:p5");
 });
