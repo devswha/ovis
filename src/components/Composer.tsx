@@ -1783,7 +1783,7 @@ export function Composer({
                 (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
             <span className={`composer-pill${shownModel ? "" : " is-bare"}`}>
               {agent && <AgentMark agent={agent} size={14} />}
-              {modelShown && <ModelSwitch control={paneModel} name={model?.text ?? null}>{modelInner}</ModelSwitch>}
+              {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
               {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
                   icon on a phone, where the row has no room for them; every other mode draws nothing */}
               {metadata?.permission_mode === "plan" && (mobile
