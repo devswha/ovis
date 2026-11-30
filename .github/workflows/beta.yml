@@ -101,8 +101,11 @@ jobs:
             echo "$SHA has no nightly build type; no APK."
             exit 0
           fi
-          assets=$(gh release view android-nightly --json assets --jq '.assets[].name' 2>/dev/null || true)
-          if grep -qx "Ovis-android-nightly-[0-9]\{8\}-${SHA:0:9}\.apk" <<< "$assets"; then
+          # published means finished: the title names the commit and its APK is the only one (android-publish's last steps)
+          release=$(gh release view android-nightly --json name,assets --jq '.name, (.assets[].name | select(endswith(".apk")))' 2>/dev/null || true)
+          if [ "$(head -n 1 <<< "$release")" = "Android nightly $(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%d "$SHA") (${SHA:0:9})" ] &&
+             [ "$(tail -n +2 <<< "$release" | grep -c .)" = 1 ] &&
+             tail -n +2 <<< "$release" | grep -qx "Ovis-android-nightly-[0-9]\{8\}-${SHA:0:9}\.apk"; then
             echo "The nightly APK of $SHA is published."
           else
             echo "android=build" >> "$GITHUB_OUTPUT"
@@ -413,17 +416,19 @@ jobs:
             gh release create android-nightly --prerelease --latest=false --target "$SHA" --title "Android nightly" --notes "$notes"
           fi
           assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
-          current=$(sed -n 's/^Ovis-android-nightly-[0-9]\{8\}-\([0-9a-f]\{9\}\)\.apk$/\1/p' <<< "$assets" | head -n 1)
-          if [ "$current" = "${SHA:0:9}" ]; then
-            echo "The release already holds $apk." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if grep -qx "$apk" <<< "$assets"; then
+            # an earlier run of this commit stopped after its upload: keep that APK, finish the rest
+            grep -qx "$apk.sha256" <<< "$assets" || gh release upload android-nightly "$apk.sha256"
+          else
+            for other in $(sed -n 's/^Ovis-android-nightly-[0-9]\{8\}-\([0-9a-f]\{9\}\)\.apk$/\1/p' <<< "$assets"); do
+              if [ "$(gh api "repos/$GH_REPO/compare/$other...$SHA" --jq .status)" != ahead ]; then
+                echo "The release holds $other, which $SHA does not follow: left as it is." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+            # new names: the APK there now stays until this one is up
+            gh release upload android-nightly "$apk" "$apk.sha256" --clobber
           fi
-          if [ -n "$current" ] && [ "$(gh api "repos/$GH_REPO/compare/$current...$SHA" --jq .status)" != ahead ]; then
-            echo "The release holds $current, which $SHA does not follow: left as it is." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # new names: the APK there now stays until this one is up
-          gh release upload android-nightly "$apk" "$apk.sha256" --clobber
           gh release edit android-nightly --prerelease --latest=false --title "Android nightly $day (${SHA:0:9})" --notes "$notes"
           assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
           while read -r name; do
