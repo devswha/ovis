@@ -346,6 +346,8 @@
   overflow-y: auto;
   padding-top: env(safe-area-inset-top);
 }
+/* it takes the focus as it opens (Office.tsx), as the phone drawer's dialog does: no ring around the whole screen */
+.fork-office.is-talking:focus { outline: none; }
 
 .fork-office-talk-toggle {
   position: absolute;

@@ -30,7 +30,9 @@ paused replies show no bars. The inner and outer bars pulse half a lap apart on 
 loop and stay still under reduced motion. Tapped replies do not light up a pet because their IDs
 name a pane but not its PC.
 Talk mode (`src/fork/office/talk.tsx`, experimental): with Read aloud on, the office's top right button lays it
-over the whole screen (an in-app overlay portalled to `<body>`, under the desks' menus); the same button, or Escape,
+over the whole screen (an in-app overlay portalled to `<body>`, under the desks' menus, a modal dialog so the phone
+drawer's swipe and the app's shortcuts leave it alone, holding the keyboard with `useFocusTrap`; on a phone the button first closes the drawer it sits in, with
+the drawer's own close control); the same button, or Escape,
 brings it back. There a tap on a desk listens to that agent through the composer's dictation engine
 (`useVoiceInput` in `src/lib/voice.ts`, the Voice input setting's engine; a pulsing accent ring marks the pet,
 labelled Listening), a second tap sends the words to its pane with the composer's `socket.submit`, shown as one line

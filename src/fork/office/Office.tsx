@@ -10,6 +10,9 @@ import { inboxStateWord } from "../../lib/inboxRow.ts";
 import { DETACHED, usePaneBranch } from "../../lib/paneBranch.ts";
 import { sidebarPinKey } from "../../lib/sidebarPins.ts";
 import { useSettings } from "../../lib/settings.ts";
+import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
+import { SOLO_PANE_QUERY } from "../../lib/paneCanvas.ts";
+import { useFocusTrap } from "../../lib/useFocusTrap.ts";
 import { useSpeaksReplies } from "../voice/speakReplies.tsx";
 import { useSpeaking } from "../voice/speech.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
@@ -207,6 +210,23 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const finished = workspace === null ? 0 : rows.filter((row) => row.machine.id === workspace.machineId && row.entry.pane.workspace_id === workspace.id && agentGroup(status(row)) === "done").length;
   const merged = useMergedToday(workspace, finished, minute);
   const talk = useTalkMode(on && settings.readAloud, selected.paneId === null ? null : { key: sidebarPinKey(selected.machineId, selected.paneId), machineId: selected.machineId, paneId: selected.paneId });
+  // the keyboard stays in the overlay: the space bar talks, and Tab never reaches the header's toggle of the phone
+  // drawer it was opened from (now closed, talk.tsx's TalkButton), which would open it again over the office
+  const trap = useFocusTrap<HTMLDivElement>(talk.open, { startOnSurface: true });
+  const surface = useCallback((node: HTMLDivElement | null) => { measure(node); trap.current = node; }, [measure, trap]);
+  // leaving it draws the office anew in the sidebar, so the trap's opener is gone: the keyboard goes to its button again,
+  // or on a phone, where it now sits in the closed drawer, to the header's toggle that opens it (App.tsx)
+  const talked = useRef(false);
+  useLayoutEffect(() => {
+    const left = talked.current && !talk.open, node = office.current, active = document.activeElement;
+    talked.current = talk.open;
+    if (!left || node === null || (active !== null && active !== document.body && !node.contains(active))) return;
+    const phone = window.matchMedia(SOLO_PANE_QUERY).matches && node.closest("#workspace-drawer:not(.is-open)") !== null;
+    const back = phone ? document.getElementById("drawer-toggle") : node.querySelector<HTMLElement>(".fork-office-talk-toggle");
+    back?.focus({ preventScroll: true });
+  }, [talk.open, office]);
+  // a phone's Back leaves it, as it closes the app's other surfaces
+  usePhoneSheetBack(() => talk.setOpen(false), talk.open);
   if (!on) return <>{children}</>;
   const shown = settings.officeThisWorkspace ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id) : rows;
   const desks = seatRows(shown);
@@ -227,8 +247,10 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
   const needYou = board.filter((agent) => agent.status === "blocked").length;
-  // talk mode lays it over the whole screen, out of the sidebar (talk.tsx)
-  const drawn = <div ref={measure} className={`fork-office${talk.open ? " is-talking" : ""}`} role="group" aria-label={t("Pixel office")} style={talk.open ? undefined : { height: needed }}>
+  // talk mode lays it over the whole screen, out of the sidebar and out of reach of its transform (a phone's drawer),
+  // as a modal: the drawer's swipe (lib/edgeSwipe.ts) and the app's shortcuts leave it alone (talk.tsx)
+  const drawn = <div ref={surface} className={`fork-office${talk.open ? " is-talking" : ""}`} role={talk.open ? "dialog" : "group"} aria-modal={talk.open || undefined}
+    tabIndex={talk.open ? -1 : undefined} aria-label={t("Pixel office")} style={talk.open ? undefined : { height: needed }}>
     <TalkContext.Provider value={talk}>
     <OfficeRoom width={width} height={height} minute={minute} room={plan.wall} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
