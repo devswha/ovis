@@ -602,15 +602,17 @@ export class AgentToolHub {
   /** Drops a closed child: its audit row, its row and token, and its session_closed unless its end already told it. */
   private drop(row: ToolChild, verb: "close" | "stop" = "close") {
     let record: ReturnType<Ledger["audit"]>;
-    // the row, its token and its event end even where the audit cannot be written: the child is closed either way
+    // the row, its token and its event end even where the audit or the ledger cannot be written: the child is closed
+    // either way (a ledger left unsaved still names it after a restart, where its terminal is found gone)
     try { record = this.ledger.audit(row, verb, null); }
     finally {
       if (!this.closedBy.has(row.terminal)) this.events.emit({ session: row.terminal, type: "session_closed" });
-      this.ledger.children.delete(row.terminal); this.ledger.save(); this.runs.revoke(row.run);
+      this.ledger.children.delete(row.terminal); this.runs.revoke(row.run);
       this.files.drop(row.terminal);
       if (row.lead) this.ledger.dropReports(row.id);
       if (!row.remote) this.terminalOf(row).forget(row.terminal);
       for (const wake of this.wakes) wake();
+      this.ledger.save();
     }
     return answer("closed", { session: row.terminal, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
   }

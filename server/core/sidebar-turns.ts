@@ -53,10 +53,13 @@ export class SidebarTurns implements SidebarObserver {
     this.snapshot = snapshot;
     this.sinceSnapshot.clear();
     if (!this.windows.size) return snapshot;
+    // a card the pane now waits on ends the hint for good: once answered, the pane is not shown at work on its account
+    for (const pane of snapshot.panes) if (pane.agent_status === "blocked") this.forget(pane.pane_id);
     return { ...snapshot, panes: snapshot.panes.map(pane => this.active(pane.pane_id, pane.agent) ? { ...pane, fap_working: true } : pane) };
   }
   frame(message: StatusFrame): StatusFrame {
     this.sinceSnapshot.set(message.pane_id, message);
+    if (message.agent_status === "blocked") this.forget(message.pane_id);
     return this.active(message.pane_id, this.deps.agent(message.pane_id)) ? { ...message, fap_working: true } : message;
   }
 

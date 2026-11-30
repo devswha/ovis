@@ -11,9 +11,9 @@ import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { handlers, hub, root } from "./status.fake.ts";
 import { SidebarTurns } from "./sidebar-turns.ts";
 
-let tools: AgentToolHub;
+let tools: AgentToolHub | undefined;
 beforeEach(() => serveRuntime(HERDR_CORE));
-afterEach(() => { tools.close(); serveRuntime(null); jest.useRealTimers(); });
+afterEach(() => { tools?.close(); tools = undefined; serveRuntime(null); jest.useRealTimers(); });
 
 async function fixture(status: string) {
   let identity = "daemon-A";
@@ -38,7 +38,7 @@ async function fixture(status: string) {
   const t: Terminal = { address: pane.pane_id, argv: ["claude"], cols: 80, rows: 24, created_ms: 0, cwd: dir, labels: {},
     screen: "", state: "live", status: { state: "idle" }, turn: 0 };
   const unused = async (): Promise<never> => { throw new Error("Unexpected terminal operation"); };
-  tools = new AgentToolHub({ dir, acp: new AcpChildren(join(dir, "acp")), sidebar: h.status.sidebarTurns,
+  const toolHub = tools = new AgentToolHub({ dir, acp: new AcpChildren(join(dir, "acp")), sidebar: h.status.sidebarTurns,
     setting: () => ({ level: "view", depth: 1, harnesses: [] }),
     core: { get: async () => ({ ...t }), events: () => () => {}, send: async () => ({ turn: 0, started: false, status: "idle" }), run: unused, kill: unused, interrupt: unused } });
   return { h, pane, frames, pushed: () => pushed, restart: () => { identity = "daemon-B"; },
@@ -47,12 +47,12 @@ async function fixture(status: string) {
       if (!row) throw new Error("Missing sidebar row");
       return row;
     },
-    chat: (agent = "claude") => tools.chatSent("t4", agent, "hello", "window", Date.now()),
-    device: () => tools.device({ contract: "fap/1", verb: "send", args: { session: "t4", task: "hello" } }, { id: "phone", role: "drive" }, new AbortController().signal),
+    chat: (agent = "claude") => toolHub.chatSent("t4", agent, "hello", "window", Date.now()),
+    device: () => toolHub.device({ contract: "fap/1", verb: "send", args: { session: "t4", task: "hello" } }, { id: "phone", role: "drive" }, new AbortController().signal),
     end: async (id: string) => {
-      tools.hookTurn("t4", { turn: "ended", prompt: "mine" });
+      toolHub.hookTurn("t4", { turn: "ended", prompt: "mine" });
       t.status = { state: "done" }; t.turn = 1;
-      const result = await tools.device({ contract: "fap/1", verb: "read", args: { session: "t4", turn: id, what: "state" } }, { id: "window", role: "watch" }, new AbortController().signal);
+      const result = await toolHub.device({ contract: "fap/1", verb: "read", args: { session: "t4", turn: id, what: "state" } }, { id: "window", role: "watch" }, new AbortController().signal);
       expect(result).toMatchObject({ state: { state: "done" } });
     } };
 }
@@ -122,5 +122,15 @@ it("ends a shown hint when another send replaces it, though that send is never c
   turns.sending({ pane: "t4", id: "t4.1", agent: "claude", at: 1_000 });
   expect(frames).toHaveLength(2);
   expect(frames.at(-1)).not.toHaveProperty("fap_working");
+  turns.clear();
+});
+
+it("ends the hint for good when a card makes the pane blocked, so it does not come back once the card is answered", () => {
+  const frames: { pane_id: string; fap_working?: true }[] = [];
+  const turns = new SidebarTurns({ now: () => 1_000, epoch: () => "e1", agent: () => "claude", revision: () => 0, publish: frame => frames.push(turns.frame(frame)) });
+  turns.sending({ pane: "t4", id: "c5.1", agent: "claude", at: 1_000 })();
+  expect(frames.at(-1)).toMatchObject({ fap_working: true });
+  expect(turns.frame({ type: "pane-status", pane_id: "t4", agent_status: "blocked" })).not.toHaveProperty("fap_working");
+  expect(turns.frame({ type: "pane-status", pane_id: "t4", agent_status: "unknown" })).not.toHaveProperty("fap_working");
   turns.clear();
 });
