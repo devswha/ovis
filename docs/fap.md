@@ -56,6 +56,9 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   agent's send, interrupt and close; only a person answers a permission card (G8); a start on
   another PC waits for the owner's card or his Always allow (G3); a person's device acts as that
   person, with its own principal in the audit log.
+- **Late frames**: an attached agent's frame that carries a `turn_id` naming another turn is dropped,
+  and before the agent acks a prompt only its `session` frame is read, so a late `turn_ended` never
+  ends the next (queued) turn. `turn_id` on agent frames is optional.
 - **Attached agents**: an agent that speaks FAP itself is attached with a spec file in
   `~/.config/ovis/drivers/` (only `wire: "fap"`; a `wire: "terminal"` file is listed under `rejected`,
   since Ovis cannot hold its permission mode). The file alone grants nothing: a lead agent may open it
@@ -64,20 +67,46 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
 
 ## Where Ovis differs
 
-- **No queue.** Ovis starts no new turn while one runs: a send then answers `unsupported` with
-  `ovis_code: busy`. `delivery: steer` works only on an agent that speaks FAP itself and said
-  `steer: true`, and only while a turn runs; `expected_turn_id` is refused. A receipt's `delivery` is
-  what the agent confirmed.
-- **Permission presets.** A child runs in its harness's ordinary mode, which asks a person, and reads
-  as `read-only`; `full-access` is a lead agent's write mode, and `auto` and `accept-edits` are refused.
+- **Queue.** A send while a turn runs (or while the child waits on a person's card), with `delivery`
+  `follow_up`, or `auto` to an agent that cannot steer, waits behind it as its own turn and goes when the turn ends, oldest first:
+  the receipt says `delivery: follow_up` and names the turn `<child id>.q<n>`, which `thread_read`
+  (`status: queued` until it goes), `events` and the receipt's `result_path` keep naming once it runs.
+  A child holds at most eight (`ovis_code: queue_full`); closing it drops them. A queued message goes
+  only while the run that sent it still owns the child and may still send to it; one that can no longer
+  go (the person took the child over, the grant or the run ended, Ovis stopped while sending it) ends
+  as an `error` turn, readable under its queued id, and is never sent twice. A call from another PC's
+  run is never queued here: it answers `busy`, as Ovis's earlier calls without `delivery` do. `auto`
+  to an attached FAP agent whose spec says `steer: true` steers the running turn instead (an unkeyed
+  send, under the same checks as any send; one the agent declines is queued). `delivery: steer` works only on
+  an agent that speaks FAP itself and said `steer: true`, and only while a turn runs;
+  `expected_turn_id` is refused. A receipt's `delivery` is what the agent confirmed.
+- **Permission presets.** A child runs in its harness's ordinary mode, which asks a person. It reads
+  as `read-only`, the nearest of the spec's four presets, though the spec's `read-only` declines every
+  ask: `ovis.mode` on the thread says which mode it is (`ordinary`, `write`, `accept-edits`, `auto`).
+  `full-access` is a lead agent's write mode. `accept-edits` and `auto` open a terminal child in the
+  agent's own mode of that name, pinned by its launch (Claude Code `--permission-mode acceptEdits` /
+  `auto`, OmO `--permission-preset accept-edits` / `auto`); like the write mode they are a lead
+  agent's. Claude Code's hook tells its mode with every prompt, so a prompt told in another mode is
+  stopped before it runs and later sends are refused; OmO's is held by its launch flag alone. What each mode lets through is the agent's own rule (OmO
+  5.1.86's `auto` still asks before a file edit). Each harness lists in `capabilities.presets` only the
+  presets it can hold here; another, and any preset wider than `read-only` on another PC, answers
+  `unsupported`. What the agent still asks goes to a person, as in every mode (G8).
 - **Threads** are Ovis's sessions, named by their address (`t12`, or `<pc>/t12` on another PC), or
   by the name their owner gave them, which is never a session's address. A prefix names nothing.
   `alias` is refused. `max_bytes` is accepted and not applied: a read pages the transcript its own way.
 - **Waits** last at most 45 seconds per call; `wait.ended: false` says to read again.
-- **Not offered**: `fork_from`, `json_schema`, `skills`, `handover`, `memory`, `writes`, `checks`,
-  `models`, `thread_retract`, `thread_receipt`, `install`, the fleet calls and `threadPort`. A
-  harness row's `capabilities` holds only what Ovis can say (`steer`, `resume`, `presets`,
-  `placement`, `live_reconfigure`); the rest of Ovis's flags are under `ovis.capabilities`.
+- **Models** are read from a running agent, never from a list of Ovis's own: `models` answers with
+  what the caller's running child of that harness offers (`ovis.from_thread` names it), and with
+  `unsupported`, `reason: models_unlisted`, while the caller runs none.
+- **Forks**: `fork_from` names one of the caller's own threads of the same harness on this PC, whose
+  agent already told its session; the new child opens in a terminal on a copy of that session where
+  the agent's launch can fork one (Claude Code `--resume <session> --fork-session`), which
+  `capabilities.fork` says per harness. Any other answers `unsupported`.
+- **Not offered**: `json_schema`, `skills`, `handover`, `memory`, `writes`, `checks`,
+  `thread_retract`, `thread_receipt`, the fleet calls and `threadPort`; `install` installs the
+  reference host itself and is no FAP call (the spec says so). A harness row's `capabilities` holds
+  only what Ovis can say (`steer`, `resume`, `fork`, `presets`, `placement`, `live_reconfigure`); the
+  rest of Ovis's flags are under `ovis.capabilities`.
 - **Files**: `result_path`, `events_path` and `watch_command` come only for the caller's own children
   on this PC (a child on another PC tells its turns there), and are deleted when the child is closed.
   The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller
