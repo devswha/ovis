@@ -4324,6 +4324,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   `--card-glass` and `--glass-blur`.
   The input box is a card: `--bg-elevated`, hairline border, `--radius-2xl`, `--shadow-card`
   (the only other card on this surface is the prompt card docked over it, while an agent asks);
+  on a rounded-screen iPhone in portrait with a bottom safe-area inset and no soft keyboard
+  (`lib/deviceCorner.ts`, `lib/viewport.ts`), the composer sits `env(safe-area-inset-bottom) - --space-2`
+  above the bottom edge and the card's corners match the display's hardware curvature concentrically
+  (`--device-corner-radius` less that bottom inset, floored at `--radius-2xl`), following the Claude
+  and ChatGPT iOS apps and Apple's concentric bottom bar geometry, while keeping `--space-4` text
+  padding so the larger arc never clips text; above a soft keyboard it returns to `--radius-2xl`;
   focus turns its border `--accent` (no inner outline). Above it the notices (below), the
   completion popover and the background-task list; inside, the image strip is its own row at the top, then the auto-growing
   message box as a row of its own at the card's full width (each tile's X is a `--chip-h` circle
