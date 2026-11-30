@@ -256,7 +256,11 @@ export function ompCustomEditorMatches(screen: string, { prompt, text }: TypedEd
   const first = panel[field]?.slice(2) ?? "";
   const continuation = panel.slice(field + 1, hint);
   if (!continuation.every((line) => line === "" || line?.startsWith("  "))) return false;
-  const rows = [first, ...continuation.map((line) => line?.slice(2) ?? "")];
+  // HookEditor pads the fixed-height field with blank rows before its footer. Those rows are layout,
+  // not answer text; interior blank rows remain because a non-empty continuation row follows them.
+  const contentContinuation = [...continuation];
+  while (contentContinuation.at(-1) === "") contentContinuation.pop();
+  const rows = [first, ...contentContinuation.map((line) => line?.slice(2) ?? "")];
   // The default software caret adds a thin bar at the end of the last row.
   const last = rows.pop()?.replace(/▏$/u, "") ?? "";
   return editorRowsMatch([...rows, last], text) && !editorRowsMatch([...rows, last], "Type your answer");
