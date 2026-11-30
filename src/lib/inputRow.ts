@@ -46,6 +46,7 @@ export interface FrameStamp {
   readonly synchronized: boolean;
   readonly geometry: boolean;
   readonly historyPaint: boolean;
+  readonly plain: boolean;
 }
 
 type GateParse = "ground" | "can" | "can-esc" | "can-csi" | "can-bang" | "esc" | "csi" | "bang" | "private";
@@ -120,6 +121,7 @@ export class FrameGate {
     let paintWhole = false;
     let stalePaintClose = false;
     let historyPaint = this.painting;
+    let synchronizedOutput = this.open;
     for (let i = 0; i < data.length; i++) {
       const code = data.charCodeAt(i);
       if (code === 0x18) {
@@ -216,6 +218,7 @@ export class FrameGate {
               }
             }
             if (this.saw2026) {
+              synchronizedOutput = true;
               if (code === 0x68) {
                 this.synced = true;
                 this.open = true;
@@ -241,6 +244,7 @@ export class FrameGate {
       synchronized: syncWhole,
       geometry,
       historyPaint,
+      plain: !historyPaint && !synchronizedOutput && this.parse === "ground",
     };
   }
 
@@ -284,10 +288,11 @@ export class FrameGate {
     return this.last;
   }
 
-  canDismissPrompt(stamp: FrameStamp, liveProgram: boolean): boolean {
-    // A paint can arrive without a replay flag, including its last chunk on stale geometry.
-    // Only genuine program bytes may bypass synchronized framing.
-    return !this.reflowing && (this.last || (liveProgram && !stamp.historyPaint));
+  canDismissPrompt(stamp: FrameStamp, live: "core" | "demo" | "terminal" | null): boolean {
+    // The demo mixes recorded synchronized redraws with plain live shell text. An ordinary
+    // herdr stream that has used synchronized redraws still needs a whole frame on a new grid.
+    const plainLive = live !== null && stamp.plain && (stamp.whole || live === "demo");
+    return !this.reflowing && (this.last || plainLive || (live === "core" && !stamp.historyPaint));
   }
 
   /**

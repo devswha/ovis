@@ -6,6 +6,7 @@ import { clipboardKey, hasModifiers, physicalKey, terminalChord, navigationSeque
 import { EMPTY_DRAFT, applyToDraft, draftIsEmpty, holdBefore, type InputDraft } from "./draft.ts";
 import { pendingMessages } from "./pendingMessages.ts";
 import { FrameGate } from "./inputRow.ts";
+import { demoBuild } from "./demo.ts";
 import { AttachmentTooLargeError, assertAttachable, fetchPaneConversation, fetchPaneScroll, fetchPaneSelection, scrollPane } from "./api.ts";
 import { parseOsc52 } from "./osc52.ts";
 import { reserveOsc52Copy, type Osc52Reservation } from "./osc52Clipboard.ts";
@@ -1378,9 +1379,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             // A herdr-core pane's stream is the program's own bytes, with no frame of herdr's to wait for: a program
             // that opened a synchronized update and never closed it (a TUI killed mid-draw, `cat` of a raw log)
             // would leave every later chunk inside one, and a later prompt unread
-            const rawOutput = socket.hasTerminalHistory();
-            if (stamp.boundary || rawOutput) {
-              const mayDismiss = frameGate.canDismissPrompt(stamp, rawOutput && currentOutput && message.replay !== true);
+            const coreOutput = socket.hasTerminalHistory();
+            if (stamp.boundary || coreOutput) {
+              const live = !currentOutput || message.replay === true ? null : coreOutput ? "core" : demoBuild() ? "demo" : "terminal";
+              const mayDismiss = frameGate.canDismissPrompt(stamp, live);
               const prompt = secretScreen.read(owner, mayDismiss);
               secretRef.current = prompt;
               if (promptUnknownFor === owner && mayDismiss) promptUnknownFor = null;

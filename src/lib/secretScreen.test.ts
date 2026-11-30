@@ -80,7 +80,7 @@ describe("read off libghostty's screen", () => {
       const stamp = gate.enqueue(bytes, true);
       await parse(term, bytes);
       gate.settle(stamp, true);
-      return screen.read("a", gate.canDismissPrompt(stamp, true));
+      return screen.read("a", gate.canDismissPrompt(stamp, "core"));
     };
     try {
       expect(await output("Password:")).toBe("Password:");
@@ -100,13 +100,51 @@ describe("read off libghostty's screen", () => {
       const stamp = gate.enqueue(bytes, true);
       await parse(term, bytes);
       gate.settle(stamp, true);
-      return screen.read("a", gate.canDismissPrompt(stamp, false));
+      return screen.read("a", gate.canDismissPrompt(stamp, "terminal"));
     };
     try {
       expect(await output(frame(80, [GIT], [0, GIT.length]))).toBe(GIT);
+      gate.resized();
       gate.reflowed();
+      expect(await output("\x1b[H\x1b[2J")).toBe(GIT);
       expect(await output(frame(80, ["", ""], [0, 0]))).toBe(GIT);
       expect(await output(frame(80, ["Done", ""], [1, 0]))).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("plain shell output can dismiss a prompt before the browser and shared grids agree", async () => {
+    const term = await terminal(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, false);
+      await parse(term, bytes);
+      gate.settle(stamp, false);
+      return screen.read("a", gate.canDismissPrompt(stamp, "terminal"));
+    };
+    try {
+      expect(await output("\r\nPassword:")).toBe("Password:");
+      expect(await output("\r\n\x1b[38;5;214mrelease\x1b[0m $ ")).toBeNull();
+    } finally { term.dispose(); }
+  });
+
+  test("plain demo output can dismiss a prompt after a synchronized recording and a resize", async () => {
+    const term = await terminal(80);
+    const screen = createSecretScreen(term, () => true);
+    const gate = new FrameGate();
+    const output = async (bytes: string): Promise<string | null> => {
+      const stamp = gate.enqueue(bytes, true);
+      await parse(term, bytes);
+      gate.settle(stamp, true);
+      return screen.read("a", gate.canDismissPrompt(stamp, "demo"));
+    };
+    try {
+      expect(await output(frame(80, [GIT], [0, GIT.length]))).toBe(GIT);
+      gate.resized();
+      expect(await output("\x1b[?2026h\x1b[H\x1b[2J")).toBe(GIT);
+      expect(await output(`${GIT}\x1b[?2026l`)).toBe(GIT);
+      gate.resized();
+      expect(await output("\r\nrelease $ ")).toBeNull();
     } finally { term.dispose(); }
   });
 
