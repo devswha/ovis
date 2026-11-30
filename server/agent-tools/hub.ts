@@ -413,7 +413,9 @@ export class AgentToolHub {
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
       // an ovis-harness/0 caller knows ACP children only
-      const driver = !call.legacy ? this.driverFor(String(args.harness), args.wire)
+      // a fork opens where a session can be forked: a terminal, when no wire is named
+      const wire = args.wire ?? (args.fork_from !== undefined && this.terminal.opens(String(args.harness)) ? "terminal" : undefined);
+      const driver = !call.legacy ? this.driverFor(String(args.harness), wire)
         : this.acp.opens(String(args.harness)) ? this.acp : refuse("start_failed", "This harness has no supported ACP adapter.");
       if (isRefusal(driver) && !call.legacy) return driver;
       if (!isRefusal(driver) && driver.wire === "fap" && args.place !== undefined) return refuse("unsupported", "A native FAP child has no terminal to place.");
@@ -647,6 +649,7 @@ export class AgentToolHub {
       seq: () => this.events.seq,
       epoch: () => this.events.epoch,
       wire: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : driver.wire; },
+      childOf: harness => mine().find(row => row.harness === harness && !row.remote)?.terminal ?? null,
     };
   }
   /** One call of the face (fap-face.ts), counted as one call of the run however many of Ovis's own it takes. */
@@ -1059,6 +1062,16 @@ export class AgentToolHub {
       return refuse("unknown_session", "This key named a child that is no longer available.");
     }
     if (isRefusal(driver)) return driver;
+    // a fork goes on in a copy of the caller's own child's conversation: same harness, on a terminal whose agent forks a session
+    if (args.fork_from !== undefined) {
+      const source = this.ledger.children.get(String(args.fork_from));
+      if (!source || source.starter !== run.id) return refuse("unknown_session", "Fork only a thread you started.");
+      if (source.harness !== kind || source.remote) return refuse("bad_request", "Fork a thread of the same harness on this PC.");
+      if (driver !== this.terminal) return refuse("unsupported", "Only a child in a terminal forks: name wire terminal.");
+      const session = this.driverOf(source).ref(source).agent_session_id;
+      if (!session) return refuse("unsupported", "That thread's agent has told no session yet: send it a turn first.");
+      args = { ...args, fork_session: session };
+    }
     // counted with the lead children starting now, so two leads cannot both take the last place
     if (lead && [...this.ledger.children.values()].filter(row => row.lead).length + this.leadStarting >= HARNESS_LIMITS.lead_children) return refuse("rate_limited", `A PC runs at most ${HARNESS_LIMITS.lead_children} children of lead agents: close one first.`);
     const opening = typeof args.key === "string" ? `${run.id}\0${args.key}` : null;

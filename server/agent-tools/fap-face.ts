@@ -32,6 +32,8 @@ export interface FacePort {
   wire?(harness: string, wire: unknown): string | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
+  /** the caller's own running child of a harness on this PC, whose agent can tell its models; null when there is none */
+  childOf?(harness: string): string | null;
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -105,7 +107,7 @@ export function faceCalls(verbs: readonly string[]): FapCallName[] {
   if (has("send")) names.push("thread_send", "thread_rename");
   if (has("interrupt")) names.push("thread_interrupt");
   if (has("close")) names.push("thread_close");
-  if (has("model")) names.push("thread_set_model", "thread_set_reasoning");
+  if (has("model")) names.push("models", "thread_set_model", "thread_set_reasoning");
   if (has("report")) names.push("ovis_report");
   if (has("claim")) names.push("ovis_claim");
   return names;
@@ -131,7 +133,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         const caps = isRecord(h.capabilities) ? h.capabilities : {};
         const fap = isRecord(h.fap) ? h.fap : null;
         return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
-          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: false, usage: fap?.usage ?? "none", presets: fap ? PRESETS : ["read-only"], reasoning: fap ? LEVELS : [],
+          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : ["read-only"], reasoning: fap ? LEVELS : [],
             models: fap ? "free" : "listed", placement: "local",
             live_reconfigure: caps.model_switch === "session" },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
@@ -156,10 +158,12 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       // a model or level asked for is set before the first prompt, so that prompt runs on it
       const settings = !native && (params.model !== undefined || params.reasoning !== undefined);
       const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
+      const forkFrom = typeof params.fork_from === "string" ? port.resolve(params.fork_from) : null;
+      if (isFailure(forkFrom)) return forkFrom;
       const r = await port.exec("open", {
         harness: params.harness,
         ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && !settings && { task: params.prompt }),
-        ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }),
+        ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }), ...(forkFrom !== null && { fork_from: forkFrom }),
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
           : preset === "full-access" && { mode: "write" },
@@ -251,6 +255,16 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (typeof params.name !== "string") return fail("invalid_arguments", "name is required.");
       const named = port.rename(session, params.name);
       return named ?? ok({ thread: session, name: params.name });
+    }
+    case "models": {
+      // Ovis learns a harness's models from its running agent, never from a list of its own
+      const harness = String(params.harness), from = port.childOf?.(harness) ?? null;
+      const unlisted = (why: string) => fail("unsupported", why, "Create a thread with this harness, then call models again; thread_create also takes the model name as is.", { reason: "models_unlisted", harness });
+      if (from === null) return unlisted("Ovis reads a harness's models from a running agent, and you run no child of this harness here.");
+      const r = await port.exec("model", { session: from });
+      if (refused(r) || !Array.isArray(r.models)) return unlisted("The running agent offers no models to pick.");
+      const current = isRecord(r.current) && typeof r.current.model === "string" ? r.current.model : undefined;
+      return ok({ harness, ...(current && { default: current }), models: r.models.filter(isRecord).map(m => ({ id: m.id, label: m.label ?? m.id })), ovis: { from_thread: from, via: r.via ?? null } });
     }
     case "thread_set_model": {
       const model = typeof params.provider === "string" ? `${params.provider}/${String(params.model)}` : String(params.model);

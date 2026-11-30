@@ -44,6 +44,11 @@
         "mode_args": [
           "--permission-mode",
           "default"
+        ],
+        "fork_args": [
+          "--resume",
+          "{session}",
+          "--fork-session"
         ]
       },
       "mode": {
