@@ -20,7 +20,7 @@ import { folderTrustPrompt, trustRows } from "./trust.ts";
  * inside a word.
  */
 const DEVIN_TRUST_HINT_RE = /^↑↓\s*select\s*·\s*↵\s*confirm\s*·\s*esc\s*cancel$/i;
-const DEVIN_TRUST_QUESTION_RE = /^(?:✱\s*)?(Do you trust\b.*\?)$/i;
+const DEVIN_TRUST_QUESTION_RE = /^(?:✱\s*)?Do you trust\b/i;
 const DEVIN_TRUST_ROW_RE = /^([❭❯›>])?\s*(\d)\s+(\S.*)$/;
 
 function paragraphStart(lines: readonly string[], end: number): number {
@@ -59,11 +59,13 @@ export function parseDevinTrust(screen: string): ParsedPrompt | null {
   const folderStart = paragraphStart(lines, folderEnd);
   const questionEnd = lastShown(lines, folderStart - 1);
   const questionStart = paragraphStart(lines, questionEnd);
-  const question = DEVIN_TRUST_QUESTION_RE.exec(lines[questionStart] ?? "");
-  if (folderEnd < 0 || questionEnd < 0 || question === null || questionEnd === questionStart) return null;
+  // the question, on as many rows as the pane wraps it onto, then Devin's words on it
+  const asked = lines.slice(questionStart, questionEnd + 1).findIndex((line) => line.endsWith("?")) + questionStart;
+  if (folderEnd < 0 || questionEnd < 0 || !DEVIN_TRUST_QUESTION_RE.test(lines[questionStart] ?? "") || asked < questionStart || asked === questionEnd) return null;
   return folderTrustPrompt("devin", "devin-trust", {
-    folder: lines.slice(folderStart, folderEnd + 1).join(""),
-    note: joinWrapped(raw.slice(questionStart + 1, questionEnd + 1), screenWidth(raw)),
+    // a long path wraps with nothing marking where, so its rows stay rows
+    folder: lines.slice(folderStart, folderEnd + 1).join("\n"),
+    note: joinWrapped(raw.slice(asked + 1, questionEnd + 1), screenWidth(raw)),
     ...named,
     selectedIndex: marked[0]!,
   });

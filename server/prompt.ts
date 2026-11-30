@@ -694,6 +694,8 @@ function contentId(prompt: InteractivePrompt | null): string | undefined {
 
 const formsAnswered = new Map<string, number>();
 const FORM_SETTLE_MS = 3_000;
+/** each pane's folder trust last answered, and when: drawn a moment more after its keys, it is not asked again */
+const trustsAnswered = new Map<string, { content: string; at: number }>();
 /** each pane's OpenCode session whose permission request or form a read last saw go, and when */
 const openCodeClosed = new Map<string, { sessionID: string; at: number }>();
 
@@ -825,6 +827,8 @@ async function fallbackCard(paneId: string, agent: string, status: string | unde
   if ((agent === "codex" && codexQuestionsCollapsed(screen)) || registry.waits(agent, screen)
     || (agent === "omp" && ompFormOnScreen(screen))
     || (agent === "claude" && claudeInputBoxEndsScreen(screen))) return { prompt: null, screen };
+  // nor the keys of a dialog Antigravity or Devin left above the shell they exited to
+  if ((agent === "agy" || agent === "devin") && (await idleShellHoldsInput(paneId))) return { prompt: null, screen };
   const fallback = parseFallbackPrompt(agent, screen);
   if (agent === "gjc" && parsedByPublicPrompt.get(fallback)?.responder === "fallback-gjc-menu") {
     return { prompt: await withGjcFallback(paneId, fallback, screen, true), screen };
@@ -1357,6 +1361,12 @@ async function readKnownPrompt(
   if (agent === "kiro" && prompt !== null && parsedByPublicPrompt.get(prompt)?.responder === "kiro-approval" && !(await kiroOwnsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
   }
+  const answeredTrust = trustsAnswered.get(paneId);
+  if (prompt !== null && answeredTrust !== undefined && answeredTrust.content === contentId(prompt) && Date.now() - answeredTrust.at < FORM_SETTLE_MS) {
+    return { prompt: null, screen, suppressFallback: true };
+  }
+  // redrawn since, or long enough: the same trust drawn again is asked again
+  if (answeredTrust !== undefined) trustsAnswered.delete(paneId);
   // Antigravity's and Devin's cards answer by keys too: not offered while an idle shell holds the input
   if ((agent === "agy" || agent === "devin") && prompt !== null && (await idleShellHoldsInput(paneId))) {
     return { prompt: null, screen, suppressFallback: true };
@@ -2716,6 +2726,10 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
           if (asking) asking.picked = lettaPick(answeredCard);
         }
         if (committed && parsedByPublicPrompt.get(target)?.responder === "claude-held") heldCandidates.delete(body.pane_id);
+        if (committed && (answeredCard?.responder === "agy-trust" || answeredCard?.responder === "devin-trust")) {
+          trustsAnswered.set(body.pane_id, { content: answeredCard.id, at: Date.now() });
+          if (trustsAnswered.size > 64) trustsAnswered.delete(trustsAnswered.keys().next().value!);
+        }
       }
       // answered from the chat, the queue closes again: the next question waits collapsed, and
       // the main prompt (where a message typed in the chat goes) has the input back
