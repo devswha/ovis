@@ -25,6 +25,7 @@ import { ConversationNotStarted, ConversationUnavailable, HistoryChanged, TRANSC
 import type { ConversationPart, ConversationTurn } from "../shared/protocol.ts";
 import { toolSummary } from "./transcript-records.ts";
 import { hermesLauncherArgv } from "./fixtures/hermes-installed-launcher.ts";
+import { conversationFinishPresented } from "../src/lib/panePresentation.ts";
 
 describe("hermes paths", () => {
   it("computes default hermes home and db path", () => {
@@ -193,6 +194,38 @@ describe("hermes message rows parsing", () => {
     expect(user("```js\nLook\n```text\n\n[Image attached at: /tmp/a.png]\n[screenshot]")).toEqual({ kind: "text", text: "![a.png](/tmp/a.png)\n\n```js\nLook\n```text" });
     const skill = readFileSync(new URL("./fixtures/skill-invocations/hermes.txt", import.meta.url), "utf8");
     expect(parseHermesRows([{ ...rows[0]!, content: `${skill}\n\n[Image attached at: /tmp/a.png]\n[screenshot]` }])[0]!.parts[0]).toEqual({ kind: "text", text: "![a.png](/tmp/a.png)\n\n/probe-skill hello" });
+  });
+
+  // what the chat needs to count a finish as read (panePresentation.ts): the turn's answer, which Hermes marks by the
+  // provider's `stop` on that row (agent/turn_final_response.py); a reply it wrote on the way (a verify hook's, a partial)
+  // has another reason or none
+  it("marks a reply final only where Hermes recorded its stop, never one mid-turn, compacted away, a summary or a failed turn", () => {
+    const row = (id: number, role: string, extra: Record<string, unknown>) => ({ id, role, content: null, tool_call_id: null, tool_calls: null, tool_name: null, reasoning: null, timestamp: 1700000000 + id, ...extra });
+    const call = JSON.stringify([{ id: "c1", type: "function", function: { name: "terminal", arguments: "{\"command\":\"ls\"}" } }]);
+    const phases = (rows: ReturnType<typeof row>[]) => parseHermesRows(rows).flatMap((turn) => turn.parts.filter((part) => part.kind === "text" && turn.role === "assistant").map((part) => part.kind === "text" ? part.phase ?? null : null));
+    const go = row(1, "user", { content: "go" });
+    const reply = (id: number, content: string, extra: Record<string, unknown> = {}) => row(id, "assistant", { content, finish_reason: "stop", ...extra });
+    const ended = [go, row(2, "assistant", { content: "Looking.", tool_calls: call, finish_reason: "tool_calls" }), row(3, "tool", { tool_call_id: "c1", content: "ok" }), reply(4, "All done.")];
+    expect(phases(ended)).toEqual([null, "final_answer"]);
+    expect(phases(ended.slice(0, 3))).toEqual([null]);
+    expect(phases([...ended, row(5, "user", { content: "again" }), reply(6, "Second.")])).toEqual([null, "final_answer", "final_answer"]);
+    // two replies with no call between them are one turn, and only its last is the answer
+    expect(phases([go, reply(2, "First."), reply(3, "Second.")])).toEqual([null, "final_answer"]);
+    // a reply a verify hook sent on is no answer, even as the last row read
+    expect(phases([go, reply(2, "Checked.", { finish_reason: "verify_hook_continue" })])).toEqual([null]);
+    // the page's size cap leaves a reply's calls out: it called tools
+    expect(phases([go, row(2, "assistant", { content: "Running.", tool_calls: null, tool_calls_bytes: 5 * 1024 * 1024, finish_reason: "tool_calls" })])).toEqual([null]);
+    expect(phases([go, row(2, "assistant", { content: "Running.", tool_calls: null, tool_calls_bytes: 5 * 1024 * 1024 })])).toEqual([null]);
+    // an empty call list called nothing
+    expect(phases([go, reply(2, "Done.", { tool_calls: "[]" })])).toEqual(["final_answer"]);
+    // a row compaction kept only for history, its summary, a failed or hidden turn's row, a store that records no reason
+    expect(phases([go, reply(2, "Old.", { active: 0, compacted: 1 })])).toEqual([null]);
+    expect(phases([go, reply(2, "[CONTEXT COMPACTION — REFERENCE ONLY] …", { summary: 1 })])).toEqual([null]);
+    expect(phases([go, reply(2, "Failed.", { display_kind: "failed_turn" })])).toEqual([null]);
+    expect(phases([go, reply(2, "…", { display_kind: "hidden" })])).toEqual([null]);
+    expect(phases([go, row(2, "assistant", { content: "Partial." })])).toEqual([null]);
+    expect(conversationFinishPresented({ source: "hermes-transcript", turns: parseHermesRows(ended) })).toBe(true);
+    expect(conversationFinishPresented({ source: "hermes-transcript", turns: parseHermesRows(ended.slice(0, 3)) })).toBe(false);
   });
 
   // Hermes' deferred-tool bridge (tools/tool_search.py): a batch of local tools is split before it is stored, one
@@ -441,6 +474,31 @@ describe("hermesConversationPage SQLite integration", () => {
     db.close();
 
     expect(() => hermesConversationPage("empty_session", dbPath)).toThrow(ConversationNotStarted);
+  });
+
+  it("marks the answer from the reason a current store records for each row, on every page and never on a row compaction set aside", () => {
+    const db = new Database(dbPath);
+    try {
+      db.exec("ALTER TABLE messages ADD COLUMN finish_reason TEXT; ALTER TABLE messages ADD COLUMN _compressed_summary INTEGER NOT NULL DEFAULT 0; ALTER TABLE messages ADD COLUMN display_kind TEXT");
+      db.query("INSERT INTO sessions (id, model, started_at) VALUES ('s', 'm', 1700000000)").run();
+      const insert = db.query("INSERT INTO messages (session_id, role, content, timestamp, finish_reason, active, compacted, _compressed_summary) VALUES ('s', ?, ?, ?, ?, ?, ?, ?)");
+      insert.run("user", "old question", 1700000001, null, 0, 1, 0);
+      insert.run("assistant", "old answer", 1700000002, "stop", 0, 1, 0);
+      insert.run("assistant", "[CONTEXT COMPACTION — REFERENCE ONLY] summary", 1700000003, "stop", 1, 0, 1);
+      for (let id = 4; id <= 250; id++) insert.run(id % 2 ? "assistant" : "user", `Message ${id}`, 1700000000 + id, id % 2 ? "stop" : null, 1, 0, 0);
+      insert.run("user", "check it", 1700000251, null, 1, 0, 0);
+      insert.run("assistant", "Checked.", 1700000252, "verify_hook_continue", 1, 0, 0);
+    } finally { db.close(); }
+    const finals = (page: RecognizedConversation) => page.turns.flatMap((turn) => turn.parts.flatMap((part) => part.kind === "text" && part.phase === "final_answer" ? [part.text] : []));
+    const newest = hermesConversationPage("s", dbPath);
+    // the turn still running (its reply was a verify hook's) has no answer yet; each earlier one has its own
+    expect(finals(newest).at(-1)).toBe("Message 249");
+    expect(finals(newest)).not.toContain("Checked.");
+    let page = newest;
+    while (page.cursor) page = hermesConversationPage("s", dbPath, { before: page.cursor });
+    expect(finals(page)).not.toContain("old answer");
+    expect(finals(page).some((text) => text.startsWith("[CONTEXT COMPACTION"))).toBe(false);
+    expect(finals(page)).toContain("Message 5");
   });
 
   it("reads structured conversation turns and metadata", () => {
