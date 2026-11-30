@@ -35,6 +35,23 @@ const countMeasures = (page: Page) => page.evaluate(() => {
   } });
 });
 
+/** Where the context ring's number is drawn (its `::after`, which no DOM call measures), in viewport px; null while it draws none. */
+const ringNumberBox = async (page: Page): Promise<{ left: number; top: number; right: number; bottom: number } | null> => {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".composer-context" });
+    const { node } = await cdp.send("DOM.describeNode", { nodeId, depth: 1 });
+    const number = node.pseudoElements?.find((pseudo) => pseudo.pseudoType === "after");
+    if (number === undefined) return null;
+    const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId: number.backendNodeId });
+    const [left = 0, top = 0, right = 0, , , bottom = 0] = model.border;
+    return { left, top, right, bottom };
+  } finally {
+    await cdp.detach();
+  }
+};
+
 const repo = join(import.meta.dir, "..");
 const app = mkdtempSync(join(tmpdir(), "herdr-composer-fit-demo-"));
 try {
@@ -304,9 +321,10 @@ try {
       for (const agent of ["claude", "codex"] as const) for (const width of [350, 390, 800, 1440]) for (const mic of [false, true]) await withCard(browser, width, { agent, model: "gpt-5.6", mic }, async (page) => {
         const rest = await measure(page);
         assert.ok(rest.stop && !rest.send && !rest.sendOptions && !rest.queue, JSON.stringify(rest));
-        assert.equal(await page.locator(".composer-context").evaluate((node, desktop) =>
-          node.tagName === "SPAN" && node.getAttribute("title")?.includes("%") === true && !node.hasAttribute("aria-expanded") && node.hasAttribute("tabindex") === desktop && (!desktop || node.tabIndex === 0), width >= 800), true,
-          width >= 800 ? "the context ring is keyboard-focusable without expanding inline" : "a phone keeps the context ring out of the tab order");
+        assert.equal(await page.locator(".composer-context").evaluate((node, desktop) => node.getAttribute("title")?.includes("%") === true && (desktop
+          ? node.tagName === "SPAN" && !node.hasAttribute("aria-expanded") && node.hasAttribute("tabindex") && node.tabIndex === 0
+          : node.tagName === "BUTTON" && node.getAttribute("aria-expanded") === "false" && node.textContent?.includes("%") === true), width >= 800), true,
+          width >= 800 ? "the context ring is keyboard-focusable without expanding inline" : "a phone's context ring is a button named by its number, closed until it is pressed");
         await draft(page);
         const row = await measure(page);
         await drawn(page, row.draw as Draw, `${agent} ${width}px, a written follow-up`);
@@ -334,6 +352,27 @@ try {
           assert.equal(pressed.draw, row.draw, `${agent} ${width}px: a press on the ring leaves the row as drawn`);
           assert.equal(pressed.card.height, row.card.height);
           assert.equal(await page.locator(".composer-context-text").count(), 0, "a press opens no context number");
+        } else {
+          // a touch screen has no hover and no focus to read the number by: a tap opens it over the ring's row and inside
+          // the card, takes no room in the row and leaves the focus where it is, so the keyboard stays up (#5020)
+          const ring = page.locator(".composer-context");
+          await ring.tap();
+          await page.locator('.composer-context[aria-expanded="true"]').waitFor();
+          assert.deepEqual(await ring.evaluate((node) => [getComputedStyle(node, "::after").content === JSON.stringify(node.getAttribute("data-tooltip")), document.activeElement?.classList.contains("composer-text") === true]),
+            [true, true], `${agent} ${width}px: a tap draws the ring's number and leaves the focus in the message box`);
+          assert.equal(await ring.evaluate((node) => {
+            for (let box: Element | null = node; box && !box.classList.contains("composer-surface"); box = box.parentElement) if (getComputedStyle(box).position !== "static") return false;
+            return true;
+          }), true, `${agent} ${width}px: the card places the number: neither the ring nor a box between them is positioned, so none of them clips it or bounds its width`);
+          const [number, glyph, card] = [await ringNumberBox(page), await ring.boundingBox(), await page.locator(".composer-surface").boundingBox()];
+          assert.ok(number && glyph && card && number.left >= card.x && number.right <= card.x + card.width && number.top >= card.y && number.bottom <= glyph.y,
+            `${agent} ${width}px: the number stands over the ring's row and inside the card: ${JSON.stringify({ number, glyph, card })}`);
+          const open = await measure(page);
+          assert.equal(open.draw, row.draw, `${agent} ${width}px: the open number leaves the row as drawn`);
+          assert.equal(open.card.height, row.card.height);
+          await page.locator(".composer-text").tap();
+          await page.locator('.composer-context[aria-expanded="false"]').waitFor();
+          assert.equal(await ringNumberBox(page), null, `${agent} ${width}px: a tap outside the ring takes its number away`);
         }
         await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
         assert.equal((await measure(page)).stop, true);
@@ -484,7 +523,7 @@ try {
       });
       await withCard(browser, 390, { agent: "codex", model: "gpt-5.6", showUsage: true }, async (page) => {
         assert.equal(await page.locator(".composer-status .composer-usage").count(), 0, "mobile omits the desktop quota even when sidebar limits are enabled");
-        assert.equal(await page.locator(".composer-context").evaluate((node) => node.tagName === "SPAN" && !node.hasAttribute("aria-expanded")), true);
+        assert.equal(await page.locator(".composer-context").evaluate((node) => node.tagName === "BUTTON" && node.getAttribute("aria-expanded") === "false"), true);
       });
       for (const [agent, provider, text, account] of [["pi", "openai-codex", "5h 22%", /sam@work\.example/], ["omo", "anthropic-subscription", "5h 38%", /Claude · sam@example\.com/]] as const) {
         await withCard(browser, 1440, { agent, model: "gpt-5.6", provider, showUsage: true }, async (page) => {
@@ -499,7 +538,7 @@ try {
         await page.locator(".composer-status").waitFor();
         assert.equal(await page.locator(".composer-status .composer-usage").count(), 0, "no plan without a provider that names one");
       });
-      console.log("PASS desktop quota is read-only and session-first with weekly fallback; mobile keeps only the inert context ring; a pi pane follows its provider's plan");
+      console.log("PASS desktop quota is read-only and session-first with weekly fallback; mobile keeps only the context ring; a pi pane follows its provider's plan");
     } finally {
       await browser.close();
     }
