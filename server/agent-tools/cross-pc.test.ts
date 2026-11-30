@@ -343,6 +343,8 @@ it("an SSH bridge, a PC this one only watches, and a named wire on a PC with no 
   desk = { ...desk, view_only: undefined, kind: "ssh" };
   expect(await call("open", { ...ask, key: "k2" }, 5_000)).toMatchObject({ error: { code: "unsupported" } });
   expect(await call("open", { ...ask, key: "k3", on: "lab", wire: "acp" }, 5_000)).toMatchObject({ error: { code: "unsupported" } });
+  // the card shows no fork: a fork goes on in a session of this PC
+  expect(await call("open", { ...ask, key: "k4", on: "lab", fork_from: "t5" }, 5_000)).toMatchObject({ error: { code: "unsupported", message: expect.stringContaining("fork without device") } });
   expect(shown).toBe(0);
   off();
 });
