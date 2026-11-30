@@ -163,6 +163,19 @@ describe("send", () => {
     expect(await driver.send(row, { task: "two\nlines" })).toMatchObject({ error: { code: "bad_request" } });
     expect(core.sent).toEqual([]);
   });
+  it("pins Claude Code's own mode for a lead's accept-edits child, holds its sends to that mode, and refuses a preset the agent has no mode for", async () => {
+    const row = await driver.open({ run, kind: "claude", cwd: dir, key: runs.reserve(1), args: { permission_preset: "accept-edits" }, regranted: () => null, lead: true });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(core.runs.at(-1)!.argv).toEqual(["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "acceptEdits"]);
+    expect(row.mode).toBe("accept-edits");
+    mode = "default";
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "not_granted" } });
+    mode = "acceptEdits";
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ kind: "accepted" });
+    expect(await driver.open({ run, kind: "claude", cwd: dir, key: runs.reserve(1), args: { permission_preset: "auto" }, regranted: () => null })).toMatchObject({ error: { code: "not_granted" } });
+    versionOut = "omp 1.0.0";
+    expect(await driver.open({ run, kind: "omp", cwd: dir, key: runs.reserve(1), args: { permission_preset: "accept-edits" }, regranted: () => null, lead: true })).toMatchObject({ error: { code: "unsupported" } });
+  });
   it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
     const row = await opened();
     core.report(row.terminal, "blocked", 0, "permission");

@@ -56,6 +56,11 @@ export interface AuditRecord {
   via: Wire;
 }
 
+export interface PresetLaunch {
+  args: string[];
+  pinned: string;
+}
+
 export interface Receipt {
   at: string;
   delivery: "confirmed" | "started" | "typed" | (string & {});
@@ -126,7 +131,7 @@ export interface SessionRef {
   harness: string;
   lead?: boolean;
   machine: string;
-  mode?: "ordinary" | "write" | (string & {});
+  mode?: "accept-edits" | "auto" | "ordinary" | "write" | (string & {});
   owner: "agent" | null | "user" | (string & {});
   parent: string | null;
   place: PlaceRef | null;
@@ -254,6 +259,10 @@ export interface TerminalWire {
   launch: {
     binary: string;
     mode_args: string[];
+    preset_args?: {
+      "accept-edits"?: PresetLaunch;
+      auto?: PresetLaunch;
+    };
     via?: "codex-server" | (string & {});
     write_args?: string[];
   };

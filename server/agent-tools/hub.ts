@@ -17,7 +17,7 @@ import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
-import type { HarnessCommand } from "./harnesses.ts";
+import { harnessPresets, type HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, PEER_RUN, RunStore, type Run } from "./runs.ts";
 import { cardShows, crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
 import { RemoteDriver } from "./drivers/remote.ts";
@@ -219,8 +219,10 @@ export class AgentToolHub {
     return driver;
   }
   /** The wire a child opens on (FAP design 9.1): the one named, else ACP where it works here, else the terminal bridge. */
-  private driverFor(kind: string, wire: unknown): SessionDriver | Refusal {
-    const drivers: SessionDriver[] = [this.acp, this.terminal, this.fap];
+  private driverFor(kind: string, wire: unknown, preset?: unknown): SessionDriver | Refusal {
+    // a preset only a terminal's launch can pin opens there, when no wire is named
+    const pinsPreset = (preset === "accept-edits" || preset === "auto") && harnessPresets(kind).includes(preset);
+    const drivers: SessionDriver[] = pinsPreset ? [this.terminal, this.acp, this.fap] : [this.acp, this.terminal, this.fap];
     if (wire !== undefined) {
       const named = drivers.find(driver => driver.wire === wire);
       return named?.opens(kind) ? named : refuse("unsupported", `The ${String(wire)} wire cannot open this harness here: open the agent in a terminal instead.`);
@@ -413,11 +415,13 @@ export class AgentToolHub {
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
       // an ovis-harness/0 caller knows ACP children only
-      const driver = !call.legacy ? this.driverFor(String(args.harness), args.wire)
+      const driver = !call.legacy ? this.driverFor(String(args.harness), args.wire, args.permission_preset)
         : this.acp.opens(String(args.harness)) ? this.acp : refuse("start_failed", "This harness has no supported ACP adapter.");
       if (isRefusal(driver) && !call.legacy) return driver;
       if (!isRefusal(driver) && driver.wire === "fap" && args.place !== undefined) return refuse("unsupported", "A native FAP child has no terminal to place.");
-      if (!isRefusal(driver) && driver.wire !== "fap" && (args.model !== undefined || args.reasoning !== undefined || args.permission_preset !== undefined)) return refuse("unsupported", "This wire does not apply FAP launch settings.");
+      if (!isRefusal(driver) && driver.wire !== "fap" && (args.model !== undefined || args.reasoning !== undefined)) return refuse("unsupported", "This wire does not apply FAP launch settings.");
+      // a terminal pins a preset's own mode by its launch; another wire holds no preset
+      if (!isRefusal(driver) && driver.wire !== "fap" && driver.wire !== "terminal" && args.permission_preset !== undefined && args.permission_preset !== "read-only") return refuse("unsupported", "This wire holds no permission preset: name wire terminal.");
       if (!isRefusal(driver) && driver.wire === "acp" && args.place !== undefined && !(isRecord(args.place) && args.place.in === "parent")) {
         return refuse("unsupported", "An ACP child shows under its parent's tab; it cannot be placed elsewhere.");
       }
