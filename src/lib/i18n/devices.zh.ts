@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const DEVICES_ZH: Record<string, string> = {
-  "Other ways to connect": "其他连接方式",
   "Online": "在线",
   "Sign in to this PC's account.": "请登录这台 PC 所在的账号。",
   "This PC is in your account.": "这台 PC 已连接到你的账号。",

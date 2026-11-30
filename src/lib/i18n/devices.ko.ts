@@ -7,7 +7,6 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const DEVICES_KO: Record<string, string> = {
-  "Other ways to connect": "다른 연결 방법",
   "Online": "온라인",
   "Sign in to this PC's account.": "이 PC의 계정으로 로그인하세요.",
   "This PC is in your account.": "이 PC는 내 계정에 있습니다.",

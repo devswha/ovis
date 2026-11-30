@@ -44,4 +44,5 @@ export const SETTINGS_ACCESS_ZH: Record<string, string> = {
   "Use the relay": "使用中继",
   "Tablet": "平板",
   "machines computers ssh bridge plugins phone pair relay QR code Remote PCs": "机器 电脑 ssh 桥接 插件 手机 配对 中继 QR 代码 远程 PC",
+  "Connected to this PC": "已连接到此电脑的设备",
 };

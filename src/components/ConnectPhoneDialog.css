@@ -22,20 +22,6 @@
   flex-shrink: 0;
 }
 
-/* in Settings → Devices the ways to connect are the page's first card, the other ways folded under it */
-.connect-inline > .settings-card {
-  padding: var(--space-4);
-  overflow: visible;
-}
-
-.connect-others .connect-tabs-bar {
-  padding: 0 0 var(--space-3);
-}
-
-.connect-others .connect-phone-body {
-  overflow: visible;
-}
-
 /* the tab bar stays put between the header and the body that scrolls */
 .connect-tabs-bar {
   display: flex;
@@ -490,29 +476,4 @@
   min-width: 0;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
-}
-
-/* This PC on Settings → Environments reads as the page's rows: an icon before each name, the code's button at the right */
-.connect-relay-switch > .settings-label > svg,
-[data-testid="pair-with-code"] > .settings-label > svg {
-  width: var(--icon-size);
-  height: var(--icon-size);
-  margin-inline-end: var(--space-2);
-  vertical-align: -0.15em;
-  color: var(--text-muted);
-}
-
-.connect-inline [data-testid="pair-with-code"] {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding-top: var(--space-2);
-  border-top: var(--hairline) solid var(--border);
-}
-
-.connect-inline [data-testid="pair-with-code"] > .settings-label {
-  margin: 0;
 }

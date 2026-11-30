@@ -44,4 +44,5 @@ export const SETTINGS_ACCESS_JA: Record<string, string> = {
   "Use the relay": "リレーを使う",
   "Tablet": "タブレット",
   "machines computers ssh bridge plugins phone pair relay QR code Remote PCs": "マシン コンピューター ssh ブリッジ プラグイン スマートフォン ペアリング リレー QR コード リモート PC",
+  "Connected to this PC": "このPCに接続されたデバイス",
 };

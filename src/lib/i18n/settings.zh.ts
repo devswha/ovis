@@ -264,8 +264,6 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Runtime": "运行时",
   "Terminal runtime": "终端运行时",
   "Models": "模型",
-  "Find a PC": "查找 PC",
-  "No other PCs.": "没有其他 PC。",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 自带的终端应用：Ovis 显示它运行的终端。",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr 应用的核心：不打开 herdr 窗口也能运行终端。",
   "The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.": "此 PC 上也有 Herdr 应用的核心（hc {version}）。Ovis 可以显示它的终端来代替 herdr 的。",

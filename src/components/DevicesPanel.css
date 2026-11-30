@@ -194,8 +194,18 @@ button.devices-kind {
 }
 
 .my-devices > .my-pcs,
+.my-devices > .my-pc-self,
 .my-devices .devices-panel > .devices-list {
   border-top: 0;
+}
+
+.my-device-self .settings-label {
+  overflow-wrap: anywhere;
+}
+
+.devices-add .btn {
+  width: 100%;
+  justify-content: center;
 }
 
 

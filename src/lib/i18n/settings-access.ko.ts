@@ -44,4 +44,5 @@ export const SETTINGS_ACCESS_KO: Record<string, string> = {
   "Use the relay": "릴레이 사용",
   "Tablet": "태블릿",
   "machines computers ssh bridge plugins phone pair relay QR code Remote PCs": "기기 컴퓨터 ssh 브리지 플러그인 폰 페어링 릴레이 QR 코드 원격 PC",
+  "Connected to this PC": "이 PC에 연결된 기기",
 };

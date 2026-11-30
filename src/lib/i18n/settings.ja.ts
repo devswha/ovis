@@ -264,8 +264,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Runtime": "ランタイム",
   "Terminal runtime": "ターミナルランタイム",
   "Models": "モデル",
-  "Find a PC": "PC を探す",
-  "No other PCs.": "他の PC はありません。",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 本体のターミナルアプリです。Ovis はそのターミナルを表示します。",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr アプリのコアです。herdr のウィンドウを開かなくてもターミナルが動きます。",
   "The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.": "この PC には Herdr アプリのコア（hc {version}）もあります。herdr の代わりにそのターミナルを表示できます。",

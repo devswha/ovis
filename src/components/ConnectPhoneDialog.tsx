@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Copy, RefreshCw, Smartphone, X, Globe, KeyRound } from "lucide-react";
+import { Check, Copy, RefreshCw, Smartphone, X } from "lucide-react";
 
 import "./ConnectPhoneDialog.css";
 import "./DevicesPanel.css";
@@ -199,22 +199,15 @@ export interface ConnectPhoneDialogProps {
   onPairingHeld?: (held: boolean) => void;
   onRevokedAll?: () => void;
   onClose: () => void;
-  /**
-   * Drawn in a page instead of over it, where nothing closes it: `all` is every way as the sheet's tabs (Settings →
-   * PCs & devices), `first` the first way alone and `others` the other ways in one fold
-   */
-  inline?: "first" | "others" | "all";
 }
 
-export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: givenTailscale = givenPlan, platform: givenPlatform, pairUrl, relay, readOnly, closesGate, canPair, signedIn, accountId = null, provider = null, joinBySignIn, account, onAddPc, machines, onConnectMachine, addsOverSsh = false, accountPcs, pcAddFromAccount, onAccountSetup, onPairingHeld, onRevokedAll, onClose, inline }: ConnectPhoneDialogProps) {
+export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: givenTailscale = givenPlan, platform: givenPlatform, pairUrl, relay, readOnly, closesGate, canPair, signedIn, accountId = null, provider = null, joinBySignIn, account, onAddPc, machines, onConnectMachine, addsOverSsh = false, accountPcs, pcAddFromAccount, onAccountSetup, onPairingHeld, onRevokedAll, onClose }: ConnectPhoneDialogProps) {
   const t = useT();
   const id = useId();
-  const inPage = inline !== undefined;
-  const surface = useFocusTrap<HTMLDivElement>(!inPage);
-  useSheetSwipe(surface, inPage ? null : onClose);
-  usePhoneSheetBack(() => { onClose(); }, !inPage, true);
+  const surface = useFocusTrap<HTMLDivElement>(true);
+  useSheetSwipe(surface, onClose);
+  usePhoneSheetBack(() => { onClose(); }, true, true);
   useEffect(() => {
-    if (inPage) return;
     const onKey = (event: KeyboardEvent): void => {
       if (surface.current === null) return;
       if (event.key !== "Escape" || event.isComposing || nativeModalOver(surface.current)) return;
@@ -225,7 +218,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, surface, inPage]);
+  }, [onClose, surface]);
 
   const phone = useMediaQuery(PHONE_QUERY);
   const touch = useMediaQuery(TOUCH_QUERY);
@@ -246,20 +239,11 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
     window.addEventListener(ACCOUNT_QR_WATCH_EVENT, onWatch);
     return () => window.removeEventListener(ACCOUNT_QR_WATCH_EVENT, onWatch);
   }, [hasAccount]);
-  // in the page, the relay (else the first way) is always open and the others are picked inside their fold
-  const firstWay = tabs.includes("relay") ? "relay" : tabs[0] ?? null;
-  const primary = inline === "first" ? firstWay : null;
-  const others = inline === "others" ? tabs.filter((way) => way !== firstWay) : inline === "first" ? [] : tabs;
-  const [othersOpen, setOthersOpen] = useState(asked !== null && asked !== firstWay);
-  // the picked way's panel shows: in the sheet and on PCs & devices always, in the fold only while it is open
-  const unfolded = !inPage || inline === "all" || othersOpen;
-  const tab = chosen !== null && others.includes(chosen) ? chosen : inPage ? (asked !== null && others.includes(asked) ? asked : others[0] ?? null) : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
+  const tab = chosen !== null && tabs.includes(chosen) ? chosen : openingTab({ tabs, noticeWaiting: false, hasAccount, asked });
   // until the relay's state comes, which tab opens is not known: nothing is mounted, so no pairing code is made unasked
   const waiting = !readOnly && relayPending(relay);
   const opened = useRef(new Set<ConnectTab>());
-  if (primary !== null && !waiting) opened.current.add(primary);
-  if (tab !== null && !waiting && unfolded) opened.current.add(tab);
-  const shownWay = (way: ConnectTab): boolean => way === primary || (tab === way && unfolded);
+  if (tab !== null && !waiting) opened.current.add(tab);
   const label: Record<ConnectTab, string> = { relay: t("Ovis relay"), tailscale: "Tailscale", ssh: "SSH" };
   const { status: portal } = usePortal();
   const local = localWays({ plan, readOnly, canPair, portal });
@@ -274,76 +258,7 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
   const codeOnTop = !touch && addsOverSsh && tabs.includes("tailscale") && relay.status?.phase === "online" && relay.status.blocked === null
     && machines.some((machine) => machine.kind === "local" && machine.server_id !== undefined);
   const pairByCode = local.code && <PairByCode shared={sharedCode} phone={phone} />;
-  const noWay = inline === "first" ? primary === null : inline === "others" ? false : tab === null;
-  useTailscaleWatch(!waiting && ((shownWay("tailscale") && tailnetStep !== null) || (noWay && local.tailscaleStep !== null)), setFresh);
-
-  const panel = (way: ConnectTab): ReactNode => {
-    if (!opened.current.has(way) || !tabs.includes(way)) return null;
-    if (way === "tailscale") return (
-      <div key={way} className="connect-tab" data-tab-panel="tailscale" hidden={!shownWay(way)}>
-        {tailnetStep !== null && <div className="connect-tailscale-step" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
-        <TailscaleTab found={found} onAddPc={onAddPc!} />
-      </div>
-    );
-    if (way === "ssh") return (
-      <div key={way} className="connect-tab" data-tab-panel="ssh" hidden={!shownWay(way)}>
-        <SshTab found={found} machines={machines} onAddPc={onAddPc!} onConnectMachine={onConnectMachine} />
-        {codeTab === "ssh" && pairByCode}
-        {portal?.supported === true && <PortalRow readOnly={readOnly} status={portal} />}
-      </div>
-    );
-    return (
-      <div key={way} className="connect-tab" data-tab-panel="relay" hidden={!shownWay(way)}>
-        <RelayTab relay={relay} closesGate={closesGate} signedIn={signedIn} accountId={accountId} provider={provider} joinBySignIn={joinBySignIn} account={account} phone={phone}
-          pcAddFromAccount={pcAddFromAccount} onAccountSetup={onAccountSetup}
-          active={shownWay("relay")} onPairingHeld={onPairingHeld} onRevokedAll={onRevokedAll} machines={machines} onConnectMachine={onConnectMachine} addsOverSsh={addsOverSsh && tabs.includes("tailscale")} pairShared={sharedCode} />
-        {codeTab === "relay" && !codeOnTop && pairByCode}
-        {addsOverSsh && tabs.includes("tailscale") && <ReachablePcList found={found} accountPcs={inAccount} onAddPc={onAddPc!} />}
-      </div>
-    );
-  };
-  // the ways to pick between; in the page only the folded ones
-  const tabsBar = others.length > (inPage ? 1 : 0) && (
-    <div className="connect-tabs-bar">
-      <div className="segmented connect-tabs" role="group" aria-label={t("How to connect")}>
-        {others.map((way) => <button key={way} type="button" aria-pressed={tab === way} data-tab={way} onClick={() => setChosen(way)}>{label[way]}</button>)}
-      </div>
-    </div>
-  );
-
-  // every way at once, as the sheet shows them, on a page: Settings → PCs & devices
-  if (inline === "all") return (
-    <section className="settings-section connect-inline" data-section="connect" aria-label={t("Add a connection")}>
-      <div className="settings-card connect-phone-body">
-        {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
-        {noWay && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
-        {!waiting && tab !== null && <>{others.length > 1 && tabsBar}{panel(tab)}</>}
-      </div>
-    </section>
-  );
-
-  if (inPage) return (
-    <section className="settings-section connect-inline" data-section={inline === "first" ? "connect" : "connect-others"} aria-label={inline === "first" ? t("Add a connection") : t("Other ways to connect")}>
-      {inline === "first" && <div className="settings-card connect-phone-body">
-        {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
-        {noWay && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
-        {primary !== null && panel(primary)}
-      </div>}
-      {others.length > 0 && !waiting && (
-        <details className="settings-fold connect-others" open={othersOpen} onToggle={(event) => setOthersOpen(event.currentTarget.open)}>
-          <summary>
-            <ChevronRight className="settings-fold-chevron" aria-hidden="true" />
-            {/* named by the ways it holds (Tailscale · SSH), under the PCs they add */}
-            <span className="settings-fold-title">{others.map((way) => label[way]).join(" · ")}</span>
-          </summary>
-          <div className="settings-fold-body">
-            {tabsBar}
-            <div className="connect-phone-body">{others.map(panel)}</div>
-          </div>
-        </details>
-      )}
-    </section>
-  );
+  useTailscaleWatch(!waiting && ((tab === "tailscale" && tailnetStep !== null) || (tab === null && local.tailscaleStep !== null)), setFresh);
 
   return createPortal(
     <SettingsQuery.Provider value={[]}>
@@ -354,11 +269,38 @@ export function ConnectPhoneDialog({ asked = null, plan: givenPlan, tailscale: g
           <button type="button" className="icon-button" aria-label={t("Close")} onClick={onClose}><X aria-hidden="true" /></button>
         </header>
         {/* the tabs stay put above the body, which scrolls: a long tab (many PCs) never takes them out of reach */}
-        {tabsBar}
+        {tabs.length > 0 && (
+          <div className="connect-tabs-bar">
+            <div className="segmented connect-tabs" role="group" aria-label={t("How to connect")}>
+              {tabs.map((way) => <button key={way} type="button" aria-pressed={tab === way} data-tab={way} onClick={() => setChosen(way)}>{label[way]}</button>)}
+            </div>
+          </div>
+        )}
         <div className="modal-body connect-phone-body">
           {waiting && <p className="settings-hint" role="status" data-testid="connect-pending">{t("Loading…")}</p>}
           {tab === null && !waiting && <LocalWay pairUrl={pairUrl} readOnly={readOnly} local={local} phone={phone} platform={platform} onAccess={setFresh} />}
-          {(["tailscale", "ssh", "relay"] as const).map(panel)}
+          {opened.current.has("tailscale") && tabs.includes("tailscale") && (
+            <div className="connect-tab" data-tab-panel="tailscale" hidden={tab !== "tailscale"}>
+              {tailnetStep !== null && <div className="connect-tailscale-step" data-tailscale={tailnetStep.kind}><TailscaleStep step={tailnetStep} platform={platform} onAccess={setFresh} /></div>}
+              <TailscaleTab found={found} onAddPc={onAddPc!} />
+            </div>
+          )}
+          {opened.current.has("ssh") && tabs.includes("ssh") && (
+            <div className="connect-tab" data-tab-panel="ssh" hidden={tab !== "ssh"}>
+              <SshTab found={found} machines={machines} onAddPc={onAddPc!} onConnectMachine={onConnectMachine} />
+              {codeTab === "ssh" && pairByCode}
+              {portal?.supported === true && <PortalRow readOnly={readOnly} status={portal} />}
+            </div>
+          )}
+          {opened.current.has("relay") && tabs.includes("relay") && (
+            <div className="connect-tab" data-tab-panel="relay" hidden={tab !== "relay"}>
+              <RelayTab relay={relay} closesGate={closesGate} signedIn={signedIn} accountId={accountId} provider={provider} joinBySignIn={joinBySignIn} account={account} phone={phone}
+                pcAddFromAccount={pcAddFromAccount} onAccountSetup={onAccountSetup}
+                active={tab === "relay"} onPairingHeld={onPairingHeld} onRevokedAll={onRevokedAll} machines={machines} onConnectMachine={onConnectMachine} addsOverSsh={addsOverSsh && tabs.includes("tailscale")} pairShared={sharedCode} />
+              {codeTab === "relay" && !codeOnTop && pairByCode}
+              {addsOverSsh && tabs.includes("tailscale") && <ReachablePcList found={found} accountPcs={inAccount} onAddPc={onAddPc!} />}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -719,7 +661,7 @@ function PairByCode({ shared, phone }: { shared: MutableRefObject<SharedCode>; p
   const t = useT();
   return (
     <section className="connect-section" aria-label={t("Pair with a code")} data-testid="pair-with-code">
-      <p className="settings-label"><KeyRound aria-hidden="true" />{t("Pair with a code")}</p>
+      <p className="settings-label">{t("Pair with a code")}</p>
       <CodeRoute pairUrl={null} startAtOnce={false} shared={shared} phone={phone} compact />
     </section>
   );
@@ -1054,12 +996,11 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   useLayoutEffect(() => {
     const view = signInView.current;
     if (!signedIn || signedInProvider === null || view === null || view.closest("[hidden]") !== null) return;
-    // the add button comes a moment after the sign-in (it reads the PC first): until then the sheet's own title holds the
-    // focus, where it takes one; drawn in Settings' page, whose title takes none, the card holds it
+    // the add button comes a moment after the sign-in (it reads the PC first): until then the sheet's own title holds the focus
     const dialog = view.closest('[role="dialog"]');
-    const title = dialog?.querySelector<HTMLElement>("h2") ?? dialog?.querySelector<HTMLElement>(".modal-title");
-    const next = view.querySelector<HTMLElement>("button:not(:disabled), a[href]") ?? (title?.hasAttribute("tabindex") ? title : view);
-    next.focus();
+    const next = view.querySelector<HTMLElement>("button:not(:disabled), a[href]")
+      ?? dialog?.querySelector<HTMLElement>("h2") ?? dialog?.querySelector<HTMLElement>(".modal-title");
+    next?.focus();
   }, [signedIn, signedInProvider, joinBySignIn]);
   const signInStatus = <p key="sign-in-status" className="visually-hidden" role="status" aria-live="polite">{signedInProvider === null ? null : t("Signed in with {provider}", { provider: PROVIDER_NAMES[signedInProvider] })}</p>;
   const on = relayOn(relay);
@@ -1073,7 +1014,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   const connecting = on && relay.status?.phase !== "online";
   const relaySwitch = switchable && (
     <div className="connect-relay-switch" aria-busy={connecting || undefined} title={closesGate && !on ? t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.") : undefined}>
-      <span className="settings-label"><Globe aria-hidden="true" />{t("Let this PC be reached from anywhere")}{connecting && <span className="connect-relay-state" role="status"> · {statusText(t, relay.status!)}</span>}</span>
+      <span className="settings-label">{t("Let this PC be reached from anywhere")}{connecting && <span className="connect-relay-state" role="status"> · {statusText(t, relay.status!)}</span>}</span>
       <Toggle label={t("Ovis relay")} checked={on} onChange={(next) => { if (!relay.pending) void switchRelay(next); }} />
     </div>
   );
@@ -1121,7 +1062,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   // Signed out or choosing the PC's current account, keep the existing sign-in path.
   if (!inThisAccount) return (
     <>
-      <div ref={signInView} className="connect-signin" data-testid="connect-signin" tabIndex={-1}>
+      <div ref={signInView} className="connect-signin" data-testid="connect-signin">
         {signInStatus}
         {otherAccount !== null && accountId !== null && (
           <OtherAccountNotice state={otherAccount} onMove={() => startMove(accountId, false)} onCancel={() => stopMove(accountId)} onSignIn={() => setSwitchSignIn(accountId)} />
@@ -1140,7 +1081,7 @@ export function RelayTab({ relay, closesGate, signedIn, accountId = null, provid
   );
   return (
     <>
-      <div ref={signInView} className="connect-signin" data-testid="connect-signin" data-bare={bare || undefined} tabIndex={-1}>
+      <div ref={signInView} className="connect-signin" data-testid="connect-signin" data-bare={bare || undefined}>
         {signInStatus}
         {accountAdd}
         {pcIn !== null ? (

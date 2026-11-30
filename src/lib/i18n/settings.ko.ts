@@ -264,8 +264,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Runtime": "런타임",
   "Terminal runtime": "터미널 런타임",
   "Models": "모델",
-  "Find a PC": "PC 찾기",
-  "No other PCs.": "다른 PC가 없습니다.",
   "herdr's own terminal app: Ovis shows the terminals it runs.": "herdr 자체 터미널 앱입니다. Ovis는 그 앱이 돌리는 터미널을 보여 줍니다.",
   "The Herdr app's core: terminals run with no herdr window open.": "Herdr 앱의 코어입니다. herdr 창을 열지 않아도 터미널이 돌아갑니다.",
   "The Herdr app's core (hc {version}) is on this PC too. Ovis can show its terminals instead of herdr's.": "이 PC에 Herdr 앱 코어(hc {version})도 있습니다. herdr 대신 그 터미널을 보여 줄 수 있습니다.",

@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Search, Trash2, Unplug } from "lucide-react";
+import { Download, EyeOff, Pencil, Plug, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
 
 import "./SettingsEnvironments.css";
 
@@ -150,8 +150,6 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     return () => window.removeEventListener(ADD_CONNECTION_EVENT, open);
   }, []);
   const searching = useContext(SettingsQuery).length > 0;
-  // the page opens on the ways to connect (the relay's QR code and code first); a search keeps the one button and its sheet
-  const connectInline = !searching;
   const [devicesMore, setDevicesMore] = useState<HTMLDivElement | null>(null);
   const closeConnect = useCallback(() => setConnecting(false), []);
   const pairingHeld = useRef(false);
@@ -173,7 +171,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
   const [pcAccount, setPcAccount] = useState<string | null>(null);
   const [pcAddFromAccount, setPcAddFromAccount] = useState<PcAccountStatus["pcAddFromAccount"]>();
   useEffect(() => {
-    if (!connecting && !connectInline && account.account === null) { setPcAccount(null); setPcAddFromAccount(undefined); return; }
+    if (!connecting && account.account === null) { setPcAccount(null); setPcAddFromAccount(undefined); return; }
     let live = true;
     pcAccountStatus(apiFetch).then((status) => {
       if (live) { setPcAccount(status.account); setPcAddFromAccount(status.pcAddFromAccount); }
@@ -181,7 +179,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
       if (live) { setPcAccount(null); setPcAddFromAccount(error instanceof AccountPcError && error.code === "strict" ? "unavailable" : undefined); }
     });
     return () => { live = false; };
-  }, [account.account, connecting, connectInline]);
+  }, [account.account, connecting]);
   const joinBySignIn = account.account !== null && pcAccount === account.account && relay.status?.phase === "online";
   // where Add PC over SSH adds the PC to the account (MachineDialog asks the same), the relay tab lists the PCs to add
   const addsOverSsh = sshAddListed({ pcAddFromAccount, auth, signedInAccount: account.signedIn ? account.account : null, pcAccount });
@@ -218,38 +216,35 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     <AccountSection watching={watching} onAccount={setAccount} recheck={accountChecks} signInElsewhere={(relayOffered(relay) || relayPending(relay)) && !relayReadOnly} {...(opensAll === undefined ? {} : { opensAll })} {...(withdrawn === undefined ? {} : { withdrawn })} />
   </>;
 
-  // T3 Code's Connections: how this PC is reached and the PCs it reaches, then the devices connected to it
+  // the released app's Devices and PCs: the account, then one card of this PC, the PCs it reaches and the devices on
+  // it, with one Add a connection whose sheet holds every way (the relay, Tailscale, SSH)
+  const addConnection = (): void => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); };
   return (
     <>
-      {/* how this PC is reached: the relay (its switch and pairing code), else the first way there is */}
-      <section className="settings-section" aria-label={t("This PC")}>
-        <div className="environments-head"><h3>{t("This PC")}</h3></div>
-        {connectInline && <ConnectPhoneDialog key={connectAsked ?? ""} {...connectProps} inline="first" onClose={closeConnect} />}
-      </section>
-      {/* the other PCs, each with how it is reached, and the account's PCs not on this one yet; adding one is the ways folded under them */}
-      <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
-        relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onAddPc={() => openAddPc()} onSetup={connectPc}>
-        {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
-        <DamagedPcFiles pcSettings={pcSettings} />
-      </MyPcRows>
-      {/* the other ways a PC is added (Tailscale, SSH), folded under the PCs they add */}
-      {connectInline && <ConnectPhoneDialog key={`others:${connectAsked ?? ""}`} {...connectProps} inline="others" onClose={closeConnect} />}
-      {/* what is connected to this PC: its phones and browsers, the one in use first */}
-      <SettingsGroup title={t("Connected to this PC")} section="devices">
+      {accountGroups}
+
+      <SettingsGroup section="devices">
         <ListReason />
         <OwnJoins />
         <div className="settings-item my-devices">
-          <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
+          <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
+            relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onSetup={connectPc}>
+            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
+          </MyPcRows>
+          {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         </div>
-        {/* a search finds the ways to connect as a row by every way it holds, and opens them in their sheet */}
-        {searching && (
+        {/* how anything else gets connected: one button, its sheet picks the way; a search finds it as a row by every way it holds */}
+        {searching ? (
           <SettingsRow label={t("Add a connection")} keywords={t("phone browser PC pair pairing code QR relay Tailscale Wi-Fi SSH Portal add PC remote PCs")}>
-            <button type="button" className="btn btn-primary" onClick={() => { setConnectAsked(null); setConnecting(true); setAccountChecks((count) => count + 1); }}><Plus aria-hidden="true" />{t("Add a connection")}</button>
+            <button type="button" className="btn btn-primary" onClick={addConnection}><Plus aria-hidden="true" />{t("Add a connection")}</button>
           </SettingsRow>
+        ) : (
+          <div className="settings-item devices-add">
+            <button type="button" className="btn btn-primary" onClick={addConnection}><Plus aria-hidden="true" />{t("Add a connection")}</button>
+          </div>
         )}
+        <DamagedPcFiles pcSettings={pcSettings} />
       </SettingsGroup>
-
-      {accountGroups}
 
       <SettingsFold kind="more" keys={["pcLoad", "keepScreenOn"]}>
         <SidebarPcsGroup machines={machines} />
@@ -294,11 +289,11 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
             {!installPrompt.installed && installPrompt.canInstall && <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>}
           </SettingsRow>
         </SettingsGroup>
-        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} withSwitch={connectProps.account !== null} onReset={() => setIdentityResets((count) => count + 1)} />}
+        {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} onReset={() => setIdentityResets((count) => count + 1)} />}
         <AccessFacts facts={security} />
       </SettingsFold>
 
-      {connecting && !connectInline && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}
+      {connecting && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}
     </>
   );
 }
@@ -319,11 +314,7 @@ function UseRelayHere() {
   );
 }
 
-/**
- * The relay's upkeep under More settings. Its switch is here only where This PC shows none: with the account service,
- * This PC is its sign-in and Add this PC, and the relay is turned on or off here; without it, This PC has the switch.
- */
-function RelayControls({ relay, closesGate, withSwitch, onReset }: { relay: RelayState; closesGate: boolean; withSwitch: boolean; onReset: () => void }) {
+function RelayControls({ relay, closesGate, onReset }: { relay: RelayState; closesGate: boolean; onReset: () => void }) {
   const t = useT();
   // the English name stays the one the scripts know
   const switchLabel = t("Ovis relay|relay switch");
@@ -337,18 +328,15 @@ function RelayControls({ relay, closesGate, withSwitch, onReset }: { relay: Rela
     setError(null);
     try { await request(action); } catch (reason) { setError(failureText(reason)); }
   };
-  if (!withSwitch && status.blocked === "serve_only") return null;
   return (
     <SettingsGroup title={t("Ovis relay")} section="relay">
-      {withSwitch && <>
-        <SettingsRow label={switchLabel} keywords={t("Ovis relay")} description={statusText(t, status)}>
-          {status.blocked === null && <Toggle label={switchLabel} checked={on} onChange={(next) => { if (!pending) void run(next ? "start" : "stop"); }} />}
-        </SettingsRow>
-        {closesGate && !on && status.blocked === null && <p className="settings-item settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
-        {error !== null && <p className="settings-item settings-hint relay-error" role="alert">{error}</p>}
-      </>}
+      <SettingsRow label={switchLabel} keywords={t("Ovis relay")} description={statusText(t, status)}>
+        {status.blocked === null && <Toggle label={switchLabel} checked={on} onChange={(next) => { if (!pending) void run(next ? "start" : "stop"); }} />}
+      </SettingsRow>
+      {closesGate && !on && status.blocked === null && <p className="settings-item settings-condition">{t("Turning on the relay closes the device gate: a new browser then needs a pairing code or the access token.")}</p>}
+      {error !== null && <p className="settings-item settings-hint relay-error" role="alert">{error}</p>}
       {/* a serve-only install refuses the reset too; an unreadable identity is what the reset mends */}
-      {(status.blocked !== "serve_only") && (
+      {status.blocked !== "serve_only" && (
         <SettingsRow label={t("Reset relay identity")} description={t("Gives this PC a new identity on the relay. Phones paired through the relay will then need to scan a new code.")}>
           <button ref={resetButton} type="button" className="btn" title={t("Reset relay identity")} disabled={pending} onClick={() => setConfirmingReset(true)}>{t("Reset")}</button>
         </SettingsRow>
@@ -366,20 +354,17 @@ function RelayControls({ relay, closesGate, withSwitch, onReset }: { relay: Rela
   );
 }
 
-function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, onAddPc, onSetup, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
+function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountChanged, relayKey, watching, onSetup, children }: { machines: readonly Machine[]; accountPcs: readonly MyPc[] | null; relayKey: string;
   /** the account service answered: a list it could not give is no list to find a PC missing from */
   accountReachable: boolean;
   account: string | null;
   onAccountChanged: () => void;
   /** a watching device: the server refuses it a change, so only hiding is offered */
   watching: boolean;
-  onAddPc: () => void;
   onSetup: (machine: Machine, update: boolean) => void;
   children?: ReactNode }) {
   const t = useT();
-  const wayWord = usePcWayWord();
   const [removing, setRemoving] = useState<Machine | null>(null);
-  const [query, setQuery] = useState("");
   const local = machines.find((machine) => machine.kind === "local");
   const [ownId, setOwnId] = useState<string | null>(null);
   useEffect(() => {
@@ -389,33 +374,29 @@ function MyPcRows({ machines, account, accountPcs, accountReachable, onAccountCh
   }, [relayKey, local?.server_id]);
   const id = ownId ?? local?.server_id;
   const others = machines.filter((machine) => machine.kind !== "local");
-  const words = query.trim().toLowerCase();
-  const found = others.filter((machine) => { const way = pcWay(machine); return words === "" || `${machine.name} ${way === null ? "" : wayWord(way)}`.toLowerCase().includes(words); });
   const shown = new Set<string>([id, local?.server_id, ...others.map((machine) => machine.server_id ?? machine.relay?.server_id)].filter((id): id is string => id !== undefined));
-  const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id) && (words === "" || pc.name.toLowerCase().includes(words)));
+  const fromAccount = (accountPcs ?? []).filter((pc) => !shown.has(pc.server_id));
   const outside = (machine: Machine): boolean => machine.kind === "ssh" && accountReachable && accountPcs !== null && machine.server_id !== undefined && !accountPcs.some((pc) => pc.listed && pc.server_id === machine.server_id);
+  // this PC's name atop one list: the devices on it (children), then the PCs it reaches and the account's not here yet
   return (
-    <section className="settings-section environments" data-section="environments" aria-label={t("Other PCs")}>
-      <div className="environments-head">
-        <h3>{t("Other PCs")}</h3>
-        {!watching && <button type="button" className="btn btn-ghost" onClick={onAddPc}><Plus aria-hidden="true" />{t("Add PC")}</button>}
-      </div>
-      <div className="settings-card my-devices">
-        {others.length > 0 && <div className="environments-search">
-          <Search aria-hidden="true" />
-          <input type="search" className="input" value={query} placeholder={t("Find a PC")} aria-label={t("Find a PC")} autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-        </div>}
-        {(found.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
-          {found.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
-          {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
-        </ul>}
-        {words === "" && others.length === 0 && (account === null || fromAccount.length === 0) && <p className="settings-item settings-hint">{t("No other PCs.")}</p>}
-        {words !== "" && found.length === 0 && fromAccount.length === 0 && <p className="settings-item settings-hint">{t("No PC matches.")}</p>}
-        {children}
-      </div>
+    <>
+      {local !== undefined && (
+        <ul className="devices-list my-pc-self">
+          <li className="devices-row my-device-self" data-testid="this-pc">
+            <div className="devices-name">
+              <span className="settings-label">{local.name}<span className="devices-kind is-self">{t("This PC")}</span></span>
+            </div>
+          </li>
+        </ul>
+      )}
+      {children}
+      {(others.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
+        {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
+        {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} />}
+      </ul>}
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Phone & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
         onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
-    </section>
+    </>
   );
 }
 

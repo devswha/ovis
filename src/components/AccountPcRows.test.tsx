@@ -65,12 +65,12 @@ describe("signInOfAccount", () => {
 });
 
 describe("Settings → Devices and PCs", () => {
-  it("draws the Account group once, under the devices connected to this PC and outside More settings", () => {
+  it("draws the Account group once, above the device list and outside More settings", () => {
     const source = readFileSync(new URL("./SettingsDevicesPage.tsx", import.meta.url), "utf8");
     const page = source.slice(source.indexOf("function DevicesPage("), source.indexOf("function UseRelayHere("));
     const account = page.indexOf("<AccountSection ");
     const drawn = page.indexOf("{accountGroups}");
-    const devices = page.indexOf('<SettingsGroup title={t("Connected to this PC")} section="devices">');
+    const devices = page.indexOf('<SettingsGroup section="devices">');
     const fold = page.indexOf('<SettingsFold kind="more"');
     expect(account).toBeGreaterThan(-1);
     expect(page.indexOf("<AccountSection ", account + 1)).toBe(-1);
@@ -78,7 +78,7 @@ describe("Settings → Devices and PCs", () => {
     expect(account).toBeLessThan(drawn);
     expect(page.indexOf("{accountGroups}", drawn + 1)).toBe(-1);
     expect(devices).toBeGreaterThan(-1);
-    expect(drawn).toBeGreaterThan(devices);
+    expect(drawn).toBeLessThan(devices);
     expect(drawn).toBeLessThan(fold);
     expect(page.slice(page.indexOf("const openAccount"), page.indexOf("const accountService"))).not.toContain("details");
   });

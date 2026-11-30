@@ -187,4 +187,5 @@ export const RELAY_ZH: Record<string, string> = {
   "New PC": "新电脑",
   "Your sign-in changed while this was asked. Nothing was removed.": "确认期间登录已变更。没有移除任何内容。",
   "Waiting to be added": "等待添加",
+  "No PC matches.": "没有匹配的电脑。",
 };
