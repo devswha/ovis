@@ -1,3 +1,4 @@
+import { Volume2 } from "lucide-react";
 import { PET_CENTER, petWidth, type DeskPlan } from "./layout.ts";
 import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
@@ -54,6 +55,8 @@ export interface DeskProps {
   plate: keyof typeof PLATE;
   name: string;
   branch: string | null;
+  /** it reads its replies aloud by itself (voice/speakReplies.tsx): a speaker on its nameplate */
+  speaks?: boolean;
   interns: readonly Intern[];
   online: boolean;
   selected: boolean;
@@ -69,7 +72,7 @@ export interface DeskProps {
 }
 
 /** main.js's desk at one cell of the grid: the chair, the cubicle, the pet typing faster with each intern, its nameplate */
-export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
+export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch, speaks = false, interns, online, selected, label, tooltip, data, onSelect, press, dragging }: DeskProps) {
   const seat = usePress(press);
   const { scale, pet: P, petW, plateW } = plan;
   const k = (v: number): number => Math.round(v * scale);
@@ -87,7 +90,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
         {done && DROPS.map(([x, ms], j) => <Confetti key={j} left={petW * x} color={CONFETTI[j]!} from={-22 - (j % 3) * 6} to={P * 0.55} ms={ms} />)}
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={frontShapes(P, petW, k)} /></svg>
       </span>
-      <span className="fork-office-name" style={{ maxWidth: plateW, background: plateBg, color: plateInk }}>{name}</span>
+      <span className="fork-office-name" style={{ maxWidth: plateW, background: plateBg, color: plateInk }}>{speaks && <Volume2 className="fork-office-speaks" aria-hidden="true" />}{name}</span>
       {branch !== null && <span className="fork-office-branch" style={{ maxWidth: plateW }}>
         <svg width={8} height={10} viewBox="0 0 8 10" shapeRendering="crispEdges" aria-hidden="true" focusable="false"><Shapes list={BRANCH_MARK} /></svg>
         <span>{branch}</span>

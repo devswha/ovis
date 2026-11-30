@@ -41,6 +41,7 @@ import { ForkRolePicture } from "../fork/friends/AgentRole.tsx";
 import { ForkFoldCount, ForkHelpersFace } from "../fork/inbox/HelpersFace.tsx";
 import { forkAgentsRoster } from "../fork/sidebar/treeRows.ts";
 import { forkHideItem } from "../fork/hidden/hideItem.ts";
+import { ForkSpeaksMark, forkSpeakRepliesItem } from "../fork/voice/speakReplies.tsx";
 import { ForkAgentsOffice } from "../fork/office/Office.tsx";
 import { AgentFace } from "../fork/office/PetFace.tsx";
 import { RowMenu } from "./RowMenu.tsx";
@@ -100,7 +101,7 @@ export function blockedLabel(pane: Pick<HerdrPane, "agent_kind" | "agent_message
   return pane.agent_message?.trim() || null;
 }
 
-function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0 }: AgentRowBodyProps & { forkFolded?: number }) {
+function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0, forkSpeaks }: AgentRowBodyProps & { forkFolded?: number; forkSpeaks?: string }) {
   const t = useT();
   const showProgress = progress !== undefined && (status === "working" || status === "blocked");
   return <>
@@ -132,6 +133,7 @@ function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, ba
     </span>
     <span className="agent-row-status">
       {note !== null && <span className="sidebar-filter-note">{note}</span>}<BackgroundBadge count={backgroundTasks} /><PlanBadge plan={plan} /><ContextBadge context={paneContext} />
+      <ForkSpeaksMark pinKey={forkSpeaks} />
       {locked && <span className="agent-muted" title={t("Locked")} data-testid="agent-locked"><Lock aria-hidden="true" /><span className="visually-hidden">{t("Locked")}</span></span>}
       {muted && <span className="agent-muted" title={t("Alerts muted")} data-testid="alerts-muted"><BellOff aria-hidden="true" /><span className="visually-hidden">{t("Alerts muted")}</span></span>}
     </span>
@@ -602,7 +604,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
           event.dataTransfer.setData(PANE_DRAG_TYPE, paneDragData({ machineId: machine.id, paneId: pane.pane_id }));
         }}>
         {missingContext && <span className="visually-hidden">{missingContext} · </span>}
-        <AgentRowBody mark={mark} friend={friends[friendKey(machine.id, entry.pane.pane_id)]} markKind={markKind} title={title} name={name} context={context} tokens={tokens} backgroundTasks={online ? pane.background_tasks : 0} plan={online ? pane.plan : undefined} paneContext={online && settings.sidebarContext ? pane.context : undefined} status={status} note={filterContext && selected ? t("Selected") : null} muted={muted?.includes(paneMuteKey(machine.id, pane.pane_id)) === true} locked={locked.has(pinKey)} blockedNote={blocked} blockedLabel={blockedShort} progress={online ? pane.agent_progress : undefined} helper={depth > 0} since={since} held={online && pane.acp_hold !== undefined} role={pane.agent_role} forkFolded={forkFace ? forkHelpers.filter((helper) => foldedHelpers.has(helper)).length : 0} />
+        <AgentRowBody mark={mark} friend={friends[friendKey(machine.id, entry.pane.pane_id)]} markKind={markKind} title={title} name={name} context={context} tokens={tokens} backgroundTasks={online ? pane.background_tasks : 0} plan={online ? pane.plan : undefined} paneContext={online && settings.sidebarContext ? pane.context : undefined} status={status} note={filterContext && selected ? t("Selected") : null} muted={muted?.includes(paneMuteKey(machine.id, pane.pane_id)) === true} locked={locked.has(pinKey)} blockedNote={blocked} blockedLabel={blockedShort} progress={online ? pane.agent_progress : undefined} helper={depth > 0} since={since} held={online && pane.acp_hold !== undefined} role={pane.agent_role} forkFolded={forkFace ? forkHelpers.filter((helper) => foldedHelpers.has(helper)).length : 0} forkSpeaks={pinKey} />
       </button>
       <div className="agent-actions">
         <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>
@@ -781,6 +783,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
         run: () => stopCalled(menuRow),
       }]),
       ...forkHideItem(menuRow?.machine.id ?? "", menuRow?.entry.pane, t, watching || menuRow?.machine.view_only === true),
+      ...(menuRow === undefined ? [] : forkSpeakRepliesItem(menu.key, settings, updateSettings, t)),
       ...(muted === null || menuRow === undefined ? [] : [{
         id: "mute", label: menuMuted ? t("Unmute alerts") : t("Mute alerts"), icon: menuMuted ? Bell : BellOff, checked: menuMuted, disabled: watching,
         run: () => toggleMute(menuRow.machine.id, menuRow.entry.pane.pane_id),

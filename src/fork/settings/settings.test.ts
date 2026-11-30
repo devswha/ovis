@@ -107,6 +107,13 @@ describe("fork settings compatibility", () => {
     expect(loadSettings()).toMatchObject({ phoneTabs: "row", squareCorners: false, moreViewToggle: false });
   });
 
+  it("starts every agent silent and keeps the agents chosen to speak their replies, once each", () => {
+    expect(loadSettings().speakingAgents).toEqual([]);
+    records.set("ovis:fork-settings", JSON.stringify({ speakingAgents: ["pc:a", "pc:a", 3, "", "pc:b"] }));
+    expect(loadSettings().speakingAgents).toEqual(["pc:a", "pc:b"]);
+    expect(sanitizeSettings({ speakingAgents: "pc:a" }).speakingAgents).toEqual([]);
+  });
+
   it("does not apply the migration to an upstream record or accept malformed switches", () => {
     records.set("ovis:settings", JSON.stringify({ theme: "dark", phoneTabs: "row" }));
     expect(loadSettings()).toMatchObject({ phoneTabs: "row", squareCorners: false });

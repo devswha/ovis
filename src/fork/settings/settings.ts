@@ -35,6 +35,8 @@ export interface ForkSettings {
   pullRequests: boolean;
   navigation: Navigation;
   readAloud: boolean;
+  /** The agents (sidebarPinKey) that read their new replies aloud on this device (voice/speakReplies.tsx). */
+  speakingAgents: string[];
   muteSubAgents: boolean;
   notes: boolean;
   agentsView: AgentsView;
@@ -47,7 +49,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
   piModelPicker: false, chatMotion: false, piLiveVoice: false,
-  computerView: false, pullRequests: false, navigation: "upstream", readAloud: false,
+  computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false,
 };
 
@@ -60,11 +62,13 @@ export const FORK_SCOPE = {
 export function sanitizeForkSettings(record: Record<string, unknown>): ForkSettings {
   const settings = { ...FORK_DEFAULTS };
   for (const key of Object.keys(FORK_DEFAULTS) as (keyof ForkSettings)[]) {
-    if (key === "speechVoice" || key === "liveVoice" || key === "navigation" || key === "agentsView") continue;
+    if (key === "speechVoice" || key === "liveVoice" || key === "navigation" || key === "agentsView" || key === "speakingAgents") continue;
     settings[key] = typeof record[key] === "boolean" ? record[key] : FORK_DEFAULTS[key];
   }
   // Composer extras was renamed Pi model picker once it held only the pi model menu
   if (typeof record["piModelPicker"] !== "boolean" && typeof record["composerExtras"] === "boolean") settings.piModelPicker = record["composerExtras"];
+  const speaking = record["speakingAgents"];
+  settings.speakingAgents = Array.isArray(speaking) ? [...new Set(speaking.filter((key): key is string => typeof key === "string" && key.length > 0))] : [];
   settings.speechVoice = SPEECH_VOICES.find((voice) => voice === record["speechVoice"]) ?? FORK_DEFAULTS.speechVoice;
   settings.liveVoice = isPiVoice(record["liveVoice"]) ? record["liveVoice"] : FORK_DEFAULTS.liveVoice;
   settings.navigation = NAVIGATIONS.find((navigation) => navigation === withNavigation(record)["navigation"]) ?? FORK_DEFAULTS.navigation;

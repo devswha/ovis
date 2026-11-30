@@ -1,0 +1,112 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { Volume2, VolumeX } from "lucide-react";
+import type { Machine } from "../../../shared/machines.ts";
+import type { Translate } from "../../lib/i18n.ts";
+import { openPage, type Page } from "../../lib/page.fixture.ts";
+import { SettingsProvider, type Settings } from "../../lib/settings.ts";
+import { forkSpeakRepliesItem, useSpeakReplies } from "./speakReplies.tsx";
+import { stopSpeech } from "./speech.ts";
+
+const t = ((key: string) => key) as Translate;
+
+describe("Speak replies menu item", () => {
+  const settings = (readAloud: boolean, speakingAgents: string[] = []) => ({ readAloud, speakingAgents });
+
+  it("is offered only while Read aloud is on", () => {
+    expect(forkSpeakRepliesItem("pc:a", settings(false), () => {}, t)).toEqual([]);
+    expect(forkSpeakRepliesItem("pc:a", settings(true), () => {}, t).map(({ label, icon }) => ({ label, icon }))).toEqual([{ label: "Speak replies", icon: Volume2 }]);
+    expect(forkSpeakRepliesItem("pc:a", settings(true, ["pc:a"]), () => {}, t).map(({ label, icon }) => ({ label, icon }))).toEqual([{ label: "Stop speaking replies", icon: VolumeX }]);
+  });
+
+  it("switches the agent's own key, leaving the others", () => {
+    const changes: ((current: Settings) => Partial<Settings>)[] = [];
+    const update = (change: Partial<Settings> | ((current: Settings) => Partial<Settings>)) => { if (typeof change === "function") changes.push(change); };
+    forkSpeakRepliesItem("pc:a", settings(true), update, t)[0]!.run();
+    expect(changes[0]!({ speakingAgents: ["pc:b"] } as Settings)).toEqual({ speakingAgents: ["pc:b", "pc:a"] });
+    forkSpeakRepliesItem("pc:a", settings(true, ["pc:a"]), update, t)[0]!.run();
+    expect(changes[1]!({ speakingAgents: ["pc:a", "pc:b"] } as Settings)).toEqual({ speakingAgents: ["pc:b"] });
+  });
+});
+
+describe("agents that speak their replies", () => {
+  class FakeAudioContext {
+    state = "running";
+    currentTime = 0;
+    destination = {};
+    async resume() { this.state = "running"; }
+    async suspend() { this.state = "suspended"; }
+    async decodeAudioData() { return { duration: 1 }; }
+    createBufferSource() { return { onended: null, connect() {}, start() {}, stop() {} }; }
+  }
+  const realFetch = globalThis.fetch;
+  const realContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+  let page: Page;
+  let read: string[];
+  let spoken: string[];
+  beforeAll(() => { Object.assign(globalThis, { AudioContext: FakeAudioContext }); });
+  afterAll(() => { Object.assign(globalThis, { AudioContext: realContext }); });
+  beforeEach(() => {
+    stopSpeech();
+    page = openPage();
+    read = [];
+    spoken = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/speech")) {
+        spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
+        return new Response(new ArrayBuffer(8));
+      }
+      const paneId = new URL(url, "http://ovis").searchParams.get("pane_id")!;
+      read.push(paneId);
+      return Response.json({ source: "pi-transcript", turns: [
+        { role: "user", ts: "2026-11-30T10:00:00Z", parts: [{ kind: "text", text: "Go" }] },
+        { role: "assistant", ts: `2026-11-30T10:00:0${read.length}Z`, parts: [{ kind: "text", text: `Reply ${read.length} of ${paneId}.` }] },
+      ] });
+    }) as typeof fetch;
+  });
+  afterEach(async () => {
+    stopSpeech();
+    await page.close();
+    globalThis.fetch = realFetch;
+  });
+
+  const machines = (statuses: Record<string, string>): Machine[] => [{ id: "pc", name: "pc", state: "connected", snapshot: {
+    panes: Object.entries(statuses).map(([pane_id, agent_status]) => ({ pane_id, agent: "pi", agent_status, workspace_id: "w1" })),
+  } }] as unknown as Machine[];
+  function Watcher({ at }: { at: Machine[] }) { useSpeakReplies(at); return null; }
+  const show = (statuses: Record<string, string>) => page.render(<SettingsProvider><Watcher at={machines(statuses)} /></SettingsProvider>);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  /** The conversation read and the speech request take a few turns of the event loop. */
+  const until = async (done: () => boolean) => { for (let turn = 0; turn < 50 && !done(); turn++) await settle(); };
+
+  it("speaks each finished turn of an agent switched on once, and nothing that was there on load", async () => {
+    window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakingAgents: ["pc:a"] }));
+    await show({ a: "idle", b: "idle" });
+    await settle();
+    expect(read).toEqual([]);
+    await show({ a: "working", b: "working" });
+    await show({ a: "done", b: "done" });
+    await until(() => spoken.length > 0);
+    expect(read).toEqual(["a"]);
+    expect(spoken).toEqual(["Reply 1 of a."]);
+    await show({ a: "done", b: "idle" });
+    await show({ a: "idle", b: "idle" });
+    await settle();
+    expect(read).toEqual(["a"]);
+  });
+
+  it("speaks for nobody while Read aloud is off", async () => {
+    window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: false, speakingAgents: ["pc:a"] }));
+    await show({ a: "working" });
+    await show({ a: "idle" });
+    await settle();
+    expect(read).toEqual([]);
+  });
+
+  it("forgets the agents whose panes are gone", async () => {
+    window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakingAgents: ["pc:a", "pc:gone"] }));
+    await show({ a: "idle" });
+    await settle();
+    expect(JSON.parse(window.localStorage.getItem("ovis:fork-settings")!).speakingAgents).toEqual(["pc:a"]);
+  });
+});

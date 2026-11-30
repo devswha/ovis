@@ -85,6 +85,10 @@ function keptAudio(id: string, voice: SpeechVoice, text: string): AudioBuffer[] 
 }
 
 let playback: Playback = { id: "", status: "idle" };
+/** The agent (its sidebar key) whose reply is being read by itself; "" for a tapped one. */
+let owner = "";
+/** Replies of agents that speak their replies (voice/speakReplies.ts) that ended while another was read. */
+let queue: { owner: string; id: string; markdown: string; voice: SpeechVoice }[] = [];
 let session = 0;
 let context: AudioContext | null = null;
 const sources = new Set<AudioBufferSourceNode>();
@@ -111,8 +115,41 @@ function rest(): void {
 }
 
 export function stopSpeech(): void {
+  queue = [];
   halt();
   rest();
+}
+
+/** Reads the next queued reply, or lets the audio rest when none waits. */
+function next(): void {
+  const item = queue.shift();
+  if (item) play(item.id, item.markdown, item.voice, item.owner);
+  else rest();
+}
+
+/**
+ * Reads reply `id` of agent `from` when the reply being read ends, at once when none is. Nothing taps for it, so a
+ * browser that keeps audio for a gesture may refuse it: it then shows as failed, quietly, and the next one is tried.
+ */
+export function queueSpeech(from: string, id: string, markdown: string, voice: SpeechVoice): void {
+  if ((playback.id === id && playback.status !== "failed") || queue.some((item) => item.id === id)) return;
+  if (playback.status === "idle" || playback.status === "failed") play(id, markdown, voice, from);
+  else queue.push({ owner: from, id, markdown, voice });
+}
+
+/** Stops the reply agent `from` is speaking and drops its queued ones: it works again, or speaks no more. */
+export function dropSpeech(from: string): void {
+  queue = queue.filter((item) => item.owner !== from);
+  if (owner !== from || playback.status === "idle") return;
+  halt();
+  next();
+}
+
+/** Lets later replies play with no tap where the browser allows it: call it from the tap that turns them on. */
+export function unlockSpeech(): void {
+  if (typeof AudioContext === "undefined") return;
+  context ??= new AudioContext();
+  void context.resume().then(() => { if (playback.status === "idle") rest(); }, () => undefined);
 }
 
 function halt(): void {
@@ -157,13 +194,19 @@ function schedule(buffer: AudioBuffer, at: number): Promise<void> {
  * only a user gesture start audio, so the AudioContext is made and resumed before anything is awaited.
  */
 export function speak(id: string, markdown: string, voice: SpeechVoice): void {
+  queue = [];
+  play(id, markdown, voice, "");
+}
+
+function play(id: string, markdown: string, voice: SpeechVoice, from: string): void {
   halt();
+  owner = from;
   const text = speechText(markdown);
   const chunks = speechChunks(text);
-  if (chunks.length === 0 || typeof AudioContext === "undefined") return;
+  if (chunks.length === 0 || typeof AudioContext === "undefined") { if (from !== "") next(); return; }
   const buffers = keptAudio(id, voice, text);
   context ??= new AudioContext();
-  void context.resume();
+  void context.resume().catch(() => undefined);
   const mine = ++session;
   const controller = abort = new AbortController();
   set({ id, status: "loading" });
@@ -183,6 +226,9 @@ export function speak(id: string, markdown: string, voice: SpeechVoice): void {
       for (let index = 0; index < chunks.length; index++) {
         const buffer = await pending[index]!;
         if (mine !== session) return;
+        // a reply nobody tapped for, where the browser kept the audio asleep: it would wait silent forever (once it
+        // plays, a sleeping context is the user's pause)
+        if (from !== "" && playback.status === "loading" && context!.state !== "running") throw new Error("audio needs a tap");
         ask(index + AHEAD + 1);
         const at = Math.max(context!.currentTime, end);
         end = at + buffer.duration;
@@ -190,9 +236,9 @@ export function speak(id: string, markdown: string, voice: SpeechVoice): void {
         if (playback.status === "loading") set({ id, status: "playing" });
       }
       await played;
-      if (mine === session) { set({ id: "", status: "idle" }); rest(); }
+      if (mine === session) { set({ id: "", status: "idle" }); next(); }
     } catch {
-      if (mine === session) { set({ id, status: "failed" }); rest(); }
+      if (mine === session) { set({ id, status: "failed" }); next(); }
     }
   })();
 }

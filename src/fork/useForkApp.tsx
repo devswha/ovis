@@ -8,6 +8,7 @@ import { ComputerView } from "./computer/ComputerView.tsx";
 import { forgetComputerLogins, useComputerView } from "./computer/computerSettings.ts";
 import { useAgentFriends } from "./friends/friends.ts";
 import { PiVoiceView } from "./voice/PiVoiceView.tsx";
+import { useSpeakReplies } from "./voice/speakReplies.tsx";
 import { useInboxWidget } from "./inboxWidget.ts";
 
 /** The fork's retained desktop, phone voice, friends and desktop-script title contract. */
@@ -28,6 +29,7 @@ export function useForkApp({ machines, allMachines, selectedMachine, selectedMac
   const machineName = (id: string) => machines.find((item) => item.id === id)?.name ?? id;
   const openPaneLink = usePaneLinkOpener(machines, openWebPage);
   useAgentFriends(allMachines);
+  useSpeakReplies(allMachines);
   useInboxWidget();
   const pane = snapshot?.panes.find((item) => item.pane_id === selectedPaneId);
   const tabTitle = pane && !inboxShown ? tabPaneTitle(pane) : null;

@@ -9,6 +9,7 @@ import { inboxStateWord } from "../../lib/inboxRow.ts";
 import { DETACHED, usePaneBranch } from "../../lib/paneBranch.ts";
 import { sidebarPinKey } from "../../lib/sidebarPins.ts";
 import { useSettings } from "../../lib/settings.ts";
+import { useSpeaksReplies } from "../voice/speakReplies.tsx";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
 import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
 import { moodOf, speciesOf } from "./Pet.tsx";
@@ -331,7 +332,8 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
   const group = groupOf(row);
   const name = title(row);
   const ago = entry.pane.changed_at === undefined || plan.cellW < 90 ? null : since(now - entry.pane.changed_at);
-  const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t)].filter(Boolean);
+  const speaks = useSpeaksReplies(keyOf(row));
+  const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t), speaks ? t("Speaks replies") : null].filter(Boolean);
   const pets: Intern[] = interns.map((intern) => ({
     key: keyOf(intern), species: speciesOf(intern.entry.canonicalAgent ?? intern.entry.pane.agent), mood: moodOf(groupOf(intern)),
     label: `${title(intern)} · ${online ? inboxStateWord(groupOf(intern), t) : t("Offline")}`, selected: intern.machine.id === selectedPane.machineId && intern.entry.pane.pane_id === selectedPane.paneId,
@@ -339,7 +341,7 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
     onMenu: (anchor, point) => onMenu(intern, anchor, point),
   }));
   return <OfficeDesk plan={plan} at={at} species={speciesOf(entry.canonicalAgent ?? entry.pane.agent)} mood={moodOf(group)} done={online && group === "done"}
-    plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch}
+    plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch} speaks={speaks}
     interns={pets} online={online} selected={selected} label={words.join(" · ")} tooltip={words.join("\n")}
     data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={() => onSelect(machine.id, entry.pane.pane_id)}
     press={{ onMenu: (anchor, point) => onMenu(row, anchor, point), onDrag: online ? onDrag : undefined }} dragging={dragging} />;
