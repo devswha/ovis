@@ -450,6 +450,55 @@ describe("events", () => {
     ]);
     expect(JSON.stringify(seen)).not.toContain("2+2");
   });
+  /** the next event of `type`, told with no further call to the driver, or a failure after 2 s */
+  const next = (type: string) => {
+    let off = () => {}, timer: ReturnType<typeof setTimeout> | undefined;
+    const told = new Promise<any>(resolve => { off = events.listen(event => { if (event.type === type) resolve(event); }); });
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no ${type} was told`)), 2_000); });
+    return Promise.race([told, late]).finally(() => { off(); clearTimeout(timer); });
+  };
+  it("tell a turn's end the hook told after hc already rested, with no further report from hc", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "what is 2+2?" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    // recorded on OmO 5.1.90: its idle report reached hc 10-20 ms before its agent_end, and a background job kept the
+    // session quiet afterwards, so no report of hc's came to end the turn for minutes
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    const ended = next("turn_ended");
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.1`, stop_reason: "end_turn", end_from: "hook", turn_end: "strong" });
+  });
+  it("keep a turn the agent began by itself as its own: told, ended by its hook, answered in its own words, and nothing sent into it", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "start a background job" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null }); driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    expect(row.turns[0]!.end).toBe("end_turn");
+    // the job's end wakes the agent, which begins a turn no one sent
+    const started = next("turn_started");
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    expect(await started).toMatchObject({ turn_id: `${row.id}.2` });
+    expect(await driver.send(row, { task: "next" })).toMatchObject({ error: { code: "busy" } });
+    expect(core.sent).toHaveLength(1);
+    core.report(row.terminal, "working", 1);
+    await driver.observe(row);
+    turns = [user("start a background job", now - 1), said("STARTED"), { ...said("DONE"), ts: new Date(now + 5).toISOString() }];
+    const ended = next("turn_ended");
+    core.report(row.terminal, "idle", 2);
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.2`, end_from: "hook", turn_end: "strong" });
+    expect(await driver.result(row, `${row.id}.2`)).toMatchObject({ final_message: { text: "DONE" } });
+    mode = "default";
+    expect(await driver.send(row, { task: "next" })).toMatchObject({ kind: "accepted", turn_id: `${row.id}.3` });
+  });
+  it("keep no turn of its own for a child a person holds", async () => {
+    const row = await opened();
+    driver.personTyped(row.terminal);
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    expect(row.turns).toEqual([]);
+  });
 });
 
 /**
