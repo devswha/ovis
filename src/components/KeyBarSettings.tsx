@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, FoldVertical, GripVertical, Keyboard, Paperclip, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronUp, FoldVertical, GripVertical, Hand, History, Keyboard, MessageSquareText, Move, Paperclip, Plus, TextQuote, Vibrate, X } from "lucide-react";
 
 import "./KeyBarSettings.css";
 
-import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_ITEMS_MAX, KEY_BAR_KEYS, keyBarInputSequence, keyBarItemId, keyBarItemLabel, type KeyBarItem } from "../lib/keyBar.ts";
+import { chooseKeyBarLayout, DEFAULT_KEY_BAR_ITEMS, isKeyBarText, KEY_BAR_ITEMS_MAX, KEY_BAR_KEYS, KEY_BAR_LABEL_MAX, KEY_BAR_LEAN_ITEMS, KEY_BAR_PANELS, KEY_BAR_STEPS_MAX, KEY_BAR_TEXT_MAX, keyBarInputSequence, keyBarItemId, keyBarItemLabel, keyBarLabel, keyBarLayoutOf, type KeyBarItem, type KeyBarLayout, type KeyBarPanel, type KeyBarStep } from "../lib/keyBar.ts";
 import { NO_STICKY_MODIFIERS, type StickyModifiers } from "../lib/keys.ts";
-import { useSettings } from "../lib/settings.ts";
+import { loadSettings, useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { edgeScrollStep, rowAt } from "../lib/touchReorder.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -25,11 +25,61 @@ function PhonePreview({ keyboard, bar }: { keyboard: boolean; bar: "keys" | "fol
   );
 }
 
+const LAYOUT_PREVIEW_CAPS = 12;
+
+/** a layout's keys as tiny caps, the way the bar draws them */
+function LayoutPreview({ items }: { items: readonly KeyBarItem[] }) {
+  return (
+    <span className="key-bar-layout-preview" aria-hidden="true">
+      {items.slice(0, LAYOUT_PREVIEW_CAPS).map((item) => (
+        <span className="key-bar-layout-cap" key={keyBarItemId(item)}>
+          {item.type === "panel" ? item.panel === "arrows" ? <Move /> : item.panel === "replies" ? <TextQuote /> : <History /> : keyBarItemLabel(item)}
+        </span>
+      ))}
+      {items.length > LAYOUT_PREVIEW_CAPS && <span className="key-bar-layout-cap">…</span>}
+    </span>
+  );
+}
+
+/** Settings → Terminal's key bar layouts: Lean, All keys, or the custom bar the editor holds */
+export function KeyBarLayouts({ onEdit }: { onEdit: () => void }) {
+  const t = useT();
+  const { settings, update } = useSettings();
+  const current = keyBarLayoutOf(settings.keyBarItems);
+  const customItems = current === "custom" ? settings.keyBarItems : settings.keyBarCustomItems;
+  const choose = (layout: KeyBarLayout): void => {
+    if (layout === "custom" && customItems === null) {
+      onEdit();
+      return;
+    }
+    // from what is stored now: another tab may have saved a custom bar since this one rendered
+    const stored = loadSettings();
+    if (layout !== keyBarLayoutOf(stored.keyBarItems)) update(chooseKeyBarLayout(layout, stored.keyBarItems, stored.keyBarCustomItems));
+  };
+  const layouts: { value: KeyBarLayout; name: string; items: readonly KeyBarItem[] | null }[] = [
+    { value: "lean", name: t("Lean|key bar layout"), items: KEY_BAR_LEAN_ITEMS },
+    { value: "full", name: t("All keys|key bar layout"), items: DEFAULT_KEY_BAR_ITEMS },
+    { value: "custom", name: t("Custom|key bar layout"), items: customItems },
+  ];
+  return (
+    <div className="key-bar-layouts" role="group" aria-label={t("Key bar layout")}>
+      {layouts.map((layout) => (
+        <button type="button" className="key-bar-layout" key={layout.value} aria-pressed={current === layout.value} onClick={() => choose(layout.value)}>
+          <span className="key-bar-layout-name">{layout.name}</span>
+          {layout.items === null ? <span className="key-bar-layout-hint">{t("Edit key bar")}</span> : <LayoutPreview items={layout.items} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function KeyBarToggles() {
   const t = useT();
   const { settings, update } = useSettings();
   const touch = useMediaQuery("(pointer: coarse)");
   if (!touch) return null;
+  // iOS has no vibration for a web page: the row is offered where it can work
+  const vibrates = typeof navigator.vibrate === "function";
   return (
     <SettingsBare.Provider value={true}>
       <SettingsGroup>
@@ -42,6 +92,15 @@ export function KeyBarToggles() {
         <SettingsRow label={t("Attach files button")} description={t("Adds a button that picks files on this device, uploads them to the PC and puts their paths in the terminal. It sits in the input line, or in the key bar while you type directly.")} icon={Paperclip} reset={["terminalAttachButton"]}>
           <Toggle label={t("Attach files button")} checked={settings.terminalAttachButton} onChange={(terminalAttachButton) => update({ terminalAttachButton })} />
         </SettingsRow>
+        <SettingsRow label={t("Keys over the keyboard in Chat")} description={t("While you type in Chat, a row of Esc, Tab, arrows and Enter sits over the keyboard, to pick from an agent's menu or stop it without going to the terminal.")} icon={MessageSquareText} reset={["chatKeyRow"]}>
+          <Toggle label={t("Keys over the keyboard in Chat")} checked={settings.chatKeyRow} onChange={(chatKeyRow) => update({ chatKeyRow })} />
+        </SettingsRow>
+        <SettingsRow label={t("Double-tap the terminal to paste")} description={t("Two quick taps anywhere on the terminal paste, like the key bar's Paste key.")} icon={Hand} reset={["terminalDoubleTapPaste"]}>
+          <Toggle label={t("Double-tap the terminal to paste")} checked={settings.terminalDoubleTapPaste} onChange={(terminalDoubleTapPaste) => update({ terminalDoubleTapPaste })} />
+        </SettingsRow>
+        {vibrates && <SettingsRow label={t("Vibrate on key press")} description={t("A short buzz on each key bar key.")} icon={Vibrate} reset={["keyBarHaptics"]}>
+          <Toggle label={t("Vibrate on key press")} checked={settings.keyBarHaptics} onChange={(keyBarHaptics) => update({ keyBarHaptics })} />
+        </SettingsRow>}
       </SettingsGroup>
     </SettingsBare.Provider>
   );
@@ -49,6 +108,7 @@ export function KeyBarToggles() {
 
 export function KeyBarSettings() {
   const t = useT();
+  const panelName = (panel: KeyBarPanel): string => panel === "arrows" ? t("Arrow pad") : panel === "replies" ? t("Quick replies") : t("History");
   const { settings, update } = useSettings();
   const items = settings.keyBarItems;
   const ids = new Set(items.map(keyBarItemId));
@@ -58,6 +118,12 @@ export function KeyBarSettings() {
   const [comboKey, setComboKey] = useState<string>("ArrowLeft");
   const [character, setCharacter] = useState("");
   const [comboModifiers, setComboModifiers] = useState<StickyModifiers>(NO_STICKY_MODIFIERS);
+  // the keys a sequence sends before the one being chosen (Ctrl+B, then T)
+  const [chain, setChain] = useState<KeyBarStep[]>([]);
+  const [comboLabel, setComboLabel] = useState("");
+  const [textLabel, setTextLabel] = useState("");
+  const [text, setText] = useState("");
+  const [textEnter, setTextEnter] = useState(true);
   const full = items.length >= KEY_BAR_ITEMS_MAX;
   const listRef = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
@@ -170,21 +236,43 @@ export function KeyBarSettings() {
 
   const base = comboKey === CHARACTER_KEY ? character : comboKey;
   const characterValid = comboKey !== CHARACTER_KEY || ([...character].length === 1 && keyBarInputSequence(character, false) !== null);
-  const combo: KeyBarItem = { type: "key", key: base, modifiers: comboModifiers };
+  const step: KeyBarStep = { key: base, modifiers: comboModifiers };
+  const label = keyBarLabel(comboLabel);
+  const combo: KeyBarItem = chain.length === 0 ? { type: "key", ...step, ...(label ? { label } : {}) } : { type: "steps", steps: [...chain, step], ...(label ? { label } : {}) };
   const comboExists = characterValid && ids.has(keyBarItemId(combo));
+  const chainFull = chain.length + 1 >= KEY_BAR_STEPS_MAX;
+  const addCombo = (): void => {
+    add(combo);
+    setChain([]);
+    setComboLabel("");
+  };
+  const textLabelValue = keyBarLabel(textLabel);
+  const textItem: KeyBarItem = { type: "text", text, enter: textEnter, ...(textLabelValue ? { label: textLabelValue } : {}) };
+  const textValid = isKeyBarText(text);
+  const textExists = textValid && ids.has(keyBarItemId(textItem));
+  const addText = (): void => {
+    add(textItem);
+    setText("");
+    setTextLabel("");
+  };
+  const thenKey = (): void => {
+    setChain((current) => [...current, step]);
+    setComboModifiers(NO_STICKY_MODIFIERS);
+    setCharacter("");
+  };
 
   return (
     <div className="key-bar-settings">
       <KeyBarToggles />
-      <p className="settings-hint">{t("Choose the keys and their order under the terminal. The keyboard mode button stays first.")}</p>
+      <p className="settings-hint">{t("Choose the keys and their order under the terminal. Swipe the bar sideways to reach them all; the mic and the keyboard key stay at its right end.")}</p>
       <ol ref={listRef} className="key-bar-settings-list" aria-label={t("Key bar keys")}>
         {items.map((item, index) => {
-          const name = keyBarItemLabel(item);
+          const name = item.type === "panel" ? panelName(item.panel) : keyBarItemLabel(item);
           return (
             <li className={`key-bar-settings-row${drag?.from === index ? " is-dragging" : ""}${drag?.to === index && drag.from !== index ? drag.from > index ? " drop-before" : " drop-after" : ""}`} key={keyBarItemId(item)}>
               <span className="key-bar-settings-handle" aria-hidden="true" title={t("Drag to reorder")}><GripVertical aria-hidden="true" /></span>
               <span className="key-bar-settings-cap" title={name}>{name}</span>
-              <span className="key-bar-settings-kind">{item.type === "modifier" ? t("Held modifier") : item.modifiers ? t("Saved combination") : null}</span>
+              <span className="key-bar-settings-kind">{item.type === "modifier" ? t("Held modifier") : item.type === "panel" ? t("Opens a panel") : item.type === "steps" ? t("Key sequence") : item.type === "text" ? item.enter ? t("Sends a line") : t("Types text") : item.modifiers ? t("Saved combination") : null}</span>
               <span className="key-bar-settings-actions">
                 <button type="button" className="icon-button" disabled={index === 0} aria-label={t("Move {name} up", { name })} title={t("Move {name} up", { name })} onClick={() => move(index, -1)}><ChevronUp aria-hidden="true" /></button>
                 <button type="button" className="icon-button" disabled={index === items.length - 1} aria-label={t("Move {name} down", { name })} title={t("Move {name} down", { name })} onClick={() => move(index, 1)}><ChevronDown aria-hidden="true" /></button>
@@ -213,6 +301,14 @@ export function KeyBarSettings() {
           return <button type="button" className="key-bar-settings-modifier" key={modifier} aria-pressed={present} disabled={full && !present} onClick={() => present ? update({ keyBarItems: items.filter((current) => keyBarItemId(current) !== keyBarItemId(item)) }) : add(item)}>{MODIFIER_CAPS[modifier]}</button>;
         })}
       </div>
+      <div className="key-bar-settings-modifiers" role="group" aria-label={t("Panel keys")}>
+        <span className="settings-label key-bar-settings-modifier-label">{t("Panel keys")}</span>
+        {KEY_BAR_PANELS.map((panel) => {
+          const item: KeyBarItem = { type: "panel", panel };
+          const present = ids.has(keyBarItemId(item));
+          return <button type="button" className="key-bar-settings-modifier" key={panel} aria-pressed={present} disabled={full && !present} onClick={() => present ? update({ keyBarItems: items.filter((current) => keyBarItemId(current) !== keyBarItemId(item)) }) : add(item)}>{panelName(panel)}</button>;
+        })}
+      </div>
       <div className="key-bar-settings-combo">
         <span className="settings-label">{t("Custom combination")}</span>
         <p className="settings-hint">{t("Saved combinations use only the selected modifiers. Other keys use held modifiers.")}</p>
@@ -228,15 +324,41 @@ export function KeyBarSettings() {
             <span className="settings-label">{t("Character")}</span>
             <input className="input" value={character} maxLength={2} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(event) => setCharacter(event.target.value)} />
           </label>}
+          <label className="key-bar-settings-field">
+            <span className="settings-label">{t("Key name (optional)")}</span>
+            <input className="input" value={comboLabel} maxLength={KEY_BAR_LABEL_MAX} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(event) => setComboLabel(event.target.value)} />
+          </label>
         </div>
         <div className="key-bar-settings-modifiers" role="group" aria-label={t("Combination modifiers")}>
           {MODIFIERS.map((modifier) => <button type="button" className="key-bar-settings-modifier" key={modifier} aria-pressed={comboModifiers[modifier]} onClick={() => setComboModifiers((current) => ({ ...current, [modifier]: !current[modifier] }))}>{MODIFIER_CAPS[modifier]}</button>)}
         </div>
         <div className="key-bar-settings-combo-actions">
           <span className="key-bar-settings-preview" aria-live="polite">{characterValid ? keyBarItemLabel(combo) : t("Enter one character.")}</span>
-          <button type="button" className="btn" disabled={full || !characterValid || base === "" || comboExists} onClick={() => add(combo)}><Plus aria-hidden="true" />{t("Add combination")}</button>
+          {chain.length > 0 && <button type="button" className="icon-button" aria-label={t("Start the sequence again")} title={t("Start the sequence again")} onClick={() => setChain([])}><X aria-hidden="true" /></button>}
+          <button type="button" className="btn btn-ghost" disabled={chainFull || !characterValid || base === ""} onClick={thenKey}><Plus aria-hidden="true" />{t("Then another key")}</button>
+          <button type="button" className="btn" disabled={full || !characterValid || base === "" || comboExists} onClick={addCombo}><Plus aria-hidden="true" />{t("Add combination")}</button>
         </div>
         {comboExists && <p className="settings-hint">{t("Already added")}</p>}
+      </div>
+      <div className="key-bar-settings-combo">
+        <span className="settings-label">{t("Text key")}</span>
+        <p className="settings-hint">{t("A key that types your text, such as a command you use often.")}</p>
+        <div className="key-bar-settings-combo-key">
+          <label className="key-bar-settings-field">
+            <span className="settings-label">{t("Text to type")}</span>
+            <input className="input" value={text} maxLength={KEY_BAR_TEXT_MAX} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(event) => setText(event.target.value)} />
+          </label>
+          <label className="key-bar-settings-field">
+            <span className="settings-label">{t("Key name (optional)")}</span>
+            <input className="input" value={textLabel} maxLength={KEY_BAR_LABEL_MAX} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(event) => setTextLabel(event.target.value)} />
+          </label>
+        </div>
+        <div className="key-bar-settings-combo-actions">
+          <Toggle label={t("Press Enter after it")} checked={textEnter} onChange={setTextEnter} />
+          <span className="settings-label key-bar-settings-enter" aria-hidden="true">{t("Press Enter after it")}</span>
+          <button type="button" className="btn" disabled={full || !textValid || textExists} onClick={addText}><Plus aria-hidden="true" />{t("Add text key")}</button>
+        </div>
+        {textExists && <p className="settings-hint">{t("Already added")}</p>}
       </div>
       <button type="button" className="btn btn-ghost key-bar-settings-restore" onClick={() => update({ keyBarItems: [...DEFAULT_KEY_BAR_ITEMS] })}>{t("Restore defaults")}</button>
     </div>
