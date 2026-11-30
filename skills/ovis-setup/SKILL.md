@@ -105,7 +105,7 @@ already in the account, tell them the invite stays unused and runs out by itself
    your file-writing tool (never `echo`, `printf` or a heredoc in a shell command):
    `install -m 600 /dev/null ~/.ovis-invite`, then check `ls -l ~/.ovis-invite` reads `-rw-------`.
    On Windows write `$HOME\.ovis-invite` (the profile folder is the person's own). If the person gave you a
-   file that holds the invite, use its path instead.
+   file that holds the invite, use its path in place of `~/.ovis-invite` below.
 2. **Install and join**, in the background as in step 3, with `--join-file "$HOME/.ovis-invite" --account
    <id>` in place of `--add --account <id>` (Windows: `-JoinFile $HOME\.ovis-invite -Account <id>` in place
    of `-Add -Account <id>`). The PC joins with no sign-in.
@@ -115,9 +115,10 @@ already in the account, tell them the invite stays unused and runs out by itself
      to step 4.
    - Anything else: [When it fails](#when-it-fails). An invite that cannot work (used, expired, refused):
      do not ask for a new one; add the PC with step 3 instead.
-3. **Delete the invite file** (`rm -f ~/.ovis-invite`; Windows `Remove-Item $HOME\.ovis-invite`) once the PC
-   is in the account, or once the invite cannot work any more (used, refused, or 15 minutes gone). Keep it
-   only to run the same line again within those 15 minutes.
+3. **Delete the invite file you wrote** (`rm -f ~/.ovis-invite`; Windows `Remove-Item $HOME\.ovis-invite`)
+   once the PC is in the account, or once the invite cannot work any more (used, refused, or 15 minutes
+   gone). Keep it only to run the same line again within those 15 minutes. A file the person gave you is
+   theirs: leave it, and tell them it can be deleted.
 
 ## When it fails
 
