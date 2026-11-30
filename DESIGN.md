@@ -5915,12 +5915,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   order, with at most 64 waiting: a fast flick that derived up to 24 reports in one frame now spreads
   them over the next few. Queued steps are discarded if the pane, attach, input role or scroll
   route changes. The terminal counts queue overflow in `data-touch-wheel-dropped`.
-  The normal three-row step matches herdr's default. On herdr-core, for a mouse-reporting Codex
-  pane on the alternate screen, or for a fullscreen Claude Code pane with mouse reporting, one row
-  of touch travel sends one report to the app instead. herdr's attach is on the alternate screen
-  with mouse reporting whatever the pane runs, so there every pane keeps the three-row step. The same wheel input reaches their
-  desktop TUIs. Other applications keep their existing step.
-  The frame limit and cancellation still apply to that touch path. A new
+  The normal three-row step matches herdr's default. On herdr-core, a Codex or Claude Code pane on
+  the alternate screen with mouse reporting gets one report per row of touch travel instead: both
+  scroll their transcript one row a report, so the three-row step moved the text a third as far as
+  the finger, a row every 51 px. herdr's attach is on the alternate screen with mouse reporting
+  whatever the pane runs, so there every pane keeps the three-row step, as do other apps. A new
   touch (a second finger anywhere on the page too), a key typed in the terminal, the key bar or the
   input line, a disconnect, another pane, a role acknowledgement, an attach held or released and
   unmount all drop what is left of the swipe, queued reports and unsent travel alike, and each
