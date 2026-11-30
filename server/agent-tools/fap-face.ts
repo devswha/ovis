@@ -10,7 +10,9 @@ import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
  */
 type Json = Record<string, unknown>;
 /** The caller's own child at a session, as a thread view names it. */
-export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string }
+export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string;
+  /** the turn ids of its messages still queued, oldest first */
+  readonly queued?: readonly string[] }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json): Promise<Json>;
@@ -32,6 +34,12 @@ export interface FacePort {
   wire?(harness: string, wire: unknown): string | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
+  /** the turn id a queued turn id of the caller's own child was sent as; null while it waits, or for any other id */
+  sentAs?(session: string, turn: string): string | null;
+  /** why a queued turn of the caller's own child was never sent, or null */
+  refusedQueued?(session: string, turn: string): string | null;
+  /** the caller's own running child of a harness on this PC, whose agent can tell its models; null when there is none */
+  childrenOf?(harness: string): string[];
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -44,6 +52,8 @@ const body = (reply: Json): Json => { const { contract: _contract, kind: _kind, 
 const STATUS: Readonly<Record<string, string>> = { end_turn: "success", cancelled: "interrupted" };
 const statusOf = (stop: unknown) => STATUS[String(stop)] ?? "error";
 const WORKING = new Set(["working", "waiting_human", "waiting_parent"]);
+/** a child's pinned mode as the spec's preset: the write mode is full-access, a preset's own mode is that preset */
+const presetOf = (mode: SessionRef["mode"]) => mode === "write" ? "full-access" : mode === "accept-edits" || mode === "auto" ? mode : "read-only";
 const iso = (ms: number) => new Date(ms).toISOString();
 
 function threadView(session: string, ref: Partial<SessionRef> | null, state: SessionState | null, child: FaceChild | null, last?: Json): Json {
@@ -51,11 +61,12 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
   return {
     thread: session, name: child?.name ?? session, harness,
     status: !state ? "idle" : state.state === "gone" ? "archived" : WORKING.has(state.state) ? "running" : "idle",
-    model: child?.model || "default", permission_preset: child?.preset ?? ((ref?.mode ?? child?.ref.mode) === "write" ? "full-access" : "read-only"),
-    turns: state?.turn ?? 0, queued: 0,
+    model: child?.model || "default", permission_preset: child?.preset ?? presetOf(ref?.mode ?? child?.ref.mode),
+    turns: state?.turn ?? 0, queued: child?.queued?.length ?? 0,
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
-    ovis: { session: child?.ref ?? ref, state },
+    // the spec's read-only declines every ask; Ovis's ordinary mode asks a person, so the mode itself is told here
+    ovis: { session: child?.ref ?? ref, state, mode: child?.preset ?? ref?.mode ?? child?.ref.mode ?? "ordinary" },
   };
 }
 
@@ -105,7 +116,7 @@ export function faceCalls(verbs: readonly string[]): FapCallName[] {
   if (has("send")) names.push("thread_send", "thread_rename");
   if (has("interrupt")) names.push("thread_interrupt");
   if (has("close")) names.push("thread_close");
-  if (has("model")) names.push("thread_set_model", "thread_set_reasoning");
+  if (has("model")) names.push("models", "thread_set_model", "thread_set_reasoning");
   if (has("report")) names.push("ovis_report");
   if (has("claim")) names.push("ovis_claim");
   return names;
@@ -131,7 +142,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         const caps = isRecord(h.capabilities) ? h.capabilities : {};
         const fap = isRecord(h.fap) ? h.fap : null;
         return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
-          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: false, usage: fap?.usage ?? "none", presets: fap ? PRESETS : ["read-only"], reasoning: fap ? LEVELS : [],
+          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : Array.isArray(h.presets) ? h.presets : ["read-only"], reasoning: fap ? LEVELS : [],
             models: fap ? "free" : "listed", placement: "local",
             live_reconfigure: caps.model_switch === "session" },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
@@ -146,23 +157,24 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
     }
     case "thread_create": {
       const preset = params.permission_preset;
-      // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment
+      // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment; a terminal
+      // child's launch pins the agent's own mode for accept-edits and auto, where its harness lists them
       const native = port.wire?.(String(params.harness), params.wire) === "fap";
-      if (!native && (preset === "auto" || preset === "accept-edits")) {
-        return fail("unsupported", `Ovis offers no ${String(preset)} preset.`, "Leave permission_preset out (read-only: the harness's ordinary mode, which asks a person), or ask full-access as a lead agent.");
-      }
+      const ownMode = !native && (preset === "auto" || preset === "accept-edits");
       // a retry under the same key finds the thread it made, which already has the name
       if (typeof params.name === "string" && params.idempotency_key === undefined && port.named(params.name)) return fail("name_conflict", "That name already names a thread or session.", "Pick another name, or address that thread.");
       // a model or level asked for is set before the first prompt, so that prompt runs on it
       const settings = !native && (params.model !== undefined || params.reasoning !== undefined);
       const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
+      const forkFrom = typeof params.fork_from === "string" ? port.resolve(params.fork_from) : null;
+      if (isFailure(forkFrom)) return forkFrom;
       const r = await port.exec("open", {
         harness: params.harness,
         ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && !settings && { task: params.prompt }),
-        ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }),
+        ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }), ...(forkFrom !== null && { fork_from: forkFrom }),
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
-          : preset === "full-access" && { mode: "write" },
+          : preset === "full-access" ? { mode: "write" } : ownMode && { permission_preset: preset },
       });
       if (refused(r)) return fromRefusal(r);
       const ref = isRecord(r.session) ? r.session as unknown as SessionRef : null;
@@ -199,10 +211,11 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const message = String(params.message);
       if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) return fail("message_too_large", `The message is ${Buffer.byteLength(message)} bytes; the limit is ${MAX_MESSAGE_BYTES}.`, "Write the long part to a file and name the file in the message.");
-      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(params.delivery === "steer" && { delivery: "steer" }) });
+      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), delivery: params.delivery ?? "auto" });
       if (refused(r)) return fromRefusal(r);
-      // the delivery is what the agent confirmed, not what was asked
-      return ok(receipt(port, session, String(r.turn_id), r.delivery === "steer" ? "steer" : "new_turn", { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
+      // the delivery is what the agent confirmed, or that the message waits behind the running turn; not what was asked
+      const delivery = r.delivery === "steer" || r.delivery === "follow_up" ? r.delivery : "new_turn";
+      return ok(receipt(port, session, String(r.turn_id), delivery, { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
     }
     case "thread_read": {
       const waitS = typeof params.wait_ms === "number" ? Math.min(WAIT_S, Math.ceil(params.wait_ms / 1000)) : undefined;
@@ -212,17 +225,29 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         return refused(r) ? fromRefusal(r) : ok({ thread: session, ovis: { kind: r.kind, ...body(r) } });
       }
       const began = Date.now();
+      const child = port.child(session);
+      // a turn still waiting in the queue has no result yet: it reads as queued; one that was never sent reads as its error
+      if (typeof params.turn === "string" && child?.queued?.includes(params.turn)) {
+        return ok({ address: session, thread: threadView(session, null, null, child, { turn_id: params.turn, status: "queued" }), items: [], truncated: false, turn: { turn_id: params.turn, status: "queued" } });
+      }
+      const refusedWhy = typeof params.turn === "string" ? port.refusedQueued?.(session, params.turn) ?? null : null;
+      if (refusedWhy !== null) {
+        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
+        return ok({ address: session, thread: threadView(session, null, null, child, turn), items: [], truncated: false, turn });
+      }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
       if (refused(state)) return fromRefusal(state);
       const now = isRecord(state.state) ? state.state as unknown as SessionState : null;
       // a person's own pane offers no result, and a child waiting on a card shows no text (G8): both read as none
       const result = await port.exec("read", { session, what: "result", ...(params.turn !== undefined && { turn: params.turn }) });
       const transcript = await port.exec("read", { session, what: "transcript", ...(params.cursor !== undefined && { cursor: params.cursor }) });
-      const child = port.child(session);
       const ref = child ? null : (await port.exec("ls", {})).sessions;
       const found = Array.isArray(ref) ? ref.filter(isRecord).find(row => row.address === session) as Partial<SessionRef> | undefined : undefined;
-      const turn = result.kind === "result" ? turnView(result, typeof result.turn_id === "string" ? port.files(session, result.turn_id) : null)
+      const viewed = result.kind === "result" ? turnView(result, typeof result.turn_id === "string" ? port.files(session, result.turn_id) : null)
         : now && WORKING.has(now.state) ? { status: "running" } : undefined;
+      // a queued turn id keeps naming its turn after it ran; the id it was sent as is under ovis
+      const sentAs = typeof params.turn === "string" ? port.sentAs?.(session, params.turn) ?? null : null;
+      const turn = viewed && sentAs ? { ...viewed, turn_id: params.turn, ...port.files(session, String(params.turn)), ovis: { ...(isRecord(viewed.ovis) ? viewed.ovis : {}), sent_as: sentAs } } : viewed;
       const items = transcript.kind === "transcript" && Array.isArray(transcript.items) ? transcript.items.filter(isRecord).map((item, seq) => {
         const text = isRecord(item.text) ? item.text : {};
         const role = item.type === "user_message_chunk" ? "user" : String(item.type).startsWith("tool_call") ? "tool" : "assistant";
@@ -251,6 +276,20 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (typeof params.name !== "string") return fail("invalid_arguments", "name is required.");
       const named = port.rename(session, params.name);
       return named ?? ok({ thread: session, name: params.name });
+    }
+    case "models": {
+      // Ovis learns a harness's models from its running agent, never from a list of its own
+      const harness = String(params.harness), candidates = port.childrenOf?.(harness) ?? [];
+      const unlisted = (why: string) => fail("unsupported", why, "Create a thread with this harness, then call models again; thread_create also takes the model name as is.", { reason: "models_unlisted", harness });
+      if (candidates.length === 0) return unlisted("Ovis reads a harness's models from a running agent, and you run no child of this harness here.");
+      // the newest child first; one that ended or offers nothing gives way to the next
+      for (const from of candidates) {
+        const r = await port.exec("model", { session: from });
+        if (refused(r) || !Array.isArray(r.models)) continue;
+        const current = isRecord(r.current) && typeof r.current.model === "string" ? r.current.model : undefined;
+        return ok({ harness, ...(current && { default: current }), models: r.models.filter(isRecord).map(m => ({ id: m.id, label: m.label ?? m.id })), ovis: { from_thread: from, via: r.via ?? null } });
+      }
+      return unlisted("No running agent of this harness offers models to pick.");
     }
     case "thread_set_model": {
       const model = typeof params.provider === "string" ? `${params.provider}/${String(params.model)}` : String(params.model);
@@ -326,6 +365,12 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
     // read once the stream listens, so no end falls between the two: the turn that already ended, or the thread at rest
     const check = async () => {
       if (!thread) return;
+      // a queued turn that was never sent has ended already, as an error
+      if (turn && port.refusedQueued?.(thread, turn) != null) {
+        write(eventLine({ kind: "event", type: "turn_ended", session: thread, turn_id: turn, stop_reason: "refused" }));
+        ended(turn);
+        return;
+      }
       const r = await port.exec("read", { session: thread, what: turn ? "result" : "state", ...(turn && { turn }) });
       if (done) return;
       const state = isRecord(r.state) ? r.state : null;
@@ -347,7 +392,8 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
       }
       if (l.kind !== "event" || l.session !== thread || typeof l.seq === "number" && l.seq <= since) return;
       const state = isRecord(l.state) ? l.state : null;
-      if (l.type === "turn_ended" && (!turn || l.turn_id === turn)) ended(String(l.turn_id));
+      // a queued turn ends under the turn id it was sent as, or under its own when it could not be sent
+      if (l.type === "turn_ended" && (!turn || l.turn_id === turn || l.turn_id === port.sentAs?.(thread ?? "", turn))) ended(String(l.turn_id));
       else if (l.type === "session_closed") idle();
       else if (l.type === "state" && (waits(state) || !turn && state && state.state !== "working")) idle(state);
     }, stop.signal);
