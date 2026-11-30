@@ -562,7 +562,7 @@ describe("a Codex child on its own server", () => {
     strictRow.schema = row.schema;
     await driver.send(strictRow, { task: "again", key: "k2" });
     server.serving = false;
-    expect(await driver.send(strictRow, { task: "again", key: "k2" })).not.toMatchObject({ error: { code: "bad_request" } });
+    expect(await driver.send(strictRow, { task: "again", key: "k2" })).toMatchObject({ kind: "accepted", duplicate: true, turn_id: `${strictRow.id}.1` });
   });
   it("ends a turn the server said failed as unknown", async () => {
     const row = await codex();

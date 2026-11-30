@@ -168,6 +168,17 @@ export function structuredAnswer(schema: Json, answer: string | null): { output:
   return broken ? { error: `The answer's last JSON block does not match the schema: ${broken}.` } : { output };
 }
 
+/**
+ * A finished turn's structured outcome from its final message, and whether it may be kept with the turn: only an answer
+ * that was there is kept. One not read yet (the agent's transcript still being written) is an error for this read alone,
+ * so a later read that finds the answer checks it.
+ */
+export function structuredOutcome(schema: Json, message: { text?: unknown; truncated?: unknown } | null): { outcome: { output: unknown } | { error: string }; keep: boolean } {
+  if (message?.truncated === true) return { outcome: { error: "The answer is longer than Ovis keeps, so its JSON block was not checked." }, keep: true };
+  const text = typeof message?.text === "string" ? message.text : null;
+  return { outcome: structuredAnswer(schema, text), keep: text !== null };
+}
+
 /** The one line a prompt carries for an agent that does not enforce the schema itself (FAP `prompted`). */
 export const schemaPrompt = (task: string, schema: Json) =>
   `${task} (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(schema)})`;

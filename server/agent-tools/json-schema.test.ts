@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { schemaProblem, schemaPrompt, strictProblem, structuredAnswer, violation } from "./json-schema.ts";
+import { schemaProblem, schemaPrompt, strictProblem, structuredAnswer, structuredOutcome, violation } from "./json-schema.ts";
 
 const verdict = { type: "object", properties: { ok: { type: "boolean" }, count: { type: "integer", minimum: 0 } }, required: ["ok", "count"], additionalProperties: false };
 
@@ -69,6 +69,11 @@ it("reads the real agents' answers as recorded, and refuses up front the schema 
   expect(strictProblem(live.schema)).toBeNull();
   expect(live.codex_native.loose.turn_status).toBe("failed");
   expect(strictProblem(live.codex_native.loose.schema)).toEqual({ path: "$.additionalProperties", needs: "false on every object" });
+});
+it("keeps a turn's outcome only once its answer was there, so a later read of an answer still being written checks it", () => {
+  expect(structuredOutcome(verdict, null)).toEqual({ outcome: { error: "The answer holds no JSON block." }, keep: false });
+  expect(structuredOutcome(verdict, { text: '```json\n{"ok":true,"count":1}\n```' })).toEqual({ outcome: { output: { ok: true, count: 1 } }, keep: true });
+  expect(structuredOutcome(verdict, { text: "x", truncated: true })).toEqual({ outcome: { error: expect.stringContaining("longer than Ovis keeps") }, keep: true });
 });
 it("asks for the block on the prompt's own line", () => {
   expect(schemaPrompt("Rate it.", verdict)).not.toContain("\n");

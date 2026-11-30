@@ -23,7 +23,7 @@ import { PANE_RUN, PEER_RUN, RunStore, type Run } from "./runs.ts";
 import { cardShows, crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
 import { RemoteDriver } from "./drivers/remote.ts";
 import { terminalWire } from "../../shared/agent-descriptions.ts";
-import { schemaPrompt, schemaProblem, strictProblem, structuredAnswer } from "./json-schema.ts";
+import { schemaPrompt, schemaProblem, strictProblem, structuredOutcome } from "./json-schema.ts";
 import { pcServerId } from "../../shared/machines.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
 import { validArgs } from "./guards.ts";
@@ -800,10 +800,9 @@ export class AgentToolHub {
     const entry = row.turns.find(t => `${row.id}.${t.n}` === result.turn_id);
     let structured = entry?.structured;
     if (!structured) {
-      const message = isRecord(result.final_message) ? result.final_message : null;
-      structured = message?.truncated === true ? { error: "The answer is longer than Ovis keeps, so its JSON block was not checked." }
-        : structuredAnswer(row.schema, typeof message?.text === "string" ? message.text : null);
-      if (entry) { entry.structured = structured; this.ledger.save(); }
+      const { outcome, keep } = structuredOutcome(row.schema, isRecord(result.final_message) ? result.final_message : null);
+      structured = outcome;
+      if (entry && keep) { entry.structured = outcome; this.ledger.save(); }
     }
     return { ...result, ...("output" in structured ? { structured_output: structured.output } : { structured_error: structured.error }) };
   }
