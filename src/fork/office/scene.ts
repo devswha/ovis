@@ -109,6 +109,21 @@ function techDesk(o: Px[], x: number, w: number, base: number): void {
   o.push(r(mx + 11, my + 8 + Math.min(rows - 1, 3) * 4, 2, 2, SCREEN.cursor, f(0, 1, 900)));
 }
 
+/**
+ * Which rectangles go on the layer over the room (Room.tsx): every one that blinks or rises, so the GPU fades or moves it
+ * and the room is never painted again, and every later one that overlaps one there, so what was drawn over it stays over
+ * it. A rising one counts where it rises to.
+ */
+export function lifted(px: readonly Px[]): boolean[] {
+  const up: { x: number; y: number; w: number; h: number }[] = [];
+  return px.map((p) => {
+    const reach = p.rise ? { x: p.x, y: p.y - p.rise.by, w: p.w, h: p.h + p.rise.by } : p;
+    const lift = p.fade !== undefined || p.rise !== undefined || up.some((q) => reach.x < q.x + q.w && q.x < reach.x + reach.w && reach.y < q.y + q.h && q.y < reach.y + reach.h);
+    if (lift) up.push(reach);
+    return lift;
+  });
+}
+
 /** where the wall ends and the floor begins */
 export const yHorizon = (H: number): number => snap(snap(H) * 0.3);
 

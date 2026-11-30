@@ -241,7 +241,7 @@ describe("one identity with Pixel office", () => {
     await face("office", true);
     const pets = all(".agent-friend.is-pet > .office-pet");
     // pets/*.svg's frame, its body's origin at 0,0: claws, legs and lanyard badge in, the desk's props out
-    expect(pets.map((pet) => pet.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275"]);
+    expect(pets.map((pet) => pet.querySelector("svg")?.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275"]);
     expect(all(".agent-friend-badge, .agent-friend .agent-mark")).toEqual([]);
     // typing, as pets/*.svg it shows its mood by its own pose: no laptop, '!' or coffee of the desk's
     expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 0]);

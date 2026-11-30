@@ -46,15 +46,30 @@
   display: block;
 }
 
+/* the room's lights, on a layer over it: each a box the GPU fades or moves (Room.tsx) */
+.fork-office-lights {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.fork-office-lights > i { position: absolute; display: block; }
+
 .fork-office-label {
   font-family: var(--font-mono);
   font-weight: 700;
 }
 
-/* main.js's board under the windows: a bezel, a dark face with scanlines, its 250 ms frames stepping by */
-.fork-office-board {
+/* main.js's board under the windows: a bezel, a dark face with scanlines, its 250 ms frames stepping by; its list opens
+   under it */
+.fork-office-board-spot {
   position: absolute;
   z-index: 1;
+}
+
+.fork-office-board {
+  position: absolute;
+  inset: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -85,6 +100,29 @@
   overflow-wrap: anywhere;
 }
 
+/* the open workspaces, each a shortcut: its name, and what its agents are doing at the right */
+.fork-office-places { margin: 0; list-style: none; }
+
+.fork-office-place {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 3px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.fork-office-place[aria-current="true"] { background: color-mix(in oklab, currentColor 16%, transparent); cursor: default; }
+.fork-office-place:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+@media (hover: hover) { .fork-office-place:not([aria-current="true"]):hover { background: color-mix(in oklab, currentColor 10%, transparent); } }
+.fork-office-place-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fork-office-place-note { flex: none; }
+
 .fork-office-board > svg {
   position: absolute;
   top: -6px;
@@ -92,6 +130,8 @@
 }
 
 .fork-office-board-text {
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
   position: absolute;
   top: 3px;
   left: 5px;
@@ -105,17 +145,16 @@
   white-space: pre;
 }
 
+/* its frames one column, stepped up a line every 250 ms (Room.tsx's BoardFrames) */
 .fork-office-board-frames {
   display: flex;
   flex-direction: column;
-  animation: fork-office-frames calc(var(--office-frames) * 250ms) steps(var(--office-frames)) infinite;
 }
+
+/* each frame exactly one step tall, whatever size a phone's text boosting gives the letters: the steps land on frames */
+.fork-office-board-frames > span { flex: none; height: 10px; overflow: hidden; }
 
 .fork-office-board-still { display: none; }
-
-@keyframes fork-office-frames {
-  to { transform: translateY(calc(var(--office-frames) * -10px)); }
-}
 
 /* the desks, each at its cell of main.js's grid */
 .fork-office-floor {
@@ -179,7 +218,17 @@
 }
 
 .fork-office-intern { background: none; }
-.fork-office-intern[aria-current="true"] { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* the intern you are on stands on a short bar in a selected nameplate's color, under its body (the pet's frame keeps
+   room at its left: its middle is at 66%, layout.ts's PET_CENTER) */
+.fork-office-intern[aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: -3px;
+  left: 46%;
+  width: 40%;
+  height: 2px;
+  background: var(--accent);
+}
 :is(.fork-office-intern, .fork-office-more):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :is(.fork-office-intern, .fork-office-more):disabled { cursor: default; }
 
@@ -187,12 +236,6 @@
   top: 0;
   width: 4px;
   height: 4px;
-  animation: fork-office-fall var(--office-period) steps(8) infinite;
-}
-
-@keyframes fork-office-fall {
-  from { transform: translateY(var(--office-from)); }
-  to { transform: translateY(var(--office-to)); }
 }
 
 .fork-office-more {
@@ -240,45 +283,31 @@
   text-align: center;
 }
 
-/* duck.js's and scene.js's .loop(): each element sets its from, to and period */
-:is(.office-pet, .fork-office) .office-move {
-  animation: fork-office-move calc(var(--office-period) / 2) steps(2, jump-none) infinite alternate;
+/* A pet (Pet.tsx): its still parts drawn once in svgs over its whole frame, each moving part a layer over the frame that
+   the GPU moves or fades, so a step never paints the pet again. A desk's pet shows its props past its frame; an
+   avatar's frame clips it, as one svg's did. */
+.office-pet { position: relative; display: block; overflow: visible; }
+.office-pet.is-avatar { overflow: hidden; }
+.office-pet-layer,
+.office-pet-part {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-:is(.office-pet, .fork-office) .office-blink {
-  animation: fork-office-fade calc(var(--office-period) / 2) steps(2, jump-none) infinite alternate;
-}
-
-/* the water cooler's bubble: up by its rise, 2px a step, then from the bottom again */
-.fork-office .office-rise {
-  animation: fork-office-rise var(--office-period) steps(var(--office-steps)) infinite;
-}
-
-@keyframes fork-office-move {
-  from { transform: translateY(var(--office-from)); }
-  to { transform: translateY(var(--office-to)); }
-}
-
-@keyframes fork-office-fade {
-  from { opacity: var(--office-from); }
-  to { opacity: var(--office-to); }
-}
-
-@keyframes fork-office-rise {
-  to { transform: translateY(var(--office-by)); }
-}
-
+/* duck.js's and scene.js's .loop() motions run on the GPU, none under reduced motion (loop.ts) */
 @media (prefers-reduced-motion: reduce) {
-  /* as specific as the loops above, which would outrank a bare `*` */
-  :is(.fork-office, .office-pet) :is(*, .office-move, .office-blink, .office-rise) { animation: none; }
   /* the board holds one line that fits instead of scrolling a long one */
   .fork-office-board-frames { display: none; }
   .fork-office-board-still { display: block; }
 }
 
 /* A pet where a friend would stand (PetFace.tsx), whole as Pixel HQ's avatars draw it: it fills the friend's slot, with
-   no plate, on the row's own background. It moves in its mood as at its desk, but resting it keeps still, so an idle list holds no
-   running animation; an offline row stills it too. */
+   no plate, on the row's own background. It moves in its mood as at its desk, but resting it keeps still (Pet.tsx), so an
+   idle list holds no running animation; an offline row has no status, so its pet rests. */
 .agent-friend.is-pet > .office-pet {
   position: absolute;
   top: 50%;
@@ -289,8 +318,6 @@
   translate: -50% -50%;
   image-rendering: pixelated;
 }
-
-.agent-friend.is-pet > .office-pet[data-mood="content"] *, .is-offline .agent-friend.is-pet > .office-pet * { animation: none; }
 
 /* its frame is 275 units across: sized to a whole multiple of 22px, 22px at least (a tab's slot as is), so a pixel is
    12.5 units or half that and the body's edges fall on whole pixels, never blurred or cut by its slot */

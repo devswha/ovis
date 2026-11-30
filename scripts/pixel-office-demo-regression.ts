@@ -77,10 +77,10 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
       if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
       assert.equal(await page.locator(".fork-office:visible").count(), 0, `${label}: folded, no office drawn`);
       const board = await page.locator(".fork-office-board").evaluate((node) => ({
-        moving: getComputedStyle(node.querySelector(".fork-office-board-frames")!).animationName,
+        moving: node.querySelector(".fork-office-board-frames")!.getAnimations().length,
         still: getComputedStyle(node.querySelector(".fork-office-board-still")!).display,
       }));
-      assert.deepEqual(board, { moving: "fork-office-frames", still: "none" }, `${label}: the board scrolls its frames`);
+      assert.deepEqual(board, { moving: 1, still: "none" }, `${label}: the board scrolls its frames`);
       if (evidence) await shell.screenshot({ path: join(evidence, `office-${screen.name}-${theme}-folded.png`) });
       await toggle.click();
       const office = page.locator(".fork-office").first();
@@ -112,20 +112,26 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         const intern = page.locator(`.fork-office-desk[data-pane="${panes.api}"] button.fork-office-intern`).nth(1);
         await intern.click();
         await page.waitForFunction(() => document.querySelector('.fork-office-desk button.fork-office-intern[aria-current="true"]') !== null);
+        // every endless motion of the office runs by the Web Animations API, on the GPU: no CSS animation, whose laps would
+        // wake the main thread through React's animationiteration listener (office/loop.ts)
+        const loops = () => page.evaluate(() => {
+          const all = document.getAnimations().filter((each) => ((each.effect as KeyframeEffect | null)?.target as Element | null)?.closest(".fork-office, .office-pet, .agent-friend"));
+          return { css: all.filter((each) => each instanceof CSSAnimation).length, gpu: all.filter((each) => !(each instanceof CSSAnimation)).length };
+        });
+        const moving = await loops();
+        assert.ok(moving.css === 0 && moving.gpu > 0, `${label}: the office's loops are Web Animations: ${JSON.stringify(moving)}`);
         await page.emulateMedia({ reducedMotion: "reduce" });
         const quiet = await page.locator(".fork-office-board").evaluate((node) => [getComputedStyle(node.querySelector(".fork-office-board-frames")!).display, node.querySelector(".fork-office-board-still")!.textContent]);
         assert.equal(quiet[0], "none", `${label}: reduced motion holds the board still`);
-        // and every pet at its desk still (a working pet's claws and bob move otherwise)
-        const pets = await page.evaluate(() => [...document.querySelectorAll(".office-pet :is(.office-move, .office-blink)")]
-          .map((node) => getComputedStyle(node).animationName));
-        assert.ok(pets.length > 0, `${label}: the desks' pets have moving parts to hold still`);
-        assert.deepEqual([...new Set(pets)], ["none"], `${label}: reduced motion holds every pet still`);
+        // and every pet at its desk still (a working pet's claws and bob move otherwise), every light of the room too
+        assert.ok(await page.locator(".office-pet :is(.office-move, .office-blink)").count() > 0, `${label}: the desks' pets have moving parts to hold still`);
+        assert.deepEqual(await loops(), { css: 0, gpu: 0 }, `${label}: reduced motion holds every pet and light still`);
         assert.ok((quiet[1] ?? "").length > 0, `${label}: on one line that fits`);
         // its lines whole, from a key, still
         const board = page.locator("button.fork-office-board");
         await board.focus();
         await page.keyboard.press("Enter");
-        const whole = await board.evaluate((node) => [node.getAttribute("aria-label"), [...node.querySelectorAll(".fork-office-board-full > span")].map((line) => line.textContent).join(" · ")]);
+        const whole = await board.evaluate((node) => [node.getAttribute("aria-label"), [...node.parentElement!.querySelectorAll(".fork-office-board-full > span")].map((line) => line.textContent).join(" · ")]);
         assert.ok(whole[0] && whole[0] === whole[1], `${label}: Enter opens the board's lines whole: ${JSON.stringify(whole)}`);
         // however many lines, the open panel stays inside the office and the keys that scroll a list scroll it
         const end = await page.evaluate(() => {

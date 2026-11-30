@@ -56,20 +56,14 @@
   max-height: 100%;
 }
 
-.agent-friend.is-working { animation: friend-bounce 1.1s steps(6) infinite; }
-/* a done agent hops and waves once, then rests: an idle screen holds no running animation (IS-018) */
+/* a working friend bounces and a blocked one wobbles, endlessly (AgentFriend.tsx runs them on the GPU); a done agent hops
+   and waves once, then rests: an idle screen holds no running animation (IS-018) */
 .agent-friend.is-done { animation: friend-hop 0.5s ease-out 2, friend-wave 1.6s steps(8) 1s 1; }
-.agent-friend.is-blocked { animation: friend-wobble 0.9s steps(4) infinite; }
 
 .is-offline .agent-friend { opacity: 0.45; filter: grayscale(1); animation: none; }
 
 /* The motion stays within the box (percentages are of the friend's own size): a slot that clips, such as a tab, keeps it whole.
    The wave lifts the friend by what its tilt lowers a bottom corner (half the width times sin 4deg), so the badge stays in. */
-@keyframes friend-bounce {
-  0%, 100% { transform: translateY(0) scale(1, 1); }
-  45% { transform: translateY(-4%) scale(0.96, 1); }
-  90% { transform: translateY(0) scale(1, 0.94); }
-}
 
 @keyframes friend-hop {
   0%, 100% { transform: translateY(0); }
@@ -82,14 +76,8 @@
   30% { transform: translateY(-3.5%) rotate(4deg); }
 }
 
-@keyframes friend-wobble {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-3%); }
-  75% { transform: translateX(3%); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .agent-friend, .agent-friend.is-working, .agent-friend.is-done, .agent-friend.is-blocked { animation: none; }
+  .agent-friend, .agent-friend.is-done { animation: none; }
 }
 
 /* Slots: where a friend stands, and the largest square each has from its own row or glyph geometry. */

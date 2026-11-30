@@ -12,7 +12,8 @@ import { useSettings } from "../../lib/settings.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
 import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
 import { moodOf, speciesOf } from "./Pet.tsx";
-import { OfficeBoard, OfficeRoom } from "./Room.tsx";
+import { OfficeBoard, OfficeRoom, type BoardPlace } from "./Room.tsx";
+import { lastViewedPane } from "../../lib/lastViewedPane.ts";
 import type { PressActions } from "./press.ts";
 import "./office.css";
 
@@ -182,7 +183,7 @@ function useMergedToday(workspace: { machineId: string; id: string } | null, fin
   return merged !== null && merged.key === key ? merged.count : mergedSeen.get(key);
 }
 
-interface Drag { key: string; grab: readonly [number, number]; at: readonly [number, number]; lastRow: number }
+interface Drag { key: string; grab: readonly [number, number]; at: readonly [number, number]; lastRow: number; cell: number }
 
 /**
  * Fork settings → Agents section → Pixel office: the Agents section drawn as Pixel HQ's office (mods/company-agents/scene.js,
@@ -205,8 +206,14 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const shown = settings.officeThisWorkspace ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id) : rows;
   const desks = seatRows(shown);
   const groupOf = (row: AgentRow): AgentGroup => row.machine.state === "connected" ? agentGroup(status(row)) : "idle";
-  const plan = deskPlan(width, desks.length, true, room ?? undefined);
-  const cells = seatDesks(desks.map(({ lead }) => keyOf(lead)), plan, width, seats, drag?.key);
+  const rowsUsed = Math.max(0, ...desks.map(({ lead }) => { const seat = seats[keyOf(lead)]; return seat === undefined ? 0 : Math.round(seat[1]) + 1; }));
+  // the rows desks were put on count, so a desk on a new row under the others shows whole; when no scale shows them all,
+  // the desks keep to the rows the office shows, each put-by-hand desk at the free cell nearest its own
+  const seated = deskPlan(width, desks.length, true, room ?? undefined, rowsUsed);
+  const plan = seated.fits ? seated : deskPlan(width, desks.length, true, room ?? undefined);
+  // the grid takes every row of floor the office shows, but the strip the sidebar's foot lies over
+  const gridRows = Math.max(plan.rows, Math.floor((given - foot - plan.top - 4) / plan.cellH));
+  const cells = seatDesks(desks.map(({ lead }) => keyOf(lead)), plan, width, seats, drag?.key, Math.max(gridRows, seated.fits ? rowsUsed : 0));
   // the desks' rows (the one a dragged desk left too) and the foot's room under them at least; more when the section has
   // more to give, the floor reaching its bottom
   const lastRow = Math.max(drag?.lastRow ?? 0, ...[...cells.values()].map((k) => Math.floor(k / plan.cols)));
@@ -218,7 +225,8 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ height: needed }}>
     <OfficeRoom width={width} height={height} minute={minute} room={plan.wall} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
-    <OfficeBoard width={width} room={plan.wall} office={height} agents={board} load={load} now={minute} rest={workspace?.label === undefined ? undefined : { place: workspace.label, merged }} />
+    <OfficeBoard width={width} room={plan.wall} office={height} agents={board} load={load} now={minute} rest={workspace?.label === undefined ? undefined : { place: workspace.label, merged }}
+      places={workspace === null ? undefined : openWorkspaces(machines, rows, groupOf, workspace, onSelect)} />
     {desks.length === 0
       ? <p className="fork-office-empty" style={{ top: plan.horizon + 12 }}>{t("No agents in this workspace")}</p>
       : <ul className="fork-office-floor">
@@ -232,16 +240,20 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
                 if (box === undefined || k === undefined) return;
                 const [x, y] = plan.at(k);
                 setSeats({ ...seats, ...Object.fromEntries([...cells].map(([other, cell]) => [other, seatAt(plan, width, plan.at(cell))])) }, false);
-                setDrag({ key, grab: [from.x - box.left - x, from.y - box.top - y], at: [x, y], lastRow });
+                setDrag({ key, grab: [from.x - box.left - x, from.y - box.top - y], at: [x, y], lastRow, cell: k });
               },
               move: (to) => setDrag((was) => was === null ? null : { ...was, at: dropAt(office.current, was, to, plan, width, height) }),
-              // into the free cell nearest where it was let go, and kept for this device; agents that are gone lose theirs
+              // into the cell nearest where it was let go, a new row under the last one too; a desk there takes the cell it
+              // left, the two swap. Kept for this device; agents that are gone lose theirs
               drop: (to) => {
                 if (drag === null) return;
-                const taken = new Set([...cells].filter(([other]) => other !== key).map(([, cell]) => cell));
-                const k = nearestCell(plan, dropAt(office.current, drag, to, plan, width, height), taken, plan.cols * Math.max(plan.rows, lastRow + 2));
+                // a new row only when the desks can still shrink to show it: else the bottom row's desk swaps
+                const grows = deskPlan(width, desks.length, true, room ?? undefined, Math.max(rowsUsed, lastRow + 2)).fits;
+                const k = nearestCell(plan, dropAt(office.current, drag, to, plan, width, height), new Set(), plan.cols * Math.max(gridRows, lastRow + (grows ? 2 : 1)));
+                const there = [...cells].find(([other, cell]) => other !== key && cell === k)?.[0];
                 const known = new Set(rows.map(keyOf));
-                const next = Object.fromEntries(Object.entries({ ...seats, [key]: seatAt(plan, width, plan.at(k)) }).filter(([other]) => known.has(other)));
+                const moved = { ...seats, [key]: seatAt(plan, width, plan.at(k)), ...(there === undefined ? {} : { [there]: seatAt(plan, width, plan.at(drag.cell)) }) };
+                const next = Object.fromEntries(Object.entries(moved).filter(([other]) => known.has(other)));
                 setSeats(next, true);
                 setDrag(null);
               },
@@ -250,6 +262,32 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
         })}
       </ul>}
   </div>;
+}
+
+/**
+ * The open workspaces of every connected PC, for the board's list: what their agents are doing, the one the office shows,
+ * and the pane each opens on, as a workspace's row in the sidebar picks it (Sidebar.tsx's currentPane).
+ */
+function openWorkspaces(machines: readonly Machine[], rows: readonly AgentRow[], groupOf: (row: AgentRow) => AgentGroup,
+  shown: { machineId: string; id: string }, onSelect: OfficeProps["onSelect"]): BoardPlace[] {
+  return machines.flatMap((machine) => {
+    const snapshot = machine.state === "connected" ? machine.snapshot : null;
+    if (!snapshot) return [];
+    return snapshot.workspaces.flatMap((workspace) => {
+      const panes = snapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id);
+      const pick = (id: string | null | undefined) => id ? panes.find((pane) => pane.pane_id === id) : undefined;
+      const pane = pick(lastViewedPane("workspace", machine.id, workspace.workspace_id))
+        ?? pick(snapshot.layouts?.find((layout) => layout.tab_id === workspace.active_tab_id)?.focused_pane_id)
+        ?? panes.find((candidate) => candidate.focused) ?? panes[0];
+      if (pane === undefined) return [];
+      const groups = rows.filter((row) => row.machine.id === machine.id && row.entry.pane.workspace_id === workspace.workspace_id).map(groupOf);
+      const count = (group: AgentGroup): number => groups.filter((each) => each === group).length;
+      const needs = count("blocked"), working = count("working"), done = count("done");
+      const note = needs ? `${needs} NEED${needs > 1 ? "" : "S"} YOU` : working ? `${working} WORKING` : done ? `${done} DONE` : "";
+      return [{ key: `${machine.id}:${workspace.workspace_id}`, label: workspace.label, note, current: machine.id === shown.machineId && workspace.workspace_id === shown.id,
+        onOpen: () => onSelect(machine.id, pane.pane_id) }];
+    });
+  });
 }
 
 /** a dragged desk's top left corner, under the pointer where it took the desk, kept on the floor */

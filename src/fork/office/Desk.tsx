@@ -1,8 +1,7 @@
-import type { CSSProperties } from "react";
-
 import { PET_CENTER, petWidth, type DeskPlan } from "./layout.ts";
 import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
+import { useLoop } from "./loop.ts";
 import { usePress, type PressActions } from "./press.ts";
 
 /** [x, y, w, h, color, corner radius, only the top corners rounded] */
@@ -85,8 +84,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
       <span className="fork-office-cubicle" aria-hidden="true" style={{ width: petW, height: seatH }}>
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={backShapes(P, petW, k)} /></svg>
         <Pet species={species} mood={mood} height={P} pace={1 + Math.min(1, 0.25 * interns.length)} />
-        {done && DROPS.map(([x, ms], j) => <i key={j} className="fork-office-confetti"
-          style={{ left: petW * x, background: CONFETTI[j], "--office-from": `${-22 - (j % 3) * 6}px`, "--office-to": `${P * 0.55}px`, "--office-period": `${ms}ms` } as CSSProperties} />)}
+        {done && DROPS.map(([x, ms], j) => <Confetti key={j} left={petW * x} color={CONFETTI[j]!} from={-22 - (j % 3) * 6} to={P * 0.55} ms={ms} />)}
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={frontShapes(P, petW, k)} /></svg>
       </span>
       <span className="fork-office-name" style={{ maxWidth: plateW, background: plateBg, color: plateInk }}>{name}</span>
@@ -109,4 +107,10 @@ function InternSeat({ intern, online, height, left, top }: { intern: Intern; onl
     aria-label={intern.label} title={intern.label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
     <Pet species={intern.species} mood={intern.mood} height={height} />
   </button>;
+}
+
+/** a scrap of shipped confetti, falling over and over in steps (loop.ts) */
+function Confetti({ left, color, from, to, ms }: { left: number; color: string; from: number; to: number; ms: number }) {
+  const ref = useLoop<HTMLElement>({ keyframes: [{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }], duration: ms, easing: "steps(8)" });
+  return <i ref={ref} className="fork-office-confetti" style={{ left, background: color }} />;
 }

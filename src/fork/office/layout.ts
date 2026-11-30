@@ -23,6 +23,8 @@ export interface DeskPlan {
   cols: number;
   /** the office's height for that many desks: the floor holds their rows, every desk shows */
   height: number;
+  /** whether every desk, and every row in use, fits what the office shows at one of the scales */
+  fits: boolean;
   /** the grid: as many rows as fit what the office shows, more when the desks need them; the desks' top */
   rows: number;
   top: number;
@@ -39,9 +41,9 @@ const SCALES = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42];
 
 /**
  * The more desks, the smaller they get (never below 0.42), until all of them fit in `room`, the height the office has to
- * show (Pixel HQ's 640 at most); past that the floor grows.
+ * show (Pixel HQ's 640 at most), and so do `rowsUsed` rows, as many as the desks put by hand reach; past that the floor grows.
  */
-export function deskPlan(width: number, desks: number, withBranch: boolean, room = OFFICE_HEIGHT): DeskPlan {
+export function deskPlan(width: number, desks: number, withBranch: boolean, room = OFFICE_HEIGHT, rowsUsed = 0): DeskPlan {
   const shows = Math.min(room, OFFICE_HEIGHT), wall = Math.max(LEAST_WALL, shows), horizon = yHorizon(wall), FIELD_TOP = horizon + 20;
   const plan = (scale: number) => {
     const pet = Math.round(46 * scale), petW = petWidth(pet), cellW = Math.max(petW + Math.round(24 * scale), 76);
@@ -49,12 +51,13 @@ export function deskPlan(width: number, desks: number, withBranch: boolean, room
     return { scale, pet, petW, cellW, cellH, cols: Math.max(1, Math.floor((width - 8) / cellW)), rows: Math.max(1, Math.floor((shows - FIELD_TOP - 4) / cellH)) };
   };
   const plans = SCALES.map(plan);
-  const pick = plans.find((p) => p.cols * p.rows >= desks) ?? plans.at(-1)!;
+  // the rows desks were put on by hand count too, so a desk put on a new row under the others shows whole
+  const fitting = plans.find((p) => p.cols * p.rows >= desks && p.rows >= rowsUsed), pick = fitting ?? plans.at(-1)!;
   const { scale, pet, petW, cellW, cellH, cols } = pick, rows = Math.max(pick.rows, Math.ceil(desks / cols));
   const kk = (v: number): number => Math.round(v * scale);
   const plateW = Math.max(petW + 22, cellW - 4), overhang = Math.ceil((plateW - petW) / 2) + 2;
   return {
-    scale, pet, petW, cellW, cellH, cols, rows, top: FIELD_TOP, plateW, wall, horizon,
+    scale, pet, petW, cellW, cellH, cols, rows, fits: fitting !== undefined, top: FIELD_TOP, plateW, wall, horizon,
     height: FIELD_TOP + Math.max(1, Math.ceil(desks / cols)) * cellH + 4,
     // room for the cubicle panels and the nameplate either side, so an edge desk shows them whole
     at: (k) => [Math.max(kk(10), overhang, Math.min(width - petW - Math.max(kk(12), overhang), ((k % cols) + 0.5) * (width / cols) - petW / 2)), FIELD_TOP + Math.floor(k / cols) * cellH],
@@ -67,14 +70,17 @@ export type Seat = readonly [number, number];
 /**
  * main.js's desktop grid: each desk at a cell. A desk put by hand takes the free cell nearest where it was put; the
  * others fill the free cells left to right, top to bottom, in their order. `held` is the desk being dragged: it has no cell.
+ * `rows` is the grid's: every row of floor the office shows, and the rows desks were put on when they show too.
  */
-export function seatDesks(keys: readonly string[], plan: DeskPlan, width: number, seats: Readonly<Record<string, Seat>>, held?: string): Map<string, number> {
-  const cells = plan.cols * plan.rows;
+export function seatDesks(keys: readonly string[], plan: DeskPlan, width: number, seats: Readonly<Record<string, Seat>>, held?: string, rows = plan.rows): Map<string, number> {
+  const cells = plan.cols * Math.max(plan.rows, rows);
   const taken = new Set<number>(), cellOf = new Map<string, number>();
   const claim = (key: string, k: number): void => { taken.add(k); cellOf.set(key, k); };
-  for (const key of keys) {
+  // the seats on the grid's rows first, so one on a row it does not show takes what is left and moves no other desk
+  const onGrid = (seat: Seat): boolean => Math.round(seat[1]) < cells / plan.cols;
+  for (const inside of [true, false]) for (const key of keys) {
     const seat = seats[key];
-    if (seat === undefined || key === held) continue;
+    if (seat === undefined || key === held || onGrid(seat) !== inside) continue;
     const k = nearestCell(plan, seatPoint(plan, width, seat), taken, cells);
     if (k >= 0) claim(key, k);
   }

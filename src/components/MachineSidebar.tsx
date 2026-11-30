@@ -30,6 +30,7 @@ import { t, useT } from "../lib/i18n.ts";
 import { asksChoice, FoundHerdrChoices } from "./FoundHerdrChoices.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { ComputerButton } from "../fork/computer/ComputerButton.tsx";
+import { FoldedBranches } from "../fork/sidebar/FoldedBranches.tsx";
 import { forkTreeOn } from "../fork/sidebar/treeRows.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway, sshFailure } from "../lib/userError.ts";
@@ -508,6 +509,10 @@ function MachineGroup({ machine, headerless = false, canHide, onHide, ...props }
     {(!folded || filtered !== null) && (machine.snapshot !== null || online) && <div className={online ? "" : "machine-offline"} inert={!online} hidden={folded}>
       <MachineContext.Provider value={machine.id}><AppLayoutContext.Provider value={props.appLayout?.(machine.id) ?? FULL_LAYOUT}><Sidebar snapshot={machine.snapshot} online={online} selectedPaneId={props.selectedMachineId === machine.id ? props.selectedPaneId : null} actions={actions} watching={props.watching} /></AppLayoutContext.Provider></MachineContext.Provider>
     </div>}
+    {/* the fork: a folded PC still reads its branches for its agents' rows and desks, as its tree would */}
+    {folded && filtered === null && (machine.snapshot !== null || online) && <MachineContext.Provider value={machine.id}><AppLayoutContext.Provider value={props.appLayout?.(machine.id) ?? FULL_LAYOUT}>
+      <FoldedBranches snapshot={machine.snapshot} online={online} watching={props.watching === true} />
+    </AppLayoutContext.Provider></MachineContext.Provider>}
     {headerless && (!compact || drawer) && online && machine.snapshot?.workspaces.length !== 0 && !filter.active && <button type="button" className="machine-new-row" disabled={!canCreate} title={props.watching ? createTitle : undefined} onClick={() => props.onNew(machine.id)}><span className="sidebar-mark" aria-hidden="true"><Plus /></span><span className="machine-new-row-label">{t("New workspace")}</span></button>}
     {/* and the header's screen button, the only way to this PC's desktop */}
     {headerless && online && !filter.active && <ComputerButton row name={machine.name} open={screen} online={online} onClick={() => props.onScreen?.(machine.id)} />}

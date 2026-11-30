@@ -1,4 +1,6 @@
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
+
+import { swing, useLoop } from "./loop.ts";
 
 /*
  * The office pets, ported from Pixel HQ's mods/company-agents/duck.js (MIT, see THIRD_PARTY_NOTICES.md): the same
@@ -106,12 +108,48 @@ const HEIGHT = 240;
 const AVATAR = "-12.5 -25 275 275";
 
 const boxes = (list: readonly Box[]): ReactNode => list.map(([x, y, w, h, fill], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />);
-/** duck.js's .loop("top"): moved between two offsets from where it is drawn */
-const Move = ({ from, to, ms, children }: { from: number; to: number; ms: number; children: ReactNode }) =>
-  <g className="office-move" style={{ "--office-from": `${from}px`, "--office-to": `${to}px`, "--office-period": `${ms}ms` } as CSSProperties}>{children}</g>;
-/** duck.js's .loop("opacity") */
-const Blink = ({ from, to, ms, children }: { from: number; to: number; ms: number; children: ReactNode }) =>
-  <g className="office-blink" style={{ "--office-from": from, "--office-to": to, "--office-period": `${ms}ms` } as CSSProperties}>{children}</g>;
+/**
+ * What moves in a pet: duck.js's .loop("top"), moved between two offsets from where it is drawn, and .loop("opacity").
+ * Each is a layer of its own over the still parts (Layers below), so the browser moves or fades it on the GPU and never
+ * paints the pet again: a pet is hundreds of rectangles, which an animated group inside one svg repaints at every step.
+ */
+interface Loop { loop: "move" | "blink"; from: number; to: number; ms: number; parts: Part[] }
+/** the still rectangles, or a layer that moves */
+type Part = ReactNode | Loop;
+const isLoop = (part: Part): part is Loop => typeof part === "object" && part !== null && "loop" in part;
+const Move = (from: number, to: number, ms: number, ...parts: Part[]): Loop => ({ loop: "move", from, to, ms, parts });
+const Blink = (from: number, to: number, ms: number, ...parts: Part[]): Loop => ({ loop: "blink", from, to, ms, parts });
+
+/**
+ * The parts in their order, the still runs each one svg, a moving part a layer over the frame with its own svgs inside:
+ * every svg has the pet's whole frame, so they lie exactly over one another. A move is in units of the frame, made a share
+ * of the layer's height (the frame's), rounded to whole pixels as the svg's crisp edges drew them.
+ */
+function Layers({ parts, viewBox, units, still }: { parts: readonly Part[]; viewBox: string; units: number; still: boolean }): ReactNode {
+  const out: ReactNode[] = [];
+  let run: ReactNode[] = [];
+  const flush = (): void => {
+    if (run.length === 0) return;
+    out.push(<svg key={out.length} className="office-pet-layer" viewBox={viewBox} shapeRendering="crispEdges" focusable="false">{run}</svg>);
+    run = [];
+  };
+  for (const part of parts) {
+    if (!isLoop(part)) { run.push(<Fragment key={run.length}>{part}</Fragment>); continue; }
+    flush();
+    out.push(<LoopPart key={out.length} part={part} units={units} still={still}>
+      <Layers parts={part.parts} viewBox={viewBox} units={units} still={still} />
+    </LoopPart>);
+  }
+  flush();
+  return out;
+}
+
+/** a moving part's layer, its loop on the GPU (loop.ts); a still pet's holds where it is drawn */
+function LoopPart({ part, units, still, children }: { part: Loop; units: number; still: boolean; children: ReactNode }) {
+  const at = (v: number): string | number => part.loop === "blink" ? v : `translateY(round(nearest, ${((v / units) * 100).toFixed(4)}%, 1px))`;
+  const ref = useLoop<HTMLSpanElement>(still ? null : swing(part.loop === "blink" ? "opacity" : "transform", at(part.from), at(part.to), part.ms));
+  return <span ref={ref} className={`office-pet-part office-${part.loop}`}>{children}</span>;
+}
 
 /**
  * One pet at its desk in one mood, `height` pixels tall (its width follows, duck.js's duckWidth). As an `avatar` it is
@@ -126,7 +164,7 @@ export function Pet({ species, mood, height, avatar = false, pace = 1 }: { speci
   const plain = !sp.bot && !sp.arch && !sp.round;
 
   const arch = (x: number, y: number): Box[] => [[x, y + 5, 10, 15, EYE], [x + 25, y + 5, 10, 15, EYE], [x + 5, y, 25, 10, EYE]];
-  const eyes: ReactNode = sp.arch
+  const eyes: Part | Part[] = sp.arch
     ? <>{boxes(cheer ? [[122, 80, 24, 7, EYE], [127, 73, 14, 7, EYE], [164, 80, 24, 7, EYE], [169, 73, 14, 7, EYE]]
       : rest ? [[122, 84, 26, 7, EYE], [162, 84, 26, 7, EYE]]
         : [[122, 66, 24, 32, EYE], [162, 66, 24, 32, EYE], [127, 91, 14, 7, "#2a6fdc"], [167, 91, 14, 7, "#2a6fdc"], [128, 70, 9, 9, WHITE], [168, 70, 9, 9, WHITE]])}
@@ -138,17 +176,17 @@ export function Pet({ species, mood, height, avatar = false, pace = 1 }: { speci
       {boxes([[114, 100, 22, 7, "#F5A623"], [118, 107, 14, 6, "#E0861C"], [62, 102, 18, 8, "#F49AA8"], [170, 102, 18, 8, "#F49AA8"]])}</>
       : cheer ? boxes([...arch(48, 52), ...arch(157, 52)])
         : rest ? boxes([[52, 66, 36, 8, EYE], [152, 66, 36, 8, EYE]])
-          : sp.bot ? <>{boxes([[64, 48, 12, 12, EYE], [76, 60, 12, 12, EYE], [88, 72, 12, 12, EYE], [76, 84, 12, 12, EYE], [64, 96, 12, 12, EYE]])}
-            <Blink from={0.15} to={1} ms={600}>{boxes([[120, 90, 38, 10, EYE]])}</Blink></>
+          : sp.bot ? [boxes([[64, 48, 12, 12, EYE], [76, 60, 12, 12, EYE], [88, 72, 12, 12, EYE], [76, 84, 12, 12, EYE], [64, 96, 12, 12, EYE]]),
+            Blink(0.15, 1, 600, boxes([[120, 90, 38, 10, EYE]]))]
             : boxes([[55, 42, 20, 30, EYE], [164, 42, 20, 30, EYE]]);
 
   // Claws: typing they alternate, waving the right one goes up, cheering both flap high.
   const [LX, RX, CW] = sp.arch ? [26, 194, 30] : sp.round ? [16, 208, 26] : [0, 225, 25];
-  const claws = typing
-    ? <><Move from={0} to={-12} ms={fast(240)}>{boxes([[LX, 122, CW, 40, SHADE]])}</Move><Move from={-12} to={0} ms={fast(240)}>{boxes([[RX, 122, CW, 40, SHADE]])}</Move></>
-    : waving ? <>{boxes([[LX, 122, CW, 40, SHADE]])}<Move from={-7} to={11} ms={480}>{boxes([[RX, 55, CW, 85, SHADE]])}</Move></>
-      : cheer ? <><Move from={-10} to={10} ms={300}>{boxes([[LX, 60, CW, 80, SHADE]])}</Move><Move from={10} to={-10} ms={300}>{boxes([[RX, 60, CW, 80, SHADE]])}</Move></>
-        : boxes([[LX, 122, CW, 40, SHADE], [RX, 122, CW, 40, SHADE]]);
+  const claws: Part[] = typing
+    ? [Move(0, -12, fast(240), boxes([[LX, 122, CW, 40, SHADE]])), Move(-12, 0, fast(240), boxes([[RX, 122, CW, 40, SHADE]]))]
+    : waving ? [boxes([[LX, 122, CW, 40, SHADE]]), Move(-7, 11, 480, boxes([[RX, 55, CW, 85, SHADE]]))]
+      : cheer ? [Move(-10, 10, 300, boxes([[LX, 60, CW, 80, SHADE]])), Move(10, -10, 300, boxes([[RX, 60, CW, 80, SHADE]]))]
+        : [boxes([[LX, 122, CW, 40, SHADE], [RX, 122, CW, 40, SHADE]])];
 
   const body = sp.arch ? boxes(ARCH) : sp.round ? boxes(PENGUIN) : sp.bot
     ? boxes([[25, 24, 200, 104, BODY], [55, 2, 56, 30, BODY], [122, 0, 64, 34, BODY], [176, 12, 40, 24, BODY], [25, 128, 200, 72, BODY], [40, 30, 34, 10, "#8E9CFF"],
@@ -161,8 +199,7 @@ export function Pet({ species, mood, height, avatar = false, pace = 1 }: { speci
     return [[x(0, 25), 2, 25, 10, "#F5F1E6"], [x(5, 20), 12, 20, 10, "#F5F1E6"], [x(11, 14), 22, 14, 8, "#C9C3B4"]];
   };
   const crown = sp.wings && boxes([[25, 0, 200, 24, "#E8B04A"], [25, 24, 200, 6, "#B8862E"], [115, 0, 20, 24, "#F4CB6E"]]);
-  const helmet = sp.wings && <>{crown}
-    <Move from={0} to={-5} ms={cheer ? 240 : typing ? fast(520) : 1100}>{boxes([...wing(-1), ...wing(1)])}</Move></>;
+  const helmet: Part[] = sp.wings ? [crown, Move(0, -5, cheer ? 240 : typing ? fast(520) : 1100, boxes([...wing(-1), ...wing(1)]))] : [];
 
   // the company badge on a lanyard
   const badge = plain && boxes([[181, 82, 6, 38, SHADOW_TOP], [163, 120, 42, 56, BADGE], [163, 120, 42, 12, SHADOW_TOP], [174, 140, 20, 16, SHADE], [170, 162, 28, 6, SHADE]]);
@@ -172,26 +209,27 @@ export function Pet({ species, mood, height, avatar = false, pace = 1 }: { speci
     : [[126, 128, 6, 4, WHITE], [114, 134, 24, 4, WHITE], [110, 138, 32, 12, WHITE], [114, 150, 24, 6, WHITE], [138, 138, 6, 6, "#c9ced6"]];
   const bar = (x: number): Box[] => [[x, 6, 16, 52, AMBER], [x, 66, 16, 16, AMBER]];
   const star = (x: number, y: number): Box[] => [[x, y + 12, 36, 12, AMBER], [x + 12, y, 12, 36, AMBER]];
-  const props = typing
+  const props: Part[] = typing
     // behind a laptop: the lid with its glowing logo, the screen's light on the face
-    ? <><Blink from={0.06} to={0.2} ms={fast(900)}>{boxes([[40, 56, 170, 44, "#8fd0ff"]])}</Blink>
-      {boxes([[36, 100, 178, 88, "#c9ced6"], [36, 100, 178, 4, "#e6e9ee"], [36, 184, 178, 4, "#a7adb8"], [36, 104, 4, 80, "#d9dde3"], [210, 104, 4, 80, "#a7adb8"]])}
-      <Blink from={0.55} to={1} ms={1400}>{boxes(lid)}</Blink>
-      {boxes([[22, 188, 206, 10, "#aeb4c0"], [22, 198, 206, 4, "#8d93a0"]])}</>
-    : waving ? <Blink from={0.25} to={1} ms={560}>{boxes(bar(-70))}</Blink>
-      : cheer ? <Blink from={0.2} to={1} ms={420}>{boxes([...star(-80, 20), ...star(-46, 78)])}</Blink>
-        : <><Blink from={0.1} to={0.8} ms={1500}>{boxes([[-76, 96, 8, 28, STEAM], [-56, 84, 8, 36, STEAM]])}</Blink>
-          {boxes([[-86, 132, 56, 54, MUG], [-30, 142, 16, 28, MUG], [-76, 142, 36, 8, "#6B3F2A"]])}</>;
+    ? [Blink(0.06, 0.2, fast(900), boxes([[40, 56, 170, 44, "#8fd0ff"]])),
+      boxes([[36, 100, 178, 88, "#c9ced6"], [36, 100, 178, 4, "#e6e9ee"], [36, 184, 178, 4, "#a7adb8"], [36, 104, 4, 80, "#d9dde3"], [210, 104, 4, 80, "#a7adb8"]]),
+      Blink(0.55, 1, 1400, boxes(lid)),
+      boxes([[22, 188, 206, 10, "#aeb4c0"], [22, 198, 206, 4, "#8d93a0"]])]
+    : waving ? [Blink(0.25, 1, 560, boxes(bar(-70)))]
+      : cheer ? [Blink(0.2, 1, 420, boxes([...star(-80, 20), ...star(-46, 78)]))]
+        : [Blink(0.1, 0.8, 1500, boxes([[-76, 96, 8, 28, STEAM], [-56, 84, 8, 36, STEAM]])),
+          boxes([[-86, 132, 56, 54, MUG], [-30, 142, 16, 28, MUG], [-76, 142, 36, 8, "#6B3F2A"]])];
 
-  const legs: ReactNode = sp.round
-    ? PENGUIN_FEET.map((foot, i) => cheer ? <Move key={i} from={i % 2 ? -8 : 0} to={i % 2 ? 0 : -8} ms={600}>{boxes([foot])}</Move> : <g key={i}>{boxes([foot])}</g>)
-    : (sp.legs ?? [45, 90, 145, 190]).map((x, i) => cheer ? <Move key={i} from={i % 2 ? -6 : 0} to={i % 2 ? 0 : -6} ms={600}>{boxes([[x, 200, sp.legW ?? 22, 40, SHADE]])}</Move>
+  const legs: Part[] = sp.round
+    ? PENGUIN_FEET.map((foot, i) => cheer ? Move(i % 2 ? -8 : 0, i % 2 ? 0 : -8, 600, boxes([foot])) : <g key={i}>{boxes([foot])}</g>)
+    : (sp.legs ?? [45, 90, 145, 190]).map((x, i) => cheer ? Move(i % 2 ? -6 : 0, i % 2 ? 0 : -6, 600, boxes([[x, 200, sp.legW ?? 22, 40, SHADE]]))
       : <g key={i}>{boxes([[x, 200, sp.legW ?? 22, 40, SHADE]])}</g>);
 
   const bob = cheer ? { from: 0, to: -18, ms: 300 } : typing ? { from: 0, to: 3, ms: fast(480) } : { from: 0, to: 7, ms: 1200 };
-  const size = avatar ? { viewBox: AVATAR } : { viewBox: `${-ROOM} 0 ${WIDTH} ${HEIGHT}`, width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height };
-  return <svg className="office-pet" data-species={species} data-mood={mood} {...size} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
-    {legs}
-    <Move {...bob}>{claws}{body}{helmet}{eyes}{badge}{!avatar && props}</Move>
-  </svg>;
+  const viewBox = avatar ? AVATAR : `${-ROOM} 0 ${WIDTH} ${HEIGHT}`;
+  const size = avatar ? undefined : { width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height: height ?? HEIGHT };
+  const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...(avatar ? [] : props))];
+  return <span className={`office-pet${avatar ? " is-avatar" : ""}`} data-species={species} data-mood={mood} style={size} aria-hidden="true">
+    <Layers parts={parts} viewBox={viewBox} units={avatar ? 275 : HEIGHT} still={avatar && rest} />
+  </span>;
 }
