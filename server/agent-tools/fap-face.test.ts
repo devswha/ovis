@@ -255,7 +255,7 @@ describe("an agent that speaks FAP itself", () => {
   it("queues sends behind a running turn, steers it meanwhile, and runs the queued ones in order once it ends", async () => {
     const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
     const thread = made.thread.thread as string, turn = made.prompt.turn_id as string;
-    const first = await call("thread_send", { thread, message: "first queued" });
+    const first = await call("thread_send", { thread, message: "first queued", delivery: "follow_up" });
     const second = await call("thread_send", { thread, message: "second queued", delivery: "follow_up", idempotency_key: "k2" });
     const firstId = String(first.turn_id), secondId = String(second.turn_id), secondPath = String(second.result_path);
     expect([first.kind, first.delivery, second.kind, second.delivery]).toEqual(["ok", "follow_up", "ok", "follow_up"]);
@@ -263,7 +263,10 @@ describe("an agent that speaks FAP itself", () => {
     expect(secondId).toMatch(/\.q2$/);
     expect(await call("thread_send", { thread, message: "second queued", delivery: "follow_up", idempotency_key: "k2" })).toMatchObject({ kind: "ok", turn_id: secondId, ovis: { duplicate: true } });
     expect(await call("thread_read", { thread, turn: secondId })).toMatchObject({ kind: "ok", thread: { queued: 2 }, turn: { turn_id: secondId, status: "queued" } });
+    // auto steers an agent that said steer: true; a keyed auto send still queues with its turn id
+    expect(await call("thread_send", { thread, message: "adjust" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
     expect(await call("thread_send", { thread, message: "adjust", delivery: "steer" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
+    expect(await call("thread_send", { thread, message: "second queued", idempotency_key: "k2" })).toMatchObject({ kind: "ok", turn_id: secondId, delivery: "follow_up", ovis: { duplicate: true } });
     const watched = stream({ thread, until_idle: true, from_turn: secondId });
     expect(await call("thread_interrupt", { thread, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true, ovis: { outcome: "stopped" } });
     const lines = await watched;
@@ -299,7 +302,7 @@ describe("an agent that speaks FAP itself", () => {
     const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
     const thread = made.thread.thread as string;
     for (let n = 1; n <= 8; n++) expect(await call("thread_send", { thread, message: `queued ${n}`, delivery: "follow_up" })).toMatchObject({ kind: "ok", delivery: "follow_up" });
-    expect(await call("thread_send", { thread, message: "one too many" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "queue_full" } } });
+    expect(await call("thread_send", { thread, message: "one too many", delivery: "follow_up" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "queue_full" } } });
     const watched = stream({ thread, until_idle: true });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
     expect((await watched).at(-1)).toEqual({ kind: "idle", thread });

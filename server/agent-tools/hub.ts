@@ -518,6 +518,13 @@ export class AgentToolHub {
         // another PC's run is held to its own PC's grant at every call: nothing of it waits here to go later without that check
         const follows = (args.delivery === "auto" || args.delivery === "follow_up") && run.harness !== PEER_RUN;
         const task = String(args.task), key = typeof args.key === "string" ? args.key : null;
+        // FAP: auto steers the running turn of an agent that said it can (steer: true), and queues anywhere else; an
+        // unkeyed steer it declined, or one with no turn to steer, goes on as follow_up below. The steer is a send of the
+        // FAP driver, under the same grant, takeover and lead checks
+        if (args.delivery === "auto" && driver === this.fap && key === null) {
+          const steered = await this.fap.send(row, { ...args, delivery: "steer" }, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
+          if (!isRefusal(steered) || steered.error.code !== "busy" && steered.error.code !== "unsupported") return steered;
+        }
         // a key that already named a sent turn is a retry of it: the driver answers the first
         const retry = keySent(row, key);
         const queued = follows && !retry ? queueAhead(row, task, key, this.now(), run.id) : null;
