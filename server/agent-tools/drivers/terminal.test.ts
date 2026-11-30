@@ -134,6 +134,17 @@ describe("send", () => {
     for (const task of ["!rm -rf x", "  # remember this", "two\nlines", "bell\u0007"]) expect(await driver.send(row, { task })).toMatchObject({ error: { code: "bad_request" } });
     expect(core.sent).toEqual([]);
   });
+  it("types a task of several lines as one paste only into an agent that takes a bracketed paste", async () => {
+    versionOut = "omo 5.1.86 (engine: senpi 2026.11.23)";
+    const row = await driver.open({ run, kind: "omo", cwd: dir, key: runs.reserve(1), args: {}, regranted: () => null });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    const brief = "Read your brief.\nIt has three lines.\nReport when done.";
+    expect(await driver.send(row, { task: "two\r\nlines" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(await driver.send(row, { task: "bell\u0007\nline" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(await driver.send(row, { task: "fine first line\n  !rm -rf build" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(await driver.send(row, { task: brief })).toMatchObject({ kind: "accepted" });
+    expect(core.sent).toEqual([{ terminal: row.terminal, text: brief }]);
+  });
   it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
     const row = await opened();
     core.report(row.terminal, "blocked", 0, "permission");
