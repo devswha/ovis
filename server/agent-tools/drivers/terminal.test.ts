@@ -549,6 +549,21 @@ describe("a Codex child on its own server", () => {
     await driver.send(row, { task: "again" });
     expect(core.sent.at(-1)?.text).toBe(`again (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(schema)})`);
   });
+  it("asks for a schema the server cannot take strictly in the prompt it sends there, and a keyed retry stays the same task", async () => {
+    const row = await codex();
+    const loose = { type: "object", properties: { ok: { type: "boolean" } } };
+    row.schema = loose;
+    await driver.send(row, { task: "check it", key: "k1" });
+    expect(server.schemas).toEqual([undefined]);
+    expect(server.typed).toEqual([`check it (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(loose)})`]);
+    // the original went with the strict schema through the server, its retry is typed with the line: still the same task
+    row.schema = { ...loose, required: ["ok"], additionalProperties: false };
+    const strictRow = await codex();
+    strictRow.schema = row.schema;
+    await driver.send(strictRow, { task: "again", key: "k2" });
+    server.serving = false;
+    expect(await driver.send(strictRow, { task: "again", key: "k2" })).not.toMatchObject({ error: { code: "bad_request" } });
+  });
   it("ends a turn the server said failed as unknown", async () => {
     const row = await codex();
     await driver.send(row, { task: "fix it" });

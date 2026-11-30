@@ -13,7 +13,9 @@ type Json = Record<string, unknown>;
 /** The caller's own child at a session, as a thread view names it. */
 export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string;
   /** the turn ids of its messages still queued, oldest first */
-  readonly queued?: readonly string[] }
+  readonly queued?: readonly string[];
+  /** the thread holds a json_schema */
+  readonly structured?: boolean }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json): Promise<Json>;
@@ -246,7 +248,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const refusedWhy = typeof params.turn === "string" ? port.refusedQueued?.(session, params.turn) ?? null : null;
       if (refusedWhy !== null) {
-        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
+        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...(child?.structured && { structured_error: "The message was never sent." }), ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
         return ok({ address: session, thread: threadView(session, null, null, child, turn), items: [], truncated: false, turn });
       }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });

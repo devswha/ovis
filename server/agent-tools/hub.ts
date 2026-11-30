@@ -462,6 +462,8 @@ export class AgentToolHub {
       if (!isRefusal(driver) && driver.wire !== "fap" && driver.wire !== "terminal" && args.permission_preset !== undefined
         && (args.permission_preset !== "read-only" || UNASKED_HARNESSES.includes(String(args.harness)))) return refuse("unsupported", "This wire holds no permission preset: name wire terminal.");
       // a schema is checked before anything starts: one Ovis cannot hold, or one an agent that enforces it strictly cannot take
+      // another PC's run opens here with its own PC's card, which shows no schema
+      if (args.json_schema !== undefined && run.harness === PEER_RUN) return refuse("unsupported", "A json_schema is for children on the caller's own PC.");
       if (!isRefusal(driver) && args.json_schema !== undefined) {
         const problem = schemaProblem(args.json_schema) ?? (this.structuredOn(String(args.harness), driver).strict ? strictProblem(args.json_schema) : null);
         if (problem) return refuse("bad_request", `json_schema at ${problem.path} needs ${problem.needs}.`);
@@ -544,7 +546,7 @@ export class AgentToolHub {
         // unkeyed steer it declined, or one with no turn to steer, goes on as follow_up below. The steer is a send of the
         // FAP driver, under the same grant, takeover and lead checks
         if (args.delivery === "auto" && driver === this.fap && key === null) {
-          const steered = await this.fap.send(row, { ...args, delivery: "steer" }, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
+          const steered = await this.fap.send(row, this.withSchema(row, this.fap, { ...args, delivery: "steer" }), () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
           if (!isRefusal(steered) || steered.error.code !== "busy" && steered.error.code !== "unsupported") return steered;
         }
         // a key that already named a sent turn is a retry of it: the driver answers the first; one a queued message took
@@ -773,7 +775,7 @@ export class AgentToolHub {
   /** A queued message that will never be sent: it leaves the queue and its turn ends as refused, with its result file. */
   private refuseQueued(row: ToolChild, entry: QueuedSend, message: string): true {
     markRefused(row, entry, message); this.ledger.save();
-    try { this.files.result(row.terminal, entry.id, { turn_id: entry.id, status: "error", error: message, ...this.files.paths(row.terminal, entry.id), ovis: { stop_reason: "refused" } }); }
+    try { this.files.result(row.terminal, entry.id, { turn_id: entry.id, status: "error", error: message, ...(row.schema && { structured_error: "The message was never sent." }), ...this.files.paths(row.terminal, entry.id), ovis: { stop_reason: "refused" } }); }
     catch (error) { console.warn(`Agent tools: a FAP file could not be written (${error instanceof Error ? error.message : String(error)}).`); }
     this.events.emit({ session: row.terminal, type: "turn_ended", turn_id: entry.id, stop_reason: "refused" });
     return true;
@@ -794,8 +796,15 @@ export class AgentToolHub {
   private async resultOf(row: ToolChild, turn: unknown): Promise<object> {
     const result = await this.driverOf(row).result(row, turn as string | undefined);
     if (!row.schema || !isRecord(result) || result.kind !== "result") return result;
-    const message = isRecord(result.final_message) && typeof result.final_message.text === "string" ? result.final_message.text : null;
-    const structured = structuredAnswer(row.schema, message);
+    // worked out once, from the answer as the turn ended, and kept with the turn: a later read may see less of it
+    const entry = row.turns.find(t => `${row.id}.${t.n}` === result.turn_id);
+    let structured = entry?.structured;
+    if (!structured) {
+      const message = isRecord(result.final_message) ? result.final_message : null;
+      structured = message?.truncated === true ? { error: "The answer is longer than Ovis keeps, so its JSON block was not checked." }
+        : structuredAnswer(row.schema, typeof message?.text === "string" ? message.text : null);
+      if (entry) { entry.structured = structured; this.ledger.save(); }
+    }
     return { ...result, ...("output" in structured ? { structured_output: structured.output } : { structured_error: structured.error }) };
   }
   /** A child's name in the face: the one its owner gave it, else its harness and the end of its id. */
@@ -807,7 +816,7 @@ export class AgentToolHub {
     return {
       exec: async (verb, args) => await exec(verb, args) as Record<string, unknown>,
       resolve: thread => this.ledger.children.has(thread) ? thread : mine().find(row => this.threadName(row) === thread)?.terminal ?? thread,
-      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
+      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.schema && { structured: true }), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
       sentAs: (session, turn) => { const row = own(session); return row ? sentAs(row, turn) : null; },
       refusedQueued: (session, turn) => { const row = own(session); return row ? queuedEntry(row, turn)?.refused ?? null : null; },
       named: name => this.ledger.children.has(name) ? name : mine().find(row => this.threadName(row) === name)?.terminal ?? null,

@@ -50,7 +50,9 @@ export interface ToolChild {
   /** the name its owner gave it in FAP (`thread_create`, `thread_rename`): a thread selector for that owner */
   name?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
-  turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn; task?: string; result?: TurnResult }[];
+  turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn; task?: string; result?: TurnResult;
+    /** a thread with a json_schema: what the turn's answer gave, worked out once (json-schema.ts structuredAnswer) */
+    structured?: { output: unknown } | { error: string } }[];
   /** messages sent while a turn ran (FAP follow_up), sent in order as turns end (send-queue.ts); `queue_seq` numbers them */
   queue?: QueuedSend[];
   queue_seq?: number;

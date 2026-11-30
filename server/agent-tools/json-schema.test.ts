@@ -12,28 +12,38 @@ it("takes the answer's last fenced block, and calls a broken last block an error
   expect(structuredAnswer(verdict, ' {"ok":true,"count":0} ')).toEqual({ output: { ok: true, count: 0 } });
   expect(structuredAnswer(verdict, "No JSON here.")).toEqual({ error: "The answer holds no JSON block." });
   expect(structuredAnswer(verdict, null)).toEqual({ error: "The answer holds no JSON block." });
+  // three backticks inside a string do not end the block; words ahead of a bare JSON answer are passed over
+  const fenced = { type: "object", properties: { s: { type: "string" } }, required: ["s"] };
+  expect(structuredAnswer(fenced, '```json\n{"s":"a ``` b"}\n```')).toEqual({ output: { s: "a ``` b" } });
+  expect(structuredAnswer(verdict, 'I will check.\n{"ok":true,"count":3}')).toEqual({ output: { ok: true, count: 3 } });
   expect(structuredAnswer(verdict, '```json\n{"ok":true,"count":-1}\n```')).toEqual({ error: "The answer's last JSON block does not match the schema: $.count is below 0." });
 });
 
 it("checks an answer against each keyword it holds", () => {
-  const schema = { type: "object", properties: { tags: { type: "array", items: { type: "string", pattern: "^[a-z]+$" }, maxItems: 2 }, kind: { enum: ["a", "b"] }, n: { type: "number", exclusiveMaximum: 1 },
+  const schema = { type: "object", properties: { tags: { type: "array", items: { type: "string", maxLength: 3 }, maxItems: 2 }, kind: { enum: ["a", "b"] }, n: { type: "number", exclusiveMaximum: 1 },
     one: { oneOf: [{ type: "string" }, { type: "integer" }] } }, required: ["kind"], additionalProperties: { type: "string" } };
   expect(violation(schema, { kind: "a", tags: ["x", "y"], n: 0.5, one: 3, extra: "s" })).toBeNull();
   expect(violation(schema, { tags: [] })).toBe("$.kind is missing");
   expect(violation(schema, { kind: "c" })).toBe("$.kind is none of the allowed values");
-  expect(violation(schema, { kind: "a", tags: ["X"] })).toBe("$.tags[0] does not match its pattern");
+  expect(violation(schema, { kind: "a", tags: ["long"] })).toBe("$.tags[0] is longer than 3");
   expect(violation(schema, { kind: "a", tags: ["a", "b", "c"] })).toBe("$.tags has more than 2 items");
   expect(violation(schema, { kind: "a", n: 1 })).toBe("$.n is not below 1");
   expect(violation(schema, { kind: "a", extra: 2 })).toBe("$.extra is integer, not string");
   expect(violation(schema, { kind: "a", one: true })).toBe("$.one does not match exactly one of its oneOf schemas");
   expect(violation({ type: "number" }, 3)).toBeNull();
+  // only the object's own keys count, objects compare by content in any key order, and a number JSON cannot hold is refused
+  expect(violation({ type: "object", required: ["toString"] }, {})).toBe("$.toString is missing");
+  expect(violation({ type: "object", properties: {}, additionalProperties: false }, JSON.parse('{"toString":0}'))).toBe("$.toString is not allowed");
+  expect(violation({ const: { a: 1, b: 2 } }, { b: 2, a: 1 })).toBeNull();
+  expect(violation({ type: "number" }, JSON.parse("1e309"))).toBe("$ is a number JSON cannot hold");
 });
 
 it("refuses a schema it cannot check an answer against, naming where and what it needs", () => {
   expect(schemaProblem(verdict)).toBeNull();
   expect(schemaProblem({ type: "object", properties: { a: { $ref: "#/defs/a" } } })).toEqual({ path: "$.properties.a.$ref", needs: expect.stringContaining("one of the keywords") });
   expect(schemaProblem({ type: "date" })).toEqual({ path: "$.type", needs: "a JSON type or a list of them" });
-  expect(schemaProblem({ pattern: "(" })).toEqual({ path: "$.pattern", needs: "a regular expression" });
+  // a caller's regex would run on the server with no bound on its time
+  expect(schemaProblem({ type: "string", pattern: "^(a+)+$" })).toEqual({ path: "$.pattern", needs: expect.stringContaining("one of the keywords") });
   expect(schemaProblem([])).toEqual({ path: "$", needs: "an object" });
   expect(schemaProblem({ description: "x".repeat(9000) })).toEqual({ path: "$", needs: "a schema of at most 8192 bytes" });
 });
@@ -43,7 +53,11 @@ it("holds a strict schema to an object root, closed objects that require every p
   expect(strictProblem({ type: "array", items: verdict })).toEqual({ path: "$.type", needs: "\"object\" at the root" });
   expect(strictProblem({ ...verdict, additionalProperties: undefined })).toEqual({ path: "$.additionalProperties", needs: "false on every object" });
   expect(strictProblem({ ...verdict, required: ["ok"] })).toEqual({ path: "$.required", needs: "every property listed, \"count\" too" });
-  expect(strictProblem({ ...verdict, anyOf: [verdict] })).toEqual({ path: "$.anyOf", needs: "no composition keyword in a strict schema" });
+  expect(strictProblem({ ...verdict, anyOf: [verdict] })).toEqual({ path: "$.anyOf", needs: "no composition keyword but a nested anyOf in a strict schema" });
+  expect(strictProblem({ type: "object", properties: { id: { anyOf: [{ type: "string" }, { type: "integer" }] } }, required: ["id"], additionalProperties: false })).toBeNull();
+  let deep: Record<string, unknown> = { type: "string" };
+  for (let level = 0; level < 11; level++) deep = { type: "object", properties: { x: deep }, required: ["x"], additionalProperties: false };
+  expect(strictProblem(deep)).toEqual({ path: expect.stringContaining(".properties.x"), needs: "at most 10 levels of nesting" });
   expect(strictProblem({ type: "object", properties: { inner: { type: "object", properties: { x: { type: "string" } }, required: ["x"] } }, required: ["inner"], additionalProperties: false }))
     .toEqual({ path: "$.properties.inner.additionalProperties", needs: "false on every object" });
 });

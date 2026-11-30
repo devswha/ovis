@@ -13,9 +13,12 @@ export const SCHEMA_MAX_BYTES = 8192;
 const TYPES = new Set(["string", "number", "integer", "boolean", "object", "array", "null"]);
 /** keywords that only describe */
 const NOTES = new Set(["$schema", "$id", "title", "description", "default", "examples", "$comment"]);
-const CHECKED = new Set(["type", "properties", "required", "additionalProperties", "items", "enum", "const", "minLength", "maxLength", "pattern",
+/** keywords checked; `pattern` is not: a caller's regex would run on the server with no bound on its time */
+const CHECKED = new Set(["type", "properties", "required", "additionalProperties", "items", "enum", "const", "minLength", "maxLength",
   "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minItems", "maxItems", "anyOf", "oneOf", "allOf"]);
 const COMPOSED = ["anyOf", "oneOf", "allOf"] as const;
+/** the deepest nesting a strict schema may have (OpenAI structured outputs) */
+const STRICT_DEPTH = 10;
 
 /** The first part of `schema` Ovis cannot check an answer against, or null. */
 export function schemaProblem(schema: unknown, path = "$"): SchemaProblem | null {
@@ -28,10 +31,6 @@ export function schemaProblem(schema: unknown, path = "$"): SchemaProblem | null
     if (key === "type" && !(typeof value === "string" ? TYPES.has(value) : Array.isArray(value) && value.length > 0 && value.every(t => typeof t === "string" && TYPES.has(t)))) return { path: at, needs: "a JSON type or a list of them" };
     if (key === "required" && !(Array.isArray(value) && value.every(name => typeof name === "string"))) return { path: at, needs: "a list of property names" };
     if (key === "enum" && !Array.isArray(value)) return { path: at, needs: "a list of values" };
-    if (key === "pattern") {
-      if (typeof value !== "string") return { path: at, needs: "a regular expression" };
-      try { new RegExp(value, "u"); } catch { return { path: at, needs: "a regular expression" }; }
-    }
     if (["minLength", "maxLength", "minItems", "maxItems"].includes(key) && !(Number.isInteger(value) && (value as number) >= 0)) return { path: at, needs: "a whole number of at least 0" };
     if (["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"].includes(key) && typeof value !== "number") return { path: at, needs: "a number" };
     if (key === "properties") {
@@ -52,10 +51,13 @@ export function schemaProblem(schema: unknown, path = "$"): SchemaProblem | null
  * keyword appears, and every object closes its properties and requires each of them. Ovis never rewrites a schema to
  * fit: the caller changes it.
  */
-export function strictProblem(schema: unknown, path = "$"): SchemaProblem | null {
+export function strictProblem(schema: unknown, path = "$", depth = 0): SchemaProblem | null {
   if (!isRecord(schema)) return { path, needs: "an object" };
   if (path === "$" && schema.type !== "object") return { path: `${path}.type`, needs: "\"object\" at the root" };
-  for (const key of [...COMPOSED, "not", "if", "then", "else"]) if (key in schema) return { path: `${path}.${key}`, needs: "no composition keyword in a strict schema" };
+  if (depth > STRICT_DEPTH) return { path, needs: `at most ${STRICT_DEPTH} levels of nesting` };
+  // anyOf below the root is one of the strict forms; the others, and anyOf at the root, are not
+  for (const key of ["oneOf", "allOf", "not", "if", "then", "else", ...(path === "$" ? ["anyOf"] : [])]) if (key in schema) return { path: `${path}.${key}`, needs: "no composition keyword but a nested anyOf in a strict schema" };
+  if (Array.isArray(schema.anyOf)) for (const [index, sub] of schema.anyOf.entries()) { const inner = strictProblem(sub, `${path}.anyOf[${index}]`, depth + 1); if (inner) return inner; }
   const types = Array.isArray(schema.type) ? schema.type : [schema.type];
   if (types.includes("object") || isRecord(schema.properties)) {
     if (schema.additionalProperties !== false) return { path: `${path}.additionalProperties`, needs: "false on every object" };
@@ -63,17 +65,27 @@ export function strictProblem(schema: unknown, path = "$"): SchemaProblem | null
     const required = Array.isArray(schema.required) ? schema.required : [];
     const missing = names.find(name => !required.includes(name));
     if (missing !== undefined) return { path: `${path}.required`, needs: `every property listed, "${missing}" too` };
-    for (const name of names) { const inner = strictProblem((schema.properties as Json)[name], `${path}.properties.${name}`); if (inner) return inner; }
+    for (const name of names) { const inner = strictProblem((schema.properties as Json)[name], `${path}.properties.${name}`, depth + 1); if (inner) return inner; }
   }
-  if (isRecord(schema.items)) return strictProblem(schema.items, `${path}.items`);
+  if (isRecord(schema.items)) return strictProblem(schema.items, `${path}.items`, depth + 1);
   return null;
 }
 
 const typeOf = (value: unknown): string => value === null ? "null" : Array.isArray(value) ? "array" : Number.isInteger(value) ? "integer" : typeof value;
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** JSON equality: object keys in any order, array items in theirs */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameJson(item, b[index]));
+  if (isRecord(a) || isRecord(b)) {
+    if (!isRecord(a) || !isRecord(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+  }
+  return a === b;
+}
 
 /** Where `value` breaks `schema` (one checked by schemaProblem), or null when it holds. */
 export function violation(schema: Json, value: unknown, path = "$"): string | null {
+  if (typeof value === "number" && !Number.isFinite(value)) return `${path} is a number JSON cannot hold`;
   if (schema.type !== undefined) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
     const actual = typeOf(value);
@@ -85,7 +97,6 @@ export function violation(schema: Json, value: unknown, path = "$"): string | nu
     const length = [...value].length;
     if (typeof schema.minLength === "number" && length < schema.minLength) return `${path} is shorter than ${schema.minLength}`;
     if (typeof schema.maxLength === "number" && length > schema.maxLength) return `${path} is longer than ${schema.maxLength}`;
-    if (typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(value)) return `${path} does not match its pattern`;
   }
   if (typeof value === "number") {
     if (typeof schema.minimum === "number" && value < schema.minimum) return `${path} is below ${schema.minimum}`;
@@ -100,10 +111,10 @@ export function violation(schema: Json, value: unknown, path = "$"): string | nu
     if (isRecord(schema.items)) for (const [index, item] of value.entries()) { const broken = violation(schema.items, item, `${path}[${index}]`); if (broken) return broken; }
   }
   if (isRecord(value)) {
-    for (const name of Array.isArray(schema.required) ? schema.required as string[] : []) if (!(name in value)) return `${path}.${name} is missing`;
+    for (const name of Array.isArray(schema.required) ? schema.required as string[] : []) if (!Object.hasOwn(value, name)) return `${path}.${name} is missing`;
     const properties = isRecord(schema.properties) ? schema.properties : {};
     for (const [name, item] of Object.entries(value)) {
-      const sub = properties[name] ?? schema.additionalProperties;
+      const sub = Object.hasOwn(properties, name) ? properties[name] : schema.additionalProperties;
       if (sub === false) return `${path}.${name} is not allowed`;
       if (isRecord(sub)) { const broken = violation(sub, item, `${path}.${name}`); if (broken) return broken; }
     }
@@ -114,19 +125,45 @@ export function violation(schema: Json, value: unknown, path = "$"): string | nu
   return null;
 }
 
-const FENCE = /```[^\n`]*\n([\s\S]*?)```/g;
+/** the fenced blocks of an answer, line by line: a fence closes only on a line of its own with at least its opening's backticks */
+function fencedBlocks(answer: string): string[] {
+  const blocks: string[] = [];
+  let open: { ticks: number; lines: string[] } | null = null;
+  for (const line of answer.split("\n")) {
+    if (open === null) {
+      const start = /^\s*(`{3,})[^`]*$/.exec(line);
+      if (start) open = { ticks: start[1]!.length, lines: [] };
+    } else if (new RegExp(`^\\s*\`{${open.ticks},}\\s*$`).test(line)) { blocks.push(open.lines.join("\n")); open = null; }
+    else open.lines.push(line);
+  }
+  return blocks;
+}
+/** the JSON an answer ends with, after any words before it (an agent's commentary ahead of its final JSON), or undefined */
+function trailingJson(answer: string): unknown {
+  const text = answer.trim();
+  // from the earliest candidate start, so the whole value wins over a part of it; at most the last 256 starts are tried
+  const starts = [...text.matchAll(/[[{]/g)].map(match => match.index!).slice(-256);
+  for (const start of starts) {
+    try { return JSON.parse(text.slice(start)); } catch { /* not a JSON value from here to the end */ }
+  }
+  return undefined;
+}
 
 /**
  * The answer's structured output: its last fenced block (a later block is the agent's final word; a broken last block
- * is an error even when an earlier one was fine), else the whole answer as JSON (an agent that enforces the schema
- * answers with it alone). `error` says why there is none.
+ * is an error even when an earlier one was fine), else the JSON the answer ends with (an agent that enforces the schema
+ * answers with it, perhaps after a line of its own). `error` says why there is none.
  */
 export function structuredAnswer(schema: Json, answer: string | null): { output: unknown } | { error: string } {
   if (answer === null || answer.trim() === "") return { error: "The answer holds no JSON block." };
-  const blocks = [...answer.matchAll(FENCE)].map(match => match[1]!);
-  const text = blocks.length > 0 ? blocks.at(-1)! : answer.trim();
+  const blocks = fencedBlocks(answer);
   let output: unknown;
-  try { output = JSON.parse(text); } catch { return { error: blocks.length > 0 ? "The answer's last JSON block is not valid JSON." : "The answer holds no JSON block." }; }
+  if (blocks.length > 0) {
+    try { output = JSON.parse(blocks.at(-1)!); } catch { return { error: "The answer's last JSON block is not valid JSON." }; }
+  } else {
+    output = trailingJson(answer);
+    if (output === undefined) return { error: "The answer holds no JSON block." };
+  }
   const broken = violation(schema, output);
   return broken ? { error: `The answer's last JSON block does not match the schema: ${broken}.` } : { output };
 }
