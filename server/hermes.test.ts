@@ -720,6 +720,74 @@ describe("hermesConversationPage SQLite integration", () => {
     expect(hermesToolOutput("s", dbPath, tool!.output_ref!, 20)).toBe(output.slice(0, 20));
   });
 
+  const readConnectorBatch = (calls: unknown, entries: unknown[]) => {
+    const db = new Database(dbPath);
+    try {
+      db.exec("INSERT INTO sessions (id, started_at) VALUES ('batch', 1700000000)");
+      db.query("INSERT INTO messages (session_id, role, tool_calls, timestamp) VALUES ('batch', 'assistant', ?, 1700000001)").run(
+        JSON.stringify([{ id: "call_batch", function: { name: "tool_call", arguments: JSON.stringify({ calls }) } }]),
+      );
+      db.query("INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp) VALUES ('batch', 'tool', ?, 'call_batch', 'tool_call', 1700000002)")
+        .run(JSON.stringify({ results: entries, total_count: entries.length }));
+    } finally { db.close(); }
+    return hermesConversationPage("batch", dbPath).turns.flatMap((turn) => turn.parts).filter((part) => part.kind === "tool");
+  };
+
+  it("keeps large connector batch previews and expanded results with their own calls", () => {
+    const names = ["connectors__files__read", "connectors__files__search"] as const;
+    const response = "a".repeat(4500);
+    const error = { code: "TOOL_ERROR", message: "🦀".repeat(2200) };
+    const tools = readConnectorBatch(names.map((name) => ({ name, arguments: {} })), [
+      { index: 1, name: names[1], error },
+      { index: 0, name: names[0], response },
+    ]);
+    expect(tools.map((part) => ({ name: part.name, output: part.output.slice(0, 32), error: part.error }))).toEqual([
+      { name: names[0], output: response.slice(0, 32), error: undefined },
+      { name: names[1], output: JSON.stringify(error).slice(0, 32), error: true },
+    ]);
+    expect(tools.map((part) => part.output_size)).toEqual([response.length, JSON.stringify(error).length]);
+    const expand = (maxChars: number) => tools.map((part) => part.output_ref && hermesToolOutput("batch", dbPath, part.output_ref, maxChars));
+    expect(expand(2_000_000)).toEqual([response, JSON.stringify(error)]);
+    expect(expand(20)).toEqual([response.slice(0, 20), JSON.stringify(error).slice(0, 20)]);
+  });
+
+  it("shows a tool error for a one-call connector batch", () => {
+    const name = "connectors__files__read";
+    const error = { code: "TOOL_ERROR", message: "too many requests" };
+    const tools = readConnectorBatch([{ name, arguments: {} }], [{ index: 0, name, error }]);
+    expect(tools).toEqual([expect.objectContaining({ name, error: true, output: JSON.stringify(error) })]);
+  });
+
+  it("unwraps connector calls stored as a JSON string", () => {
+    const name = "connectors__files__read";
+    const tools = readConnectorBatch(JSON.stringify([{ name, arguments: {} }]), [{ index: 0, name, response: "contents" }]);
+    expect(tools).toEqual([expect.objectContaining({ name, output: "contents" })]);
+  });
+
+  it("marks only the last stopped reply final when a page splits the turn", () => {
+    const db = new Database(dbPath);
+    try {
+      db.exec("ALTER TABLE messages ADD COLUMN finish_reason TEXT; INSERT INTO sessions (id, started_at) VALUES ('s', 1700000000)");
+      const insert = db.query("INSERT INTO messages (session_id, role, content, timestamp, finish_reason) VALUES ('s', ?, ?, 1700000001, ?)");
+      insert.run("user", "Go.", null);
+      insert.run("assistant", "First.", "stop");
+      insert.run("assistant", "Last.", "stop");
+      for (let i = 0; i < 99; i++) insert.run("user", `Later ${i}`, null);
+    } finally { db.close(); }
+    const newest = hermesConversationPage("s", dbPath);
+    if (!newest.cursor) throw new Error("Expected two pages");
+    const older = hermesConversationPage("s", dbPath, { before: newest.cursor });
+    expect(older.turns.at(-1)?.parts).toEqual([{ kind: "text", text: "First." }]);
+    expect(newest.turns[0]?.parts).toEqual([{ kind: "text", text: "Last.", phase: "final_answer" }]);
+
+    // A correction just outside the cached page can change where the turn ends.
+    using writer = new Database(dbPath);
+    writer.exec("UPDATE messages SET content = ' ', reasoning = char(9), tool_calls = '[ ]' WHERE id = 3");
+    const corrected = hermesConversationPage("s", dbPath, { before: newest.cursor });
+    expect(corrected.turns.at(-1)?.parts).toEqual([{ kind: "text", text: "First.", phase: "final_answer" }]);
+    expect(corrected.version).not.toBe(older.version);
+  });
+
   it("changes history identity and refuses held cursors after database replacement", () => {
     populate();
     const before = hermesConversationPage("s", dbPath);
