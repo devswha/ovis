@@ -517,8 +517,10 @@ describe("a key-bar key over a composition (commitNow, flushCommits, markComposi
 });
 
 // Samsung Keyboard types each Latin letter as keydown(229) and insertText (its on-device trace in stablyai/orca#50460)
-// and composes the word before the caret again, on space or for a suggestion. Chrome 133 on Android 16 reports that
-// as a compositionstart with the word selected and as its data.
+// and composes the word before the caret again, on space or for a suggestion. Android's setComposingRegion reaches
+// Blink as a compositionstart with no data and an update naming the word (SetCompositionFromExistingText); a
+// composition over a selected range (Chrome 133 on Android 16, Input.imeSetComposition) starts with it selected.
+// Chrome selects the composition's range before each edit of it.
 describe("a composition an Android keyboard starts on the word it already let out", () => {
   function samsung() {
     const e = fixture({ platform: { platform: "Linux armv8l", userAgent: "Mozilla/5.0 (Linux; Android 16) Chrome/133.0.0.0 Mobile Safari/537.36" } });
@@ -537,12 +539,22 @@ describe("a composition an Android keyboard starts on the word it already let ou
       dispatch(textarea, "keyup", { key: "Unidentified", keyCode: 229 });
       jest.runAllTimers();
     };
-    const recompose = (word: string, updates: string[]) => {
-      const head = textarea.value.slice(0, -word.length);
-      textarea.selectionStart = head.length;
-      dispatch(textarea, "compositionstart", { data: word });
+    // the keyboard composes the word before the caret again, then edits it; what the composition view drew after each step
+    const recompose = (word: string, edits: string[], shape: "region" | "selected", end = true) => {
+      const head = textarea.value.slice(0, textarea.value.length - word.length);
       const drawn: string[] = [];
-      for (const data of updates) {
+      if (shape === "selected") {
+        set(textarea.value, head.length, textarea.value.length);
+        dispatch(textarea, "compositionstart", { data: word });
+      } else {
+        dispatch(textarea, "compositionstart", { data: "" });
+        if (word) {
+          dispatch(textarea, "compositionupdate", { data: word });
+          drawn.push(e.view.textContent ?? "");
+        }
+      }
+      for (const data of edits) {
+        set(textarea.value, head.length, textarea.value.length);
         dispatch(textarea, "compositionupdate", { data });
         dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data, isComposing: true });
         set(head + data);
@@ -550,37 +562,71 @@ describe("a composition an Android keyboard starts on the word it already let ou
         drawn.push(e.view.textContent ?? "");
         jest.runOnlyPendingTimers();
       }
-      dispatch(textarea, "compositionend", { data: updates.at(-1) });
+      if (end) dispatch(textarea, "compositionend", { data: edits.at(-1) ?? word });
       return drawn;
     };
-    return { e, letter, recompose };
+    return { e, textarea, letter, recompose };
   }
 
-  it("draws and sends only what follows the word, when Korean goes on from an English word", () => {
-    const { e, letter, recompose } = samsung();
-    for (const data of "hello") letter(data);
-    const drawn = recompose("hello", ["helloㅎ", "hello하", "hello한"]);
-    letter(" ");
-    expect(drawn).toEqual(["ㅎ", "하", "한"]);
-    expect(e.sent.join("")).toBe("hello한 ");
-  });
+  for (const shape of ["region", "selected"] as const) {
+    it(`draws and sends only what follows the word, when Korean goes on from an English word (${shape})`, () => {
+      const { e, letter, recompose } = samsung();
+      for (const data of "hello") letter(data);
+      const drawn = recompose("hello", ["hello\u314e", "hello\ud558", "hello\ud55c"], shape);
+      letter(" ");
+      expect(drawn.filter(Boolean)).toEqual(["\u314e", "\ud558", "\ud55c"]);
+      expect(e.sent.join("")).toBe("hello\ud55c ");
+    });
+  }
 
-  it("sends nothing for the word checked again on space, and the edit for a suggestion that replaced it", () => {
+  it("draws and sends nothing for the word checked again on space, nor DELs for a suggestion that changed it", () => {
     const { e, letter, recompose } = samsung();
     for (const data of "wrold") letter(data);
-    expect(recompose("wrold", ["wrold"])).toEqual([""]);
+    expect(recompose("wrold", [], "region")).toEqual([""]);
     jest.runAllTimers();
-    expect(e.sent.join("")).toBe("wrold");
-    recompose("wrold", ["world"]);
+    expect(recompose("wrold", ["world"], "region")).toEqual(["", ""]);
     jest.runAllTimers();
-    expect(e.sent.join("")).toBe("wrold\x7f\x7f\x7f\x7forld");
+    letter(" ");
+    expect(e.sent.join("")).toBe("wrold ");
+  });
+
+  it("sends what follows the word once when a key-bar key commits it before the keyboard does", () => {
+    const { e, letter, recompose } = samsung();
+    for (const data of "hello") letter(data);
+    recompose("hello", ["hello\ud55c"], "region", false);
+    e.term.commitComposition();
+    expect(e.sent.join("")).toBe("hello\ud55c");
+    dispatch(e.term.textarea, "compositionend", { data: "hello\ud55c" });
+    jest.runAllTimers();
+    expect(e.sent.join("")).toBe("hello\ud55c");
+  });
+
+  it("takes nothing over from a right-click's selection, which the pty never got", () => {
+    const { e, textarea } = samsung();
+    Object.assign(e.host, { selectionText: () => "status" });
+    dispatch(e.host.element, "contextmenu", { button: 2 });
+    // what textarea.select() does in a browser
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = textarea.value.length;
+    dispatch(textarea, "compositionstart", { data: "status" });
+    dispatch(textarea, "compositionupdate", { data: "status!" });
+    dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data: "status!", isComposing: true });
+    expect(e.view.textContent).toBe("status!");
   });
 
   it("sends a word whose commit is still deferred before a composition takes it over", () => {
     const { e, recompose } = samsung();
-    recompose("", ["한", "한글"]);
-    recompose("한글", ["한글"]);
+    recompose("", ["\ud55c", "\ud55c\uae00"], "region");
+    recompose("\ud55c\uae00", ["\ud55c\uae00\u314e"], "region");
     jest.runAllTimers();
-    expect(e.sent.join("")).toBe("한글");
+    expect(e.sent.join("")).toBe("\ud55c\uae00\u314e");
+  });
+
+  it("leaves a composition begun where an emptied one began to its own commit", () => {
+    const { e, recompose } = samsung();
+    recompose("", ["\u314e", ""], "region");
+    recompose("", ["x", "y"], "region");
+    jest.runAllTimers();
+    expect(e.sent).toEqual(["y"]);
   });
 });
