@@ -2,6 +2,7 @@ import { memo, useRef, useState, type CSSProperties, type KeyboardEvent } from "
 
 import type { BoardAgent } from "./layout.ts";
 import { boardFrames } from "./layout.ts";
+import { BOARD } from "./palette.ts";
 import { scene, sceneLayout, type Px, type SceneOptions } from "./scene.ts";
 
 /** one of scene.ts's rectangles; its .loop() becomes office.css's keyframes in steps */
@@ -62,19 +63,19 @@ export function OfficeBoard({ width, room, office, agents, load, now }: { width:
     }}
     style={{ left: B.x, top: B.y, width: B.w, height: B.h, "--office-frames": frames.length } as CSSProperties}>
     <svg width={B.w + 4} height={B.h + 8} viewBox={`${-2} ${-6} ${B.w + 4} ${B.h + 8}`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
-      <rect x={-2} y={-2} width={B.w + 4} height={B.h + 4} fill="#0a0c1a" />
-      <rect x={0.5} y={0.5} width={B.w - 1} height={B.h - 1} fill="#14110c" stroke={needs ? "#5a2234" : "#3a2f1c"} />
-      {needs && <rect className="office-blink" x={-1.5} y={-1.5} width={B.w + 3} height={B.h + 3} fill="none" stroke="#f38ba8"
+      <rect x={-2} y={-2} width={B.w + 4} height={B.h + 4} fill={BOARD.bezel} />
+      <rect x={0.5} y={0.5} width={B.w - 1} height={B.h - 1} fill={BOARD.face} stroke={needs ? BOARD.edgeNeeds : BOARD.edge} />
+      {needs && <rect className="office-blink" x={-1.5} y={-1.5} width={B.w + 3} height={B.h + 3} fill="none" stroke={BOARD.needs}
         style={{ "--office-from": 0.2, "--office-to": 1, "--office-period": "900ms" } as CSSProperties} />}
-      {[4, 8, 12].map((y) => <rect key={y} x={1} y={y} width={B.w - 2} height={1} fill="#00000033" />)}
-      <rect x={1} y={-5} width={2} height={2} fill="#6b7194" />
-      <rect x={B.w - 3} y={-5} width={2} height={2} fill="#6b7194" />
+      {[4, 8, 12].map((y) => <rect key={y} x={1} y={y} width={B.w - 2} height={1} fill={BOARD.scan} />)}
+      <rect x={1} y={-5} width={2} height={2} fill={BOARD.stud} />
+      <rect x={B.w - 3} y={-5} width={2} height={2} fill={BOARD.stud} />
     </svg>
-    <span className="fork-office-board-text" aria-hidden="true" style={{ color: needs ? "#f38ba8" : "#f9b84a" }}>
+    <span className="fork-office-board-text" aria-hidden="true" style={{ color: needs ? BOARD.needs : BOARD.text }}>
       <span className="fork-office-board-frames">{frames.map((frame, i) => <span key={i}>{frame}</span>)}</span>
       <span className="fork-office-board-still">{still}</span>
     </span>
-    {open && <span ref={full} className="fork-office-board-full" aria-hidden="true" style={{ maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: "#14110c", borderColor: needs ? "#5a2234" : "#3a2f1c", color: needs ? "#f38ba8" : "#f9b84a" }}>
+    {open && <span ref={full} className="fork-office-board-full" aria-hidden="true" style={{ maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: BOARD.face, borderColor: needs ? BOARD.edgeNeeds : BOARD.edge, color: needs ? BOARD.needs : BOARD.text }}>
       {lines.map((line, i) => <span key={i}>{line}</span>)}
     </span>}
   </button>;

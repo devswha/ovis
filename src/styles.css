@@ -251,6 +251,10 @@
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
 
+  /* the poles a pixel scene shades and lights its tokens toward (fork/office/palette.ts): the same in both themes */
+  --pole-dark: #000;
+  --pole-light: #fff;
+
   /* in-app alert (components/Droplet.css): island black in either theme, so one set */
   --droplet-bg: #000;
   --droplet-text: #f5f5f7;

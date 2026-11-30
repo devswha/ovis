@@ -96,8 +96,12 @@ const PENGUIN_FEET: Box[] = [[66, 206, 48, 12, "#F5A623"], [136, 206, 48, 12, "#
 const ROOM = 118;
 const WIDTH = ROOM + 250;
 const HEIGHT = 240;
-/** the body's 200 units square with room for its claws, wings and cheering hop */
-const FACE = "5 -20 240 240";
+
+/**
+ * The square of the pet's own art that its head fills, [x, y] of a 220-unit square: 10 units a pixel in a tab's 22px slot, with the
+ * body's edges on whole pixels. The claws, lanyard badge and the helmet's wings, which the square cuts, stay at the desk.
+ */
+const FACE_AT: Record<Species, readonly [number, number]> = { herald: [15, -10], crab: [15, -10], bot: [15, -10], penguin: [15, 2], arch: [8, -2], sheep: [15, -10] };
 
 const boxes = (list: readonly Box[]): ReactNode => list.map(([x, y, w, h, fill], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />);
 /** duck.js's .loop("top"): moved between two offsets from where it is drawn */
@@ -109,7 +113,7 @@ const Blink = ({ from, to, ms, children }: { from: number; to: number; ms: numbe
 
 /**
  * One pet at its desk in one mood, `height` pixels tall (its width follows, duck.js's duckWidth). As a `face` it is
- * the pet alone, without its legs or desk props, in a square that fills its slot (PetFace.tsx).
+ * its head alone, as drawn at the desk but without its claws, badge, legs or props, in a square that fills its slot (PetFace.tsx).
  */
 export function Pet({ species, mood, height, face = false, pace = 1 }: { species: Species; mood: Mood; height?: number; face?: boolean; pace?: number }) {
   const sp = SPECIES[species];
@@ -154,7 +158,8 @@ export function Pet({ species, mood, height, face = false, pace = 1 }: { species
     const x = (v: number, w: number): number => (side < 0 ? v : 250 - v - w);
     return [[x(0, 25), 2, 25, 10, "#F5F1E6"], [x(5, 20), 12, 20, 10, "#F5F1E6"], [x(11, 14), 22, 14, 8, "#C9C3B4"]];
   };
-  const helmet = sp.wings && <>{boxes([[25, 0, 200, 24, "#E8B04A"], [25, 24, 200, 6, "#B8862E"], [115, 0, 20, 24, "#F4CB6E"]])}
+  const crown = sp.wings && boxes([[25, 0, 200, 24, "#E8B04A"], [25, 24, 200, 6, "#B8862E"], [115, 0, 20, 24, "#F4CB6E"]]);
+  const helmet = sp.wings && <>{crown}
     <Move from={0} to={-5} ms={cheer ? 240 : typing ? fast(520) : 1100}>{boxes([...wing(-1), ...wing(1)])}</Move></>;
 
   // the company badge on a lanyard
@@ -182,9 +187,12 @@ export function Pet({ species, mood, height, face = false, pace = 1 }: { species
       : <g key={i}>{boxes([[x, 200, sp.legW ?? 22, 40, SHADE]])}</g>);
 
   const bob = cheer ? { from: 0, to: -18, ms: 300 } : typing ? { from: 0, to: 3, ms: fast(480) } : { from: 0, to: 7, ms: 1200 };
-  const size = face ? { viewBox: FACE } : { viewBox: `${-ROOM} 0 ${WIDTH} ${HEIGHT}`, width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height };
+  if (face) return <svg className="office-pet" data-species={species} data-mood={mood} viewBox={`${FACE_AT[species][0]} ${FACE_AT[species][1]} 220 220`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
+    {body}{crown}{eyes}
+  </svg>;
+  const size = { viewBox: `${-ROOM} 0 ${WIDTH} ${HEIGHT}`, width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height };
   return <svg className="office-pet" data-species={species} data-mood={mood} {...size} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
-    {!face && legs}
-    <Move {...bob}>{claws}{body}{helmet}{eyes}{badge}{!face && props}</Move>
+    {legs}
+    <Move {...bob}>{claws}{body}{helmet}{eyes}{badge}{props}</Move>
   </svg>;
 }

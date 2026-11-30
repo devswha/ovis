@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Machine } from "../../../shared/machines.ts";
 import { agentGroup, type AgentGroup, type AgentRow } from "../../lib/agentRoster.ts";
@@ -12,7 +12,6 @@ import { OfficeDesk, type Intern } from "./Desk.tsx";
 import { deskPlan, HORIZON, OFFICE_HEIGHT, since, type DeskPlan } from "./layout.ts";
 import { moodOf, speciesOf } from "./Pet.tsx";
 import { OfficeBoard, OfficeRoom } from "./Room.tsx";
-import { ROOM_COLORS } from "./scene.ts";
 import "./office.css";
 
 interface OfficeProps {
@@ -101,7 +100,7 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
   const needYou = board.filter((agent) => agent.status === "blocked").length;
-  return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ ...ROOM_COLORS, height } as CSSProperties}>
+  return <div ref={measure} className="fork-office" role="group" aria-label={t("Pixel office")} style={{ height }}>
     <OfficeRoom width={width} height={height} minute={minute} room={OFFICE_HEIGHT} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
     <OfficeBoard width={width} room={OFFICE_HEIGHT} office={height} agents={board} load={load} now={minute} />

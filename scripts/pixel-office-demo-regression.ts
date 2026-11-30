@@ -34,12 +34,22 @@ const patch = `(() => {
         if (message.type === "machines") message.machines = roster(message.machines);
         this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(message) }));
       };
+      // what the PC's event stream sends when its Omarchy theme changes (lib/omarchyTheme.ts's receiveOmarchyTheme)
+      window.__omarchy = (theme) => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ type: "omarchy-theme", theme }) }));
       this.inner.onerror = (event) => this.onerror?.(event);
       this.inner.onopen = (event) => this.onopen?.(event);
     }
     close() { this.inner.close(); this.readyState = 2; }
   };
 })();`;
+
+// Two Omarchy themes as a device's colors.toml sends them: a warm dark one (gruvbox) and a blue dark one (nord)
+const OMARCHY = {
+  gruvbox: { name: "gruvbox", mode: "dark", colors: { background: "#282828", dark_background: "#1d2021", foreground: "#ebdbb2", bright_foreground: "#fbf1c7", accent: "#d79921", selection: "#3c3836", muted: "#928374",
+    red: "#cc241d", yellow: "#d79921", green: "#98971a", cyan: "#689d6a", blue: "#458588", magenta: "#b16286", bright_red: "#fb4934", bright_yellow: "#fabd2f", bright_green: "#b8bb26", bright_cyan: "#8ec07c", bright_blue: "#83a598", bright_magenta: "#d3869b" } },
+  nord: { name: "nord", mode: "dark", colors: { background: "#2e3440", dark_background: "#242933", foreground: "#d8dee9", bright_foreground: "#eceff4", accent: "#88c0d0", selection: "#434c5e", muted: "#6b7791",
+    red: "#bf616a", yellow: "#ebcb8b", green: "#a3be8c", cyan: "#8fbcbb", blue: "#81a1c1", magenta: "#b48ead", bright_red: "#d08770", bright_yellow: "#f0d399", bright_green: "#b5d19f", bright_cyan: "#9fcfce", bright_blue: "#5e81ac", bright_magenta: "#c3a0bd" } },
+} as const;
 
 const SCREENS = [
   { name: "phone", viewport: { width: 390, height: 844 }, phone: true },
@@ -148,5 +158,78 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
     } finally {
       await context.close();
     }
+  }
+
+  // The room follows the theme live: the same page, no reload, drawn in Ovis's dark and light themes and in two Omarchy
+  // themes told over the event stream (what Follow Omarchy listens to), with the office, the tab's pet, the sidebar's and the inbox's.
+  const context = await newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
+  try {
+    await context.addInitScript(() => {
+      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", agentsView: "office", followOmarchy: true, friendBadge: true }));
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
+    await page.locator(".fork-office").first().waitFor();
+    await page.waitForFunction(() => typeof (window as unknown as { __omarchy?: unknown }).__omarchy === "function");
+    await page.evaluate(() => { (window as unknown as { __kept: boolean }).__kept = true; });
+    const look = () => page.evaluate(() => {
+      const room = document.querySelector(".fork-office-room")!;
+      const fills = new Set([...room.querySelectorAll("rect")].map((node) => getComputedStyle(node).fill));
+      const wall = getComputedStyle(room.querySelector("rect")!).fill;
+      const pet = document.querySelector(".tab-strip-faces .agent-friend.is-pet");
+      const svg = pet?.querySelector(".office-pet")?.getBoundingClientRect();
+      const heads = [...document.querySelectorAll(".tab-strip-faces .office-pet")].map((node) => node.getBoundingClientRect());
+      const apart = heads.every((a, i) => heads.every((b, j) => i >= j || a.right <= b.left || b.right <= a.left));
+      return { wall, fills: fills.size, apart, bg: getComputedStyle(document.documentElement).getPropertyValue("--bg-elevated").trim(),
+        pet: svg === undefined ? null : { w: svg.width, h: svg.height, x: svg.x, y: svg.y, box: pet!.getBoundingClientRect().width, badge: pet!.querySelector(".agent-friend-badge") !== null } };
+    });
+    const shoot = async (name: string) => {
+      if (!evidence) return;
+      await page.locator(".sidebar-shell").screenshot({ path: join(evidence, `theme-${name}-office.png`) });
+      await page.locator(".tab-strip").first().screenshot({ path: join(evidence, `theme-${name}-tab.png`) }).catch(() => undefined);
+    };
+    const seenThemes: Record<string, Awaited<ReturnType<typeof look>>> = {};
+    const steps = [["dark", null], ["gruvbox", OMARCHY.gruvbox], ["nord", OMARCHY.nord]] as const;
+    for (const [name, theme] of steps) {
+      if (theme !== null) await page.evaluate((value) => (window as unknown as { __omarchy: (theme: unknown) => void }).__omarchy(value), theme);
+      await page.waitForFunction((expected) => expected === null || getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() === expected, theme?.colors.accent ?? null);
+      seenThemes[name] = await look();
+      assert.ok(seenThemes[name]!.fills > 25, `${name}: the room draws many colors`);
+      assert.equal(await page.evaluate(() => (window as unknown as { __kept?: boolean }).__kept), true, `${name}: the page was not reloaded`);
+      await shoot(name);
+    }
+    assert.notEqual(seenThemes["dark"]!.wall, seenThemes["gruvbox"]!.wall, "the room's wall recolors from dark to Gruvbox without a reload");
+    assert.notEqual(seenThemes["gruvbox"]!.wall, seenThemes["nord"]!.wall, "and from Gruvbox to Nord");
+    // the inbox's pets in Nord too: the theme told last is the one this device drew first on the new page (boot script's cache)
+    await page.goto(`${baseUrl}?app=inbox`);
+    await page.locator(".mode-inbox .inbox-item .agent-friend.is-pet").first().waitFor();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()), OMARCHY.nord.colors.accent, "the inbox is drawn in the Omarchy theme");
+    if (evidence) await page.locator(".mode-inbox").screenshot({ path: join(evidence, "theme-nord-inbox.png") });
+    await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
+    await page.locator(".fork-office").first().waitFor();
+    await page.waitForFunction(() => typeof (window as unknown as { __omarchy?: unknown }).__omarchy === "function");
+    // light: Ovis's own, through the settings the app keeps
+    await page.evaluate(() => (window as unknown as { __omarchy: (theme: unknown) => void }).__omarchy(null));
+    await page.evaluate(() => { const settings = JSON.parse(localStorage.getItem("ovis:settings")!); localStorage.setItem("ovis:settings", JSON.stringify({ ...settings, theme: "light" })); });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
+    await page.locator(".fork-office").first().waitFor();
+    seenThemes["light"] = await look();
+    await shoot("light");
+    assert.notEqual(seenThemes["light"]!.wall, seenThemes["dark"]!.wall, "a light theme draws a lighter room");
+    // the tab's pet: whole pixels, square, inside its box, its badge on its corner
+    for (const [name, one] of Object.entries(seenThemes)) {
+      const pet = one.pet;
+      assert.ok(pet !== null, `${name}: the tab draws the agent's pet`);
+      assert.ok(Number.isInteger(pet.w) && pet.w % 11 === 0 && pet.w === pet.h, `${name}: the tab's pet is a whole number of pixels per cell and square: ${pet.w}x${pet.h}`);
+      assert.ok(one.apart, `${name}: a split tab's heads do not overlap`);
+      assert.ok(pet.w <= pet.box, `${name}: the tab's pet stays inside its box: ${JSON.stringify(pet)}`);
+    }
+    assert.deepEqual(errors, [], "no page error while the theme switches");
+    console.log(`ok themes: ${JSON.stringify(seenThemes)}`);
+  } finally {
+    await context.close();
   }
 });

@@ -9,6 +9,8 @@ import { SettingsProvider } from "../../lib/settings.ts";
 import { SettingsQuery } from "../../components/SettingsControls.tsx";
 import { ForkPage } from "../settings/SettingsRows.tsx";
 import { ForkInboxAvatar } from "../inbox/InboxAvatar.tsx";
+import { friendKey } from "../../../shared/friends.ts";
+import { useAgentFriends } from "../friends/friends.ts";
 import { TabFriends } from "../friends/TabFriends.tsx";
 import { boardFrames, deskPlan } from "./layout.ts";
 import { phaseOf, sceneLayout } from "./scene.ts";
@@ -220,5 +222,29 @@ describe("one identity with Pixel office", () => {
     await face("default");
     expect(all(".office-pet")).toEqual([]);
     expect(all(".inbox-avatar-face .agent-mark, .tab-mark")).toHaveLength(2);
+  });
+
+  it("draws a split tab's two panes as pets even when the server has told a friend for one, so no friend overlaps a pet", async () => {
+    const lead = { ...pane, agent: "claude" }, second = { ...pane, pane_id: "w1C:p9", agent: "codex" };
+    const known: Machine[] = structuredClone(machines);
+    known[0]!.snapshot!.panes.push(second);
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ friends: { [friendKey("local", lead.pane_id)]: "neko" } })) as unknown as typeof fetch;
+    try {
+      // with Friends on, the browser hears the friend of the lead pane...
+      const Probe = () => { useAgentFriends(known); return <TabFriends panes={[lead, second]}><span className="tab-mark" /></TabFriends>; };
+      localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "friends" }));
+      await page.render(<SettingsProvider><Probe /></SettingsProvider>);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(all(".tab-strip-faces .agent-friend img")).toHaveLength(1);
+      await page.render(null);
+      // ...and keeps it when the office is chosen, yet draws no friend there
+      localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "office" }));
+      await page.render(<SettingsProvider><Probe /></SettingsProvider>);
+      expect(all(".tab-strip-faces .agent-friend").map((face) => face.classList.contains("is-pet"))).toEqual([true, true]);
+      expect(all(".tab-strip-faces img")).toEqual([]);
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 });
