@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
+import type { SidebarObserver } from "./sidebar-turn.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
 import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
@@ -66,6 +67,7 @@ function callerName(run: Run, row: ToolChild | undefined): string {
 }
 
 interface Options extends ViewOptions {
+  readonly sidebar?: SidebarObserver;
   readonly acp: AcpChildren;
   readonly dir: string;
   readonly setting: () => HarnessToolSetting;
@@ -144,6 +146,7 @@ export class AgentToolHub {
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
       approvals: options.approvals ?? null, conversation: options.conversation ?? (async pane => (await paneConversation(pane, undefined, { prompts: 3 })).turns), events: this.events,
+      sidebar: options.sidebar,
       ...(options.freeInput && { freeInput: (pane: string, kind: string, sent: string | null, mayType: () => boolean) => options.freeInput!(pane, kind, sent, Date.now() + FREE_INPUT_MS, mayType) }),
       ...(options.servers && { servers: options.servers }),
       // a fixture recording run (drivers/contract.test.ts): every fact the terminal wire sees, one JSON line each
