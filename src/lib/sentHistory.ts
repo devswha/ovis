@@ -157,6 +157,20 @@ export function foldTyped(line: TypedLine, data: string, secret: boolean): { lin
   return { line: { text, known }, ended };
 }
 
+/**
+ * The cursor's line up to the cursor, the rows it wrapped from joined to it: what was typed there so
+ * far, without what a shell draws after the cursor (a suggestion, a right-hand prompt).
+ */
+export function beforeCursor(buffer: Pick<ScreenRows, "baseY" | "cursorX" | "cursorY" | "getLine">): string {
+  let row = buffer.baseY + buffer.cursorY;
+  let text = buffer.getLine(row)?.translateToString(false, 0, buffer.cursorX) ?? "";
+  while (row > 0 && buffer.getLine(row)?.isWrapped) {
+    row -= 1;
+    text = (buffer.getLine(row)?.translateToString(false) ?? "") + text;
+  }
+  return text;
+}
+
 /** the screen's lines from `from` (its top) to the cursor's, the rows a long line wrapped onto joined to it */
 export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getLine">, from = buffer.baseY): string[] {
   const lines: string[] = [];
@@ -170,17 +184,20 @@ export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getL
 }
 
 /**
- * `text` is what `line` shows at its end, after a prompt or a space: an echoed command ("$ git
- * status"), or one in an agent's input box, whose border may follow. A prompt's own words
- * ("password for devswha:") never end in what was typed at it.
+ * `line` shows `text` as typed: after a prompt or a space, and then nothing but the line's end, an
+ * input box's border, or a gap of two spaces or more before a right-hand prompt (zsh's RPROMPT, a
+ * clock, a git status). An echoed command ("$ git status"), or one in an agent's input box. A
+ * prompt's own words ("password for devswha:") never read so, a password typed at it never shows.
  */
 export function echoed(line: string, text: string): boolean {
   const probe = text.trim().split("\n").at(-1)!.trim();
   if (probe === "") return false;
-  const shown = line.replace(/[\s\u2500-\u257f|]+$/u, "");
-  const at = shown.length - probe.length;
-  if (at < 0 || !shown.endsWith(probe)) return false;
-  return at === 0 || /[\s>$#%:\u276f\u203a]/u.test(shown[at - 1]!);
+  for (let at = line.indexOf(probe); at >= 0; at = line.indexOf(probe, at + 1)) {
+    const before = at === 0 || /[\s>$#%:\u276f\u203a]/u.test(line[at - 1]!);
+    const after = line.slice(at + probe.length);
+    if (before && (/^[\s\u2500-\u257f|]*$/u.test(after) || /^\s{2,}\S/u.test(after))) return true;
+  }
+  return false;
 }
 
 /** how long a line sent from the input line may take to show on the terminal before History lets it go */

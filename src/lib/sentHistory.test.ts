@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { clearSentHistory, cursorRow, echoed, rememberOnceEchoed, foldTyped, forgetTyped, noteTyped, screenLines, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, setSentHistoryRecording, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
+import { beforeCursor, clearSentHistory, cursorRow, echoed, rememberOnceEchoed, foldTyped, forgetTyped, noteTyped, screenLines, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, setSentHistoryRecording, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
 
 const fresh: TypedLine = { text: "", known: true };
 const typeAll = (chunks: string[], secret = false): string[] => {
@@ -140,6 +140,15 @@ describe("a line echoed on the terminal", () => {
     expect(echoed("❯ make", "make")).toBe(true);
     expect(echoed("line one\nline two", "line two")).toBe(true);
     expect(echoed("$ git status", "first\ngit status")).toBe(true);
+    // zsh's RPROMPT, a theme's clock or git status at the right end of the line
+    expect(echoed("~/ovis main ❯ git status                      ✓ 10:42:13", "git status")).toBe(true);
+  });
+
+  it("reads the cursor's line up to the cursor, so a shell's grey suggestion or right-hand prompt is left out", () => {
+    const rows = [{ text: "$ git st" + "atus --short     12:00", wrapped: false }];
+    const buffer = { baseY: 0, cursorY: 0, cursorX: 8, getLine: (row: number) => rows[row] && { translateToString: (_trim?: boolean, start = 0, end?: number) => rows[row]!.text.slice(start, end), isWrapped: rows[row]!.wrapped } };
+    expect(beforeCursor(buffer as never)).toBe("$ git st");
+    expect(echoed(beforeCursor(buffer as never), "git st")).toBe(true);
   });
 
   it("is never a prompt's own words, nor text the prompt does not end in", () => {
@@ -147,6 +156,7 @@ describe("a line echoed on the terminal", () => {
     expect(echoed("[sudo] password for devswha:", "word")).toBe(false);
     expect(echoed("암호: ", "hunter2")).toBe(false);
     expect(echoed("$ git statusx", "status")).toBe(false);
+    expect(echoed("$ git status x", "git status")).toBe(false);
     expect(echoed("anything", "   ")).toBe(false);
   });
 

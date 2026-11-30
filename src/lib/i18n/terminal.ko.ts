@@ -138,4 +138,5 @@ export const TERMINAL_KO: Record<string, string> = {
   "Put {line} in the input line": "{line}을(를) 입력줄에 넣기",
   "Send {text}": "{text} 보내기",
   "Type {text}": "{text} 입력",
+  "Not put in the input line: the terminal is asking for a password.": "입력줄에 넣지 않았습니다: 터미널이 비밀번호를 묻고 있습니다.",
 };

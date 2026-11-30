@@ -138,4 +138,5 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Put {line} in the input line": "将 {line} 放入输入行",
   "Send {text}": "发送 {text}",
   "Type {text}": "输入 {text}",
+  "Not put in the input line: the terminal is asking for a password.": "未放入输入行：终端正在询问密码。",
 };

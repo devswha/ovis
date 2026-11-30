@@ -787,13 +787,17 @@ export function PaneTerminal({
   useEffect(() => { setSentHistoryRecording(historyKey); }, [historyKey]);
   const putInLine = useCallback((text: string) => {
     const pane = paneRef.current;
-    if (pane === null || secretActiveRef.current) return;
+    if (pane === null) return;
+    if (secretActiveRef.current) {
+      setInputError(t("Not put in the input line: the terminal is asking for a password."));
+      return;
+    }
     const owner = paneStorageId(machineId, pane);
     const held = readTerminalDraft(owner);
     writeTerminalDraft(owner, (held === "" || /\s$/.test(held) ? held + text : `${held} ${text}`).slice(0, TERMINAL_LINE_LIMIT));
     if (inputLineRef.current) lineRef.current?.focus();
     else toggleDirect();
-  }, [machineId, toggleDirect]);
+  }, [machineId, t, toggleDirect]);
   const typeText = useCallback((item: KeyBarTextItem) => {
     if (item.enter) { sendReply(item.text); return; }
     if (inputLineRef.current) { putInLine(item.text); return; }
