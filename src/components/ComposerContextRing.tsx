@@ -46,16 +46,20 @@ function swallowItsClick(): void {
 }
 
 /**
- * The Escape that took the number away is still held: its repeats are that same press, so they go no further either.
- * Over with the next key down that is no such repeat: a fresh Escape among them, which keeps its own meaning.
+ * The Escape that took the number away is still held: its repeats are that same press, so they go no further either,
+ * whatever else is pressed meanwhile (a Shift). Over when that Escape is let go; a fresh Escape keeps its own meaning.
  */
 function swallowItsRepeats(press: KeyboardEvent): void {
   const down = (event: KeyboardEvent): void => {
-    if (event === press) return;
-    if (event.key === "Escape" && event.repeat) event.stopPropagation();
-    else window.removeEventListener("keydown", down, true);
+    if (event !== press && event.key === "Escape" && event.repeat) event.stopPropagation();
+  };
+  const up = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape") return;
+    window.removeEventListener("keydown", down, true);
+    window.removeEventListener("keyup", up, true);
   };
   window.addEventListener("keydown", down, true);
+  window.addEventListener("keyup", up, true);
 }
 
 function PressableRing({ className, number, label, children }: { readonly className: string; readonly number: string; readonly label: string; readonly children: ReactNode }) {

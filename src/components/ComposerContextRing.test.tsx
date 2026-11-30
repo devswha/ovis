@@ -150,11 +150,14 @@ it("the Escape that closed the number goes no further, nor do its repeats while 
   composerDrafts.set(draftKey, "a follow-up", "replace");
   const button = await ring({ agentStatus: "working", onAbort: stopped });
   const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
-  const escape = (type: "keydown" | "keyup", repeat = false) => act(async () => { box.dispatchEvent(new window.KeyboardEvent(type, { key: "Escape", repeat, bubbles: true, cancelable: true })); });
+  const key = (type: "keydown" | "keyup", name: string, repeat = false) => act(async () => { box.dispatchEvent(new window.KeyboardEvent(type, { key: name, repeat, bubbles: true, cancelable: true })); });
+  const escape = (type: "keydown" | "keyup", repeat = false) => key(type, "Escape", repeat);
   await tap(button);
 
   await escape("keydown");
   await escape("keydown", true);
+  // another key pressed while Escape is still held does not let its later repeats through
+  await key("keydown", "Shift");
   await escape("keydown", true);
 
   expect([button.getAttribute("aria-expanded"), stopped.mock.calls.length]).toEqual(["false", 0]);
