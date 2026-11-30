@@ -3,8 +3,11 @@ import type { PaneModelState } from "../../../shared/pane-model.ts";
 import type { HerdrPane } from "../../../shared/protocol.ts";
 import * as codex from "../../approvals/codex.ts";
 import * as dataSend from "../../command-data-send.ts";
+import * as conversation from "../../conversation.ts";
 import * as herdr from "../../herdr/client.ts";
 import * as control from "../../omo-control.ts";
+import * as launch from "../launch.ts";
+import * as claude from "./claude-model.ts";
 import { ModelChangeFailed } from "./driver.ts";
 import { terminalModelControl } from "./terminal-model.ts";
 
@@ -60,4 +63,24 @@ it("drives an OmO or pi pane through its control socket, and offers no control w
   expect(await terminalModelControl("p")).toBeNull();
   pane("claude");
   expect(await terminalModelControl("p")).toBeNull();
+});
+
+it("drives a Claude pane by its own /model only where agent tools run, and types nothing once the pane left Claude", async () => {
+  const { reported } = pane("claude");
+  const typed: unknown[] = [];
+  spyOn(launch, "typeAgentCommand").mockImplementation(async (...args) => { typed.push(args); return null; });
+  spyOn(claude, "claudeModelList").mockResolvedValue([{ value: "sonnet", resolvedModel: "claude-sonnet-5-5" }, { value: "haiku", resolvedModel: "claude-haiku-5-5" }]);
+  expect(await terminalModelControl("p")).toBeNull();
+  spyOn(launch, "fapRunning").mockReturnValue(true);
+  let model = "claude-haiku-5-5";
+  spyOn(conversation, "paneConversation").mockImplementation(async () => ({ metadata: { model, reasoning_effort: null } }) as Awaited<ReturnType<typeof conversation.paneConversation>>);
+  typed.length = 0;
+  spyOn(launch, "typeAgentCommand").mockImplementation(async (...args) => { typed.push(args); model = "claude-sonnet-5-5"; return null; });
+  const models = (await terminalModelControl("p"))!;
+  await models.change({ model: "claude-sonnet-5-5" });
+  expect(typed).toEqual([["p", "claude", "/model sonnet"]]);
+  typed.length = 0;
+  reported.agent = "codex";
+  expect(await models.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code no longer runs in this pane"));
+  expect(typed).toEqual([]);
 });

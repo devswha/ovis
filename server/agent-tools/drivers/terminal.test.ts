@@ -536,3 +536,32 @@ describe("a send hc never confirmed", () => {
     expect(row.turns[0]).toMatchObject({ end: "unknown", term: { end_from: "terminal", turn_end: "weak" } });
   });
 });
+
+describe("command", () => {
+  it("types the agent's own line into a pane at rest at an empty prompt, and keeps no turn for it", async () => {
+    core.report("t1", "idle");
+    expect(await driver.command("t1", "claude", "/model sonnet")).toBeNull();
+    expect(core.sent).toEqual([{ terminal: "t1", text: "/model sonnet" }]);
+    expect(driver.adoptedRow("t1")?.turns).toEqual([]);
+  });
+  it("types nothing while the agent works, waits on a person, holds a person's draft, or has ended", async () => {
+    core.report("t1", "working");
+    expect(await driver.command("t1", "claude", "/model sonnet")).toMatchObject({ error: { code: "busy" } });
+    core.report("t1", "blocked", 0, "approval");
+    expect(await driver.command("t1", "claude", "/model sonnet")).toMatchObject({ error: { code: "waiting_human" } });
+    core.report("t1", "idle");
+    draft = "half a message";
+    expect(await driver.command("t1", "claude", "/model sonnet")).toMatchObject({ error: { code: "taken_over" } });
+    draft = null;
+    await core.kill("t1");
+    expect(await driver.command("t1", "claude", "/model sonnet")).toMatchObject({ error: { code: "unknown_session" } });
+    expect(core.sent).toEqual([]);
+  });
+  it("types nothing into an agent's child whose turn still runs", async () => {
+    const row = await opened();
+    expect(await driver.send(row, { task: "work" })).toMatchObject({ kind: "accepted" });
+    core.report(row.terminal, "idle");
+    expect(await driver.command(row.terminal, "claude", "/model sonnet")).toMatchObject({ error: { code: "busy" } });
+    expect(core.sent).toEqual([{ terminal: row.terminal, text: "work" }]);
+  });
+});

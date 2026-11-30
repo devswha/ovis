@@ -550,6 +550,27 @@ export class TerminalDriver implements SessionDriver {
     return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
       receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") });
   }
+  /**
+   * One line of the agent's own (Claude's `/model sonnet`) typed into pane `pane` for its model switch (claude-model.ts),
+   * through every check a person's task passes (not ended, nothing a person must answer, no turn running, at its prompt,
+   * an empty input box), and kept as no turn: it starts none. Null once typed; the refusal where a check stands.
+   */
+  async command(pane: string, harness: string, text: string): Promise<Refusal | null> {
+    const row = this.options.ledger.children.get(pane) ?? this.adopt(pane, harness);
+    const t = await this.options.core.get(pane);
+    const last = row.turns.at(-1);
+    const c: SendCheck = { row, task: text, agent: personWire(harness), t, last, duplicate: undefined, now: this.options.now(), approvals: this.options.approvals,
+      settled: () => last !== undefined && t !== null && this.settle(row, last, t), freeInput: () => this.freeInput(row, last), sdk: false, multiline: false };
+    for (const guard of (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !PERSON_SKIPS.has(guard.id))) {
+      const refused = await guard.check(c);
+      if (refused) return "error" in refused ? refused : refuse("busy", "The agent is not at its prompt.");
+    }
+    try { await this.options.core.send(pane, text); return null; }
+    catch (error) {
+      return error instanceof Error && /is blocked/.test(error.message) ? refuse("waiting_human", "A person must answer the agent first.")
+        : refuse("unavailable", "The command could not be typed. Check the agent's terminal.");
+    }
+  }
   async answer(): Promise<object> { return refuse("unsupported", "A terminal child's questions are answered by a person in Ovis."); }
 
   async wait(row: ToolChild, ms: number, signal: AbortSignal): Promise<object> {
