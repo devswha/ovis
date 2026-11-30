@@ -1,6 +1,6 @@
 /**
  * Simplified Chinese for the keys only the devices files use:
- * components/DevicesPanel.tsx (with VIA), components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
+ * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
  * components/PortalAuth.tsx, components/PortalInvite.tsx, components/RelayPanel.tsx,
  * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and shared/portal.ts (PORTAL_AUTH_PROBLEMS).
@@ -32,15 +32,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "Have an access token instead?": "有访问 Token？",
   "Unlocking…": "正在解锁…",
   "Unlock": "解锁",
-  "You are on the PC itself.": "你正在 PC 本机上访问。",
-  "You are in as this PC's Tailscale login.": "你已通过此 PC 的 Tailscale 登录身份访问。",
-  "This is a paired device.": "这是已配对的设备。",
-  "You are in with the access token.": "你已通过访问 Token 访问。",
-  "You are in through Portal's sign-in.": "你已通过 Portal 的登录访问。",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "此浏览器能够访问，仅因为尚未配对任何设备：任何能访问此地址的人都同样可以进入。",
   "Pair this device now": "立即配对此设备",
-  "A paired device gets in on its own until you revoke it here.": "已配对的设备在你于此处解除连接之前，无需再次验证即可访问。",
-  "It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.": "它可从任何能访问此服务器的地方进入。代码可从 PC 或已配对设备上的此界面获取，也可在 PC 终端中运行 pair 命令获取。",
   "Or send this link to it:": "或将此链接发送到该设备：",
   "No devices paired yet.": "尚未配对任何设备。",
   "Device name": "设备名称",
@@ -151,7 +143,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "This code expired.": "此代码已过期。",
   "Getting a code…": "正在获取代码…",
   "The old code could not be ended, so it may still work until it runs out: {message} New code tries again.": "无法结束旧的代码，它在过期前可能仍然有效：{message} 点击“新代码”会再试一次。",
-  "This is a paired device, reaching the PC through the Ovis relay.": "这是通过 Ovis 中继访问 PC 的已配对设备。",
   "For a phone that can already open this address: on the same Wi-Fi, or through a tunnel or proxy.": "适用于已能打开此地址的手机：在同一 Wi-Fi 下，或经由隧道或代理。",
   "Get a pairing code": "获取配对码",
   "This browser would not copy it. Press and hold the link to copy it.": "此浏览器无法复制。请长按链接进行复制。",
@@ -354,4 +345,6 @@ export const DEVICES_ZH: Record<string, string> = {
   "Revoke": "撤销",
   "This PC did not take the request. Try again.": "这台 PC 没有接受该请求。请重试。",
   "Not paired": "未配对",
+  "Access token": "访问 Token",
+  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "此浏览器能够访问，仅因为尚未配对任何设备：任何能访问此地址的人都同样可以进入。",
 };

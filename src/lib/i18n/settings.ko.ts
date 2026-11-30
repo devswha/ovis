@@ -256,9 +256,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Agent integrations": "에이전트 통합",
   "Deletes this phone's key for this PC. Pairing again takes a new QR code from the PC.": "이 PC에 대한 이 폰의 키를 삭제합니다. 다시 페어링하려면 PC의 새 QR 코드가 필요합니다.",
 
-  "Through Portal": "Portal 경유",
-  "Through the Ovis relay": "Ovis 릴레이 경유",
-  "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "이 브라우저의 요청은 Ovis 릴레이로 페어링된 폰에서 종단 간 암호화되어 왔습니다. 릴레이는 내용을 읽을 수 없습니다.",
   "Use this": "이걸로 바꾸기",
   "Ovis relay|relay switch": "외부에서 이 PC에 연결 허용",
   "Runtime": "런타임",

@@ -40,15 +40,7 @@ export interface DevicesPanelProps {
   more?: HTMLElement | null;
 }
 
-export const VIA: Record<NonNullable<HealthAuth["via"]>, string> = {
-  local: "You are on the PC itself.",
-  tailscale: "You are in as this PC's Tailscale login.",
-  device: "This is a paired device.",
-  relay: "This is a paired device, reaching the PC through the Ovis relay.",
-  token: "You are in with the access token.",
-  portal: "You are in through Portal's sign-in.",
-  open: "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.",
-};
+
 
 export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kindOf, currentAction = null, more = null }: DevicesPanelProps) {
   const t = useT();
@@ -225,13 +217,8 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
 
   const elsewhere = (
     <div className="devices-more">
-      {auth?.via !== undefined && auth.via !== "open" && <p className="settings-description">{t(VIA[auth.via])}</p>}
       {auth?.portal !== undefined && <p className="settings-description devices-portal">{t("Signed in as {name} with {method}.", { name: auth.portal.user, method: methodName(auth.portal.method) })}</p>}
       {guest && <p className="settings-hint">{t("A sign-in through Portal can read this list. Pairing and revoking devices are for the access token or a paired device.")}</p>}
-      <details className="settings-details">
-        <summary>{t("A paired device gets in on its own until you revoke it here.")}<span className="settings-details-toggle">{t("Details")}</span></summary>
-        <p className="settings-hint">{t("It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.")}</p>
-      </details>
       {revokedAll && <p className="settings-hint" role="status">{t("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out. The access token and this PC get in as before.")}</p>}
       {offered.length > 0 && !guest && !watching && (
         <SettingsRow label={t("Keep a Tailscale device out")} description={t("For a device of yours that gets in by your Tailscale login and has no pairing here to revoke.")}>
@@ -312,7 +299,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, kin
       )}
       {/* nothing paired yet: one row for this browser, why it is in kept for its tooltip */}
       {auth?.via === "open" && (
-        <div className="devices-row devices-self" title={t(VIA.open)}>
+        <div className="devices-row devices-self" title={t("This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.")}>
           <div className="devices-name"><span className="settings-label">{t("This device")} · {t("Not paired")}</span></div>
           <button type="button" className="btn btn-primary" onClick={() => void pairSelf()} disabled={pairingSelf}>{t("Pair this device now")}</button>
         </div>

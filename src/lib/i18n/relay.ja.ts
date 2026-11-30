@@ -188,4 +188,5 @@ export const RELAY_JA: Record<string, string> = {
   "Your sign-in changed while this was asked. Nothing was removed.": "確認している間にサインインが変わりました。何も外していません。",
   "Waiting to be added": "追加待ち",
   "No PC matches.": "一致する PC はありません。",
+  "Tailscale address": "Tailscaleアドレス",
 };

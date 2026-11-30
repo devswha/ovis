@@ -1,6 +1,6 @@
 /**
  * Japanese for the keys only the devices files use:
- * components/DevicesPanel.tsx (with VIA), components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
+ * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
  * components/PortalAuth.tsx, components/PortalInvite.tsx, components/RelayPanel.tsx,
  * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and shared/portal.ts (PORTAL_AUTH_PROBLEMS).
@@ -32,15 +32,7 @@ export const DEVICES_JA: Record<string, string> = {
   "Have an access token instead?": "アクセストークンをお持ちですか?",
   "Unlocking…": "ロックを解除しています…",
   "Unlock": "ロック解除",
-  "You are on the PC itself.": "PC 本体からアクセスしています。",
-  "You are in as this PC's Tailscale login.": "この PC の Tailscale ログインでアクセスしています。",
-  "This is a paired device.": "ペアリング済みのデバイスです。",
-  "You are in with the access token.": "アクセストークンでアクセスしています。",
-  "You are in through Portal's sign-in.": "Portal のサインインでアクセスしています。",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "まだ何もペアリングされていないため、このブラウザーはアクセスできています。このアドレスに到達できる場所からなら、誰でも同様にアクセスできます。",
   "Pair this device now": "今すぐこのデバイスをペアリング",
-  "A paired device gets in on its own until you revoke it here.": "ペアリングされたデバイスは、ここで接続を解除するまで再認証なしでアクセスできます。",
-  "It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.": "このサーバーに到達できる場所ならどこからでもアクセスできます。コードは PC やペアリング済みデバイスのこの画面、または PC のターミナルの pair コマンドで取得できます。",
   "Or send this link to it:": "またはこのリンクをそのデバイスに送信してください:",
   "No devices paired yet.": "ペアリングされたデバイスはまだありません。",
   "Device name": "デバイス名",
@@ -151,7 +143,6 @@ export const DEVICES_JA: Record<string, string> = {
   "This code expired.": "このコードは期限切れです。",
   "Getting a code…": "コードを取得しています…",
   "The old code could not be ended, so it may still work until it runs out: {message} New code tries again.": "以前のコードを終了できなかったため、期限が切れるまでまだ使える可能性があります: {message} 新しいコードでもう一度試します。",
-  "This is a paired device, reaching the PC through the Ovis relay.": "Ovis リレー経由で PC に接続しているペアリング済みデバイスです。",
   "For a phone that can already open this address: on the same Wi-Fi, or through a tunnel or proxy.": "このアドレスをすでに開けるスマートフォン向けです。同じ Wi-Fi、またはトンネルやプロキシ経由の場合です。",
   "Get a pairing code": "ペアリングコードを取得",
   "This browser would not copy it. Press and hold the link to copy it.": "このブラウザではコピーできませんでした。リンクを長押ししてコピーしてください。",
@@ -354,4 +345,6 @@ export const DEVICES_JA: Record<string, string> = {
   "Revoke": "取り消す",
   "This PC did not take the request. Try again.": "この PC は要求を受け付けませんでした。もう一度お試しください。",
   "Not paired": "未ペアリング",
+  "Access token": "アクセストークン",
+  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "まだ何もペアリングされていないため、このブラウザーはアクセスできています。このアドレスに到達できる場所からなら、誰でも同様にアクセスできます。",
 };

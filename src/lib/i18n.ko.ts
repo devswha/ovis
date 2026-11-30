@@ -174,7 +174,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "에이전트 {n}개",
   "Chat": "채팅",
   "Agent default": "에이전트 기본값",
-  "Access token": "접속 토큰",
 
   "Command palette": "패널과 명령 검색",
   "Switch chat / terminal": "채팅 / 터미널 전환",
@@ -601,7 +600,6 @@ const BASE: Record<string, string> = {
   "Pair with a code": "코드로 페어링",
   "PC address": "PC 주소",
   "Add by address": "주소로 추가",
-  "Tailscale address": "Tailscale 주소",
   "Open Tailscale": "Tailscale 열기",
   "How to connect": "연결 방법",
   "Reset relay identity": "릴레이 신원 재설정",

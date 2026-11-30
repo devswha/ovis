@@ -1,6 +1,6 @@
 /**
  * Korean for the keys only the devices files use:
- * components/DevicesPanel.tsx (with VIA), components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
+ * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
  * components/PortalAuth.tsx, components/PortalInvite.tsx, components/RelayPanel.tsx,
  * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
  * components/InstallHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and shared/portal.ts (PORTAL_AUTH_PROBLEMS).
@@ -32,15 +32,7 @@ export const DEVICES_KO: Record<string, string> = {
   "Have an access token instead?": "접속 토큰이 있나요?",
   "Unlocking…": "잠금 해제 중…",
   "Unlock": "잠금 해제",
-  "You are on the PC itself.": "지금 PC 자체에서 보고 있습니다.",
-  "You are in as this PC's Tailscale login.": "이 PC의 Tailscale 로그인으로 접속했습니다.",
-  "This is a paired device.": "페어링된 기기입니다.",
-  "You are in with the access token.": "접속 토큰으로 로그인했습니다.",
-  "You are in through Portal's sign-in.": "Portal 로그인으로 접속했습니다.",
-  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "아직 페어링된 기기가 없어 로그인 없이 접속된 상태입니다. 이 주소로 접속할 수 있는 사람은 누구나 똑같이 들어올 수 있습니다.",
   "Pair this device now": "지금 이 기기 페어링",
-  "A paired device gets in on its own until you revoke it here.": "페어링된 기기는 여기서 연결을 해제하기 전까지 다시 인증하지 않고 접속할 수 있습니다.",
-  "It gets in from anywhere it can reach this server. A code comes from this screen on the PC or on a device already paired, or from the pair command in the PC's terminal.": "이 서버에 닿는 어디서든 들어옵니다. 코드는 PC나 이미 페어링된 기기의 이 화면에서, 또는 PC 터미널의 pair 명령으로 받습니다.",
   "Or send this link to it:": "또는 이 링크를 그 기기로 보내세요:",
   "No devices paired yet.": "아직 페어링된 기기가 없습니다.",
   "Device name": "기기 이름",
@@ -151,7 +143,6 @@ export const DEVICES_KO: Record<string, string> = {
   "This code expired.": "이 코드는 만료되었습니다.",
   "Getting a code…": "코드 받는 중…",
   "The old code could not be ended, so it may still work until it runs out: {message} New code tries again.": "이전 코드를 끝내지 못해, 만료될 때까지 아직 쓰일 수 있습니다: {message} 새 코드를 누르면 다시 시도합니다.",
-  "This is a paired device, reaching the PC through the Ovis relay.": "Ovis 릴레이를 통해 PC에 접속한 페어링된 기기입니다.",
   "For a phone that can already open this address: on the same Wi-Fi, or through a tunnel or proxy.": "이 주소를 이미 열 수 있는 폰용입니다. 같은 Wi-Fi에 있거나 터널이나 프록시를 거치는 경우입니다.",
   "Get a pairing code": "페어링 코드 받기",
   "This browser would not copy it. Press and hold the link to copy it.": "이 브라우저가 복사하지 못했습니다. 링크를 길게 눌러 복사하세요.",
@@ -354,4 +345,6 @@ export const DEVICES_KO: Record<string, string> = {
   "Revoke": "폐기",
   "This PC did not take the request. Try again.": "이 PC가 요청을 받지 않았어요. 다시 해 보세요.",
   "Not paired": "페어링 안 됨",
+  "Access token": "접속 토큰",
+  "This browser is in only because nothing is paired yet: from anywhere that can reach this address, so would anyone.": "아직 페어링된 기기가 없어 로그인 없이 접속된 상태입니다. 이 주소로 접속할 수 있는 사람은 누구나 똑같이 들어올 수 있습니다.",
 };

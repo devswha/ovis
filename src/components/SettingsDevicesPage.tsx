@@ -47,46 +47,6 @@ import { ACCOUNT_QR_WATCH_EVENT, accountQrNoticeWaiting } from "../lib/accountQr
 import { ADD_CONNECTION_EVENT, takeAddConnection, type AddConnectionTab } from "../lib/addConnectionRequest.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 
-/** Public reachability stays unknown unless this request proved it, since a proxy or router in front can expose any bind. */
-function AccessFacts({ facts }: { facts: SecurityFacts }) {
-  const t = useT();
-  const fact = (label: string, value: string, description: string) => (
-    <SettingsRow key={label} label={label} description={description}><span className="settings-fact">{value}</span></SettingsRow>
-  );
-  if (facts.state !== "known") {
-    const text = facts.state === "loading" ? t("Loading…")
-      : facts.state === "error" ? t("The server did not answer, so these facts are unavailable. Nothing from an earlier check is shown. This page asks again by itself; if this message stays, check that the server is running and that this device can reach it.")
-      : t("This server does not report these facts. Updating it adds them.");
-    return (
-      <SettingsGroup title={t("Access")} section="access">
-        <p className="settings-item settings-description" role="status">{text}</p>
-      </SettingsGroup>
-    );
-  }
-  const { summary } = facts;
-  const gate = summary.pairing_gate;
-  const bind = summary.bind_scope;
-  const ingress = summary.observed_ingress;
-  return (
-    <SettingsGroup title={t("Access")} section="access" note={t("What this server reports about how it is reached. Each line is one fact, not a safety rating.")}>
-      {fact(t("Access token"), summary.token_configured ? t("Set") : t("Not set"), t("Whether the server has a token configured. Its value is never shown."))}
-      {fact(t("Pairing gate"), gate === "open" ? t("Not yet closed") : gate === "closed" ? t("Closed") : t("Unavailable"),
-        gate === "open" ? t("No device has been paired yet, so no pairing code is asked for.")
-          : gate === "closed" ? t("A new browser needs a pairing code or the token.")
-          : t("The device list cannot be read, so no new device can pair. This PC, the token and Tailscale sign-in still work."))}
-      {fact(t("Listens on"), bind === "loopback" ? t("Loopback") : bind === "tailnet" ? t("Tailscale address") : t("Other address"),
-        bind === "other" ? t("A network address, every interface or a host name: other devices on that network may reach it.")
-          : t("The address the server listens on. A proxy on this PC can still forward other traffic to it."))}
-      {fact(t("This connection"), ingress === "direct" ? t("No proxy seen") : ingress === "proxy" ? t("Through a proxy") : ingress === "tailscale" ? t("Through Tailscale") : ingress === "funnel" ? t("Through Tailscale Funnel") : ingress === "relay" ? t("Through the Ovis relay") : ingress === "portal" ? t("Through Portal") : t("Unknown"),
-        ingress === "direct" ? t("No proxy said it forwarded this browser's request. One that adds nothing, such as an SSH tunnel, looks the same.")
-          : ingress === "relay" ? t("This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.")
-          : t("How this browser's request arrived, not how every device reaches the server."))}
-      {fact(t("Public internet"), summary.public_exposure === "observed" ? t("Reachable") : t("Unknown"),
-        summary.public_exposure === "observed" ? t("This request came through Tailscale Funnel, which is open to the public internet.")
-          : t("The server cannot see whether a proxy, tunnel or router makes it reachable from the internet."))}
-    </SettingsGroup>
-  );
-}
 
 function deviceKind(label: string, t: ReturnType<typeof useT>): string | null {
   const device = labelDevice(label);
@@ -284,13 +244,12 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
           <SettingsRow label={t("Keep screen on")} description={<>{t("Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.")}{wakeLockProblem !== null && <span className="settings-condition">{wakeLockProblem}</span>}</>}>
             <Toggle label={t("Keep screen on")} checked={settings.keepScreenOn} onChange={(keepScreenOn) => update({ keepScreenOn })} />
           </SettingsRow>
-          {/* the steps where the browser holds no prompt (Safari has none): the only way to learn how to install */}
-          <SettingsRow label={t("Install")} description={installPrompt.installed ? t("Installed") : installPrompt.canInstall ? undefined : installPrompt.help}>
-            {!installPrompt.installed && installPrompt.canInstall && <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>}
-          </SettingsRow>
+          {/* only where this browser can install the app now */}
+          {!installPrompt.installed && installPrompt.canInstall && <SettingsRow label={t("Install")}>
+            <button type="button" className="btn btn-primary" onClick={() => void installPrompt.install()}>{t("Install app")}</button>
+          </SettingsRow>}
         </SettingsGroup>
         {relayOffered(relay) && !relayReadOnly && <RelayControls relay={relay} closesGate={closesGate} onReset={() => setIdentityResets((count) => count + 1)} />}
-        <AccessFacts facts={security} />
       </SettingsFold>
 
       {connecting && <ConnectPhoneDialog {...connectProps} onClose={closeConnect} />}

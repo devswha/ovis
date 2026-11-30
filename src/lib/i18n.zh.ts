@@ -178,7 +178,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "{n} 个代理",
   "Chat": "聊天",
   "Agent default": "Agent 默认",
-  "Access token": "访问 Token",
 
   "Command palette": "搜索窗格和命令",
   "Switch chat / terminal": "切换聊天 / 终端",
@@ -608,7 +607,6 @@ const BASE: Record<string, string> = {
   "Pair with a code": "用代码配对",
   "PC address": "PC 地址",
   "Add by address": "按地址添加",
-  "Tailscale address": "Tailscale 地址",
   "Open Tailscale": "打开 Tailscale",
   "How to connect": "连接方式",
   "Reset relay identity": "重置中继身份",

@@ -188,4 +188,5 @@ export const RELAY_KO: Record<string, string> = {
   "Your sign-in changed while this was asked. Nothing was removed.": "확인하는 사이에 로그인이 바뀌었어요. 아무것도 빼지 않았어요.",
   "Waiting to be added": "추가 대기 중",
   "No PC matches.": "맞는 PC가 없어요.",
+  "Tailscale address": "Tailscale 주소",
 };

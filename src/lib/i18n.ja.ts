@@ -176,7 +176,6 @@ const BASE: Record<string, string> = {
   "{n} agents": "エージェント: {n} 件",
   "Chat": "チャット",
   "Agent default": "エージェントの既定",
-  "Access token": "アクセストークン",
 
   "Command palette": "ペインとコマンドを検索",
   "Switch chat / terminal": "チャット / ターミナルを切り替え",
@@ -603,7 +602,6 @@ const BASE: Record<string, string> = {
   "Pair with a code": "コードでペアリング",
   "PC address": "PC のアドレス",
   "Add by address": "アドレスで追加",
-  "Tailscale address": "Tailscaleアドレス",
   "Open Tailscale": "Tailscale を開く",
   "How to connect": "接続方法",
   "Reset relay identity": "リレー ID をリセット",

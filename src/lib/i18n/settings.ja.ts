@@ -256,9 +256,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Agent integrations": "エージェント連携",
   "Deletes this phone's key for this PC. Pairing again takes a new QR code from the PC.": "このPC用のこのスマホのキーを削除します。再度ペアリングするにはPCの新しいQRコードが必要です。",
 
-  "Through Portal": "Portal経由",
-  "Through the Ovis relay": "Ovis リレー経由",
-  "This browser's request came from a phone paired through the Ovis relay, end-to-end encrypted: the relay could not read it.": "このブラウザーのリクエストは、Ovis リレー経由でペアリングしたスマートフォンから端末間暗号化で届きました。リレーは内容を読めません。",
   "Use this": "これに切り替える",
   "Ovis relay|relay switch": "Ovis リレー",
   "Runtime": "ランタイム",

@@ -56,7 +56,6 @@ function labelMapUses(): [key: string, file: string][] {
     ...grab("lib/status.ts", "STATUS_WORD", value),
     ...grab("components/MachineSidebar.tsx", "STATE_WORD", value),
     ...grab("components/Composer.tsx", "SOURCE_LABEL", value),
-    ...grab("components/DevicesPanel.tsx", "VIA", value),
     ...grab("../shared/portal.ts", "PORTAL_AUTH_PROBLEMS", value),
     ...grab("components/ThemeCard.tsx", "THEME_NAMES", /^\s+"?[\w-]+"?: "([^"]*)",?$/gm),
     ...grab("components/SettingsShortcutsPage.tsx", "HERDR_ACTION_LABELS", value),

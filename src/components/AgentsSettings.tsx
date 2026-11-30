@@ -375,7 +375,8 @@ export function PlanLimits({ watching }: { watching: boolean }) {
         <SettingsRow icon={CalendarClock} label={t("Limit shown")} description={t("Which limit the meter shows first: the week's or the 5-hour session's. An account without that limit shows the one closest to running out.")} wide reset={["usageGlance"]}>
           <Segmented label={t("Limit shown")} value={settings.usageGlance} onChange={(usageGlance) => update({ usageGlance })} options={[{ value: "week", label: t("Weekly") }, { value: "session", label: t("Session") }]} />
         </SettingsRow>
-        {statusline.state?.supported && <SettingsRow icon={SquareTerminal} label={t("Read Claude's limits from its status line")}
+        {/* offered where Claude's own limits fail (the popover's Read from Claude's status line instead); here only to turn it off */}
+        {statusline.state?.supported && statusline.state.installed && <SettingsRow icon={SquareTerminal} label={t("Read Claude's limits from its status line")}
           description={t("For networks that block Claude's usage service. It wraps Claude Code's status line on this PC to read the limits Claude shows there; your own status line keeps drawing as before, and turning this off puts Claude's settings back.")}>
           <Toggle label={t("Read Claude's limits from its status line")} checked={statusline.state.installed} disabled={statusline.busy || watching}
             onChange={(enabled) => void statusline.set(enabled)} />
