@@ -36,6 +36,8 @@ export interface FacePort {
   stream?(args: Json): object;
   /** the turn id a queued turn id of the caller's own child was sent as; null while it waits, or for any other id */
   sentAs?(session: string, turn: string): string | null;
+  /** why a queued turn of the caller's own child was never sent, or null */
+  refusedQueued?(session: string, turn: string): string | null;
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -218,9 +220,14 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const began = Date.now();
       const child = port.child(session);
-      // a turn still waiting in the queue has no result yet: it reads as queued
+      // a turn still waiting in the queue has no result yet: it reads as queued; one that was never sent reads as its error
       if (typeof params.turn === "string" && child?.queued?.includes(params.turn)) {
         return ok({ address: session, thread: threadView(session, null, null, child, { turn_id: params.turn, status: "queued" }), items: [], truncated: false, turn: { turn_id: params.turn, status: "queued" } });
+      }
+      const refusedWhy = typeof params.turn === "string" ? port.refusedQueued?.(session, params.turn) ?? null : null;
+      if (refusedWhy !== null) {
+        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
+        return ok({ address: session, thread: threadView(session, null, null, child, turn), items: [], truncated: false, turn });
       }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
       if (refused(state)) return fromRefusal(state);
@@ -230,8 +237,11 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const transcript = await port.exec("read", { session, what: "transcript", ...(params.cursor !== undefined && { cursor: params.cursor }) });
       const ref = child ? null : (await port.exec("ls", {})).sessions;
       const found = Array.isArray(ref) ? ref.filter(isRecord).find(row => row.address === session) as Partial<SessionRef> | undefined : undefined;
-      const turn = result.kind === "result" ? turnView(result, typeof result.turn_id === "string" ? port.files(session, result.turn_id) : null)
+      const viewed = result.kind === "result" ? turnView(result, typeof result.turn_id === "string" ? port.files(session, result.turn_id) : null)
         : now && WORKING.has(now.state) ? { status: "running" } : undefined;
+      // a queued turn id keeps naming its turn after it ran; the id it was sent as is under ovis
+      const sentAs = typeof params.turn === "string" ? port.sentAs?.(session, params.turn) ?? null : null;
+      const turn = viewed && sentAs ? { ...viewed, turn_id: params.turn, ...port.files(session, String(params.turn)), ovis: { ...(isRecord(viewed.ovis) ? viewed.ovis : {}), sent_as: sentAs } } : viewed;
       const items = transcript.kind === "transcript" && Array.isArray(transcript.items) ? transcript.items.filter(isRecord).map((item, seq) => {
         const text = isRecord(item.text) ? item.text : {};
         const role = item.type === "user_message_chunk" ? "user" : String(item.type).startsWith("tool_call") ? "tool" : "assistant";
@@ -335,6 +345,12 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
     // read once the stream listens, so no end falls between the two: the turn that already ended, or the thread at rest
     const check = async () => {
       if (!thread) return;
+      // a queued turn that was never sent has ended already, as an error
+      if (turn && port.refusedQueued?.(thread, turn) != null) {
+        write(eventLine({ kind: "event", type: "turn_ended", session: thread, turn_id: turn, stop_reason: "refused" }));
+        ended(turn);
+        return;
+      }
       const r = await port.exec("read", { session: thread, what: turn ? "result" : "state", ...(turn && { turn }) });
       if (done) return;
       const state = isRecord(r.state) ? r.state : null;

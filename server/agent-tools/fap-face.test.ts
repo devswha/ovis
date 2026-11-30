@@ -19,6 +19,9 @@ let dir: string, hub: AgentToolHub, token: string, runId: string, setting: Harne
 let offered: PaneModelState;
 const terminals = new Map<string, Partial<Terminal>>();
 const sent: string[] = [];
+/** settles the next send the fake core takes, so a test awaits the queue's send instead of a time */
+let onSend: (() => void) | null = null;
+let makeHub: () => AgentToolHub;
 const core: FapCore = {
   run: async spec => {
     const t = { address: `t${20 + terminals.size}`, labels: spec.labels ?? {}, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null } as Partial<Terminal>;
@@ -26,7 +29,7 @@ const core: FapCore = {
     return t as Terminal;
   },
   get: async address => (terminals.get(address) as Terminal | undefined) ?? null,
-  send: async (_terminal, text) => { sent.push(text); return { turn: 0, status: "idle", started: true }; },
+  send: async (_terminal, text) => { sent.push(text); onSend?.(); onSend = null; return { turn: 0, status: "idle", started: true }; },
   interrupt: async () => { throw new Error("not in this test"); },
   kill: async address => { const t = terminals.get(address); if (t) terminals.set(address, { ...t, finished_ms: 1 }); },
   events: () => () => {},
@@ -45,7 +48,7 @@ beforeEach(() => {
   terminals.set("t5", { address: "t5", labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
   const acp = new AcpChildren(join(dir, "acp"));
   acp.versionOutput = async () => "omo 5.1.86 (engine: senpi 2026.11.23)";
-  const make = () => new AgentToolHub({ dir, setting: () => setting, acp, core, which: binary => binary === "omo" ? "/bin/omo" : null, modelControl: async pane => pane === "t5" ? control : null });
+  const make = makeHub = () => new AgentToolHub({ dir, setting: () => setting, acp, core, which: binary => binary === "omo" ? "/bin/omo" : null, modelControl: async pane => pane === "t5" ? control : null });
   const seed = make();
   const key = seed.runs.reserve();
   key.bind({ self: "t1", root: key.id, started_by: null, depth: 0, harness: "fixture" });
@@ -110,6 +113,32 @@ describe("the calls", () => {
     expect(made).toMatchObject({ kind: "ok", prompt: { delivery: "new_turn" } });
     expect(made.warning).toContain("its model was not set");
     expect(sent).toEqual(["after the model"]);
+  });
+  it("queues a send to a terminal child that is working, and sends it once the child comes to rest", async () => {
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "working" } });
+    const queued = await face("thread_send", { thread: "t5", message: "when you are done" });
+    expect(queued).toMatchObject({ kind: "ok", delivery: "follow_up", turn_id: "c5.q1" });
+    expect(sent).toEqual([]);
+    // a caller of Ovis's earlier calls, which names no delivery, hears busy while a message waits
+    expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "send", args: { session: "t5", task: "legacy" } }, 5000)).toMatchObject({ error: { code: "busy" } });
+    const went = new Promise<void>(done => { onSend = done; });
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "idle" } });
+    hub.events.emit({ session: "t5", type: "state", state: { state: "idle", turn: 0 } });
+    await went;
+    expect(sent).toEqual(["when you are done"]);
+  });
+  it("keeps queued messages over a restart: one whose send was under way is refused, never sent again, and the rest go", async () => {
+    hub.close();
+    const rows = JSON.parse(readFileSync(join(dir, "children.json"), "utf8"));
+    rows[0].queue = [{ id: "c5.q1", task: "maybe went", key: null, at: 1, started: null, sending: true }, { id: "c5.q2", task: "still waits", key: null, at: 2, started: null }];
+    rows[0].queue_seq = 2;
+    writeFileSync(join(dir, "children.json"), JSON.stringify(rows));
+    const went = new Promise<void>(done => { onSend = done; });
+    hub = makeHub();
+    hub.listen();
+    await went;
+    expect(sent).toEqual(["still waits"]);
+    expect(JSON.parse(readFileSync(join(dir, "fap", "t5", "turns", "c5.q1", "result.json"), "utf8"))).toMatchObject({ turn_id: "c5.q1", status: "error", ovis: { stop_reason: "refused" } });
   });
   it("switches a child's model and reasoning level to ones its agent offers, and says which it does not", async () => {
     expect(await face("thread_set_model", { thread: "t5", model: "claude-haiku-4-5", provider: "anthropic" })).toMatchObject({ kind: "ok", thread: "t5", model: "anthropic/claude-haiku-4-5" });
@@ -184,13 +213,14 @@ describe("events until idle", () => {
 });
 
 describe("an agent that speaks FAP itself", () => {
-  let native: AgentToolHub, nativeToken: string, home: string;
+  let native: AgentToolHub, nativeToken: string, home: string, nativeLead: boolean;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "fap-face-native-"));
     const folder = join(home, "drivers"); mkdirSync(folder);
     writeFileSync(join(folder, "wire-test.json"), JSON.stringify({ fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", steer: true, resume: true,
       command: [process.execPath, join(import.meta.dir, "fap-agent.fake.ts")] }));
-    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [], lead: true }) });
+    nativeLead = true;
+    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [], lead: nativeLead }) });
     const key = native.runs.reserve();
     key.bind({ self: "parent1", harness: "fixture", started_by: null, depth: 0, root: key.id });
     nativeToken = readFileSync(key.tokenFile, "utf8");
@@ -246,9 +276,24 @@ describe("an agent that speaks FAP itself", () => {
     // the queued receipt's file is where it said, under the queued turn id, and the turn ran after the first one
     const result = JSON.parse(readFileSync(secondPath, "utf8"));
     expect(result).toMatchObject({ turn_id: secondId, status: "success" });
-    expect(Number(result.ovis.sent_as.split(".").at(-1))).toBeGreaterThan(Number(one.turn.turn_id.split(".").at(-1)));
+    expect(one.turn.turn_id).toBe(firstId);
+    expect(Number(result.ovis.sent_as.split(".").at(-1))).toBeGreaterThan(Number(one.turn.ovis.sent_as.split(".").at(-1)));
     expect(await call("thread_send", { thread, message: "nothing runs", delivery: "steer" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok" });
+  });
+  it("ends a queued message as refused, never sending it, once the grant it needs is gone", async () => {
+    const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
+    const thread = made.thread.thread as string, turn = made.prompt.turn_id as string;
+    const queued = await call("thread_send", { thread, message: "after the grant", delivery: "follow_up" });
+    expect(queued).toMatchObject({ kind: "ok", delivery: "follow_up" });
+    const watched = stream({ thread, until_idle: true, from_turn: queued.turn_id });
+    nativeLead = false;
+    native.settingsChanged();
+    expect(await call("thread_interrupt", { thread, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true });
+    const lines = await watched;
+    expect(lines.at(-2)).toMatchObject({ kind: "turn_ended", turn_id: queued.turn_id, status: "error" });
+    expect(JSON.parse(readFileSync(queued.result_path, "utf8"))).toMatchObject({ status: "error", ovis: { stop_reason: "refused" } });
+    await call("thread_close", { thread });
   });
   it("holds at most eight queued messages, and drops them with the thread", async () => {
     const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });

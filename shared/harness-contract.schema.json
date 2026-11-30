@@ -17,7 +17,7 @@
     "SessionUpdate":{"type":"object","required":["type","text"],"properties":{"type":{"enum":["user_message_chunk","agent_message_chunk","agent_thought_chunk","tool_call","plan"]},"text":{"$ref":"#/$defs/Untrusted"}}},
     "Refusal":{"type":"object","required":["error"],"properties":{"error":{"type":"object","required":["code","message"],"properties":{"code":{"$ref":"#/$defs/RefusalCode"},"message":{"type":"string"}}}}},
     "Scope": {"enum":["view","start","send","start_elsewhere"]},
-    "RefusalCode": {"enum":["tools_off","not_granted","approval_required","waiting_human","depth_exceeded","time_limit","rate_limited","ancestor_target","self_target","not_owner","taken_over","unknown_session","unknown_contract","bad_request","start_failed","busy","unavailable","unsupported"]},
+    "RefusalCode": {"enum":["tools_off","not_granted","approval_required","waiting_human","depth_exceeded","time_limit","rate_limited","ancestor_target","self_target","not_owner","taken_over","unknown_session","unknown_contract","bad_request","start_failed","busy","queue_full","unavailable","unsupported"]},
     "Untrusted":{"type":"object","required":["untrusted","from","text"],"properties":{"untrusted":{"const":true},"from":{"type":"string"},"text":{"type":"string"},"truncated":{"const":true}}},
     "PlaceRef":{"type":"object","required":["workspace_id","tab_id"],"properties":{"workspace_id":{"type":"string"},"tab_id":{"type":"string"}}},
     "Place":{"oneOf":[{"type":"object","required":["in"],"properties":{"in":{"enum":["parent","other"]}},"additionalProperties":false},{"type":"object","required":["workspace"],"properties":{"workspace":{"type":"string"},"tab":{"type":"string"},"name":{"type":"string","maxLength":64}},"additionalProperties":false}]},
