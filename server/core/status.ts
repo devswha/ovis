@@ -382,9 +382,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       return store === null ? null : { path: store.path, started: await processStartUpperBoundAsync(store.pid), owner: `${store.pid}:${store.started}` };
     },
     onReset: (paneId) => { if (isTaskAgent(agentNow.get(paneId))) newLifetime(paneId, null); },
-    onChange: (paneId, count) => {
+    onChange: (paneId, count, baseline) => {
       if (isTaskAgent(agentNow.get(paneId)) && !omo.runs(paneId)) {
-        waits.restedUnseen(paneId, count.turnRunning);
+        if (!baseline) waits.restedUnseen(paneId, count.turnRunning, count.promptAt);
         claudeAgentsChanged(paneId, count.running, count.turnRunning, count.promptAt, false, null, false, count.capped);
       }
     },

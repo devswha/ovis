@@ -75,14 +75,23 @@ describe("agy background tasks", () => {
       step_index: 8, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(6),
       tool_calls: [{ name: "send_message", args: { Recipient: sub1, Message: "check one more file" } }],
     }));
+    expect(taskCount(state, null, T0 + 6 * 60_000)).toEqual(count(2, 2, T0));
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 9, type: "GENERIC", status: "DONE", created_at: iso(6), content: "Message sent",
+    }));
     expect(taskCount(state, null, T0 + 7 * 60_000)).toEqual(count(3, 3, T0));
     // Killing sub2 and failing task-3 moves both to ended states.
     readTaskLine("agy", state, JSON.stringify({
-      step_index: 9, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(7),
+      step_index: 10, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(7),
       tool_calls: [{ name: "manage_subagents", args: { Action: "kill", ConversationIds: [sub2] } }],
     }));
+    expect(taskCount(state, null, T0 + 7 * 60_000)).toEqual(count(3, 3, T0));
     readTaskLine("agy", state, JSON.stringify({
-      step_index: 10, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(8),
+      step_index: 11, type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(7),
+      content: `[Message] sender=system content=Subagent ${sub2} was killed.`,
+    }));
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 12, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(8),
       content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${iso(8)} sender=${SID}/task-3 priority=MESSAGE_PRIORITY_HIGH content=Task id "${SID}/task-3" finished with result:\nCommand exited with code 1.\n</SYSTEM_MESSAGE>`,
     }));
     expect(taskCount(state, null, T0 + 9 * 60_000)).toEqual(count(1, 1, T0));
