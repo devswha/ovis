@@ -32,7 +32,6 @@ export const SETTINGS_JA: Record<string, string> = {
   "Your browser or operating system may intercept {keys}.": "ブラウザーや OS が {keys} を先に処理する場合があります。",
   "Already assigned": "割り当て済み",
   "Send keys to terminal": "キーを端末に送る",
-  "Default": "既定",
   "Close settings": "設定を閉じる",
   "Appearance": "外観",
   "Shown in dark mode": "ダークモードで表示されます",

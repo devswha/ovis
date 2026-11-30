@@ -32,7 +32,6 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Your browser or operating system may intercept {keys}.": "浏览器或操作系统可能会拦截 {keys}。",
   "Already assigned": "已分配",
   "Send keys to terminal": "将按键发送到终端",
-  "Default": "默认",
   "Close settings": "关闭设置",
   "Appearance": "外观",
   "Shown in dark mode": "在深色模式下显示",
