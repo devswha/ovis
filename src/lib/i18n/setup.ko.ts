@@ -8,7 +8,6 @@ export const SETUP_KO: Record<string, string> = {
   "Run without asking": "묻지 않고 실행",
   "Could not read this PC's agents.": "이 PC의 에이전트 목록을 읽지 못했습니다.",
   "No limits read": "읽은 한도 없음",
-  "resets in {time}": "{time} 뒤 초기화",
   "Executable": "실행 파일",
   "Using a Gemini API key": "Gemini API 키 사용 중",
   "Agents you can install": "설치할 수 있는 에이전트",

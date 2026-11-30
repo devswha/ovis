@@ -8,7 +8,6 @@ export const SETUP_ZH: Record<string, string> = {
   "Run without asking": "不询问直接运行",
   "Could not read this PC's agents.": "无法读取此 PC 的代理列表。",
   "No limits read": "未读取到限额",
-  "resets in {time}": "{time}后重置",
   "Executable": "可执行文件",
   "Using a Gemini API key": "正在使用 Gemini API 密钥",
   "Agents you can install": "可安装的代理",

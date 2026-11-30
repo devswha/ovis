@@ -8,7 +8,6 @@ export const SETUP_JA: Record<string, string> = {
   "Run without asking": "確認せずに実行",
   "Could not read this PC's agents.": "この PC のエージェント一覧を読み取れませんでした。",
   "No limits read": "読み取った上限なし",
-  "resets in {time}": "{time}後にリセット",
   "Executable": "実行ファイル",
   "Using a Gemini API key": "Gemini API キーを使用中",
   "Agents you can install": "インストールできるエージェント",

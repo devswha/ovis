@@ -10,7 +10,8 @@ import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, permissionOptions, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { formatResetIn, glanceWindow, meterText, PROVIDER_MARK, useUsage, windowLabel, type ShownUsage } from "../lib/usage.ts";
+import { PROVIDER_MARK, useUsage, type ShownUsage } from "../lib/usage.ts";
+import { UsageWindowRows } from "./UsageMeters.tsx";
 import { PROVIDER_NAME } from "../lib/usage-provider-names.ts";
 import { SettingsBare, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "./SettingsControls.tsx";
 
@@ -140,26 +141,24 @@ export function UsagePage({ watching }: { watching: boolean }) {
   const usage = useUsage(settings.showUsage);
   const providers: readonly ShownUsage[] = settings.showUsage ? usage.report?.providers ?? [] : [];
   const now = Date.now();
-  const line = (entry: ShownUsage): string => {
-    const limit = glanceWindow(entry, settings.usageGlance);
-    const parts = [
-      entry.plan,
-      limit === null ? t("No limits read") : `${windowLabel(limit)} ${meterText(limit, settings.usageCount)}`,
-      limit === null ? null : formatResetIn(limit.resets_at, now) === null ? null : t("resets in {time}", { time: formatResetIn(limit.resets_at, now)! }),
-      entry.readOn === undefined ? t("this PC") : entry.readOn.pc,
-    ];
-    return parts.filter((part): part is string => part !== null && part !== "").join(" · ");
-  };
   return (
     <SettingsBare.Provider value="rows">
       <PlanLimits watching={watching} />
       {settings.showUsage && <SettingsGroup section="usage-accounts">
         {providers.length === 0
           ? <p className="settings-item settings-hint" role="status">{usage.loading ? t("Loading…") : t("No accounts yet.")}</p>
+          // each account as the popover draws it: its name, plan and the PC that read it, then a bar per limit
           : providers.map((entry) => (
-            <SettingsRow key={entry.key} mark={<AgentMark agent={PROVIDER_MARK[entry.id]} size={16} />} wide label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
-              <span className="settings-fact usage-line">{line(entry)}</span>
-            </SettingsRow>
+            <section key={entry.key} className={`settings-item usage-provider usage-settings-account${entry.recorded?.stale ? " is-stale" : ""}`} aria-label={entry.account === null ? PROVIDER_NAME[entry.id] : `${PROVIDER_NAME[entry.id]} · ${entry.account}`}>
+              <header className="usage-provider-head">
+                <AgentMark agent={PROVIDER_MARK[entry.id]} size={16} />
+                <span className="usage-provider-name">{PROVIDER_NAME[entry.id]}</span>
+                {entry.plan && <span className="usage-plan">{entry.plan}</span>}
+                {entry.account && <span className="usage-account" title={entry.account}>{entry.account}</span>}
+                <span className="usage-read-on">{entry.readOn === undefined ? t("this PC") : entry.readOn.pc}</span>
+              </header>
+              {entry.windows.length === 0 && !entry.credits && !entry.resets ? <p className="usage-note">{t("No limits read")}</p> : <UsageWindowRows usage={entry} now={now} count={settings.usageCount} />}
+            </section>
           ))}
       </SettingsGroup>}
     </SettingsBare.Provider>
