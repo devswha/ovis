@@ -24,7 +24,7 @@ export interface AgentAvatarProps {
 
 /**
  * What stands for a running agent: its friend's picture with Friends chosen and the pane has one (with the
- * harness mark on its corner if Harness badge is on), its harness pet's head with Pixel office; else the agent's mark. A harness's own
+ * harness mark on its corner if Harness badge is on), its harness pet with Pixel office; else the agent's mark. A harness's own
  * mark (the agent picker, the settings, the usage meters) stays an AgentMark: it names a harness, not
  * a running agent.
  */

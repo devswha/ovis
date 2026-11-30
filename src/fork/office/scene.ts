@@ -235,7 +235,7 @@ export function scene(width: number, height: number, { now, needYou, load, shipp
   for (let x = 0; x < W; x += 24) L.push(r(x, yH, 2, H - yH, ROOM.tile));
   for (let y = yH + 4; y < H; y += 24) L.push(r(0, y, W, 2, ROOM.tile));
   for (const wn of wins) for (let i = 0; i < 9; i++) L.push(r(wn.x + i * 6, yH + 8 + i * 8, Math.round(wn.w * 0.85), 8, P.pool));
-  L.push(r(0, yH, 4, H - yH, ROOM.edge), r(W - 4, yH, 4, H - yH, ROOM.edge), r(0, H - 4, W, 4, ROOM.edge));
+  // scene.js frames its full-bleed floor with dark 4px strips; Ovis's card has its own border, where they read as gaps
   return { px: L, labels };
 }
 

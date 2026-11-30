@@ -20,8 +20,8 @@ MacBook, pet at full size, nameplate and branch line, its grid and shrink to fit
 whose `parent_pane_id` is the agent's) sit at the front of its desk as small pets, three then +N,
 each its own button. Rectangles and colours are the original's, pulled toward the theme's
 `--bg-elevated`; motions are stepped CSS keyframes, off under reduced motion. Under Pixel office every
-agent face (inbox, sidebar, tabs, droplet) is the harness pet's head in its mood (`PetFace.tsx`,
-`AgentFace`); push alerts keep their harness icons (pets there would need server work). Helper bots
+agent face (inbox, sidebar, tabs, droplet) is the whole harness pet in its mood, framed as Pixel HQ's
+`pets/*.svg` on their dark plate and with no Harness badge (`PetFace.tsx`, `AgentFace`); push alerts keep their harness icons (pets there would need server work). Helper bots
 are left out: Ovis does not know a pane's shell jobs. Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
 Upstream hooks: `src/components/AgentSidebar.tsx` the list body wrapped in `<ForkAgentsOffice>` and
 `AgentFace` for a row without a friend; `src/components/Droplet.tsx` `AgentFace` for the mark;

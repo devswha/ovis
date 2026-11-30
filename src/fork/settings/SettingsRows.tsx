@@ -43,7 +43,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}
     </SettingsGroup>
     <SettingsGroup title={t("Agents")} section="fork-agents">
-      <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, with a friend's face and name, or at their desks in a pixel office, with their pets' heads in the lists and tabs.")} wide reset={["agentsView"]}
+      <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, with a friend's face and name, or at their desks in a pixel office, with their pets in the lists and tabs.")} wide reset={["agentsView"]}
         keywords={[t("Default|fork"), t("Friends|fork"), t("Pixel office"), t("Agent friends")].join(" ")}>
         <Segmented label={t("Agents section|fork")} value={settings.agentsView} onChange={(agentsView) => update({ agentsView })}
           options={AGENTS_VIEWS.map((view) => ({ value: view, label: t(view === "default" ? "Default|fork" : view === "friends" ? "Friends|fork" : "Pixel office") }))} />

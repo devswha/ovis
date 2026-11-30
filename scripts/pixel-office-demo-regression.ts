@@ -115,6 +115,11 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         await page.emulateMedia({ reducedMotion: "reduce" });
         const quiet = await page.locator(".fork-office-board").evaluate((node) => [getComputedStyle(node.querySelector(".fork-office-board-frames")!).display, node.querySelector(".fork-office-board-still")!.textContent]);
         assert.equal(quiet[0], "none", `${label}: reduced motion holds the board still`);
+        // and every pet still, at its desk and as the tab's avatar (a working pet's claws and bob move otherwise)
+        const pets = await page.evaluate(() => [...document.querySelectorAll(".office-pet :is(.office-move, .office-blink)")]
+          .map((node) => [node.closest(".agent-friend.is-pet") !== null, getComputedStyle(node).animationName]));
+        assert.ok(pets.some(([avatar]) => avatar), `${label}: a tab's avatar pet has moving parts to hold still`);
+        assert.deepEqual([...new Set(pets.map(([, name]) => name))], ["none"], `${label}: reduced motion holds every pet still`);
         assert.ok((quiet[1] ?? "").length > 0, `${label}: on one line that fits`);
         // its lines whole, from a key, still
         const board = page.locator("button.fork-office-board");
@@ -219,13 +224,14 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
     seenThemes["light"] = await look();
     await shoot("light");
     assert.notEqual(seenThemes["light"]!.wall, seenThemes["dark"]!.wall, "a light theme draws a lighter room");
-    // the tab's pet: whole pixels, square, inside its box, its badge on its corner
+    // the tab's pet: whole pixels, square, inside its box, and no harness badge though Harness badge is on (Pixel HQ's pets wear none)
     for (const [name, one] of Object.entries(seenThemes)) {
       const pet = one.pet;
       assert.ok(pet !== null, `${name}: the tab draws the agent's pet`);
-      assert.ok(Number.isInteger(pet.w) && pet.w % 11 === 0 && pet.w === pet.h, `${name}: the tab's pet is a whole number of pixels per cell and square: ${pet.w}x${pet.h}`);
+      assert.ok(Number.isInteger(pet.w) && pet.w % 22 === 0 && pet.w === pet.h, `${name}: the tab's pet is a whole number of pixels per cell and square: ${pet.w}x${pet.h}`);
       assert.ok(one.apart, `${name}: a split tab's heads do not overlap`);
       assert.ok(pet.w <= pet.box, `${name}: the tab's pet stays inside its box: ${JSON.stringify(pet)}`);
+      assert.equal(pet.badge, false, `${name}: the tab's pet wears no harness badge`);
     }
     assert.deepEqual(errors, [], "no page error while the theme switches");
     console.log(`ok themes: ${JSON.stringify(seenThemes)}`);

@@ -9,7 +9,7 @@ export type Navigation = typeof NAVIGATIONS[number];
 
 /**
  * How agents are drawn: upstream's list with each agent's harness mark, the list with friend faces
- * (src/fork/friends/), or Pixel HQ's pixel office (src/fork/office/) with the harness pets' heads elsewhere.
+ * (src/fork/friends/), or Pixel HQ's pixel office (src/fork/office/) with the harness pets elsewhere.
  */
 export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];

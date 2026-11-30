@@ -234,14 +234,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fork-office *, .office-pet * { animation: none; }
+  /* as specific as the loops above, which would outrank a bare `*` */
+  :is(.fork-office, .office-pet) :is(*, .office-move, .office-blink, .office-rise) { animation: none; }
   /* the board holds one line that fits instead of scrolling a long one */
   .fork-office-board-frames { display: none; }
   .fork-office-board-still { display: block; }
 }
 
-/* A pet's head where a friend would stand (PetFace.tsx): it fills the friend's slot. Resting it keeps still, so an
-   idle list holds no running animation; an offline row stills it too. */
+/* A pet where a friend would stand (PetFace.tsx), whole as Pixel HQ's avatars draw it: it fills the friend's slot, on
+   their dark plate, so it reads on any theme. It moves in its mood as at its desk, but resting it keeps still, so an idle list holds no
+   running animation; an offline row stills it too. */
 .agent-friend.is-pet > .office-pet {
   position: absolute;
   top: 50%;
@@ -253,12 +255,14 @@
   image-rendering: pixelated;
 }
 
-/* its head is 220 units across: sized to a whole multiple of 11px, 22px at least (a tab's slot as is), so each unit is a
-   tenth of a pixel or more and the body's edges fall on whole pixels, never blurred or cut by its slot */
-@supports (width: round(down, 100%, 11px)) {
-  .agent-friend.is-pet > .office-pet { width: max(22px, round(down, 100%, 11px)); height: max(22px, round(down, 100%, 11px)); }
+.agent-friend.is-pet > .office-pet[data-mood="content"] *, .is-offline .agent-friend.is-pet > .office-pet * { animation: none; }
+
+/* its frame is 275 units across: sized to a whole multiple of 22px, 22px at least (a tab's slot as is), so a pixel is
+   12.5 units or half that and the body's edges fall on whole pixels, never blurred or cut by its slot */
+@supports (width: round(down, 100%, 22px)) {
+  .agent-friend.is-pet > .office-pet { width: max(22px, round(down, 100%, 22px)); height: max(22px, round(down, 100%, 22px)); }
 }
 
-/* a split tab's two heads stand side by side, at their full 22px, instead of overlapping as the friends' cut-outs do: a square head
-   overlapped by half would hide its face. Their badges stay on their corners. */
+/* a split tab's two pets stand side by side, at their full 22px, instead of overlapping as the friends' cut-outs do: a pet
+   overlapped by half would hide its face. */
 .tab-strip-faces.is-split > .agent-friend.is-pet { margin: 0; }

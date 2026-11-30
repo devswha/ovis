@@ -202,8 +202,8 @@ describe("Settings → Fork → Agents section", () => {
 describe("one identity with Pixel office", () => {
   const panes = machines[0]!.snapshot!.panes;
   const pane = panes.find((candidate) => candidate.pane_id === "w1C:p1")!;
-  async function face(agentsView: string) {
-    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView }));
+  async function face(agentsView: string, friendBadge = false) {
+    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView, friendBadge }));
     await page.render(<SettingsProvider>
       <ForkInboxAvatar row={{ mark: "claude", pane, machine: { id: "local" } }} />
       <TabFriends panes={[pane]}><span className="tab-mark" /></TabFriends>
@@ -222,6 +222,17 @@ describe("one identity with Pixel office", () => {
     await face("default");
     expect(all(".office-pet")).toEqual([]);
     expect(all(".inbox-avatar-face .agent-mark, .tab-mark")).toHaveLength(2);
+  });
+
+  it("draws the whole pet as Pixel HQ's avatars frame it, with no harness badge even when Harness badge is on", async () => {
+    await face("office", true);
+    const pets = all(".agent-friend.is-pet > .office-pet");
+    // pets/*.svg's frame, its body's origin at 0,0: claws, legs and lanyard badge in, the desk's props out
+    expect(pets.map((pet) => pet.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275", "-12.5 -25 275 275"]);
+    expect(all(".agent-friend-badge, .agent-friend .agent-mark")).toEqual([]);
+    // typing, as pets/*.svg it shows its mood by its own pose: no laptop, '!' or coffee of the desk's
+    expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 0]);
+    await page.render(null);
   });
 
   it("draws a split tab's two panes as pets even when the server has told a friend for one, so no friend overlaps a pet", async () => {
