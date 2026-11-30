@@ -70,7 +70,7 @@ export function codexModeName(mode: CodexLaunchMode, t: Translate): string {
  * One agent's launch defaults on one row, as Settings → Models lists them: the model a new agent starts with and its
  * effort. New workspace and New tab fill them in, still changeable there; empty leaves them to the agent.
  */
-export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, onModel, onEffort, onReset }: { agent: "claude" | "codex"; name: string; mark: ReactNode; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void; onReset: () => void }) {
+export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, onModel, onEffort, onReset }: { agent: string; name: string; mark: ReactNode; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void; onReset: () => void }) {
   const t = useT();
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
@@ -90,10 +90,11 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
             if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
           }} />
         {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
-        <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
+        {/* an agent whose launch takes no effort level gets no effort choice */}
+        {efforts.length > 0 && <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
           <option value="">{t("Effort")}: {t("Agent default")}</option>
           {efforts.map((level) => <option key={level} value={level}>{t("Effort")}: {level}</option>)}
-        </SettingsSelect>
+        </SettingsSelect>}
       </span>
     </SettingsRow>
   );

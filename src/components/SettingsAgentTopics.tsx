@@ -5,7 +5,7 @@ import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
 import { fetchAgentCatalog } from "../lib/api.ts";
-import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CODEX_EFFORTS, PERMISSION_ON, skipPermission, withPermission } from "../lib/agentLaunchMode.ts";
+import { AGENT_PERMISSIONS, CLAUDE_EFFORTS, CODEX_EFFORTS, launchCapabilities, PERMISSION_ON, skipPermission, withPermission } from "../lib/agentLaunchMode.ts";
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ClaudePermissionRow, CodexPermissionRow, LaunchDefaultRow, permissionOptions, PiApprovalsRow, PlanLimits } from "./AgentsSettings.tsx";
@@ -125,6 +125,16 @@ export function ModelsPage() {
         <LaunchDefaultRow agent="codex" name={name("codex", "Codex")} mark={<AgentMark agent="codex" size={16} />} model={settings.codexLaunchModel} effort={settings.codexLaunchEffort} efforts={CODEX_EFFORTS}
           onModel={(codexLaunchModel) => update({ codexLaunchModel })} onEffort={(effort) => update({ codexLaunchEffort: CODEX_EFFORTS.find((level) => level === effort) ?? "" })}
           onReset={() => update({ codexLaunchModel: "", codexLaunchEffort: "" })} />
+        {/* every other agent whose launch takes a model (agentLaunchMode.ts CAPABILITIES), in the catalog's order */}
+        {(agents ?? []).filter((agent) => agent.id !== "claude" && agent.id !== "codex" && launchCapabilities(agent.id).model).map((agent) => {
+          const chosen = settings.agentModels[agent.id] ?? { model: "", effort: "" };
+          const save = (next: { model: string; effort: string }): void => update((latest) => {
+            const { [agent.id]: _dropped, ...others } = latest.agentModels;
+            return { agentModels: next.model === "" && next.effort === "" ? others : { ...others, [agent.id]: next } };
+          });
+          return <LaunchDefaultRow key={agent.id} agent={agent.id} name={agent.name} mark={<AgentMark agent={agent.id} size={16} />} model={chosen.model} effort={chosen.effort} efforts={launchCapabilities(agent.id).efforts}
+            onModel={(model) => save({ ...chosen, model })} onEffort={(effort) => save({ ...chosen, effort })} onReset={() => save({ model: "", effort: "" })} />;
+        })}
       </SettingsGroup>
     </SettingsBare.Provider>
   );
