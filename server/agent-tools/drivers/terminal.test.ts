@@ -139,11 +139,18 @@ describe("send", () => {
     const row = await driver.open({ run, kind: "omo", cwd: dir, key: runs.reserve(1), args: {}, regranted: () => null });
     if ("error" in row) throw new Error(JSON.stringify(row));
     const brief = "Read your brief.\nIt has three lines.\nReport when done.";
-    expect(await driver.send(row, { task: "two\r\nlines" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(await driver.send(row, { task: "a lone\rbreak" })).toMatchObject({ error: { code: "bad_request" } });
     expect(await driver.send(row, { task: "bell\u0007\nline" })).toMatchObject({ error: { code: "bad_request" } });
     expect(await driver.send(row, { task: "fine first line\n  !rm -rf build" })).toMatchObject({ error: { code: "bad_request" } });
-    expect(await driver.send(row, { task: brief })).toMatchObject({ kind: "accepted" });
+    expect(await driver.send(row, { task: brief.replaceAll("\n", "\r\n") })).toMatchObject({ kind: "accepted" });
     expect(core.sent).toEqual([{ terminal: row.terminal, text: brief }]);
+  });
+  it("types one line only into an OmO whose version was never recorded taking a paste of several", async () => {
+    versionOut = "omo 5.2.3 (engine: senpi 2027.01.01)";
+    const row = await driver.open({ run, kind: "omo", cwd: dir, key: runs.reserve(1), args: {}, regranted: () => null });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(await driver.send(row, { task: "two\nlines" })).toMatchObject({ error: { code: "bad_request" } });
+    expect(core.sent).toEqual([]);
   });
   it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
     const row = await opened();

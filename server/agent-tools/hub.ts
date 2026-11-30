@@ -129,6 +129,8 @@ export class AgentToolHub {
   /** each approved card's one start, as it runs */
   private readonly launching = new Map<string, Promise<void>>();
   private readonly unanswer: () => void;
+  /** lead children whose start is under way (FAP design 11.9: the 32 cap counts them) */
+  private leadStarting = 0;
   constructor(private readonly options: Options) {
     this.address = join(options.dir, "hub.sock");
     this.runs = new RunStore(options.dir, options.paneRunEpoch);
@@ -399,27 +401,31 @@ export class AgentToolHub {
     if (!allowed()) return deny();
     const row = this.ledger.children.get(session);
     if (!row) return this.notAChild(run, session, verb);
-    if (verb === "claim") return this.serial(run.id, async () => allowed() ? this.claim(run, row, String(args.secret)) : deny());
+    // a claim waits in the current owner's queue: what that owner already asked runs first, and nothing it asks after
+    if (verb === "claim") return this.serial(row.starter, async () => allowed() ? this.claim(run, row, String(args.secret)) : deny());
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
+    // still this run's own child: checked again after every wait, since a restarted lead may claim it meanwhile
+    const mine = () => !!allowed() && this.ledger.children.get(session) === row && row.starter === run.id;
     // a lane's reports stay readable after it ended, until its lead closes it (FAP design 11.9)
     if (verb === "read" && args.what === "reports") return row.remote ? refuse("unsupported", "A session on another PC reports there.") : this.readReports(row, args.cursor);
     if (row.remote) return verb === "model" ? refuse("unsupported", "A session on another PC picks its model there.") : this.serial(run.id, () => this.onRemote(row, call, allowed, deny, signal));
     const driver = this.driverOf(row);
     // a child that ended by itself is still closed by its parent: its row, token and events end with it
     // (an ovis-harness/0 stop answered unknown_session there, and still does)
-    if (!(await driver.ready(row, signal))) return verb === "close" && !call.legacy ? this.drop(row) : refuse("unknown_session", "The child has ended.");
-    if (!allowed()) return deny();
+    if (!(await driver.ready(row, signal))) return verb === "close" && !call.legacy && mine() ? this.drop(row) : refuse("unknown_session", "The child has ended.");
+    if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
     if (verb === "read") {
       if (args.what === "state" || args.wait_s !== undefined) {
         const waited = await this.wait(run, row, args.turn, Number(args.wait_s ?? 0), signal);
-        if (!allowed()) return deny();
+        if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
         if (args.what === "state" || !("state" in waited)) return waited;
       }
-      return driver.result(row, args.turn);
+      const result = await driver.result(row, args.turn);
+      return mine() ? result : allowed() ? refuse("not_owner", "Not your child.") : deny();
     }
-    if (verb === "model") return this.serial(run.id, async () => allowed() ? this.model(row, args) : deny());
+    if (verb === "model") return this.serial(run.id, async () => mine() ? this.model(row, args, mine) : allowed() ? refuse("not_owner", "Not your child.") : deny());
     if (verb === "interrupt") return this.serial(run.id, async () => {
-      if (!allowed()) return deny();
+      if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
       const out = await driver.interrupt(row, args.turn);
       if (isRefusal(out)) return out;
       // nothing was sent or pressed: nothing changed, so no audit row and no receipt
@@ -431,6 +437,7 @@ export class AgentToolHub {
     return this.serial(run.id, async () => {
       if (!allowed()) return deny();
       if (this.ledger.children.get(session) !== row || !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
+      if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
       if (verb === "send" && !allowed()) return deny();
       if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
@@ -453,7 +460,8 @@ export class AgentToolHub {
     if (!hasNoControlCharacters(text.replaceAll("\n", " "))) return refuse("bad_request", "A report has no control characters but line breaks (LF).");
     const { report, duplicate } = this.ledger.report(row.id, text, key);
     if (!duplicate) {
-      this.ledger.audit(row, "report", null);
+      // written as the child's own act: it is the one that reported
+      this.ledger.audit({ ...row, starter: run.id, principal: "agent" }, "report", null);
       this.events.emit({ session: row.terminal, type: "report", report_id: report.id });
     }
     return answer("reported", { session: row.terminal, report_id: report.id, duplicate });
@@ -464,9 +472,11 @@ export class AgentToolHub {
     const items: { id: number; at: string; text: unknown }[] = [];
     let bytes = 0;
     for (const report of this.ledger.reports(row.id).filter(r => r.id > after)) {
-      bytes += Buffer.byteLength(report.text);
+      const item = { id: report.id, at: report.at, text: untrusted(row.terminal, report.text) };
+      // measured as it is sent, escapes included, so a page always fits one socket answer
+      bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
       if (items.length > 0 && bytes > REPORT_READ_BYTES) break;
-      items.push({ id: report.id, at: report.at, text: untrusted(row.terminal, report.text) });
+      items.push(item);
     }
     return answer("reports", { session: row.terminal, items, next: String(items.at(-1)?.id ?? after) });
   }
@@ -481,13 +491,16 @@ export class AgentToolHub {
     if (!row.lead || !want || row.remote || !timingSafeEqual(want, got)) return refuse("not_owner", "This session cannot be claimed with that secret.");
     if (row.held) return refuse("taken_over", "A person holds this session.");
     const from = row.starter;
+    if (row.open_key && from !== run.id && [...this.ledger.children.values()].some(other => other !== row && other.starter === run.id && other.open_key === row.open_key)) {
+      return refuse("bad_request", "This run already has a child opened under the same key: close it or claim with another run.");
+    }
     // told before the move, so the earlier owner's stream hears it, and after, so the new owner's does
     if (from !== run.id) this.events.emit({ session: row.terminal, type: "claimed" });
     const next = newClaim();
     row.starter = run.id; row.parent = run.self; row.claim = claimHash(next);
     this.ledger.save();
     this.runs.moveChild(row.run, from, run);
-    this.ledger.audit(row, "claim", null);
+    this.ledger.audit(row, "claim", null, null, { asked_by: from });
     if (from !== run.id) this.events.emit({ session: row.terminal, type: "claimed" });
     const report = this.ledger.reports(row.id).at(-1)?.id;
     return answer("claimed", { session: row.terminal, claim: next, ...(report !== undefined && { report_id: report }) });
@@ -496,19 +509,24 @@ export class AgentToolHub {
    * A child's model and reasoning level (FAP stage 6, design 11.7), through the controls the composer's switch uses: read,
    * or changed by its owner and read again. What the agent offers is what may be picked; the agent's word is the answer.
    */
-  private async model(row: ToolChild, args: Record<string, unknown>): Promise<object> {
+  private async model(row: ToolChild, args: Record<string, unknown>, mine: () => boolean): Promise<object> {
+    if (row.held) return refuse("taken_over", "A person holds this session.");
     const control = row.machine ? null : await (this.options.modelControl ?? (pane => paneModelControl(pane, this.options.acp)))(row.terminal).catch(() => null);
     const offered = await control?.read().catch(() => null);
     if (!control || !offered) return refuse("unsupported", "This agent offers no model or reasoning level to pick here: open its terminal.");
     const model = typeof args.model === "string" ? args.model : null, effort = typeof args.effort === "string" ? args.effort : null;
     if (model === null && effort === null) return answer("model", { session: row.terminal, ...offered });
-    if (row.held) return refuse("taken_over", "A person holds this session.");
     if (model !== null && !offered.models.some(m => m.id === model)) return refuse("bad_request", "The agent does not offer that model: read the models it offers first.");
+    // a level is checked against what is offered now before anything changes; a new model may offer other levels
+    if (effort !== null && model === null && !offered.efforts.some(e => e.id === effort)) return refuse("bad_request", "The agent does not offer that reasoning level for its model.");
+    // a person who took the child over, or a restarted lead's claim, stops what is not done yet
+    const still = () => !row.held && mine();
     try {
-      if (model !== null) await control.change({ model });
+      if (model !== null) { if (!still()) return refuse("taken_over", "A person or another run holds this session now."); await control.change({ model }); }
       if (effort !== null) {
         const levels = model === null ? offered : await control.read();
-        if (!levels?.efforts.some(e => e.id === effort)) return refuse("bad_request", "The agent does not offer that reasoning level for its model.");
+        if (!levels?.efforts.some(e => e.id === effort)) return refuse("bad_request", "The model was changed, but it does not offer that reasoning level: read its levels and pick again.");
+        if (!still()) return refuse("taken_over", "A person or another run holds this session now.");
         await control.change({ effort });
       }
     } catch (error) {
@@ -900,8 +918,10 @@ export class AgentToolHub {
       if (!names.every(name => LEAD_ENV.test(name))) return refuse("bad_request", "A child's variables are TMPDIR and DORI_* only.");
       if (!Object.values(args.env).every(value => typeof value === "string" && hasNoControlCharacters(value))) return refuse("bad_request", "A variable's value has no control characters.");
     }
-    if (lead && [...this.ledger.children.values()].filter(row => row.lead).length >= HARNESS_LIMITS.lead_children) return refuse("rate_limited", `A PC runs at most ${HARNESS_LIMITS.lead_children} children of lead agents: close one first.`);
-    const used = typeof args.key === "string" ? this.runs.previousStart(run.id, args.key) : undefined;
+    // a lead's child keeps the key it was opened under: after a claim, the same open finds it though the run that
+    // opened it (and the keys it kept) is gone
+    const keyed = typeof args.key === "string" ? [...this.ledger.children.values()].find(r => r.starter === run.id && r.lead && r.open_key === args.key) : undefined;
+    const used = typeof args.key === "string" ? this.runs.previousStart(run.id, args.key) ?? keyed?.run : undefined;
     if (used) {
       const row = [...this.ledger.children.values()].find(r => r.starter === run.id && r.run === used);
       if (row && await this.driverOf(row).ready(row, signal)) {
@@ -912,10 +932,20 @@ export class AgentToolHub {
       return refuse("unknown_session", "This key named a child that is no longer available.");
     }
     if (isRefusal(driver)) return driver;
+    // counted with the lead children starting now, so two leads cannot both take the last place
+    if (lead && [...this.ledger.children.values()].filter(row => row.lead).length + this.leadStarting >= HARNESS_LIMITS.lead_children) return refuse("rate_limited", `A PC runs at most ${HARNESS_LIMITS.lead_children} children of lead agents: close one first.`);
+    if (lead) this.leadStarting++;
+    try { return await this.launchChild(run, args, allowed, driver, signal, legacy, kind, expired, lead); }
+    finally { if (lead) this.leadStarting--; }
+  }
+  private async launchChild(run: Run, args: Record<string, unknown>, allowed: () => boolean, chosen: SessionDriver, signal: AbortSignal, legacy: boolean, kind: string, expired: () => boolean, lead: boolean) {
+    let driver = chosen;
+    // Lead agents is read again at every step: turned off meanwhile, nothing a lead asked for starts or gets its task
+    const leadHolds = () => !lead || this.isLead(run);
     // a run of another PC has no terminal here: its start goes to this PC's home folder unless it names one
     const cwd = typeof args.cwd === "string" ? args.cwd : run.self ? (await coreConnection().call("terminal.get", { terminal: run.self })).cwd : homedir();
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return refuse("bad_request", "The folder does not exist.");
-    const regranted = () => !allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth ? refuse("not_granted", "The grant changed.")
+    const regranted = () => !allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth || !leadHolds() ? refuse("not_granted", "The grant changed.")
       : expired() ? refuse("time_limit", "This child no longer starts new work.") : null;
     // what another PC's agent opens here is a leaf: at the depth limit, it opens nothing more without a card of its own
     const depth = run.harness === PEER_RUN ? Math.max(run.depth + 1, this.setting.depth) : run.depth + 1;
@@ -930,7 +960,7 @@ export class AgentToolHub {
     if (isRefusal(opened)) return opened;
     const row = opened;
     const receipt = receiptOf(this.ledger.audit(row, legacy ? "start" : "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
-    if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth) {
+    if (!allowed() || !this.setting.harnesses.includes(kind) || run.depth >= this.setting.depth || !leadHolds()) {
       key.cancel();
       // nothing may outlive a grant that changed while it started
       if (!(await driver.close(row, signal).catch(() => refuse("unavailable", "")))) { this.ledger.audit(row, legacy ? "stop" : "close", null); this.ledger.children.delete(row.terminal); this.ledger.save(); }
@@ -939,11 +969,11 @@ export class AgentToolHub {
     key.bind({ self: row.terminal, depth, root: run.root, harness: kind, started_by: run.id });
     // the secret that lets a new run of this lead claim the child (FAP design 11.5): shown once, kept as its hash
     const claim = row.lead ? newClaim() : null;
-    if (claim) { row.claim = claimHash(claim); this.ledger.save(); }
+    if (claim) { row.claim = claimHash(claim); if (typeof args.key === "string") row.open_key = args.key; this.ledger.save(); }
     if (row.drive === "terminal") this.watchCore();
     this.events.emit({ session: row.terminal, type: "session_opened", state: await driver.state(row, false) });
     // the grant is read again before the first task goes: it may have changed while the state was read
-    if (args.task && (!allowed() || !this.setting.harnesses.includes(kind))) {
+    if (args.task && (!allowed() || !this.setting.harnesses.includes(kind) || !leadHolds())) {
       return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: refuse("not_granted", "The grant changed while starting.").error, receipt, ...(claim && { claim }) });
     }
     const accepted: Record<string, unknown> | null = args.task ? await driver.send(row, args) as Record<string, unknown> : null;

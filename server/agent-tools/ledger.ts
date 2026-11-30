@@ -37,6 +37,8 @@ export interface ToolChild {
   readonly mode?: "write";
   /** sha256 of the secret that claims this lead child for a new run of its lead (design 11.5), rotated by each claim */
   claim?: string;
+  /** the open key a lead's child was opened under, kept with it so that a claim carries it to the new run (design 11.9) */
+  open_key?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
   turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
 }
@@ -65,7 +67,7 @@ function isLaunch(v: unknown): v is Launch {
     && (v.place === undefined || v.place === null || isRecord(v.place) && typeof v.place.workspace_id === "string" && typeof v.place.tab_id === "string");
 }
 const isLeadPart = (v: Record<string, unknown>) => (v.lead === undefined || typeof v.lead === "boolean") && (v.mode === undefined || v.mode === "write")
-  && (v.claim === undefined || typeof v.claim === "string" && /^[0-9a-f]{64}$/.test(v.claim));
+  && (v.claim === undefined || typeof v.claim === "string" && /^[0-9a-f]{64}$/.test(v.claim)) && (v.open_key === undefined || typeof v.open_key === "string");
 /** A terminal turn as saved: every fact its end is decided from, so that one missing is never read as one that came. */
 function isTermTurn(term: unknown): boolean {
   return isRecord(term) && typeof term.text === "string" && typeof term.base === "number" && typeof term.at === "number"
@@ -123,8 +125,8 @@ export class Ledger {
   finish(run: string): void { if (this.launches.delete(run)) this.saveLaunches(); }
   private saveLaunches(): void { writePrivate(join(this.dir, "launches.json"), JSON.stringify([...this.launches.values()])); }
   /** `start` and `stop` are an ovis-harness/0 caller's own names for open and close, kept in its rows as before */
-  audit(row: ToolChild, verb: "open" | "close" | "start" | "stop" | "send" | "answer" | "interrupt" | "turn" | "model" | "report" | "claim", turn: number | null, end: string | null = null): AuditRecord {
-    return this.write({ id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
+  audit(row: ToolChild, verb: "open" | "close" | "start" | "stop" | "send" | "answer" | "interrupt" | "turn" | "model" | "report" | "claim", turn: number | null, end: string | null = null, extra: Pick<AuditRecord, "asked_by"> = {}): AuditRecord {
+    return this.write({ ...extra, id: randomBytes(8).toString("hex"), at: new Date().toISOString(), principal: row.principal ?? "agent", via: row.drive ?? "acp",
       run: row.starter, parent: row.parent, child: row.terminal, machine: row.machine ?? "local", harness: row.harness, verb, turn_id: turn === null ? null : `${row.id}.${turn}`, stop_reason: end });
   }
   /** A person's answer to a start on another PC (the G3 card): which device, for which run and pane, where and what. Never the task. */

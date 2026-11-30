@@ -127,9 +127,10 @@ verbs.
   `report {text, key?}` (several lines, 20000 characters): kept in `reports/<uid>.jsonl` (64, 256 KiB),
   told to the lead's stream as `{type: report, report_id}` and in `missed`, read with
   `read {what: "reports", cursor?}` (`kind: reports`, untrusted text) until the child is closed. Turned
-  off, a lead's child takes no task (`not_granted`), reports nothing and is claimed by no one.
+  off, a lead's child takes no task (`not_granted`), reports nothing and is claimed by no one. Lead
+  children are terminal-wire children only: a lead's ACP child is an ordinary one (`session.lead` absent).
 - **Several lines** (stage 6): a terminal wire whose description says `input.multiline: "bracketed"`
-  (OmO, `fixtures/omo-5.1.86-multiline.json`) takes a task of LF-separated lines as one paste; every
+  (OmO, `fixtures/omo-5.1.86-multiline.json`) takes a task of lines (LF, or CRLF taken as LF) as one paste, at a version inside its recorded window; every
   line is checked for the agent's command characters, and every other control character is refused.
 
 The sections below were written for `ovis-harness/0`; where they name a `/0` verb, read the

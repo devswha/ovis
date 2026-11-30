@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { HARNESS_LIMITS, answer, isRecord, refuse } from "../../../shared/harness-tool.ts";
-import { parseVersion } from "../../../shared/agent-catalog.ts";
+import { meetsMinVersion, parseVersion } from "../../../shared/agent-catalog.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared/launch-rules.ts";
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
 import { modeHeld, terminalWire } from "../../../shared/agent-descriptions.ts";
@@ -163,6 +163,8 @@ interface SendCheck {
   readonly freeInput: () => Promise<Refusal | null>;
   /** the send goes as data through the agent's own server, which checks the thread is at rest itself */
   readonly sdk: boolean;
+  /** the task may hold line breaks: the agent takes a bracketed paste, at a version it was recorded on (design 11.3) */
+  readonly multiline: boolean;
 }
 interface InterruptCheck {
   readonly row: ToolChild; readonly t: Terminal; readonly last: ToolChild["turns"][number] | undefined; readonly turn_id: string | null;
@@ -183,9 +185,9 @@ export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
     ? refuse("bad_request", "A task, or any line of it, may not begin with one of the agent's command characters.") : null },
   // several lines only where the agent's tested versions turn bracketed paste on, so hc pastes them as one message
   // (FAP design 3.4 step 4); a line break there is LF, and every other control character is refused everywhere
-  { id: "one_line", stage: "before", check: c => { const body = c.agent.input.multiline === "bracketed" ? c.task.replaceAll("\n", " ") : c.task;
+  { id: "one_line", stage: "before", check: c => { const body = c.multiline ? c.task.replaceAll("\n", " ") : c.task;
     return !hasNoControlCharacters(body) || /[\r\n]/.test(body) || c.task.length > Math.min(MAX_FIRST_MESSAGE_CHARS, c.agent.input.max_chars)
-      ? refuse("bad_request", c.agent.input.multiline === "bracketed" ? "A task for this agent is at most 20000 characters with no control characters but line breaks (LF)."
+      ? refuse("bad_request", c.multiline ? "A task for this agent is at most 20000 characters with no control characters but line breaks."
         : "A terminal task is one line of at most 20000 characters with no control characters.") : null; } },
   { id: "key_reused", stage: "before", check: c => c.duplicate?.term && c.duplicate.term.text !== c.task ? refuse("bad_request", "This key was used for another task.") : null },
   { id: "time_limit", stage: "after", check: c => c.now - c.row.created >= childLimitMs(c.row) ? refuse("time_limit", "This child no longer takes new work.") : null },
@@ -488,12 +490,15 @@ export class TerminalDriver implements SessionDriver {
     const person = row.principal === "device";
     const agent = person ? personWire(row.harness) : wireOf(row.harness);
     if (!agent) return refuse("unsupported", "This agent cannot be driven in a terminal.");
-    const task = String(args.task), key = typeof args.key === "string" ? args.key : null;
+    const window = terminalWire(row.harness)?.tested.agent;
+    const multiline = agent.input.multiline === "bracketed" && !!row.version && !!window && meetsMinVersion(row.version, window.from) && !meetsMinVersion(row.version, window.below);
+    // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
+    const task = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
     const t = await this.options.core.get(row.terminal);
     const last = row.turns.at(-1);
     const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
       approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
-      freeInput: () => this.freeInput(row, last), sdk: this.server(row)?.serving(row.terminal) === true };
+      freeInput: () => this.freeInput(row, last), sdk: this.server(row)?.serving(row.terminal) === true, multiline };
     const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT, type HarnessToolSetting } from "../../shared/harness-tool.ts";
@@ -158,6 +158,16 @@ describe("a lead agent", () => {
     setting = { ...setting, lead: true };
     expect(await call("send", { session: opened.session.address, task: "more" })).toMatchObject({ error: { code: "time_limit" } });
   });
+  it("starts nothing a lead asked for once Lead agents is turned off while the child starts", async () => {
+    setting = { ...setting, lead: true };
+    hub.close();
+    const acp = new AcpChildren(join(dir, "acp"));
+    acp.versionOutput = async () => { setting = { ...setting, lead: false }; return "omo 5.1.86 (engine: senpi 2026.11.23)"; };
+    hub = new AgentToolHub({ dir, setting: () => setting, acp, core, now: () => now, which: binary => binary === "omo" ? "/bin/omo" : null });
+    hub.listen();
+    expect(await call("open", { ...lane, cwd: repo })).toMatchObject({ error: { code: "not_granted" } });
+    expect(runs).toEqual([]);
+  });
   it("opens at most 32 lead children on a PC", async () => {
     const rows = Array.from({ length: 32 }, (_, i) => ({ id: `l${i}`, terminal: `t${100 + i}`, harness: "omo", parent: "t1", starter: runId, run: `rl${i}`, created: now, held: false, drive: "terminal", turns: [], lead: true }));
     hub.close();
@@ -194,8 +204,10 @@ describe("a lead child's reports", () => {
     await call("report", { text: "last words" }, child);
     await core.kill(session);
     expect(await call("read", { session, what: "reports" })).toMatchObject({ items: [{ id: 1, text: { text: "last words" } }] });
+    expect(existsSync(join(dir, "reports", `${opened.session.uid}.jsonl`))).toBeTrue();
     expect(await call("close", { session })).toMatchObject({ kind: "closed" });
     expect(await call("read", { session, what: "reports" })).toMatchObject({ error: { code: "unknown_session" } });
+    expect(existsSync(join(dir, "reports", `${opened.session.uid}.jsonl`))).toBeFalse();
   });
   it("come only from a lead's child while Lead agents is on", async () => {
     const { child } = await openLane();
@@ -216,10 +228,16 @@ describe("a lead's restart", () => {
     expect(claimed.claim).not.toBe(opened.claim);
     expect(await call("send", { session, task: "hi" })).toMatchObject({ error: { code: "not_owner" } });
     expect(await call("claim", { session, secret: opened.claim })).toMatchObject({ error: { code: "not_owner" } });
-    expect(await call("open", { ...lane, cwd: repo }, other)).toMatchObject({ kind: "session", session: { address: session } });
-    expect(runs).toHaveLength(1);
     expect(await call("send", { session, task: "hi" }, other)).toMatchObject({ kind: "accepted" });
-    expect(audit().some(row => row.verb === "claim" && row.child === session)).toBeTrue();
+    expect(audit().find(row => row.verb === "claim" && row.child === session)).toMatchObject({ asked_by: runId });
+    expect(JSON.stringify(audit())).not.toContain(opened.claim);
+  });
+  it("finds a claimed child again by its open key after the run that opened it is gone", async () => {
+    const { opened } = await openLane();
+    hub.runs.revoke(runId);
+    expect(await call("claim", { session: opened.session.address, secret: opened.claim }, other)).toMatchObject({ kind: "claimed" });
+    expect(await call("open", { ...lane, cwd: repo }, other)).toMatchObject({ kind: "session", session: { address: opened.session.address } });
+    expect(runs).toHaveLength(1);
   });
   it("is not a way for an agent without Lead agents, nor into a session a person holds", async () => {
     const { opened } = await openLane();
