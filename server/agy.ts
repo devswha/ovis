@@ -5,7 +5,7 @@ import { closeSync, fstatSync, openSync, read as readFd, readSync, realpathSync,
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { ConversationPart, ConversationTurn } from "../shared/protocol.ts";
+import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../shared/protocol.ts";
 import { imageType, MAX_IMAGE_BYTES } from "./codex-images.ts";
 import { ConversationReadPending } from "./conversation-shared.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "./sqlite-snapshot.ts";
@@ -369,11 +369,83 @@ function outputRef(path: string, step: Step): string {
   const index = indexes.get(path)!;
   return `agy:${hash(JSON.stringify([path, index.identity, index.revision, step.start, step.digest]))}`;
 }
+const AGY_TASK_RESULT_LIMIT = 16_000;
+const AGY_BG_START = /background task with task id: ([\w-]+\/task-\d+)/;
+const AGY_BG_DESC = /Task Description: ([^\n]+)/;
+const AGY_BG_TIMER = /Task Description: Timer:/;
+const AGY_SUBAGENT_CREATED = /Created the following subagent:\s*\{[\s\S]*?"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i;
+const AGY_TASK_MSG = /sender=([\w-]+\/task-\d+)[^\n]*?content=Task id "[\w-]+\/task-\d+" finished with result:\s*([\s\S]*?)(?:\n<\/SYSTEM_MESSAGE>|$)/;
+const AGY_SUBAGENT_MSG = /content=Subagent ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) (has gone idle\.(?: This was the subagent's most recent response:)?|(?:was |has been )?(?:killed|terminated|cancelled|canceled|failed|errored)\b[^\n]*)([\s\S]*?)(?:\n<\/SYSTEM_MESSAGE>|$)/i;
+const AGY_NONZERO_EXIT = /Command exited with code ([1-9]\d*)\b/;
+
+function parseAgyTaskResult(
+  content: string,
+  ts: string | null,
+  known: ReadonlyMap<string, { title: string; agent: string | null; model: string | null; startedAt: number | null }>,
+): OmoTaskResult | null {
+  const endedAt = ts !== null ? Date.parse(ts) : NaN;
+  const trimResult = (raw: string): { result: string; result_cut?: true } => {
+    const cleaned = raw.trim();
+    return cleaned.length > AGY_TASK_RESULT_LIMIT
+      ? { result: cleaned.slice(0, AGY_TASK_RESULT_LIMIT), result_cut: true }
+      : { result: cleaned };
+  };
+  const taskMatch = content.match(AGY_TASK_MSG);
+  if (taskMatch !== null) {
+    const id = taskMatch[1]!;
+    const body = taskMatch[2] ?? "";
+    const meta = known.get(id);
+    const status: OmoTaskResult["status"] = AGY_NONZERO_EXIT.test(body) ? "failed" : "completed";
+    const duration_ms = meta?.startedAt != null && Number.isFinite(endedAt) && endedAt >= meta.startedAt ? endedAt - meta.startedAt : null;
+    return {
+      id,
+      title: meta?.title ?? id.split("/").at(-1) ?? id,
+      agent: meta?.agent ?? "command",
+      model: meta?.model ?? null,
+      status,
+      duration_ms,
+      turns: null,
+      tool_calls: null,
+      tokens: null,
+      ...trimResult(body),
+    };
+  }
+  const subMatch = content.match(AGY_SUBAGENT_MSG);
+  if (subMatch !== null) {
+    const id = subMatch[1]!;
+    const head = subMatch[2] ?? "";
+    const body = subMatch[3] ?? "";
+    const meta = known.get(id);
+    const lower = head.toLowerCase();
+    const status: OmoTaskResult["status"] = lower.includes("failed") || lower.includes("errored")
+      ? "failed"
+      : lower.includes("killed") || lower.includes("terminated") || lower.includes("cancel")
+        ? "cancelled"
+        : "completed";
+    const duration_ms = meta?.startedAt != null && Number.isFinite(endedAt) && endedAt >= meta.startedAt ? endedAt - meta.startedAt : null;
+    return {
+      id,
+      title: meta?.title ?? "Subagent",
+      agent: meta?.agent ?? "subagent",
+      model: meta?.model ?? null,
+      status,
+      duration_ms,
+      turns: null,
+      tool_calls: null,
+      tokens: null,
+      ...trimResult(body),
+    };
+  }
+  return null;
+}
+
 export function parseAgyTranscript(text: string, path?: string): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   const steps = path ? new Map(indexes.get(path)?.visible.map((step) => [step.index, step])) : undefined;
   let idle = false;
   let woken = false;
+  const knownTasks = new Map<string, { title: string; agent: string | null; model: string | null; startedAt: number | null }>();
+  const pendingSubagents: Array<{ role: string | null; typeName: string | null; model: string | null }> = [];
   type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
   let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; images: { media_type: string; ref: string }[]; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
   const appendAssistant = (parts: ConversationPart[], ts: string | null, fromPlanner: boolean): void => {
@@ -417,9 +489,36 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     const value = entry(line);
-    if (value.status !== "DONE") continue;
     const content = typeof value.content === "string" ? value.content : "";
     const ts = typeof value.created_at === "string" ? value.created_at : null;
+    if (value.status === "RUNNING" && value.type === "GENERIC") {
+      const id = content.match(AGY_BG_START)?.[1];
+      if (id !== undefined) {
+        const startedAt = ts !== null ? Date.parse(ts) : NaN;
+        const desc = content.match(AGY_BG_DESC)?.[1]?.trim();
+        knownTasks.set(id, {
+          title: desc || id.split("/").at(-1) || id,
+          agent: AGY_BG_TIMER.test(content) ? "timer" : "command",
+          model: null,
+          startedAt: Number.isFinite(startedAt) ? startedAt : null,
+        });
+      }
+      continue;
+    }
+    if (value.status !== "DONE") continue;
+    if (value.type === "GENERIC") {
+      const subId = content.match(AGY_SUBAGENT_CREATED)?.[1];
+      if (subId !== undefined) {
+        const pending = pendingSubagents.shift();
+        const startedAt = ts !== null ? Date.parse(ts) : NaN;
+        knownTasks.set(subId, {
+          title: pending?.role ?? pending?.typeName ?? "Subagent",
+          agent: pending?.typeName ?? "subagent",
+          model: pending?.model ?? null,
+          startedAt: Number.isFinite(startedAt) ? startedAt : null,
+        });
+      }
+    }
     if (value.type === "GENERIC" && pendingBatch !== null) {
       pendingBatch.generics.push({ stepIndex: value.step_index as number, content, images: agyMediaImages(value, line, value.step_index as number), line, ts, step: steps?.get(value.step_index as number) });
       continue;
@@ -434,6 +533,13 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       continue;
     }
     if (value.type === "SYSTEM_MESSAGE") {
+      const card = parseAgyTaskResult(content, ts, knownTasks);
+      if (card !== null) {
+        const prev = turns.at(-1);
+        const existing = prev?.role === "user" && prev.parts.length === 1 && prev.parts[0]?.kind === "task_result" ? prev.parts[0] : null;
+        if (existing !== null) existing.tasks.push(card);
+        else turns.push({ role: "user", ts, parts: [{ kind: "task_result", tasks: [card] }] });
+      }
       // A background task, timer or subagent notification after a tool-free answer resumes the planner in a new turn.
       if (idle) { woken = true; idle = false; }
       continue;
@@ -455,6 +561,12 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       for (const call of Array.isArray(value.tool_calls) ? value.tool_calls : []) {
         const tool = record(call), input = record(tool.args);
         if (typeof tool.name !== "string") { malformedCall = true; continue; }
+        if (tool.name === "invoke_subagent") {
+          const role = typeof input.Role === "string" && input.Role.trim() ? input.Role.trim().slice(0, 300) : null;
+          const typeName = typeof input.TypeName === "string" && input.TypeName.trim() ? input.TypeName.trim().slice(0, 300) : null;
+          const rawModel = typeof input.Model === "string" && input.Model.trim() && input.Model.trim() !== "inherit" ? input.Model.trim().slice(0, 300) : null;
+          pendingSubagents.push({ role, typeName, model: rawModel });
+        }
         const mapped = { ...input, command: input.CommandLine, file_path: input.Path ?? input.AbsolutePath ?? input.TargetFile };
         const part: ToolPart = { kind: "tool", name: tool.name, summary: toolSummary(tool.name, mapped), input: JSON.stringify(input), output: "" };
         // the ledger ties no output step to its call, so a read stays requested

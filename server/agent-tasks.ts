@@ -4,18 +4,21 @@ import type { HerdrPane, OmoTask } from "../shared/protocol.ts";
 import { piRunLive, piSubagentTasks, readPiRuns, sessionRuns, type PiRun } from "./pi-subagents.ts";
 
 /**
- * The background tasks an agy or grok session runs, for the pane's count and its turn's hold
- * (server/background-wait.ts), as Claude Code's are read from its transcript
- * (server/claude-subagents.ts). Both start a turn by themselves when a task ends, with no prompt,
- * and herdr reads the pane at rest meanwhile: it read DONE and alerted while a deploy, a CI watch
- * or a timer the turn started still ran.
+ * The background tasks an agy, grok or pi session runs, for the pane's count, its turn's hold
+ * (server/background-wait.ts), and (for agy and pi) its task list (GET /api/pane/omo-tasks), as
+ * Claude Code's are read from its transcript (server/claude-subagents.ts). Each starts a turn by
+ * itself when a task ends, with no prompt, and herdr reads the pane at rest meanwhile: it read
+ * DONE and alerted while a deploy, a CI watch, a subagent or a timer the turn started still ran.
  *
  * - agy (`brain/<session>/.system_generated/logs/transcript_full.jsonl`): a `GENERIC` step at
- *   `RUNNING` saying "Tool is running as a background task with task id: <id>" starts one (a
- *   command past its `WaitMsBeforeAsync`, or a `schedule` timer: "Task Description: Timer: 1h 30m").
- *   A `SYSTEM_MESSAGE` from `sender=<id>` (its result, or the timer's prompt) ends it, as does a
- *   status check answering "Task: <id>" with a `Status:` other than RUNNING. A `USER_INPUT` step is
- *   the person's prompt.
+ *   `RUNNING` saying "Tool is running as a background task with task id: <id>" starts a command
+ *   or `schedule` timer ("Task Description: Timer: 1h 30m"). A `GENERIC` step at `DONE` saying
+ *   "Created the following subagent:" with `"conversationId": "<uuid>"` starts a subagent (paired
+ *   with the preceding `PLANNER_RESPONSE` `invoke_subagent` call's `Role`, `TypeName` and `Model`).
+ *   A `SYSTEM_MESSAGE` from `sender=<id>` or saying "Subagent <uuid> has gone idle" ends it, as
+ *   does a status check answering "Task: <id>" with a `Status:` other than RUNNING or a
+ *   `manage_subagents` kill. A `send_message` to `<uuid>` wakes that subagent again. A
+ *   `USER_INPUT` step is the person's prompt.
  * - grok (`updates.jsonl`): each `background_tasks` update lists every task with its status, so the
  *   newest one is the truth; a `user_message_chunk` that is no `<system-reminder>` notice is the
  *   person's prompt.
@@ -41,6 +44,8 @@ const RETRY_MS = 10_000;
 const START_SLACK_MS = 60_000;
 const DUE_GRACE_MS = 120_000;
 const TIMER_LIMIT_MS = 24 * 3_600_000;
+const RECENT_MS = 24 * 3_600_000;
+const RECENT_LIMIT = 10;
 const READ_CHUNK = 1024 * 1024;
 /** O_NONBLOCK: a FIFO put there is opened without waiting for a writer, and refused as no plain file */
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
@@ -49,30 +54,46 @@ export type TaskAgent = "agy" | "grok" | "pi";
 export const isTaskAgent = (agent: string | null | undefined): agent is TaskAgent => agent === "agy" || agent === "grok" || agent === "pi";
 
 interface Task { at: number; due: number | null }
+export interface AgyTaskRecord {
+  id: string;
+  title: string;
+  category: string | null;
+  model: string | null;
+  status: OmoTask["status"];
+  startedAt: number;
+  endedAt: number | null;
+  due: number | null;
+}
+interface AgyPendingSubagent {
+  role: string | null;
+  typeName: string | null;
+  model: string | null;
+}
 type GrokReminder =
   | { kind: "prefix"; index: number | null; prefix: string; at: number }
   | { kind: "notice"; index: number | null; tail: string };
-export interface SessionTasks { tasks: Map<string, Task>; promptAt: number | null; grokReminder?: GrokReminder }
+export interface SessionTasks {
+  tasks: Map<string, Task>;
+  promptAt: number | null;
+  grokReminder?: GrokReminder;
+  agyHistory?: Map<string, AgyTaskRecord>;
+  agyPendingSubagents?: AgyPendingSubagent[];
+}
 export interface TaskCount { running: number; turnRunning: number; promptAt: number | null; capped: boolean }
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : null;
+const label = (value: unknown): string | null => typeof value === "string" && value.trim().length > 0 ? value.trim().slice(0, 300) : null;
 
-/**
- * - agy (`brain/<session>/.system_generated/logs/transcript_full.jsonl`): a `GENERIC` step at
- *   `RUNNING` saying "Tool is running as a background task with task id: <id>" starts one (a
- *   command past its `WaitMsBeforeAsync`, or a `schedule` timer: "Task Description: Timer: 1h 30m").
- *   A `SYSTEM_MESSAGE` from `sender=<id>` (its result, or the timer's prompt) ends it, as does a
- *   status check answering "Task: <id>" with a `Status:` other than RUNNING. A `USER_INPUT` step is
- *   the person's prompt.
- * - grok (`updates.jsonl`): each `background_tasks` update lists every task with its status, so the
- *   newest one is the truth; a `user_message_chunk` that is no `<system-reminder>` notice is the
- *   person's prompt.
- */
 const AGY_START = /background task with task id: ([\w-]+\/task-\d+)/;
+const AGY_DESC = /Task Description: ([^\n]+)/;
 const AGY_SENDER = /sender=([\w-]+\/task-\d+)/g;
 const AGY_STATUS = /Task: ([\w-]+\/task-\d+)\s+Status: (\w+)/g;
 const AGY_TIMER = /Task Description: Timer: ((?:\d+[hms]\s?)+)/;
+const AGY_EXIT_NONZERO = /Command exited with code ([1-9]\d*)\b/;
+const AGY_SUBAGENT_START = /Created the following subagent:\s*\{[\s\S]*?"conversationId"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/i;
+const AGY_SUBAGENT_IDLE = /Subagent ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) has gone idle\b/gi;
+const AGY_SUBAGENT_ENDED = /Subagent ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) (?:was |has been )?(killed|terminated|cancelled|canceled|failed|errored)\b/gi;
 const UNIT_MS: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1000 };
 const GROK_REMINDER = "<system-reminder>";
 const GROK_REMINDER_END = "</system-reminder>";
@@ -83,6 +104,22 @@ function timerDue(content: string, at: number): number | null {
   if (timer === undefined) return null;
   const due = at + [...timer.matchAll(/(\d+)([hms])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * UNIT_MS[unit!]!, 0);
   return Number.isFinite(due) && due - at <= TIMER_LIMIT_MS ? due : null;
+}
+
+function agyStatusOutcome(status: string): OmoTask["status"] {
+  const upper = status.toUpperCase();
+  if (upper === "CANCELED" || upper === "CANCELLED" || upper === "KILLED") return "cancelled";
+  if (upper === "FAILED" || upper === "ERROR") return "failed";
+  return "completed";
+}
+
+function agyFinish(state: SessionTasks, id: string, status: OmoTask["status"], at: number): void {
+  state.tasks.delete(id);
+  const rec = state.agyHistory?.get(id);
+  if (rec !== undefined) {
+    rec.status = status;
+    rec.endedAt = at;
+  }
 }
 
 function grokNoticeChunk(state: SessionTasks, index: number | null, text: string, tail = ""): void {
@@ -97,7 +134,7 @@ function grokNoticeChunk(state: SessionTasks, index: number | null, text: string
 }
 
 export function readTaskLine(agent: Exclude<TaskAgent, "pi">, state: SessionTasks, line: string): void {
-  if (agent === "agy" ? !/USER_INPUT|SYSTEM_MESSAGE|\/task-\d/.test(line)
+  if (agent === "agy" ? !/USER_INPUT|SYSTEM_MESSAGE|\/task-\d|Created the following subagent:|"invoke_subagent"|"send_message"|"manage_subagents"/.test(line)
     : !/"(?:background_tasks|user_message_chunk|rewind_marker)"/.test(line)
       && (!state.grokReminder || !/"(?:agent_message_chunk|agent_thought_chunk|tool_call|turn_completed)"/.test(line))) return;
   let entry: Row | null;
@@ -108,11 +145,63 @@ export function readTaskLine(agent: Exclude<TaskAgent, "pi">, state: SessionTask
     const content = typeof entry["content"] === "string" ? entry["content"] : "";
     if (!Number.isFinite(at)) return;
     if (entry["type"] === "USER_INPUT") state.promptAt = at;
-    else if (entry["type"] === "SYSTEM_MESSAGE") for (const [, id] of content.matchAll(AGY_SENDER)) state.tasks.delete(id!);
-    else if (entry["type"] === "GENERIC" && entry["status"] === "RUNNING") {
+    else if (entry["type"] === "PLANNER_RESPONSE" && Array.isArray(entry["tool_calls"])) {
+      for (const rawCall of entry["tool_calls"]) {
+        const call = row(rawCall);
+        const args = row(call?.["args"]);
+        if (call?.["name"] === "invoke_subagent" && args !== null) {
+          const model = label(args["Model"]);
+          (state.agyPendingSubagents ??= []).push({
+            role: label(args["Role"]),
+            typeName: label(args["TypeName"]),
+            model: model !== null && model !== "inherit" ? model : null,
+          });
+        } else if (call?.["name"] === "send_message" && typeof args?.["Recipient"] === "string") {
+          const id = args["Recipient"];
+          const rec = state.agyHistory?.get(id);
+          if (rec !== undefined) {
+            rec.status = "running";
+            rec.endedAt = null;
+            state.tasks.set(id, { at, due: null });
+          }
+        } else if (call?.["name"] === "manage_subagents" && args !== null) {
+          if (args["Action"] === "kill_all") {
+            for (const [id, rec] of state.agyHistory ?? []) {
+              if (rec.status === "running" && !id.includes("/task-")) agyFinish(state, id, "cancelled", at);
+            }
+          } else if (args["Action"] === "kill" && Array.isArray(args["ConversationIds"])) {
+            for (const id of args["ConversationIds"]) if (typeof id === "string") agyFinish(state, id, "cancelled", at);
+          }
+        }
+      }
+    } else if (entry["type"] === "SYSTEM_MESSAGE") {
+      for (const [, id] of content.matchAll(AGY_SENDER)) {
+        const outcome: OmoTask["status"] = AGY_EXIT_NONZERO.test(content) ? "failed" : "completed";
+        agyFinish(state, id!, outcome, at);
+      }
+      for (const [, id] of content.matchAll(AGY_SUBAGENT_IDLE)) agyFinish(state, id!, "completed", at);
+      for (const [, id, verb] of content.matchAll(AGY_SUBAGENT_ENDED)) {
+        const lower = verb!.toLowerCase();
+        agyFinish(state, id!, lower === "failed" || lower === "errored" ? "failed" : "cancelled", at);
+      }
+    } else if (entry["type"] === "GENERIC" && entry["status"] === "RUNNING") {
       const id = content.match(AGY_START)?.[1];
-      if (id !== undefined) state.tasks.set(id, { at, due: timerDue(content, at) });
-    } else if (entry["type"] === "GENERIC") for (const [, id, status] of content.matchAll(AGY_STATUS)) if (status !== "RUNNING") state.tasks.delete(id!);
+      if (id !== undefined) {
+        const due = timerDue(content, at);
+        const title = label(content.match(AGY_DESC)?.[1]) ?? id.split("/").at(-1) ?? id;
+        state.tasks.set(id, { at, due });
+        (state.agyHistory ??= new Map()).set(id, { id, title, category: due !== null ? "timer" : "command", model: null, status: "running", startedAt: at, endedAt: null, due });
+      }
+    } else if (entry["type"] === "GENERIC") {
+      const subagentId = content.match(AGY_SUBAGENT_START)?.[1];
+      if (subagentId !== undefined) {
+        const pending = state.agyPendingSubagents?.shift();
+        const title = pending?.role ?? pending?.typeName ?? "Subagent";
+        state.tasks.set(subagentId, { at, due: null });
+        (state.agyHistory ??= new Map()).set(subagentId, { id: subagentId, title, category: pending?.typeName ?? "subagent", model: pending?.model ?? null, status: "running", startedAt: at, endedAt: null, due: null });
+      }
+      for (const [, id, status] of content.matchAll(AGY_STATUS)) if (status !== "RUNNING") agyFinish(state, id!, agyStatusOutcome(status!), at);
+    }
     return;
   }
   const update = row(row(entry["params"])?.["update"]);
@@ -162,6 +251,40 @@ export function readTaskLine(agent: Exclude<TaskAgent, "pi">, state: SessionTask
   }
 }
 
+export function agyTasks(state: SessionTasks, started: number | null, now: number, slack = START_SLACK_MS): OmoTask[] {
+  const running: OmoTask[] = [];
+  const ended: Array<{ at: number; task: OmoTask }> = [];
+  for (const rec of state.agyHistory?.values() ?? []) {
+    let status = rec.status;
+    let endedAt = rec.endedAt;
+    if (status === "running") {
+      if (started !== null && rec.startedAt < started - slack) status = "lost";
+      else if (rec.due !== null && now >= rec.due + DUE_GRACE_MS) { status = "completed"; endedAt = rec.due; }
+    }
+    const task: OmoTask = {
+      id: rec.id,
+      title: rec.title,
+      category: rec.category,
+      model: rec.model,
+      status,
+      started_at: new Date(rec.startedAt).toISOString(),
+      ended_at: endedAt === null ? null : new Date(endedAt).toISOString(),
+      turns: null,
+      tool_calls: null,
+      tokens: null,
+      detail_kind: null,
+    };
+    if (status === "running") running.push(task);
+    else {
+      const at = endedAt ?? rec.startedAt;
+      if (now - at <= RECENT_MS) ended.push({ at, task });
+    }
+  }
+  running.sort((a, b) => Date.parse(b.started_at ?? "") - Date.parse(a.started_at ?? ""));
+  ended.sort((a, b) => b.at - a.at);
+  return [...running, ...ended.slice(0, RECENT_LIMIT).map((entry) => entry.task)];
+}
+
 export function taskCount(state: SessionTasks, started: number | null, now: number, slack = START_SLACK_MS): TaskCount {
   const live = [...state.tasks.values()].filter((task) => (started === null || task.at >= started - slack) && (task.due === null || now < task.due + DUE_GRACE_MS));
   const turn = live.filter((task) => state.promptAt === null || task.at >= state.promptAt);
@@ -196,6 +319,8 @@ function readOn(tracked: Tracked, now: number): void {
     const { ino, size } = stat;
     if (ino !== tracked.ino || size < tracked.offset) {
       delete tracked.grokReminder;
+      delete tracked.agyHistory;
+      delete tracked.agyPendingSubagents;
       Object.assign(tracked, { ino, offset: 0, decoder: new StringDecoder("utf8"), partial: "", promptAt: null, tasks: new Map() });
     }
     const buffer = Buffer.alloc(Math.min(READ_CHUNK, Math.max(0, size - tracked.offset)));
@@ -252,11 +377,20 @@ export class AgentTaskStatus {
     return this.panes.get(paneId)?.running ?? 0;
   }
 
+  /** A pi or agy pane's background tasks for its task list, read now; null when the pane runs neither. */
+  tasksOf(paneId: string): OmoTask[] | null {
+    const tracked = this.panes.get(paneId);
+    if (tracked?.agent === "pi") return piSubagentTasks(readPi(tracked, this.now(), true), this.now());
+    if (tracked?.agent === "agy") {
+      readOn(tracked, this.now());
+      return agyTasks(tracked, tracked.started, this.now(), START_SLACK_MS);
+    }
+    return null;
+  }
+
   /** A pi pane's subagent runs for its task list, read now; null for a pane not known to run pi. */
   piTasksOf(paneId: string): OmoTask[] | null {
-    const tracked = this.panes.get(paneId);
-    if (tracked?.agent !== "pi") return null;
-    return piSubagentTasks(readPi(tracked, this.now(), true), this.now());
+    return this.panes.get(paneId)?.agent === "pi" ? this.tasksOf(paneId) : null;
   }
 
   stale(paneId: string): boolean {

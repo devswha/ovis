@@ -383,7 +383,10 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     },
     onReset: (paneId) => { if (isTaskAgent(agentNow.get(paneId))) newLifetime(paneId, null); },
     onChange: (paneId, count) => {
-      if (isTaskAgent(agentNow.get(paneId)) && !omo.runs(paneId)) claudeAgentsChanged(paneId, count.running, count.turnRunning, count.promptAt, false, null, false, count.capped);
+      if (isTaskAgent(agentNow.get(paneId)) && !omo.runs(paneId)) {
+        waits.restedUnseen(paneId, count.turnRunning);
+        claudeAgentsChanged(paneId, count.running, count.turnRunning, count.promptAt, false, null, false, count.capped);
+      }
     },
   });
   function owns(paneId: string, tracker: "claude" | "opencode"): boolean {
