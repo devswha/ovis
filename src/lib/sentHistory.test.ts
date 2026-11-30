@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { clearSentHistory, echoed, rememberOnceEchoed, foldTyped, forgetTyped, noteTyped, screenLines, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, setSentHistoryRecording, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
+import { clearSentHistory, cursorRow, echoed, rememberOnceEchoed, foldTyped, forgetTyped, noteTyped, screenLines, rememberSent, SENT_HISTORY_LINE_MAX, SENT_HISTORY_MAX, SENT_HISTORY_STORAGE_KEY, sentHistory, setSentHistoryRecording, subscribeSentHistory, type TypedLine } from "./sentHistory.ts";
 
 const fresh: TypedLine = { text: "", known: true };
 const typeAll = (chunks: string[], secret = false): string[] => {
@@ -80,6 +80,7 @@ describe("sent history", () => {
     records.set(SENT_HISTORY_STORAGE_KEY, "{not json");
     expect(sentHistory("pc")).toEqual([]);
   });
+
 });
 
 describe("a line typed straight into the terminal", () => {
@@ -170,7 +171,7 @@ describe("a line sent from the input line", () => {
 
   it("is kept once the terminal draws it echoed, and stops watching then", () => {
     const term = fakeTerminal(["$ "]);
-    rememberOnceEchoed(term as never, "pc", "git status");
+    rememberOnceEchoed(term as never, "pc", "git status", cursorRow(term as never));
     expect(sentHistory("pc")).toEqual([]);
     term.draw(["$ git status", "On branch main", "$ "]);
     expect(sentHistory("pc")).toEqual(["git status"]);
@@ -179,8 +180,15 @@ describe("a line sent from the input line", () => {
 
   it("is not kept when sent at a password prompt not recognised as one, which never echoes it", () => {
     const term = fakeTerminal(["암호: "]);
-    rememberOnceEchoed(term as never, "pc", "hunter2");
+    rememberOnceEchoed(term as never, "pc", "hunter2", cursorRow(term as never));
     term.draw(["암호: ", "su: 인증 실패", "$ "]);
+    expect(sentHistory("pc")).toEqual([]);
+  });
+
+  it("never counts what the screen showed before the send, even the same text at a line's end", () => {
+    const term = fakeTerminal(["$ git checkout main", "On branch main", "\uc554\ud638: "]);
+    rememberOnceEchoed(term as never, "pc", "main", cursorRow(term as never));
+    term.draw(["$ git checkout main", "On branch main", "\uc554\ud638: ", "$ "]);
     expect(sentHistory("pc")).toEqual([]);
   });
 });

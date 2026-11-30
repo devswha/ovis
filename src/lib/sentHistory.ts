@@ -64,7 +64,7 @@ function writeAll(all: Stored[]): void {
   for (const listener of listeners) listener();
 }
 
-let recording = true;
+let recording = false;
 /** whether lines are kept: on while the key bar has a History key (PaneTerminal) */
 export function setSentHistoryRecording(on: boolean): void { recording = on; }
 
@@ -157,10 +157,10 @@ export function foldTyped(line: TypedLine, data: string, secret: boolean): { lin
   return { line: { text, known }, ended };
 }
 
-/** the screen's lines from its top to the cursor's, the rows a long line wrapped onto joined to it */
-export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getLine">): string[] {
+/** the screen's lines from `from` (its top) to the cursor's, the rows a long line wrapped onto joined to it */
+export function screenLines(buffer: Pick<ScreenRows, "baseY" | "cursorY" | "getLine">, from = buffer.baseY): string[] {
   const lines: string[] = [];
-  for (let row = buffer.baseY; row <= buffer.baseY + buffer.cursorY; row += 1) {
+  for (let row = Math.max(from, 0); row <= buffer.baseY + buffer.cursorY; row += 1) {
     const line = buffer.getLine(row);
     const text = line?.translateToString(true) ?? "";
     if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
@@ -191,13 +191,19 @@ interface EchoingTerminal {
   onWriteParsed(listener: () => void): { dispose(): void };
 }
 
+/** the buffer row the cursor is on: where a line sent now is echoed, if it is */
+export function cursorRow(term: EchoingTerminal): number {
+  return term.buffer.active.baseY + term.buffer.active.cursorY;
+}
+
 /**
- * A line sent from the input line is kept once the terminal shows it echoed: a password sent at a
- * prompt not recognised as one never shows, so it is not kept.
+ * A line sent from the input line is kept once the terminal shows it echoed on the row the cursor
+ * was on when it was sent (`from`, cursorRow) or below: a password sent at a prompt not recognised
+ * as one never shows, and what the screen showed before the send never counts.
  */
-export function rememberOnceEchoed(term: EchoingTerminal, machine: string, text: string): void {
+export function rememberOnceEchoed(term: EchoingTerminal, machine: string, text: string, from: number): void {
   const keep = (): boolean => {
-    if (!screenLines(term.buffer.active).some((line) => echoed(line, text))) return false;
+    if (!screenLines(term.buffer.active, from).some((line) => echoed(line, text))) return false;
     rememberSent(machine, text);
     return true;
   };

@@ -9,7 +9,7 @@ import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import type { InputRowState } from "./inputRow.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
-import { forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
+import { cursorRow, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
 import type { GhosttyTerminal } from "./ghostty/terminal.ts";
@@ -164,6 +164,8 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     const payload = message.includes("\n") ? composerPayload(text, term.modes.bracketedPasteMode) : message;
     reassertIfStaleRef.current();
     cancelTouchRef.current();
+    // History looks for the line's echo from here down, never in what the screen showed before
+    const sentAt = cursorRow(term);
     const sent = socket.submit(pane, message, payload, true);
     if (sent === null) return false;
     consumeModifiers();
@@ -172,7 +174,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     forgetTyped(paneStorageId(machineId, pane));
     return sent.then((result) => {
       if (!result.ok) return submitNote(result.code, result.message);
-      rememberOnceEchoed(term, machineId, text);
+      rememberOnceEchoed(term, machineId, text, sentAt);
       return true;
     }).finally(() => {
       releaseSubmit?.();
