@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, FoldVertical, GripVertical, Hand, Keyboard, MessageSquareText, Move, Paperclip, Plus, Vibrate, X, Zap } from "lucide-react";
+import { ChevronDown, ChevronUp, FoldVertical, GripVertical, Hand, Keyboard, MessageSquareText, Move, Paperclip, Plus, TextQuote, Vibrate, X } from "lucide-react";
 
 import "./KeyBarSettings.css";
 
@@ -33,7 +33,7 @@ function LayoutPreview({ items }: { items: readonly KeyBarItem[] }) {
     <span className="key-bar-layout-preview" aria-hidden="true">
       {items.slice(0, LAYOUT_PREVIEW_CAPS).map((item) => (
         <span className="key-bar-layout-cap" key={keyBarItemId(item)}>
-          {item.type === "panel" ? item.panel === "arrows" ? <Move /> : <Zap /> : keyBarItemLabel(item)}
+          {item.type === "panel" ? item.panel === "arrows" ? <Move /> : <TextQuote /> : keyBarItemLabel(item)}
         </span>
       ))}
       {items.length > LAYOUT_PREVIEW_CAPS && <span className="key-bar-layout-cap">…</span>}

@@ -5997,7 +5997,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - The editor's **Panel keys** add two keys that open a panel over the bar, beside the key, instead
   of typing (`KeyPanel`, fixed in `document.body` so the scrolling row cannot clip it): **Arrow
   pad** (`Move`), thumb-sized arrows round Enter, with Backspace and Clear line (Ctrl+U) above
-  the sides and ^C below on the left, and **Quick replies** (`Zap`), Chat's saved replies sent as
+  the sides and ^C below on the left, and **Quick replies** (`TextQuote`), Chat's saved replies sent as
   a terminal line. A press outside the panel or its key, or Escape, closes it. **Then another key**
   in Custom combination chains up to four keys into one key that sends them in order (Ctrl+B,
   then T), for a multiplexer's prefix.
