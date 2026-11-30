@@ -92,7 +92,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
       setLists({ pane: paneId, agent, state: after });
       const confirmed = conversationId(after.via, after.current.model);
       setAnswered((before) => ({ effort: after.current.effort, reported,
-        model: "model" in wanted ? confirmed : before !== null && before.reported === reported ? before.model : null }));
+        model: "model" in wanted ? confirmed : before !== null && before.reported === reported && before.model !== null ? confirmed ?? before.model : null }));
       setPhase(after.applied ? { kind: "idle" } : { kind: "failed", reason: "" });
     }, (error: unknown) => {
       if (moved()) { setPhase({ kind: "idle" }); setAgain((count) => count + 1); return; }
