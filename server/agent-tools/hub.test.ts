@@ -55,6 +55,10 @@ it("fap/1 says unsupported, not unavailable, for a wire or place this child cann
   hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null });
   hub.listen();
   expect(await fap("open", { harness: "gjc", wire: "terminal" })).toMatchObject({ error: { code: "unsupported" } });
+  // an agent that runs everything unasked has no mode that asks: not even read-only is a preset its ACP wire holds
+  setting = { level: "start", depth: 1, harnesses: ["prime-agent"] };
+  expect(await fap("open", { harness: "prime-agent", wire: "acp", permission_preset: "read-only" })).toMatchObject({ error: { code: "unsupported", message: expect.stringContaining("holds no permission preset") } });
+  setting = { level: "start", depth: 1, harnesses: ["gjc"] };
   expect(await fap("open", { harness: "gjc", place: { workspace: "w1" } })).toMatchObject({ error: { code: "unsupported" } });
   expect(await fap("open", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
   expect(await fap("open", { harness: "gjc", place: { in: "parent", workspace: "w1" } })).toMatchObject({ error: { code: "bad_request" } });
@@ -79,7 +83,7 @@ it("the MCP relay lists the FAP calls and still answers Ovis's fap/1 and ovis-ha
   const replies = (await new Response(relay.stdout).text()).trim().split("\n").map(line => JSON.parse(line)).sort((a, b) => a.id - b.id);
   expect(await relay.exited).toBe(0);
   expect(replies[0].result.tools.map((tool: { name: string }) => tool.name)).toEqual(["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename",
-    "thread_interrupt", "thread_close", "thread_set_model", "thread_set_reasoning"]);
+    "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"]);
   expect(replies[1].result.structuredContent).toMatchObject({ contract: "ovis-harness/0", error: { code: "unknown_session" } });
   expect(replies[2].result.structuredContent).toMatchObject({ contract: "fap/1", error: { code: "unknown_session" } });
   expect(replies[3].result).toMatchObject({ isError: true, structuredContent: { kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } } });

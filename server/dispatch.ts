@@ -31,6 +31,7 @@ import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
 import { createAgentModelsHandler } from "./agent-models.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { handlePaneModelRequest, paneModelControl } from "./pane-model.ts";
+import { terminalModelReason } from "./agent-tools/drivers/terminal-model.ts";
 import { paneTranscript } from "./conversation.ts";
 import { ConversationUnavailable } from "./conversation-shared.ts";
 import type { ShellAgentLocator } from "./shell-agent.ts";
@@ -1057,13 +1058,15 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const pluginResponse = await handlePluginRequest(request, url, pathname, options);
   if (pluginResponse) return pluginResponse;
 
+  // who acts, as FAP writes a person's device in its audit (its own call, or a pane it closed)
+  const fapWho = access.level === "full" ? access.device?.id ?? access.via : "unknown";
   // where agent tools do not run (a machine profile) there is no FAP: the route is not found, as the keeper's turn routes
   if (fapCall && fapRunning()) {
     setRequestRoute(pathname);
     if (request.method !== "POST") return badRequest("method_not_allowed", "Use POST.");
     const body = await readJsonObject(request);
     if (body instanceof Response) return body;
-    const who = { id: access.level === "full" ? access.device?.id ?? access.via : "unknown", role: readOnly ? "watch" as const : "drive" as const };
+    const who = { id: fapWho, role: readOnly ? "watch" as const : "drive" as const };
     return jsonResponse(await fapDevice(body, who, request.signal));
   }
   // Settings → Agents: the owner's "Always allow" pairs for starts on other PCs; any device that gets in sees them, only the
@@ -1076,7 +1079,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     return removed === "removed" ? jsonResponse({ ok: true }) : removed === "owner_only"
       ? jsonResponse({ error: { code: "owner_only", message: "Only the owner can take back an Always allow." } }, 403) : jsonResponse({ error: { code: "not_found", message: "No such pair." } }, 404);
   }
-  const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals });
+  const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals, closer: fapWho });
   if (paneResponse) return paneResponse;
 
   const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents });
@@ -1150,7 +1153,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       return jsonResponse({ ok: true, child_id: child.id, ...receipt });
     } catch { return badRequest("hold_changed", "The keeper could not confirm that operation."); }
   }
-  const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneModelControl(paneId, acp), readOnly });
+  const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneModelControl(paneId, acp), readOnly,
+    inTerminal: (paneId) => acp?.forPane(paneId) ? Promise.resolve(null) : terminalModelReason(paneId) });
   if (modelResponse) return modelResponse;
 
   if (pathname === AGENT_MODELS_PATH) {
