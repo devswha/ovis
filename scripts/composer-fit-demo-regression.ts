@@ -52,6 +52,38 @@ const ringNumberBox = async (page: Page): Promise<{ left: number; top: number; r
   }
 };
 
+/**
+ * A tap on a phone's context ring, with a draft written (#5020). A touch screen has no hover and no focus to read the
+ * number by: the tap opens it over the ring's row and inside the card, takes no room in the row and leaves the focus
+ * where it is, so the keyboard stays up. A tap outside the ring then only takes the number away: Send, under that tap,
+ * sends nothing.
+ */
+const ringTap = async (page: Page, what: string): Promise<void> => {
+  const ring = page.locator(".composer-context");
+  const text = page.getByRole("textbox", { name: "Message", exact: true });
+  const sends = (): Promise<number> => page.evaluate(() => (window as unknown as { fitSubmitCount?: number }).fitSubmitCount ?? 0);
+  const row = await measure(page);
+  await ring.tap();
+  await page.locator('.composer-context[aria-expanded="true"]').waitFor();
+  assert.deepEqual(await ring.evaluate((node) => [getComputedStyle(node, "::after").content === JSON.stringify(node.getAttribute("data-tooltip")), document.activeElement?.classList.contains("composer-text") === true]),
+    [true, true], `${what}: a tap draws the ring's number and leaves the focus in the message box`);
+  assert.equal(await ring.evaluate((node) => {
+    for (let box: Element | null = node; box && !box.classList.contains("composer-surface"); box = box.parentElement) if (getComputedStyle(box).position !== "static") return false;
+    return true;
+  }), true, `${what}: the card places the number: neither the ring nor a box between them is positioned, so none of them clips it or bounds its width`);
+  const [number, glyph, card] = [await ringNumberBox(page), await ring.boundingBox(), await page.locator(".composer-surface").boundingBox()];
+  assert.ok(number && glyph && card && number.left >= card.x && number.right <= card.x + card.width && number.top >= card.y && number.bottom <= glyph.y,
+    `${what}: the number stands over the ring's row and inside the card: ${JSON.stringify({ number, glyph, card })}`);
+  const open = await measure(page);
+  assert.equal(open.draw, row.draw, `${what}: the open number leaves the row as drawn`);
+  assert.equal(open.card.height, row.card.height);
+  const held = [await text.inputValue(), await sends()];
+  await page.locator(".composer-send").tap();
+  await page.locator('.composer-context[aria-expanded="false"]').waitFor();
+  assert.equal(await ringNumberBox(page), null, `${what}: a tap outside the ring takes its number away`);
+  assert.deepEqual([await text.inputValue(), await sends()], held, `${what}: and does nothing else: Send, under that tap, sent nothing`);
+};
+
 const repo = join(import.meta.dir, "..");
 const app = mkdtempSync(join(tmpdir(), "herdr-composer-fit-demo-"));
 try {
@@ -353,30 +385,17 @@ try {
           assert.equal(pressed.card.height, row.card.height);
           assert.equal(await page.locator(".composer-context-text").count(), 0, "a press opens no context number");
         } else {
-          // a touch screen has no hover and no focus to read the number by: a tap opens it over the ring's row and inside
-          // the card, takes no room in the row and leaves the focus where it is, so the keyboard stays up (#5020)
-          const ring = page.locator(".composer-context");
-          await ring.tap();
-          await page.locator('.composer-context[aria-expanded="true"]').waitFor();
-          assert.deepEqual(await ring.evaluate((node) => [getComputedStyle(node, "::after").content === JSON.stringify(node.getAttribute("data-tooltip")), document.activeElement?.classList.contains("composer-text") === true]),
-            [true, true], `${agent} ${width}px: a tap draws the ring's number and leaves the focus in the message box`);
-          assert.equal(await ring.evaluate((node) => {
-            for (let box: Element | null = node; box && !box.classList.contains("composer-surface"); box = box.parentElement) if (getComputedStyle(box).position !== "static") return false;
-            return true;
-          }), true, `${agent} ${width}px: the card places the number: neither the ring nor a box between them is positioned, so none of them clips it or bounds its width`);
-          const [number, glyph, card] = [await ringNumberBox(page), await ring.boundingBox(), await page.locator(".composer-surface").boundingBox()];
-          assert.ok(number && glyph && card && number.left >= card.x && number.right <= card.x + card.width && number.top >= card.y && number.bottom <= glyph.y,
-            `${agent} ${width}px: the number stands over the ring's row and inside the card: ${JSON.stringify({ number, glyph, card })}`);
-          const open = await measure(page);
-          assert.equal(open.draw, row.draw, `${agent} ${width}px: the open number leaves the row as drawn`);
-          assert.equal(open.card.height, row.card.height);
-          await page.locator(".composer-text").tap();
-          await page.locator('.composer-context[aria-expanded="false"]').waitFor();
-          assert.equal(await ringNumberBox(page), null, `${agent} ${width}px: a tap outside the ring takes its number away`);
+          await ringTap(page, `${agent} ${width}px`);
         }
         await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
         assert.equal((await measure(page)).stop, true);
       });
+      // the narrowest phone, where the model has stepped out of the row and the ring stands bare beside Send
+      await withCard(browser, 320, { model: LONG_MODEL }, async (page) => {
+        await draft(page);
+        await ringTap(page, "320px");
+      });
+      console.log("PASS a tap opens a phone's context ring over its row and inside the card at 320, 350 and 390px, and a tap outside it only closes it");
       for (const agent of ["pi", "omo"] as const) await withCard(browser, 390, { agent, model: LONG_MODEL, mic: true }, async (page) => {
         await draft(page);
         const row = await measure(page);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PaneContext } from "../../shared/protocol.ts";
 import { contextLeftPercent, formatTokens } from "../lib/compose.ts";
 import { modalOpen } from "../lib/focus.ts";
@@ -11,6 +11,7 @@ import { useT } from "../lib/i18n.ts";
  */
 export function ContextRing({ context, pressable }: { readonly context: PaneContext; readonly pressable: boolean }) {
   const t = useT();
+  const label = useId();
   const left = contextLeftPercent(context);
   if (left === null || context.window === null) return null;
   // a no-break space before the dot: where the number wraps (Composer.css), the dot ends a line and never starts one
@@ -24,32 +25,73 @@ export function ContextRing({ context, pressable }: { readonly context: PaneCont
       <circle className="composer-context-used" cx="8" cy="8" r={radius}
         strokeDasharray={`${circumference * (100 - left) / 100} ${circumference}`} transform="rotate(-90 8 8)" />
     </svg>
-    <span className="visually-hidden">{number}</span>
+    <span id={label} className="visually-hidden">{number}</span>
   </>;
   return pressable
-    ? <PressableRing className={className} number={number}>{drawn}</PressableRing>
+    ? <PressableRing className={className} number={number} label={label}>{drawn}</PressableRing>
     : <span className={className} tabIndex={0} data-tooltip={number} title={number}>{drawn}</span>;
 }
 
-function PressableRing({ className, number, children }: { readonly className: string; readonly number: string; readonly children: ReactNode }) {
+/**
+ * The press that took the number away does nothing else: the click it ends in goes no further, so what it landed on
+ * (Send, a key of the phone's key row) does not act. Armed for that one press: the next press or key disarms it, so a
+ * press that ended in no click (a scroll) leaves nothing behind.
+ */
+function swallowItsClick(): void {
+  const disarm = (): void => { window.removeEventListener("click", swallow, true); window.removeEventListener("pointerdown", disarm, true); window.removeEventListener("keydown", disarm, true); };
+  const swallow = (event: MouseEvent): void => { event.stopPropagation(); event.preventDefault(); disarm(); };
+  window.addEventListener("click", swallow, true);
+  window.addEventListener("pointerdown", disarm, true);
+  window.addEventListener("keydown", disarm, true);
+}
+
+/**
+ * The Escape that took the number away is still held: its repeats are that same press, so they go no further either.
+ * Over with the next key down that is no such repeat: a fresh Escape among them, which keeps its own meaning.
+ */
+function swallowItsRepeats(press: KeyboardEvent): void {
+  const down = (event: KeyboardEvent): void => {
+    if (event === press) return;
+    if (event.key === "Escape" && event.repeat) event.stopPropagation();
+    else window.removeEventListener("keydown", down, true);
+  };
+  window.addEventListener("keydown", down, true);
+}
+
+function PressableRing({ className, number, label, children }: { readonly className: string; readonly number: string; readonly label: string; readonly children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (): void => setOpen(false);
-    const outside = (event: PointerEvent): void => { if (button.current === null || !event.composedPath().includes(button.current)) close(); };
+    const onRing = (event: Event): boolean => button.current !== null && event.composedPath().includes(button.current);
+    const outside = (event: PointerEvent): void => {
+      if (onRing(event)) return;
+      swallowItsClick();
+      close();
+    };
     // Escape closes the number and goes no further: in the message box it would also stop the agent's turn. A dialog
     // that came up over the app keeps its own Escape
-    const escape = (event: KeyboardEvent): void => { if (event.key !== "Escape") return; if (!modalOpen()) event.stopPropagation(); close(); };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      if (!modalOpen()) { event.stopPropagation(); swallowItsRepeats(event); }
+      close();
+    };
+    // the press left the focus in the message box, so the ring loses none when another control takes it: the focus
+    // arriving anywhere but on the ring or in that box takes the number away
+    const focused = (event: FocusEvent): void => {
+      if (!onRing(event) && event.target !== button.current?.closest(".composer-surface")?.querySelector(".composer-text")) close();
+    };
     window.addEventListener("pointerdown", outside);
     window.addEventListener("keydown", escape, true);
+    window.addEventListener("focusin", focused);
     // the number stands over the message box's last line, so typing there takes it away
     window.addEventListener("input", close);
-    return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape, true); window.removeEventListener("input", close); };
+    return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape, true); window.removeEventListener("focusin", focused); window.removeEventListener("input", close); };
   }, [open]);
-  return <button ref={button} type="button" className={className} data-tooltip={number} title={open ? undefined : number} aria-expanded={open}
+  // named by the hidden text alone: the number drawn while open (::after) would be read into the name a second time
+  return <button ref={button} type="button" className={className} aria-labelledby={label} data-tooltip={number} title={open ? undefined : number} aria-expanded={open}
     // focus stays in the text box, as for Send: a press that took it would close the soft keyboard
     onPointerDown={(event) => event.preventDefault()}
-    onClick={() => setOpen(!open)}
-    onBlur={() => setOpen(false)}>{children}</button>;
+    onClick={() => setOpen(!open)}>{children}</button>;
 }

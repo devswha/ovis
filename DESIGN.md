@@ -4384,11 +4384,14 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   stands in a tooltip above it, `--bg-elevated` on `--border-strong`, which no box around it
   clips). A touch screen has no hover and no such focus to read the number by, so where the
   composer is `mobile` (a coarse pointer, or a window `640px` wide or less) the ring is a `button`
-  named by its number (`ContextRing`, `ComposerContextRing.tsx`, #5020). A press shows the same tooltip; a second press, a press outside
-  it, Escape, typing in the message box or a keyboard's focus leaving it takes it away. The press
-  leaves the focus where it is, so a phone's keyboard stays up, and Escape goes no further (in the
-  message box it would also stop the agent's turn) unless a dialog came up over the app, which keeps
-  its own Escape. The button is drawn no larger than the ring: its
+  named by its number (its hidden text alone, by `aria-labelledby`: the drawn tooltip is not read
+  into the name a second time; `ContextRing`, `ComposerContextRing.tsx`, #5020). A press shows the
+  same tooltip; a second press, a press outside it, Escape, typing in the message box or the focus
+  arriving on another control takes it away. A press outside does nothing else: the click it ends
+  in goes no further, so Send or a key of the phone's key row under it does not act. The press on
+  the ring leaves the focus where it is, so a phone's keyboard stays up. Escape goes no further, nor
+  do its repeats while the key is held (in the message box each would also stop the agent's turn),
+  unless a dialog came up over the app, which keeps its own Escape. The button is drawn no larger than the ring: its
   hit area is `--touch-target` tall under a finger and `--pointer-target` under a mouse, and as wide
   as nothing else answers, from the model before it to Send's own area after it. This tooltip is the
   card's to place, not the ring's: it stands over the ring's row from the card's end, on one line

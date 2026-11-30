@@ -67,13 +67,15 @@ async function tap(element: HTMLElement): Promise<{ readonly focusKept: boolean 
   return { focusKept: down.defaultPrevented };
 }
 
+const labelledBy = (button: HTMLElement): string | null => document.getElementById(button.getAttribute("aria-labelledby") ?? "")?.textContent ?? null;
+
 it("a touch screen's ring is a button named by its number, and a tap opens that number over it (#5020)", async () => {
   const button = await ring();
-  expect([button.tagName, button.textContent, button.getAttribute("aria-expanded")]).toEqual(["BUTTON", NUMBER, "false"]);
+  expect([button.tagName, labelledBy(button), button.getAttribute("aria-expanded")]).toEqual(["BUTTON", NUMBER, "false"]);
 
   await tap(button);
 
-  expect([button.getAttribute("aria-expanded"), button.getAttribute("data-tooltip")]).toEqual(["true", NUMBER]);
+  expect([button.getAttribute("aria-expanded"), button.getAttribute("data-tooltip"), labelledBy(button)]).toEqual(["true", NUMBER, NUMBER]);
 });
 
 it("the tap leaves the focus where it is, so the message box keeps the keyboard", async () => {
@@ -84,7 +86,6 @@ for (const [how, close] of [
   ["a second tap", (button: HTMLElement) => tap(button)],
   ["a press outside it", () => act(async () => { page.container.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true })); })],
   ["typing in the message box", () => page.type(page.one<HTMLTextAreaElement>("textarea.composer-text"), "next")],
-  ["a keyboard's focus leaving it", (button: HTMLElement) => act(async () => { button.focus(); button.blur(); })],
 ] as const) {
   it(`${how} closes the number`, async () => {
     const button = await ring();
@@ -96,19 +97,70 @@ for (const [how, close] of [
   });
 }
 
-it("Escape closes the number and goes no further; only the next Escape is the message box's, which stops the agent's turn", async () => {
+it("a press outside that closed the number does nothing else: its click goes no further, and the next press works", async () => {
+  const sent = mock(() => true);
+  composerDrafts.set(draftKey, "a follow-up", "replace");
+  const button = await ring({ onSend: sent });
+  const send = page.one<HTMLButtonElement>("button.composer-send");
+  await tap(button);
+
+  await tap(send);
+
+  expect([button.getAttribute("aria-expanded"), sent.mock.calls.length]).toEqual(["false", 0]);
+
+  await tap(send);
+
+  expect(sent.mock.calls.length).toBe(1);
+});
+
+it("a press outside that ended in no click leaves nothing behind for the next press", async () => {
+  const sent = mock(() => true);
+  composerDrafts.set(draftKey, "a follow-up", "replace");
+  const button = await ring({ onSend: sent });
+  await tap(button);
+  await act(async () => { page.container.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true })); });
+
+  await tap(page.one<HTMLButtonElement>("button.composer-send"));
+
+  expect(sent.mock.calls.length).toBe(1);
+});
+
+it("the focus moving to another control closes the number, though the tap had left it in the message box", async () => {
+  composerDrafts.set(draftKey, "a follow-up", "replace");
+  const button = await ring();
+  await act(async () => { page.one<HTMLTextAreaElement>("textarea.composer-text").focus(); });
+  await tap(button);
+
+  await act(async () => { page.one<HTMLButtonElement>("button.composer-send").focus(); });
+
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("the focus coming to the message box keeps the number open", async () => {
+  const button = await ring();
+  await tap(button);
+
+  await act(async () => { page.one<HTMLTextAreaElement>("textarea.composer-text").focus(); });
+
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("the Escape that closed the number goes no further, nor do its repeats while it is held; a fresh press is the message box's, which stops the agent's turn", async () => {
   const stopped = mock(() => {});
   composerDrafts.set(draftKey, "a follow-up", "replace");
   const button = await ring({ agentStatus: "working", onAbort: stopped });
   const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
-  const escape = () => act(async () => { box.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  const escape = (type: "keydown" | "keyup", repeat = false) => act(async () => { box.dispatchEvent(new window.KeyboardEvent(type, { key: "Escape", repeat, bubbles: true, cancelable: true })); });
   await tap(button);
 
-  await escape();
+  await escape("keydown");
+  await escape("keydown", true);
+  await escape("keydown", true);
 
   expect([button.getAttribute("aria-expanded"), stopped.mock.calls.length]).toEqual(["false", 0]);
 
-  await escape();
+  await escape("keyup");
+  await escape("keydown");
 
   expect(stopped.mock.calls.length).toBe(1);
 });
