@@ -784,7 +784,7 @@ function readKeyBar(fallback: Pick<Settings, "keyBarItems" | "keyBarCustomItems"
   const { keyBarItems, keyBarCustomItems } = sanitizeSettings({ keyBarItems: (stored as { items: unknown }).items, keyBarCustomItems: (stored as { custom?: unknown }).custom });
   const marked = (stored as { history?: unknown }).history === true;
   const mirror = plainKeyBarItems(keyBarItems);
-  const items = JSON.stringify(mirror) !== JSON.stringify(fallback.keyBarItems) ? fallback.keyBarItems : keyBarItems;
+  const items = JSON.stringify(mirror) !== JSON.stringify(plainKeyBarItems(fallback.keyBarItems)) ? fallback.keyBarItems : keyBarItems;
   return { keyBarItems: marked ? items : withHistoryKey(items), keyBarCustomItems };
 }
 

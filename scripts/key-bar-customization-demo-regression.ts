@@ -19,7 +19,8 @@ const SETTINGS_KEY = "ovis:settings";
 const withControls = (keys: readonly string[]): string[] => ["direct", "paste", ...keys, "keyboard"];
 const MIGRATED_ITEMS = ["Escape", "Tab", "BackTab", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "ctrl-c", "ctrl-d", "ctrl-z", "pipe", "tilde", "slash"];
 const MIGRATED_KEYS = withControls(MIGRATED_ITEMS);
-const DEFAULT_KEY_BAR_KEYS = withControls(["Escape", "Tab", "ctrl-c", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "panel:history"]);
+// All keys has no Input line switch while typing goes straight to the terminal; a Custom bar keeps it
+const DEFAULT_KEY_BAR_KEYS = withControls(["Escape", "Tab", "ctrl-c", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "panel:history"]).slice(1);
 
 interface InputFrame { type: "input" | "keys"; pane_id: string; text?: string; keys?: string[] }
 const framesOf = (page: Page): Promise<InputFrame[]> => page.evaluate(() => (window as unknown as { keyBarFrames: InputFrame[] }).keyBarFrames);
@@ -33,7 +34,7 @@ let capturedDetail = false;
 const ready = async (page: Page): Promise<void> => {
   await page.locator(".conn-live").waitFor({ state: "attached" });
   await page.locator(".key-bar").waitFor();
-  await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar [data-key="direct"]')?.disabled === false);
+  await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.key-bar [data-key="paste"]')?.disabled === false);
 };
 const openMainSettings = async (page: Page): Promise<Locator> => {
   const mac = await page.evaluate(() => /mac/i.test(navigator.platform));

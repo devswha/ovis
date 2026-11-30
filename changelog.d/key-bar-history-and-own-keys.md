@@ -10,3 +10,5 @@
 ### Changed
 - The key bar's mic and keyboard key stay at its right end on every layout while the other keys
   scroll sideways under a finger; Lean no longer squeezes its keys to fit the row.
+- The All keys bar, like Lean, shows the Input line switch only while the input line is on; its
+  Paste opens the input line with the clipboard's text. A Custom bar keeps the switch.

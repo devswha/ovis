@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { BrowserContext, CDPSession, Locator, Page } from "playwright-core";
-import { KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../src/lib/keyBar.ts";
+import { DEFAULT_KEY_BAR_ITEMS, KEY_BAR_LEAN_ITEMS, type KeyBarItem } from "../src/lib/keyBar.ts";
 import panes from "../site/demo/fixtures/panes.json";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { shownRows } from "./shown-rows.ts";
@@ -71,6 +71,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await keyboard.waitFor();
     assert.equal(await bar.locator('.key-bar-pinned .key[data-key="keyboard"]').count(), 1, "the keyboard control is pinned");
     assert.equal(await row.locator('[data-key="keyboard"], .key-bar-mic').count(), 0, "neither the keyboard control nor the mic scrolls with the row");
+    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "Lean has no Input line switch while typing goes straight to the terminal");
     const sizes = await row.evaluate((node) => ({ content: node.scrollWidth, width: node.clientWidth }));
     assert.ok(sizes.content > sizes.width, `Lean at 360px overflows its row (${sizes.content} > ${sizes.width})`);
     assert.equal(await row.getAttribute("data-overflow-end"), "", "the row's far end fades while keys are hidden there");
@@ -147,6 +148,19 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await shell.close();
   }
 
+  // All keys: no Input line switch while typing goes straight to the terminal, the keyboard control pinned
+  const full = await newContext(phone);
+  try {
+    const page = await openPane(full, baseUrl, DEFAULT_KEY_BAR_ITEMS);
+    const bar = page.locator(".key-bar:not(.is-floating)");
+    await bar.locator('.key-bar-pinned .key[data-key="keyboard"]').waitFor();
+    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "All keys has no Input line switch while typing goes straight to the terminal");
+    assert.equal(await bar.locator('.key-bar-row [data-key="paste"]').count(), 1, "All keys keeps Paste");
+    console.log("PASS All keys drops the Input line switch, keeps Paste, and pins the keyboard control");
+  } finally {
+    await full.close();
+  }
+
   // 3. A text key of the person's own types its text into the terminal
   const custom = await newContext(phone);
   try {
@@ -160,6 +174,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     const sent = (await framesOf(page)).slice(before);
     assert.deepEqual(sent.map((frame) => [frame.type, frame.text]), [["insert", "git status"]], "the text key types its text, without Enter");
     assert.equal(await page.locator(".key-bar-pinned .key[data-key=\"keyboard\"]").count(), 1, "a custom bar pins the keyboard control too");
+    assert.equal(await page.locator('.key-bar-row [data-key="direct"]').count(), 1, "a custom bar keeps its Input line switch");
     console.log("PASS a text key types its text, and a custom bar pins the keyboard control");
   } finally {
     await custom.close();

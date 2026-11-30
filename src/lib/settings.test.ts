@@ -124,6 +124,13 @@ describe("saved theme migration", () => {
     expect(loadSettings().keyBarItems).toEqual(DEFAULT_KEY_BAR_ITEMS);
   });
 
+  it("keeps a stored bar whose main record holds no plain keys at all", () => {
+    const items: KeyBarItem[] = [...DEFAULT_KEY_BAR_ITEMS, { type: "panel", panel: "arrows" }];
+    putOld({ language: "en" });
+    records.set("ovis:key-bar", JSON.stringify({ items, custom: null, history: true }));
+    expect(loadSettings().keyBarItems).toEqual(items);
+  });
+
   it("keeps text keys and key names through a save and an older tab's whole-record save", () => {
     const items: KeyBarItem[] = [
       { type: "key", key: "Escape" },

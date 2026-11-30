@@ -6051,7 +6051,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   that turns into the row's scroll brings no click and cancels a held key's repeat; the mic's
   recording pill above it is never clipped by the scroller.
 - On a touch screen the row starts with controls that are not keys: the **Input line** switch
-  (the keyboard glyph, `aria-pressed` while the input line is on) and **Paste** (below); pinned at
+  (the keyboard glyph, `aria-pressed` while the input line is on) and **Paste** (below). Lean and
+  All keys show the switch only while the input line is on, to put it away: typing straight into
+  the terminal keeps Korean and Japanese composition, and Settings → Terminal input mode and Chat
+  keep the line reachable. Their Paste, with typing going straight in, reads the clipboard in the
+  tap and opens the input line with it (Lean's below). A Custom bar keeps the switch. Pinned at
   the right end, **Show keyboard** / **Hide keyboard** (#1046), which moves the soft keyboard without changing the input mode. Its glyph
   is the panel at the screen's bottom with the way it goes next (`PanelBottomOpen` to show,
   `PanelBottomClose` to hide), its name says the same, and its `aria-pressed` is its tap's word

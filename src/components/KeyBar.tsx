@@ -53,6 +53,11 @@ export interface KeyBarProps {
   floating?: boolean;
   /** the mic, pinned beside the keyboard control at the right end; absent where dictation is off */
   mic?: ReactNode;
+  /**
+   * the Input line switch shows while typing goes straight to the terminal too: a Custom bar's. Lean
+   * and All keys show it only while the input line is on, to put it away
+   */
+  lineSwitch?: boolean;
   /** the pane is the one in front: a panel of a pane switched away from closes, so it cannot send there */
   active?: boolean;
 }
@@ -360,7 +365,7 @@ function KeyPanel({ bar, anchorKey, label, className, onClose, children }: { bar
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, active = true }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, lineSwitch = true, active = true }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -535,7 +540,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
           </>}
       </KeyPanel>}
       <div className="key-bar-row" ref={rowRef}>
-        {(!floating || directTyping === false) && directToggle}
+        {(lineSwitch || directTyping === false) && directToggle}
         {!floating && commandKeys}
         {note && <p id={noteId} className="key-bar-note" role="status">{note}</p>}
         {items.map((item) => item.type === "modifier" ? renderModifier(item.modifier)

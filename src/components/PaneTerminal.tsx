@@ -748,17 +748,19 @@ export function PaneTerminal({
     const sent = sendTerminalLine(reply);
     if (sent !== false) void sent.then((result) => { if (result !== true) setInputError(result); });
   }, [sendTerminalLine]);
-  // the Lean layout's bar floats over the keyboard without the Input line switch, so its Paste,
-  // with typing going straight to the terminal, reads the clipboard in the tap and opens the input
-  // line with the text in it: still never typed into the grid, and nothing sent
+  // Lean and All keys have no Input line switch while typing goes straight to the terminal (a
+  // Custom bar keeps it), so their Paste reads the clipboard in the tap and opens the input line
+  // with the text in it: still never typed into the grid, and nothing sent
   // (a browser that cannot read the clipboard opens the line all the same, for the keyboard's own paste)
-  const floatingBar = coarse && keyBarLayoutOf(settings.keyBarItems) === "lean";
+  const layout = keyBarLayoutOf(settings.keyBarItems);
+  const floatingBar = coarse && layout === "lean";
+  const lineSwitch = layout === "custom";
   // a password prompt that shows while the clipboard answers gets nothing either: the draft is kept in the clear
   const secretActiveRef = useRef(secretActive);
   secretActiveRef.current = secretActive;
   const pasteFromBar = useCallback(() => {
     const pane = paneRef.current;
-    if (inputLineRef.current || !floatingBar || pane === null) {
+    if (inputLineRef.current || lineSwitch || pane === null) {
       pasteIntoLine();
       return;
     }
@@ -776,7 +778,7 @@ export function PaneTerminal({
       if (paneRef.current !== pane || secretActiveRef.current || clean === "") return;
       writeTerminalDraft(owner, (readTerminalDraft(owner) + clean).slice(0, TERMINAL_LINE_LIMIT));
     }, () => setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")));
-  }, [floatingBar, machineId, pasteIntoLine, t, toggleDirect]);
+  }, [lineSwitch, machineId, pasteIntoLine, t, toggleDirect]);
   // the key bar's History and text keys: text put into the input line, opened for it when typing goes
   // straight to the terminal, after what the line already holds; nothing is sent
   const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
@@ -1471,7 +1473,7 @@ export function PaneTerminal({
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
-        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active}
+        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} lineSwitch={lineSwitch} active={active}
         mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
       {presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
