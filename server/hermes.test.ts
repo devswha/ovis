@@ -195,6 +195,40 @@ describe("hermes message rows parsing", () => {
     expect(parseHermesRows([{ ...rows[0]!, content: `${skill}\n\n[Image attached at: /tmp/a.png]\n[screenshot]` }])[0]!.parts[0]).toEqual({ kind: "text", text: "![a.png](/tmp/a.png)\n\n/probe-skill hello" });
   });
 
+  // Hermes' deferred-tool bridge (tools/tool_search.py): a batch of local tools is split before it is stored, one
+  // `tool_call` per call, each answered by its own row; a batch of connector calls stays whole and its one row holds
+  // `{"results": [{index, name, response | error}]}` (tools/connectors/dispatch.py)
+  it("unpacks a batched tool_call into its calls, each with its own result, and leaves one it cannot read as tool_call", () => {
+    const row = (id: number, role: string, extra: Record<string, unknown>) => ({ id, role, content: null, tool_call_id: null, tool_calls: null, tool_name: null, reasoning: null, timestamp: 1700000000 + id, ...extra });
+    const batch = (id: string, calls: unknown) => JSON.stringify([{ id, type: "function", function: { name: "tool_call", arguments: JSON.stringify({ calls }) } }]);
+    const envelope = JSON.stringify({ output: "a.txt\nb.txt", exit_code: 0, error: null });
+    const turns = parseHermesRows([
+      row(1, "user", { content: "plan it" }),
+      row(2, "assistant", { tool_calls: batch("call-1", [{ name: "todo_list", arguments: { todos: [{ id: "a", content: "Write the test", status: "in_progress" }] } }]) }),
+      row(3, "tool", { tool_call_id: "call-1", tool_name: "todo_list", content: JSON.stringify({ todos: [{ id: "a", content: "Write the test", status: "in_progress" }], revision: 1 }) }),
+      row(4, "assistant", { tool_calls: batch("call-2", [{ name: "terminal", arguments: { command: "ls" } }]) }),
+      row(5, "tool", { tool_call_id: "call-2", tool_name: "terminal", content: envelope }),
+      row(6, "assistant", { tool_calls: batch("call-3", [{ name: "connectors__a", arguments: {} }, { name: "connectors__b", arguments: "{\"q\":1}" }]) }),
+      row(7, "tool", { tool_call_id: "call-3", tool_name: "tool_call", content: JSON.stringify({ results: [{ index: 0, name: "connectors__a", response: "first" }, { index: 1, name: "connectors__b", error: { code: "TOOL_ERROR", message: "no" } }], success_count: 1, error_count: 1, total_count: 2 }) }),
+      row(8, "assistant", { tool_calls: batch("call-4", [{ name: "connectors__a", arguments: {} }, { name: "connectors__b", arguments: {} }]) }),
+      row(9, "tool", { tool_call_id: "call-4", tool_name: "tool_call", content: JSON.stringify({ error: "too many calls" }) }),
+      row(10, "assistant", { tool_calls: JSON.stringify([{ id: "call-cut", type: "function", function: { name: "tool_call", arguments: "{\"calls\":[{\"name\":\"todo_l" } }]) }),
+      row(11, "assistant", { tool_calls: batch("call-5", [{ arguments: {} }]) }),
+    ]);
+    const tools = turns[1]!.parts.filter((part) => part.kind === "tool");
+    expect(tools.map((part) => part.name)).toEqual(["todo_list", "terminal", "connectors__a", "connectors__b", "connectors__a", "connectors__b", "tool_call", "tool_call"]);
+    expect(tools[0]).toMatchObject({ name: "todo_list", input: JSON.stringify({ todos: [{ id: "a", content: "Write the test", status: "in_progress" }] }) });
+    expect(tools[0]!.output).toContain("\"revision\":1");
+    // a terminal call through the bridge reads as one called directly: its envelope's output
+    expect(tools[1]!.output).toBe("a.txt\nb.txt");
+    expect(tools[2]).toMatchObject({ output: "first" });
+    expect(tools[2]!.error).toBeUndefined();
+    expect(tools[3]).toMatchObject({ output: JSON.stringify({ code: "TOOL_ERROR", message: "no" }), error: true });
+    // a whole batch's one error is the batch's: shown once, on its first call
+    expect(tools[4]).toMatchObject({ output: JSON.stringify({ error: "too many calls" }) });
+    expect(tools[5]).toMatchObject({ output: "" });
+  });
+
   it("uses the first nonblank code line for Hermes code calls, falling back to file and other fields", () => {
     expect(hermesToolSummary("execute_code", { code: "\nprint('hello')\nprint('world')", file_path: "script.py" })).toBe("print('hello')");
     expect(hermesToolSummary("write_file", { code: " \n ", file_path: "example.ts" })).toBe("example.ts");

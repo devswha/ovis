@@ -286,6 +286,50 @@ export function decodeTerminalEnvelope(raw: string): { output: string; failed: b
   }
 }
 
+/**
+ * What a result row says, as the list and the full-output read both show it: a terminal call's envelope
+ * (`{"output", "exit_code", "error"}`) as its output, anything else as written.
+ */
+function hermesToolResult(name: string, raw: string): { output: string; failed: boolean } {
+  const decoded = isTerminalTool(name) ? decodeTerminalEnvelope(raw) : null;
+  return decoded ?? { output: raw, failed: /^(?:error|failed|exception)\b/i.test(raw.trim()) };
+}
+
+/**
+ * The result of call `index` in a whole batch's one row (`{"results": [{index, name, response | error}]}`,
+ * Hermes tools/connectors/dispatch.py); null when the row holds no such entry.
+ */
+function batchEntryResult(raw: string, index: number): { output: string; failed: boolean } | null {
+  try {
+    const parsed = JSON.parse(raw) as { results?: unknown };
+    if (!Array.isArray(parsed.results)) return null;
+    const entry = parsed.results.find((item): item is Record<string, unknown> => typeof item === "object" && item !== null && (item as { index?: unknown }).index === index);
+    if (entry === undefined) return null;
+    if ("error" in entry) return { output: typeof entry["error"] === "string" ? entry["error"] : JSON.stringify(entry["error"]), failed: true };
+    const response = entry["response"];
+    return { output: typeof response === "string" ? response : JSON.stringify(response ?? null), failed: false };
+  } catch { return null; }
+}
+
+/**
+ * The calls inside a batched `tool_call` (`{"calls": [{"name": "todo_list", "arguments": {…}}]}`), Hermes' bridge to
+ * the tools it loads when called (tools/tool_search.py); null when the input does not hold them (cut short, or another
+ * shape), so the call shows as the `tool_call` it is.
+ */
+function batchedCalls(input: Record<string, unknown>): { name: string; input: string; obj: Record<string, unknown> }[] | null {
+  const list = input["calls"];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const calls: { name: string; input: string; obj: Record<string, unknown> }[] = [];
+  for (const entry of list) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+    const call = entry as Record<string, unknown>;
+    if (typeof call["name"] !== "string" || call["name"] === "") return null;
+    const { inputStr, inputObj } = parseToolInput(call["arguments"]);
+    calls.push({ name: call["name"], input: inputStr, obj: inputObj });
+  }
+  return calls;
+}
+
 export function hermesToolSummary(name: string, input: Record<string, unknown>): string {
   if (typeof input["code"] === "string") {
     const firstLine = input["code"].split("\n").map(l => l.trim()).find(l => l.length > 0);
@@ -314,9 +358,7 @@ export function hermesToolOutput(sessionId: string, dbPath: string, ref: string,
        ORDER BY id DESC LIMIT 1`,
     ).get(maxChars, sessionId, parsed.callId);
     if (!row?.content) return row?.content ?? null;
-    const decoded = isTerminalTool(row.tool_name) ? decodeTerminalEnvelope(row.content) : null;
-    const text = decoded !== null ? decoded.output : row.content;
-    return text.slice(0, maxChars);
+    return hermesToolResult(row.tool_name ?? "", row.content).output.slice(0, maxChars);
   } catch {
     return null;
   } finally {
@@ -664,7 +706,8 @@ export function hermesPromptPictures(text: string): { caption: string; images: s
 
 export function parseHermesRows(rows: readonly HermesMessageRow[], identity?: string): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
-  const pendingTools = new Map<string, Extract<ConversationPart, { kind: "tool" }>>();
+  /** each call id's parts: one, or each call of a batch Hermes kept whole, answered by one row */
+  const pendingTools = new Map<string, Extract<ConversationPart, { kind: "tool" }>[]>();
   const makeRef = (callId: string) => identity ? hermesOutputRef(identity, callId) : callId;
   for (const row of rows) {
     try {
@@ -705,16 +748,22 @@ export function parseHermesRows(rows: readonly HermesMessageRow[], identity?: st
                 const name = String(fn.name ?? call.name ?? "tool");
                 const rawArgs = "arguments" in fn ? fn.arguments : "arguments" in call ? call.arguments : "{}";
                 const { inputStr, inputObj } = parseToolInput(rawArgs);
-                const summary = hermesToolSummary(name, inputObj);
-                const toolPart: Extract<ConversationPart, { kind: "tool" }> = {
-                  kind: "tool",
-                  name,
-                  summary,
-                  input: inputStr,
-                  output: "",
-                };
-                turn.parts.push(toolPart);
-                if (callId) pendingTools.set(callId, toolPart);
+                // a `tool_call` carrying `{"calls":[{name, arguments}]}` is a batch: each call shows as its own tool
+                const calls = name === "tool_call" ? batchedCalls(inputObj) : null;
+                const wanted = calls ?? [{ name, input: inputStr, obj: inputObj }];
+                const parts: Extract<ConversationPart, { kind: "tool" }>[] = [];
+                for (const wantedCall of wanted) {
+                  const toolPart: Extract<ConversationPart, { kind: "tool" }> = {
+                    kind: "tool",
+                    name: wantedCall.name,
+                    summary: hermesToolSummary(wantedCall.name, wantedCall.obj),
+                    input: wantedCall.input,
+                    output: "",
+                  };
+                  turn.parts.push(toolPart);
+                  parts.push(toolPart);
+                }
+                if (callId) pendingTools.set(callId, parts);
               }
             }
           } catch {}
@@ -728,18 +777,37 @@ export function parseHermesRows(rows: readonly HermesMessageRow[], identity?: st
         }
       } else if (row.role === "tool") {
         const callId = row.tool_call_id ?? "";
-        const toolPart = pendingTools.get(callId);
+        const toolParts = pendingTools.get(callId);
         const rawOutput = typeof row.content === "string" ? row.content : "";
-        const toolName = toolPart?.name ?? row.tool_name ?? "";
-        const decoded = isTerminalTool(toolName) ? decodeTerminalEnvelope(rawOutput) : null;
-        const output = decoded !== null ? decoded.output : rawOutput;
-        const isFailed = decoded !== null ? decoded.failed : /^(?:error|failed|exception)\b/i.test(output.trim());
+        // the tool the row names, as the full-output read takes it (hermesToolOutput): for a call through the bridge, the
+        // tool it ran (agent/tool_executor.py); the call's own name only where the row names none
+        const named = (name: string | undefined) => row.tool_name || name || "";
 
-        if (toolPart) {
+        if (toolParts && toolParts.length > 1) {
+          // a batch kept whole: each entry's own result, read from the row, or the batch's one error on its first call. A
+          // row longer than a page reads is cut, so it too goes whole on the first call, whose full output is the row
+          const entries = toolParts.map((_part, index) => batchEntryResult(rawOutput, index));
+          if (entries.some((entry) => entry !== null)) {
+            toolParts.forEach((part, index) => {
+              const entry = entries[index];
+              if (!entry) return;
+              trimOutput(part, entry.output, makeRef(callId));
+              if (entry.failed) part.error = true;
+            });
+          } else {
+            const { output, failed } = hermesToolResult(named(toolParts[0]!.name), rawOutput);
+            trimOutput(toolParts[0]!, output, makeRef(callId), row.output_size ?? undefined);
+            if (failed) toolParts[0]!.error = true;
+          }
+          pendingTools.delete(callId);
+        } else if (toolParts) {
+          const toolPart = toolParts[0]!;
+          const { output, failed } = hermesToolResult(named(toolPart.name), rawOutput);
           trimOutput(toolPart, output, makeRef(callId), row.output_size ?? undefined);
-          if (isFailed) toolPart.error = true;
+          if (failed) toolPart.error = true;
           pendingTools.delete(callId);
         } else {
+          const { output, failed: isFailed } = hermesToolResult(named(undefined), rawOutput);
           let turn = turns[turns.length - 1];
           if (!turn || turn.role !== "assistant") {
             turn = { role: "assistant", ts, parts: [], text_rows: [] };
