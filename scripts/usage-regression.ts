@@ -136,8 +136,8 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
     const orderSaved = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/preferences"
       && (response.request().postDataJSON() as { settings?: Record<string, unknown> } | null)?.settings?.["usageOrder"] !== undefined, { timeout: 10_000 });
     await page.getByRole("button", { name: "Used", exact: true }).click();
-    // the meters are Usage's; each account's own switch and order stay with the accounts on Agents
-    await openSettingsPage(page, "Agents");
+    // no agent on this fixture's PC signs in to these providers, so their accounts (each one's switch and order) are
+    // Usage's Other accounts, under the meters
     await page.getByRole("switch", { name: "Show Codex · me@work.example", exact: true }).click();
     await page.getByRole("button", { name: "Move Codex · me@example.com up", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -207,13 +207,14 @@ export async function checkUsageMeters(browser: Browser, origin: string): Promis
 
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Agents");
+    // accounts no agent here signs in to are Usage's Other accounts
+    await openSettingsPage(page, "Usage");
     const accounts = page.locator(".usage-accounts");
     await accounts.first().scrollIntoViewIfNeeded();
     assert.equal(await accounts.locator(".usage-accounts-row").count(), 7);
     assert.equal(await accounts.evaluateAll((cards) => cards.every((card) => [...card.querySelectorAll(".usage-accounts-row")].every((row) => row.scrollWidth <= row.clientWidth))), true, "each account row fits the phone");
     if (process.env.UI_EVIDENCE_DIR) {
-      await page.getByRole("tabpanel", { name: "Agents", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings-phone.png") });
+      await page.getByRole("tabpanel", { name: "Usage", exact: true }).screenshot({ path: join(process.env.UI_EVIDENCE_DIR, "usage-settings-phone.png") });
     }
   } finally {
     await phone.close();
@@ -618,8 +619,9 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
 
       await openDrawer();
       await page.locator(".sidebar-footer-settings").click();
-      await openSettingsPage(page, "Agents");
-      const rows = page.locator(".usage-accounts-row");
+      // no agent on this fixture's PC signs in to these providers: the four accounts are Usage's Other accounts
+      await openSettingsPage(page, "Usage");
+      const rows = page.locator(".settings-body:not([hidden]) .usage-accounts-row");
       await rows.nth(3).waitFor();
       assert.equal(await rows.count(), 4);
       const rowAgain = page.locator(".settings-dialog").getByRole("button", { name: /^Sign in again/ });
@@ -664,7 +666,7 @@ export async function checkUsageSignInAgain(browser: Browser, origin: string): P
     assert.equal(await popover.locator(".usage-note.is-problem").first().textContent(), "Sign-in expired. Open Claude to renew it.");
     await page.keyboard.press("Escape");
     await page.locator(".sidebar-footer-settings").click();
-    await openSettingsPage(page, "Agents");
+    await openSettingsPage(page, "Usage");
     await page.locator(".usage-accounts-row").nth(3).waitFor();
     assert.equal(await page.locator(".usage-accounts-row").count(), 4);
     assert.equal(await page.locator(".settings-dialog").getByRole("button", { name: /^Sign in again/ }).count(), 0, "no Sign in again in a watching device's Settings");
