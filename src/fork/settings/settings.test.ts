@@ -23,7 +23,7 @@ describe("fork settings compatibility", () => {
     expect(DEFAULT_SETTINGS.phoneTabs).toBe("row");
     expect(loadSettings().keyBarItems).not.toContainEqual({ type: "modifier", modifier: "super" });
     expect(loadSettings()).toMatchObject({ phoneTabs: "row",
-      squareCorners: false, moreViewToggle: false, agentFriends: false, friendBadge: false, foldSubAgents: false, hideBrand: false,
+      squareCorners: false, moreViewToggle: false, agentsView: "default", friendBadge: false, foldSubAgents: false, hideBrand: false,
       piModelPicker: false, chatMotion: false, piLiveVoice: false,
       computerView: false, pullRequests: false, readAloud: false });
   });
@@ -32,7 +32,7 @@ describe("fork settings compatibility", () => {
     const raw = JSON.stringify({ contextCircle: true, speechVoice: "george", openLiveWork: true });
     records.set("ovis:settings", raw);
     expect(loadSettings()).toMatchObject({ phoneTabs: "header",
-      squareCorners: true, moreViewToggle: true, agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true,
+      squareCorners: true, moreViewToggle: true, agentsView: "friends", friendBadge: true, foldSubAgents: true, hideBrand: true,
       piModelPicker: true, chatMotion: true, piLiveVoice: true,
       computerView: true, pullRequests: true, readAloud: true });
     expect(loadSettings().keyBarItems).toContainEqual({ type: "modifier", modifier: "super" });
@@ -78,12 +78,22 @@ describe("fork settings compatibility", () => {
     expect(loadSettings().piModelPicker).toBe(false);
   });
 
-  it("keeps the Agents list until the pixel office is picked, and keeps that choice", () => {
+  it("turns the Agent friends switch into the Default | Friends | Pixel office choice, and keeps that choice", () => {
+    records.set("ovis:settings", JSON.stringify({ contextCircle: true, agentFriends: false }));
+    expect(loadSettings()).toMatchObject({ agentsView: "default", officeThisWorkspace: false });
     records.set("ovis:settings", JSON.stringify({ contextCircle: true, agentFriends: true }));
-    expect(loadSettings()).toMatchObject({ agentsView: "list", officeThisWorkspace: false });
-    records.set("ovis:fork-settings", JSON.stringify({ agentsView: "office", officeThisWorkspace: true }));
-    expect(loadSettings()).toMatchObject({ agentsView: "office", officeThisWorkspace: true, agentFriends: true });
-    expect(sanitizeSettings({ agentsView: "floor", officeThisWorkspace: "yes" })).toMatchObject({ agentsView: "list", officeThisWorkspace: false });
+    expect(loadSettings()).toMatchObject({ agentsView: "friends" });
+    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: false, agentsView: "list" }));
+    expect(loadSettings().agentsView).toBe("default");
+    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: true, agentsView: "list" }));
+    expect(loadSettings().agentsView).toBe("friends");
+    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: false, agentsView: "office", officeThisWorkspace: true }));
+    expect(loadSettings()).toMatchObject({ agentsView: "office", officeThisWorkspace: true });
+    const settings = loadSettings();
+    expect(saveSettings({ ...settings, agentsView: "friends" })).toBe(true);
+    expect(loadSettings().agentsView).toBe("friends");
+    expect(loadSettings()).not.toHaveProperty("agentFriends");
+    expect(sanitizeSettings({ agentsView: "floor", officeThisWorkspace: "yes" })).toMatchObject({ agentsView: "default", officeThisWorkspace: false });
   });
 
   it("keeps explicit choices through saving, reload and reset", () => {

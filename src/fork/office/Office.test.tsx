@@ -7,7 +7,14 @@ import { AgentSidebar } from "../../components/AgentSidebar.tsx";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider } from "../../lib/settings.ts";
 import { SettingsQuery } from "../../components/SettingsControls.tsx";
-import { FriendsPage } from "../settings/FriendsPage.tsx";
+import { ForkPage } from "../settings/SettingsRows.tsx";
+import { ForkInboxAvatar } from "../inbox/InboxAvatar.tsx";
+import { TabFriends } from "../friends/TabFriends.tsx";
+import { boardFrames, deskPlan } from "./layout.ts";
+import { phaseOf, sceneLayout } from "./scene.ts";
+import { seatRows } from "./Office.tsx";
+import { OfficeBoard } from "./Room.tsx";
+import { HORIZON, OFFICE_HEIGHT } from "./layout.ts";
 
 const machines: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
 let page: Page;
@@ -15,7 +22,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 beforeEach(() => {
   page = openPage();
-  for (const [key, value] of Object.entries({ HTMLElement: page.window.HTMLElement, Element: page.window.Element, Node: page.window.Node, Event: page.window.Event, CustomEvent: page.window.CustomEvent, ResizeObserver: page.window.ResizeObserver, localStorage: page.window.localStorage })) {
+  for (const [key, value] of Object.entries({ HTMLElement: page.window.HTMLElement, Element: page.window.Element, Node: page.window.Node, Event: page.window.Event, KeyboardEvent: page.window.KeyboardEvent, CustomEvent: page.window.CustomEvent, ResizeObserver: page.window.ResizeObserver, localStorage: page.window.localStorage })) {
     descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
@@ -81,17 +88,137 @@ describe("the pixel office", () => {
     expect(all(".fork-office-desk").map((desk) => desk.dataset["pane"])).toEqual([]);
     expect(all(".fork-office-empty").length).toBe(1);
   });
+
+  it("seats an agent's sub-agents at the front of its desk as tiny pets, three and then +N, and counts them", async () => {
+    const team: Machine[] = structuredClone(machines);
+    const lead = team[0]!.snapshot!.panes.find((pane) => pane.pane_id === "w1C:p1")!;
+    const agents = team[0]!.snapshot!.agents ?? [];
+    for (let i = 1; i <= 5; i++) {
+      const pane = { ...structuredClone(lead), pane_id: `w1C:s${i}`, parent_pane_id: lead.pane_id, agent: i === 1 ? "codex" : "claude" };
+      team[0]!.snapshot!.panes.push(pane);
+      const own = agents.find((agent) => agent.pane_id === lead.pane_id);
+      if (own) agents.push({ ...structuredClone(own), pane_id: pane.pane_id, agent: pane.agent });
+    }
+    const selected: string[] = [];
+    await draw({ agentsView: "office" }, (_machine, pane) => selected.push(pane), team);
+    expect(all(".fork-office-desk").map((desk) => desk.dataset["pane"])).not.toContain("w1C:s1");
+    const desk = all('.fork-office-desk[data-pane="w1C:p1"]')[0]!;
+    expect([...desk.querySelectorAll<HTMLElement>(".fork-office-intern .office-pet")].map((pet) => pet.dataset["species"])).toEqual(["bot", "crab", "crab"]);
+    expect(desk.querySelector(".fork-office-more")?.textContent).toBe("+2");
+    expect(desk.querySelector("button")?.getAttribute("aria-label")).toContain("5 sub-agents");
+    // each intern opens its own pane, and +N walks on to the ones it hides
+    const interns = [...desk.querySelectorAll<HTMLButtonElement>("button.fork-office-intern")];
+    expect(interns.map((intern) => intern.getAttribute("aria-label")?.split(" · ")[1])).toEqual(["Working", "Working", "Working"]);
+    await act(async () => { interns[1]!.click(); });
+    await act(async () => { desk.querySelector<HTMLButtonElement>("button.fork-office-more")!.click(); });
+    expect(selected).toEqual(["w1C:s2", "w1C:s4"]);
+  });
 });
 
-describe("Settings → Friends", () => {
+describe("the office's layout and board", () => {
+  it("still gives a desk to panes whose parents point at each other", () => {
+    const row = (pane_id: string, parent_pane_id: string) => ({ machine: { id: "local" }, entry: { pane: { pane_id, parent_pane_id } } });
+    const seats = seatRows([row("a", "b"), row("b", "a")]);
+    expect(seats.map(({ lead, interns }) => [lead.entry.pane.pane_id, interns.length])).toEqual([["a", 1]]);
+  });
+
+  it("shrinks the desks until they all fit, then grows the floor", () => {
+    expect([deskPlan(268, 3, true).scale, deskPlan(268, 3, true).cols]).toEqual([1, 2]);
+    expect(deskPlan(268, 12, true).scale).toBeLessThan(1);
+    const crowd = deskPlan(268, 80, true);
+    expect([crowd.scale, crowd.height > deskPlan(268, 12, true).height]).toEqual([0.42, true]);
+  });
+
+  it("says who needs you, else who shipped and how long ago", () => {
+    const now = Date.UTC(2026, 10, 30, 12);
+    const agents = [{ name: "ovis", status: "done", changedAt: now - 14 * 60000 }, { name: "site", status: "idle" }];
+    expect(boardFrames(agents, 0, 260, now).frames[0]).toBe("OVIS SHIPPED 14M");
+    expect(boardFrames([...agents, { name: "api", status: "blocked" }], 0, 260, now)).toEqual({ needs: true, frames: Array<string>(12).fill("! API NEEDS YOU"), still: "! API NEEDS YOU", lines: ["! API NEEDS YOU"] });
+    expect(boardFrames([{ name: "site", status: "idle" }], 0, 260, now).frames).toEqual([]);
+    // a long name scrolls by to its end, and holds still in a short form that fits
+    const long = boardFrames([{ name: "Investigate the authentication failure", status: "blocked" }], 0, 90, now);
+    expect([long.frames.at(-1)?.endsWith("NEEDS YOU"), long.still]).toEqual([true, "! 1 NEEDS YOU"]);
+    expect(boardFrames(agents, 0, 260, now).still).toBe("OVIS SHIPPED 14M");
+  });
+
+  it("gives the board's whole lines to a tap, a key or a screen reader, without motion", async () => {
+    const now = Date.UTC(2026, 10, 30, 12);
+    await page.render(<OfficeBoard width={250} room={OFFICE_HEIGHT} office={OFFICE_HEIGHT} agents={[{ name: "Investigate the authentication failure", status: "blocked" }]} load={0} now={now} />);
+    const board = all("button.fork-office-board")[0]!;
+    expect([board.getAttribute("aria-label"), board.title, board.getAttribute("aria-expanded")]).toEqual(["! INVESTIGATE THE AUTHENTICATION FAILURE NEEDS YOU", "! INVESTIGATE THE AUTHENTICATION FAILURE NEEDS YOU", "false"]);
+    await act(async () => { board.click(); });
+    expect([board.getAttribute("aria-expanded"), all(".fork-office-board-full")[0]?.textContent]).toEqual(["true", "! INVESTIGATE THE AUTHENTICATION FAILURE NEEDS YOU"]);
+  });
+
+  it("keeps the board's open lines inside the office, scrolling the rest", async () => {
+    const blocked = Array.from({ length: 6 }, (_, i) => ({ name: `Investigate authentication failure ${i + 1}`, status: "blocked" }));
+    const office = HORIZON + 48;
+    await page.render(<OfficeBoard width={250} room={OFFICE_HEIGHT} office={office} agents={blocked} load={0} now={0} />);
+    await act(async () => { all("button.fork-office-board")[0]!.click(); });
+    const B = sceneLayout(250, OFFICE_HEIGHT, OFFICE_HEIGHT).board!;
+    const full = all(".fork-office-board-full")[0]!;
+    // the panel opens 4px under the board, 1px border on each side
+    expect(B.y + B.h + 4 + parseFloat(full.style.maxHeight)).toBeLessThanOrEqual(office - 4);
+  });
+
+  it("scrolls the open board's lines from the board's own keys, keeping it open", async () => {
+    const blocked = Array.from({ length: 6 }, (_, i) => ({ name: `Investigate authentication failure ${i + 1}`, status: "blocked" }));
+    await page.render(<OfficeBoard width={250} room={OFFICE_HEIGHT} office={HORIZON + 48} agents={blocked} load={0} now={0} />);
+    const board = all("button.fork-office-board")[0]!;
+    await act(async () => { board.click(); });
+    const full = all(".fork-office-board-full")[0]!;
+    const key = (name: string) => { const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }); board.dispatchEvent(event); return event.defaultPrevented; };
+    expect([key("ArrowDown"), full.scrollTop, key("Home"), full.scrollTop, key("Tab"), board.getAttribute("aria-expanded")]).toEqual([true, 40, true, 0, false, "true"]);
+  });
+
+  it("follows the local clock from dawn to day, dusk and night", () => {
+    expect([6, 12, 19, 23].map((hour) => phaseOf(new Date(2026, 10, 30, hour)).name)).toEqual(["dawn", "day", "dusk", "night"]);
+  });
+});
+
+describe("Settings → Fork → Agents section", () => {
   it("finds either tab's rows in settings search, whichever tab is picked", async () => {
-    for (const agentsView of ["list", "office"]) {
+    for (const agentsView of ["default", "friends", "office"]) {
       localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView }));
       for (const word of ["workspace", "badge"]) {
-        await page.render(<SettingsProvider><SettingsQuery.Provider value={[word]}><FriendsPage /></SettingsQuery.Provider></SettingsProvider>);
+        await page.render(<SettingsProvider><SettingsQuery.Provider value={[word]}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
         expect([agentsView, word, page.container.textContent?.includes(word === "badge" ? "Harness badge" : "Only this workspace")]).toEqual([agentsView, word, true]);
         await page.render(null);
       }
     }
+  });
+
+  it("finds the Agents section choice by its tabs' names and the Agent friends switch it replaced", async () => {
+    for (const words of [["agent", "friends"], ["default"], ["pixel", "office"]]) {
+      await page.render(<SettingsProvider><SettingsQuery.Provider value={words}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
+      expect([words, page.container.textContent?.includes("Agents section")]).toEqual([words, true]);
+      await page.render(null);
+    }
+  });
+});
+
+describe("one identity with Pixel office", () => {
+  const panes = machines[0]!.snapshot!.panes;
+  const pane = panes.find((candidate) => candidate.pane_id === "w1C:p1")!;
+  async function face(agentsView: string) {
+    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView }));
+    await page.render(<SettingsProvider>
+      <ForkInboxAvatar row={{ mark: "claude", pane, machine: { id: "local" } }} />
+      <TabFriends panes={[pane]}><span className="tab-mark" /></TabFriends>
+    </SettingsProvider>);
+  }
+
+  it("draws the agent's harness pet, in its mood, in the inbox row and the tab instead of its mark or friend", async () => {
+    await face("office");
+    const pets = all(".agent-friend.is-pet > .office-pet");
+    expect(pets.map((pet) => [pet.closest(".inbox-avatar-face, .tab-strip-faces")?.className, pet.dataset["species"]]))
+      .toEqual([["inbox-avatar-face", "crab"], ["tab-strip-faces", "crab"]]);
+    expect(all(".agent-friend img, .tab-mark")).toEqual([]);
+    expect(pets[0]!.dataset["mood"]).toBe("stab");
+    await page.render(null);
+
+    await face("default");
+    expect(all(".office-pet")).toEqual([]);
+    expect(all(".inbox-avatar-face .agent-mark, .tab-mark")).toHaveLength(2);
   });
 });

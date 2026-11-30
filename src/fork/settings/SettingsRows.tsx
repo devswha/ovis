@@ -1,12 +1,15 @@
 import type { Machine } from "../../../shared/machines.ts";
 import { isPiVoice, PI_VOICES } from "../../../shared/pi-voice.ts";
 import { SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
+import { useContext } from "react";
+
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BellOff, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
-import { Segmented, SettingsGroup, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
+import { AudioLines, BadgeCheck, BellOff, Building2, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
-import { NAVIGATIONS, type ForkSettings } from "./settings.ts";
+import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
+import { AGENTS_VIEWS, NAVIGATIONS, type ForkSettings } from "./settings.ts";
 
 /** Settings → Fork: the rows only this fork has, by what they change, kept apart from SettingsDialog.tsx. */
 export function ForkPage({ assistantMachines }: { assistantMachines?: readonly Machine[] }) {
@@ -15,6 +18,9 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
   const toggle = (key: ForkSwitch, label: string, icon: LucideIcon, description: string) => <SettingsRow icon={icon} label={label} description={description} reset={[key]}>
     <Toggle label={label} checked={settings[key]} onChange={(checked) => update({ [key]: checked })} />
   </SettingsRow>;
+  // a search finds both Agents section tabs' rows, not only the picked one's
+  const searching = useContext(SettingsQuery).length > 0;
+  const friends = searching || settings.agentsView === "friends", office = searching || settings.agentsView === "office";
   return <>
     <SettingsGroup title={t("Places|fork")} section="fork-places">
       <SettingsRow icon={PanelLeft} label={t("Navigation|fork")} description={t("How a wide screen moves between the workspaces, the agent inbox, Pull requests and Notes: the rail in the inbox only, or the rail in both. A phone keeps the Default layout.")} wide reset={["navigation"]}>
@@ -37,6 +43,14 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}
     </SettingsGroup>
     <SettingsGroup title={t("Agents")} section="fork-agents">
+      <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, with a friend's face and name, or at their desks in a pixel office, with their pets' heads in the lists and tabs.")} wide reset={["agentsView"]}
+        keywords={[t("Default|fork"), t("Friends|fork"), t("Pixel office"), t("Agent friends")].join(" ")}>
+        <Segmented label={t("Agents section|fork")} value={settings.agentsView} onChange={(agentsView) => update({ agentsView })}
+          options={AGENTS_VIEWS.map((view) => ({ value: view, label: t(view === "default" ? "Default|fork" : view === "friends" ? "Friends|fork" : "Pixel office") }))} />
+      </SettingsRow>
+      {friends && toggle("friendBadge", t("Harness badge"), BadgeCheck, t("Each friend wears its agent's harness logo on its corner."))}
+      {friends && <RepoFriendsRows />}
+      {office && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, it shows every agent the Agents section shows."))}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show only their title."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>

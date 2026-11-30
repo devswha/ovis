@@ -3,6 +3,7 @@ import type { AgentStatus } from "../../../shared/protocol.ts";
 import { AgentMark } from "../../components/AgentMark.tsx";
 import { useMachineId } from "../../lib/machineContext.tsx";
 import type { KnownStatus } from "../../lib/status.ts";
+import { AgentFace } from "../office/PetFace.tsx";
 import { AgentFriend } from "./AgentFriend.tsx";
 import { useFriends } from "./friends.ts";
 
@@ -22,8 +23,8 @@ export interface AgentAvatarProps {
 }
 
 /**
- * What stands for a running agent: its friend's picture when Agent friends is on and the pane has one
- * (with the harness mark on its corner if Harness badge is on); else the agent's mark. A harness's own
+ * What stands for a running agent: its friend's picture with Friends chosen and the pane has one (with the
+ * harness mark on its corner if Harness badge is on), its harness pet's head with Pixel office; else the agent's mark. A harness's own
  * mark (the agent picker, the settings, the usage meters) stays an AgentMark: it names a harness, not
  * a running agent.
  */
@@ -31,5 +32,6 @@ export function AgentAvatar({ agent, size = 16, paneId, machineId, status }: Age
   const friends = useFriends();
   const context = useMachineId();
   const friend: Friend | undefined = paneId == null ? undefined : friends[friendKey(machineId ?? context, paneId)];
-  return friend ? <AgentFriend friend={friend} agent={agent} status={friendMood(status)} /> : <AgentMark agent={agent} size={size} />;
+  if (friend) return <AgentFriend friend={friend} agent={agent} status={friendMood(status)} />;
+  return paneId == null ? <AgentMark agent={agent} size={size} /> : <AgentFace agent={agent} size={size} status={status} />;
 }

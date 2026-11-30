@@ -4,20 +4,31 @@ This fork is `ricardofelixb/ovis`; upstream is `devswha/ovis`. The current upstr
 
 ## Pixel office
 
-Upstream candidate (A), behind Settings → Friends → **Pixel office** (`agentsView: "office"`,
-device scope, default `"friends"`, so nothing changes until it is picked). The new Friends page
-(`src/fork/settings/FriendsPage.tsx`, wired by `FRIENDS_PAGE` in `src/fork/settings/page.ts`) holds
-the Agent friends, Harness badge and Repository friends rows moved from the Fork page, under a
-Friends / Pixel office segmented control; Pixel office has **Only this workspace**
-(`officeThisWorkspace`, off). `src/fork/office/Office.tsx` (`ForkAgentsOffice`) replaces the Agents
-section's list body with a desk per row (name, branch from `usePaneBranch`, an accessible button that
-calls the row's `onSelect`), the room from Pixel HQ's `scene.js` in Ovis tokens (`office.css`) and the
-pets from its `duck.js` (`Pet.tsx`, harness colours, moods as CSS keyframes, off under reduced motion).
-Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
-Upstream hooks: `src/components/AgentSidebar.tsx` one import and the list body wrapped in
-`<ForkAgentsOffice>`; `src/components/SettingsDialog.tsx` the page in `PAGES`, its label, note and
-body; `src/lib/paletteSettings.ts` the page id and its search entry.
-Regression coverage: `src/fork/office/Office.test.tsx`, `src/fork/settings/settings.test.ts`.
+Upstream candidate (A), behind Settings → Fork → Agents → **Agents section**, a Default | Friends |
+Pixel office choice (`agentsView`, device scope, `"default"` on a new device). It replaces the Agent
+friends switch: `withAgentsView` in `src/fork/settings/settings.ts` reads a stored `agentFriends`
+off as Default and on as Friends, and a stored office stays Pixel office; `friendFaces()` is the one
+reader of "show friends" (friends.ts and the alerts follow it; the server never read the switch).
+Default is upstream's harness marks, Friends the friend faces (Harness badge and Repository friends
+under it), Pixel office the office (Only this workspace, `officeThisWorkspace`, under it). Settings
+search finds either tab's rows, and the choice by "agent friends" or a tab's name.
+`src/fork/office/Office.tsx` (`ForkAgentsOffice`) replaces the Agents section's list with Pixel HQ's
+room (`scene.ts`, `Room.tsx`: its windows, skyline and sky by the local clock, wall clock, plant, water
+cooler, server rack, tech corner, tiled floor, the dot-matrix board saying who needs you or who
+shipped how long ago) and a desk per agent (`Desk.tsx`, `layout.ts`: main.js's chair, cubicle,
+MacBook, pet at full size, nameplate and branch line, its grid and shrink to fit). Sub-agents (panes
+whose `parent_pane_id` is the agent's) sit at the front of its desk as small pets, three then +N,
+each its own button. Rectangles and colours are the original's, pulled toward the theme's
+`--bg-elevated`; motions are stepped CSS keyframes, off under reduced motion. Under Pixel office every
+agent face (inbox, sidebar, tabs, droplet) is the harness pet's head in its mood (`PetFace.tsx`,
+`AgentFace`); push alerts keep their harness icons (pets there would need server work). Helper bots
+are left out: Ovis does not know a pane's shell jobs. Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
+Upstream hooks: `src/components/AgentSidebar.tsx` the list body wrapped in `<ForkAgentsOffice>` and
+`AgentFace` for a row without a friend; `src/components/Droplet.tsx` `AgentFace` for the mark;
+`src/components/Sidebar.tsx` `forkWorktreeMark` given `agentsView !== "default"`;
+`src/lib/paletteSettings.ts` the rows' names in the Fork page's search entry.
+Regression coverage: `src/fork/office/Office.test.tsx`, `src/fork/settings/settings.test.ts`,
+`src/fork/tabs/fork-TabStrip.test.tsx`, `scripts/pixel-office-demo-regression.ts` (demo only).
 
 ## Grouped sub-agent tabs
 
@@ -66,7 +77,7 @@ child's selection and title, and the setting disabled. No real session or user s
 
 ## Project friends and inbox clarity
 
-Reusable upstream candidate, behind the existing **Agent friends** opt-in (off on new devices).
+Reusable upstream candidate, behind **Agents section → Friends** (formerly the Agent friends opt-in; Default on new devices).
 `server/fork/friends.ts` now assigns one friend per machine + workspace ID, not per pane. A workspace
 ID survives bridge/runtime restarts and renames without following a pane's changing cwd; separate
 workspaces intentionally remain separate projects. Descendants resolve their conductor's workspace,
@@ -309,7 +320,7 @@ A file can contain more than one pile. The inventory below lists every upstream-
 | Reply read-aloud | `src/fork/voice/SpeakButton.tsx`, `src/fork/voice/speech.ts`, `server/fork/speech.ts` | Settings: Read aloud, with the existing voice selector. Kyutai's Pocket TTS (English, pinned release binary checked by sha256, 21 voices), downloaded into `<stateDir>/pocket-tts` with its model weights on the first tap and stopped after 10 idle minutes; nothing before. A server that used Kokoro removes its old `<stateDir>/speech` install by itself. |
 | Pi model picker | `src/fork/chat/ComposerPill.tsx`, `src/fork/chat/modelMark.ts` | Settings: Pi model picker. On a pi pane with the ovis-model extension, the composer pill opens a model and thinking menu while pi is idle; every other pane, and the pill's mark, model and ring, stay upstream's. |
 | Live previews, word fade and send motion | `src/fork/chat/liveTurn.ts`, `src/fork/chat/streamReveal.ts`, `src/fork/chat/wordFade.ts`, `src/fork/chat/chatPresentation.ts`; the `MarkdownTextContext` hook in `src/components/Markdown.tsx` | Settings: Animated replies. The last reply's new words fade in as they arrive, Streamdown's way (a span and CSS fade per word, 350ms, staggered 100ms, an update's words started within 1000ms; slower than Streamdown's 150/40/320); bullets, code, quotes, rules, tables and images fade too, each in its turn among the words, so none shows before the words ahead of it; a half-written word or markdown mark is held back. Upstream accepted-send follow remains the default. `MarkdownTextContext` is a small extension point worth offering upstream. |
-| Agent friends | `src/fork/friends/AgentFriend.tsx`, `src/fork/friends/AgentAvatar.tsx`, `src/fork/friends/TabFriends.tsx`, `src/fork/friends/friends.ts`, `src/fork/friends/worktreeMark.ts`, `server/fork/friends.ts` | Settings: Agent friends, Harness badge. With Agent friends on, every place that shows a running agent (inbox, sidebar, tabs, palette, header, chat) shows its friend through `AgentAvatar`, filling the largest box its slot has (`AgentFriend.css` names each slot's box); with Harness badge on (off by default, on in fork installs) the friend wears its agent's harness mark on its bottom-right corner, about 40% of its size and never under 11px; each agent wears its repository's friend (by repository name, so every worktree and PC shares it; a workspace outside git keeps its own), chosen in Settings → Fork → Repository friends (`RepoFriends.tsx`, `/api/friends/repos`); a sidebar row's friend is 24px on every device (a two-line Agents row's its whole column), while the agent inbox list draws friends larger than its marks (44px wide, 55px on a phone); the header's friend is a sidebar row's size (24px) in its mark's 22px column, so the title stays in place (`AgentFriend.css`); the harness `AgentMark` stays where it names a harness (picker, settings, usage, setup) and where a pane has no friend. A linked worktree row in the sidebar shows upstream's branch icon instead of its agent's friend, so it reads as a worktree (`forkWorktreeMark`, hooked once in `rowMark` in `src/components/Sidebar.tsx`); with Agent friends off it keeps upstream's agent mark. Fork-only. |
+| Agent friends | `src/fork/friends/AgentFriend.tsx`, `src/fork/friends/AgentAvatar.tsx`, `src/fork/friends/TabFriends.tsx`, `src/fork/friends/friends.ts`, `src/fork/friends/worktreeMark.ts`, `server/fork/friends.ts` | Settings: Agents section → Friends, Harness badge. With Friends chosen, every place that shows a running agent (inbox, sidebar, tabs, palette, header, chat) shows its friend through `AgentAvatar`, filling the largest box its slot has (`AgentFriend.css` names each slot's box); with Harness badge on (off by default, on in fork installs) the friend wears its agent's harness mark on its bottom-right corner, about 40% of its size and never under 11px; each agent wears its repository's friend (by repository name, so every worktree and PC shares it; a workspace outside git keeps its own), chosen in Settings → Fork → Repository friends (`RepoFriends.tsx`, `/api/friends/repos`); a sidebar row's friend is 24px on every device (a two-line Agents row's its whole column), while the agent inbox list draws friends larger than its marks (44px wide, 55px on a phone); the header's friend is a sidebar row's size (24px) in its mark's 22px column, so the title stays in place (`AgentFriend.css`); the harness `AgentMark` stays where it names a harness (picker, settings, usage, setup) and where a pane has no friend. A linked worktree row in the sidebar shows upstream's branch icon instead of its agent's friend, so it reads as a worktree (`forkWorktreeMark`, hooked once in `rowMark` in `src/components/Sidebar.tsx`); with Agent friends off it keeps upstream's agent mark. Fork-only. |
 | Fold sub-agents | `src/fork/tabs/groupAgentTabs.ts`, `src/fork/inbox/inboxRows.ts`, `src/fork/friends/AgentRole.tsx`, `src/fork/inbox/HelpersFace.tsx` | Settings: Fold sub-agents. Job agents fold under their parent in the tab strip, sidebar and inbox, and show only their title (no picture; hovering the parent's picture changes nothing, a click folds). Works with or without Agent friends, and folds the sidebar and inbox helpers by itself: upstream's Fold helpers setting is not needed (it still folds the Agents list alone and drives the workspace tree). Fork-only. |
 | Hide logo | `src/fork/inbox/InboxBack.tsx`, `src/fork/component-overrides.css` | Settings: Hide logo. The Ovis logo leaves the sidebar and the inbox header (a back arrow takes its place in the inbox). Fork-only. |
 | Generic runtime fixes | Conversation deltas, receipt whitespace, hidden-page throttling, independent machine reconnect, source bridges, favicon discovery, terminal/IME fixes | These fix transport or data interpretation, not personal layout. Their coupled upstream integrations and tests are retained; see limits below. |
@@ -326,7 +337,7 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 | Phone tabs | Row | Header, unless explicitly chosen otherwise | Existing Phone tabs setting |
 | Angular boxes | Rounded | Square | Square corners |
 | Lens control | Header buttons | Toggle in More | View toggle in More |
-| Sidebar pictures | Agent marks | Friend pictures | Agent friends |
+| Sidebar pictures | Agent marks | Friend pictures | Agents section (Default, Friends, Pixel office) |
 | Composer pill on pi | Upstream mark, model and ring | Model and thinking menu | Pi model picker |
 | Chat previews and send-follow | Upstream transcript/follow rules | Live preview, word fade, pop animation and immediate follow | Animated replies |
 | Extra views/actions | Absent | Pi voice, Computer, PRs and read-aloud available | Their individual feature switches |

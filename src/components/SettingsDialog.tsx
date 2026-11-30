@@ -9,8 +9,7 @@ import { focusInOtherModal, useFocusTrap } from "../lib/useFocusTrap.ts";
 import { KeyBarSettings } from "./KeyBarSettings.tsx";
 import { onSettingsHistory, recordSettings, settingsEntry, settingsLevels, type SettingsLevel } from "../lib/settingsHistory.ts";
 import { ForkPage } from "../fork/settings/SettingsRows.tsx";
-import { FORK_PAGE, forkPageLabel, forkPageNote, FRIENDS_PAGE, friendsPageLabel, friendsPageNote } from "../fork/settings/page.ts";
-import { FriendsPage } from "../fork/settings/FriendsPage.tsx";
+import { FORK_PAGE, forkPageLabel, forkPageNote } from "../fork/settings/page.ts";
 import { SettingsQuery, settingsQueryWords } from "./SettingsControls.tsx";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
@@ -98,7 +97,6 @@ export const PAGES: readonly { id: SettingsPage; icon: LucideIcon }[] = [
   { id: "shortcuts", icon: Keyboard },
   { id: "devices", icon: Smartphone },
   { id: "experimental", icon: FlaskConical },
-  FRIENDS_PAGE,
   FORK_PAGE,
   { id: "about", icon: Info },
 ];
@@ -114,7 +112,6 @@ function pageNote(t: Translate, page: SettingsPage): string | null {
     case "memory": return t("Notes kept for your agents. Agents do not get them yet; later they get only notes you confirmed.");
     case "shortcuts": return t("Keyboard shortcuts, and herdr's prefix keys.");
     case "experimental": return t("Features still being shaped; they may change.");
-    case "friends": return friendsPageNote(t);
     case "fork": return forkPageNote(t);
     default: return null;
   }
@@ -213,7 +210,7 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
   const shown = useRef<{ page: SettingsPage | null; keyBar: boolean } | null>(null);
   const following = useRef<{ group: HTMLElement; page: SettingsPage | null } | null>(null);
   const awaited = useRef<{ named: string; page: SettingsPage | null } | null>(null);
-  const label = (id: SettingsPage): string => id === "friends" ? friendsPageLabel(t) : id === "fork" ? forkPageLabel(t) : t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Devices and PCs" : id === "experimental" ? "Experimental" : "About");
+  const label = (id: SettingsPage): string => id === "fork" ? forkPageLabel(t) : t(id === "appearance" ? "Appearance" : id === "chat" ? "Chat" : id === "terminal" ? "Terminal" : id === "alerts" ? "Alerts" : id === "agents" ? "Agents" : id === "memory" ? "Memory|notes" : id === "shortcuts" ? "Shortcuts" : id === "devices" ? "Devices and PCs" : id === "experimental" ? "Experimental" : "About");
   const openPage = (id: SettingsPage): void => { setKeyBarOpen(false); setChosen(id); };
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -377,7 +374,6 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       case "devices": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
         machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} />;
       case "experimental": return <ExperimentalPage />;
-      case "friends": return <FriendsPage />;
       case "fork": return <ForkPage assistantMachines={auth?.role === "watch" ? undefined : assistantMachines} />;
       case "about": return <AboutPage updates={updates} herdrVersion={herdrVersion} herdrRuntime={herdrRuntime} herdrCore={herdrCore} herdrRuntimeFacts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} bridgesFollow={pcSettings?.auto_update_bridges === true} />;
       default: return null;

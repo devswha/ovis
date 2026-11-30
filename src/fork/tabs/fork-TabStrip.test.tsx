@@ -88,17 +88,26 @@ describe("the tab strip folds job agents into their parent's tab (Fold sub-agent
     expect(selected).toBe(child.pane_id);
   });
 
-  it("folds with Fold sub-agents on and Agent friends off", async () => {
+  it("folds with Fold sub-agents on and Default agents", async () => {
     localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: true, agentFriends: false }));
     await draw(OVIS_CORE);
     expect(page.container.querySelectorAll(".tab-strip-label")).toHaveLength(1);
     expect(page.one(".workspace-fold-count").textContent).toBe("+1");
   });
 
-  it("keeps both tabs with Agent friends on and Fold sub-agents off", async () => {
+  it("keeps both tabs with Friends and Fold sub-agents off", async () => {
     localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: false, agentFriends: true }));
     await draw(OVIS_CORE);
     expect(page.container.querySelectorAll(".tab-strip-label")).toHaveLength(2);
+  });
+
+  for (const [agentsView, drawn] of [["default", "mark"], ["friends", "mark"], ["office", "pet"]] as const) it(`draws the ${agentsView} Agents choice's face on a tab: the ${drawn}`, async () => {
+    const claude = { ...parent, agent: "claude" };
+    localStorage.setItem("ovis:settings", JSON.stringify({ foldSubAgents: true, agentsView }));
+    await draw(OVIS_CORE, { selectedPane: claude }, snapshotOf([claude, child]));
+    // Friends with no friend heard for the tab's agent keeps its mark, as Default does
+    expect([...tab().querySelectorAll(".tab-strip-agent .agent-mark, .tab-strip-faces .agent-friend")]
+      .map((face) => face.classList.contains("is-pet") ? "pet" : face.classList.contains("agent-mark") ? "mark" : "friend")).toEqual([drawn]);
   });
 
   it("offers to move the visible parent in the tabs sheet while its hidden job is selected", async () => {

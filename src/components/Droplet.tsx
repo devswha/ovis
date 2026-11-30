@@ -4,7 +4,7 @@ import { flickVelocity, onDroplet, type PressSample, type QueuedDroplet } from "
 import { useT } from "../lib/i18n.ts";
 import { AgentFriend } from "./AgentFriend.tsx";
 import { STATUS_WORD } from "../lib/status.ts";
-import { AgentMark } from "./AgentMark.tsx";
+import { AgentFace } from "../fork/office/PetFace.tsx";
 import "./Droplet.css";
 
 const REVEAL_MS = 560;
@@ -180,7 +180,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
         onPointerCancel={(event) => endPress(event, true)}
       >
         <span className="droplet-mark">{current.agent
-          ? current.friend ? <AgentFriend friend={current.friend} agent={current.agent} status={current.kind === "ended" ? undefined : current.kind} /> : <AgentMark agent={current.agent} size={22} />
+          ? current.friend ? <AgentFriend friend={current.friend} agent={current.agent} status={current.kind === "ended" ? undefined : current.kind} /> : <AgentFace agent={current.agent} size={22} status={current.kind === "ended" ? undefined : current.kind} />
           : <span className="droplet-mark-blank" />}</span>
         <span className="droplet-text">
           <span className="droplet-title">{current.title}</span>

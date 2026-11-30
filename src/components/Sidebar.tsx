@@ -471,7 +471,7 @@ export function Sidebar({ snapshot, online, selectedPaneId, actions, watching = 
   };
 
   const rowMark = (pane: PaneInfo, linked: boolean) => {
-    const mark = forkWorktreeMark(paneMark(agentByPane.get(pane.pane_id)), settings.agentFriends, linked);
+    const mark = forkWorktreeMark(paneMark(agentByPane.get(pane.pane_id)), settings.agentsView !== "default", linked);
     return (
       <span className="sidebar-mark" aria-hidden="true">
         {mark !== null ? <AgentAvatar agent={mark} size={18} paneId={pane.pane_id} machineId={machineId} status={paneStatus(pane)} /> : linked ? <GitBranch /> : <Terminal />}

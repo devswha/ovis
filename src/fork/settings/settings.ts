@@ -7,8 +7,11 @@ import { DEFAULT_KEY_BAR_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
 export const NAVIGATIONS = ["upstream", "rail"] as const;
 export type Navigation = typeof NAVIGATIONS[number];
 
-/** How the sidebar draws its Agents section: upstream's list, or Pixel HQ's pixel office (src/fork/office/). */
-export const AGENTS_VIEWS = ["list", "office"] as const;
+/**
+ * How agents are drawn: upstream's list with each agent's harness mark, the list with friend faces
+ * (src/fork/friends/), or Pixel HQ's pixel office (src/fork/office/) with the harness pets' heads elsewhere.
+ */
+export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];
 
 const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.flatMap((item): KeyBarItem[] =>
@@ -22,7 +25,6 @@ export interface ForkSettings {
   liveVoice: PiVoice | "pi";
   squareCorners: boolean;
   moreViewToggle: boolean;
-  agentFriends: boolean;
   friendBadge: boolean;
   foldSubAgents: boolean;
   hideBrand: boolean;
@@ -42,11 +44,11 @@ export interface ForkSettings {
 export const FORK_DEFAULTS: ForkSettings = {
   followOmarchy: false, openLiveWork: true,
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
-  squareCorners: false, moreViewToggle: false, agentFriends: false, friendBadge: false,
+  squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
   piModelPicker: false, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false,
-  muteSubAgents: true, notes: false, agentsView: "list", officeThisWorkspace: false,
+  muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false,
 };
 
 export const FORK_SCOPE = {
@@ -66,9 +68,18 @@ export function sanitizeForkSettings(record: Record<string, unknown>): ForkSetti
   settings.speechVoice = SPEECH_VOICES.find((voice) => voice === record["speechVoice"]) ?? FORK_DEFAULTS.speechVoice;
   settings.liveVoice = isPiVoice(record["liveVoice"]) ? record["liveVoice"] : FORK_DEFAULTS.liveVoice;
   settings.navigation = NAVIGATIONS.find((navigation) => navigation === withNavigation(record)["navigation"]) ?? FORK_DEFAULTS.navigation;
-  settings.agentsView = AGENTS_VIEWS.find((view) => view === record["agentsView"]) ?? FORK_DEFAULTS.agentsView;
+  settings.agentsView = AGENTS_VIEWS.find((view) => view === withAgentsView(record)["agentsView"]) ?? FORK_DEFAULTS.agentsView;
   return settings;
 }
+
+/** Agent friends was a switch beside a List | Pixel office choice: off is Default, on is Friends, the office stays. */
+function withAgentsView(record: Record<string, unknown>): Record<string, unknown> {
+  if (AGENTS_VIEWS.some((view) => view === record["agentsView"]) || (typeof record["agentFriends"] !== "boolean" && record["agentsView"] !== "list")) return record;
+  return { ...record, agentsView: record["agentFriends"] === true ? "friends" : "default" };
+}
+
+/** Whether an agent's friend face stands for it: only with Friends chosen. */
+export const friendFaces = (settings: Pick<ForkSettings, "agentsView">): boolean => settings.agentsView === "friends";
 
 /** Inbox footer was a switch before Navigation, and Footer a Navigation choice until it was dropped: both are the rail now. */
 function withNavigation(record: Record<string, unknown>): Record<string, unknown> {
@@ -96,7 +107,7 @@ const STORAGE_KEY = "ovis:fork-settings";
 export function loadForkSettings(fallback: ForkSettings): ForkSettings {
   try {
     const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withNavigation(raw as Record<string, unknown>) }) : fallback;
+    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
   } catch { return fallback; }
 }
 
@@ -107,6 +118,6 @@ export function saveForkSettings(settings: ForkSettings): void {
 /** Attributes own all fork CSS; switching a feature off removes its styling immediately. */
 export function applyForkSettings(settings: ForkSettings, root: HTMLElement): void {
   for (const key of Object.keys(FORK_DEFAULTS) as (keyof ForkSettings)[]) {
-    if (typeof settings[key] === "boolean" || key === "navigation") root.dataset[`fork${key.charAt(0).toUpperCase()}${key.slice(1)}`] = String(settings[key]);
+    if (typeof settings[key] === "boolean" || key === "navigation" || key === "agentsView") root.dataset[`fork${key.charAt(0).toUpperCase()}${key.slice(1)}`] = String(settings[key]);
   }
 }

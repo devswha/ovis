@@ -96,10 +96,10 @@
 }
 /* With Agent friends on, the inbox's avatar column is wider (a quarter on a phone, 44px on a wide screen); the row
    keeps its height (a wide row's avatar reaches into its padding) and the tree line and fold face follow the column */
-[data-fork-agent-friends="true"] .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.25); }
-[data-fork-agent-friends="true"] .mode-inbox:not(.is-wide) .inbox-row { min-height: calc(var(--touch-target) + var(--inbox-gutter) * 2); }
-[data-fork-agent-friends="true"] .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.375); }
-[data-fork-agent-friends="true"] .mode-inbox.is-wide .inbox-item:not([data-depth]) .inbox-avatar { margin-block: calc(var(--space-1) * -1); }
+:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.25); }
+:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox:not(.is-wide) .inbox-row { min-height: calc(var(--touch-target) + var(--inbox-gutter) * 2); }
+:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.375); }
+:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide .inbox-item:not([data-depth]) .inbox-avatar { margin-block: calc(var(--space-1) * -1); }
 
 /* a helper reads under its agent as in the sidebar: one line, its mark and title, stepped in past the sidebar's own
    tree line (AgentSidebar.css), which stands under the agent's mark. The line's place is worked out on the list,
@@ -352,7 +352,7 @@
 .workspace-agents:not([data-more]) > .workspace-agent:not([data-depth]):not(:has(~ .workspace-agent:not([data-depth]))) ~ .workspace-agent > .workspace-agent-select::before { display: none; }
 
 /* src/components/TabStrip.css */
-[data-fork-agent-friends="true"] .tab-strip-faces {
+:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .tab-strip-faces {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;

@@ -32,7 +32,7 @@ import { useHiddenMachines } from "../lib/hiddenMachines.ts";
 import { currentSidebarPins, pruneSidebarPins, setSidebarPins, sidebarPinKey, subscribeSidebarPins, toggleSidebarPin } from "../lib/sidebarPins.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { PanePressContext } from "../lib/paneSubmitContext.ts";
-import { AgentMark, hasAgentMark } from "./AgentMark.tsx";
+import { hasAgentMark } from "./AgentMark.tsx";
 import { AgentFriend } from "./AgentFriend.tsx";
 import type { Friend } from "../../shared/friends.ts";
 import { friendKey } from "../../shared/friends.ts";
@@ -42,6 +42,7 @@ import { ForkFoldCount, ForkHelpersFace } from "../fork/inbox/HelpersFace.tsx";
 import { forkAgentsRoster } from "../fork/sidebar/treeRows.ts";
 import { forkHideItem } from "../fork/hidden/hideItem.ts";
 import { ForkAgentsOffice } from "../fork/office/Office.tsx";
+import { AgentFace } from "../fork/office/PetFace.tsx";
 import { RowMenu } from "./RowMenu.tsx";
 import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./Sidebar.tsx";
 import "./AgentSidebar.css";
@@ -103,7 +104,7 @@ function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, ba
   const t = useT();
   const showProgress = progress !== undefined && (status === "working" || status === "blocked");
   return <>
-    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role}>{mark === null ? <Terminal /> : friend ? <AgentFriend friend={friend} agent={mark} status={status} /> : <AgentMark agent={mark} size={18} />}</ForkRolePicture></span>
+    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role}>{mark === null ? <Terminal /> : friend ? <AgentFriend friend={friend} agent={mark} status={status} /> : <AgentFace agent={mark} size={18} status={status} />}</ForkRolePicture></span>
     <span className="agent-copy">
       {markKind && <span className="visually-hidden">{markKind}: </span>}
       <span className="agent-main">
