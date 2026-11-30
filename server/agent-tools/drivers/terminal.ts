@@ -20,6 +20,7 @@ import { untrusted } from "../turns.ts";
 import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
+import { schemaPrompt } from "../json-schema.ts";
 
 /** The `place.workspace` a lead names for a new workspace of the child's own (FAP design 11.6). */
 export const NEW_WORKSPACE = "new";
@@ -84,7 +85,8 @@ export interface AgentServer {
   /** how the last turn of the pane's thread ended, as the server said: answered, failed, or not known */
   lastEnd(pane: string): "answered" | "failed" | null;
   /** `input` as a new turn of the pane's own thread: the turn it became, the turn running instead, or nothing sent */
-  startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
+  /** `outputSchema`: a FAP json_schema the server holds this turn's final message to */
+  startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean, outputSchema?: Record<string, unknown>): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
 }
 /**
  * What the terminal wire saw of one child, one entry per fact as it came (`at`, epoch ms): what herdr-core said of its
@@ -110,8 +112,8 @@ function traced(options: TerminalDriverOptions, trace: (entry: TraceEntry) => vo
       send: async (pane, text, only) => { const result = await core.send(pane, text, only); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
       events: core.events.bind(core), run: core.run.bind(core), interrupt: core.interrupt.bind(core), kill: core.kill.bind(core) },
     conversation: async pane => { const turns = await options.conversation(pane); note({ pane, kind: "conversation", turns }); return turns; },
-    ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may) => {
-      const served = await codex.startTurn(pane, input, id, may);
+    ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may, schema) => {
+      const served = await codex.startTurn(pane, input, id, may, schema);
       if (typeof served === "object") void served.over.then(told => note({ pane, kind: "sdk", told }));
       return served;
     } } } }),
@@ -515,12 +517,15 @@ export class TerminalDriver implements SessionDriver {
     const window = terminalWire(row.harness)?.tested.multiline;
     const multiline = agent.input.multiline === "bracketed" && !!row.version && !!window && meetsMinVersion(row.version, window.from) && !meetsMinVersion(row.version, window.below);
     // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
-    const task = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
+    const given = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
+    const sdk = this.server(row)?.serving(row.terminal) === true;
+    // a thread's schema: the agent's own server holds the answer to it; typed, the prompt asks for it, and is checked as typed
+    const task = !sdk && row.schema ? schemaPrompt(given, row.schema) : given;
     const t = await this.options.core.get(row.terminal);
     const last = row.turns.at(-1);
     const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
       approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
-      freeInput: () => this.freeInput(row, last), sdk: this.server(row)?.serving(row.terminal) === true, multiline };
+      freeInput: () => this.freeInput(row, last), sdk, multiline };
     const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
@@ -535,7 +540,7 @@ export class TerminalDriver implements SessionDriver {
     row.turns.push(turn); this.options.ledger.save();
     const confirmSidebar = sendingToSidebar(this.options.sidebar, row);
     if (c.sdk) {
-      const served = await this.server(row)!.startTurn(row.terminal, task, `fap-${row.id}-${n}`, () => !row.held);
+      const served = await this.server(row)!.startTurn(row.terminal, task, `fap-${row.id}-${n}`, () => !row.held, row.schema);
       if (served === "unknown") return refuse("unavailable", "Delivery could not be confirmed. Read before sending again.");
       if (served !== "unsent") {
         if (served.turn === "running") { row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save(); return refuse("busy", "The child's thread runs another turn."); }

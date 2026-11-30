@@ -55,7 +55,7 @@ const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
 let versionOut: string | null;
-let server: { serving: boolean; answer: "unsent" | "started"; end: "answered" | "failed" | null; over: (told: boolean) => void; typed: string[] };
+let server: { serving: boolean; answer: "unsent" | "started"; end: "answered" | "failed" | null; over: (told: boolean) => void; typed: string[]; schemas?: unknown[] };
 let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[], takeOver: (() => void) | null;
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
@@ -78,9 +78,9 @@ function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]
     approvals,
     servers: { codex: {
       launch: () => "/state/ovis-codex-x/launch", rebind: () => {}, forget: () => {}, serving: () => server.serving, lastEnd: () => server.end,
-      startTurn: async (_pane, input, _id, mayWrite) => {
+      startTurn: async (_pane, input, _id, mayWrite, outputSchema) => {
         if (server.answer === "unsent" || !mayWrite()) return "unsent";
-        server.typed.push(input);
+        server.typed.push(input); (server.schemas ??= []).push(outputSchema);
         const { promise, resolve } = Promise.withResolvers<boolean>();
         server.over = resolve;
         return { turn: "started", over: promise };
@@ -535,6 +535,19 @@ describe("a Codex child on its own server", () => {
     expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ kind: "state" });
     server.over(true); await Promise.resolve(); await Promise.resolve();
     expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ stop_reason: "end_turn", end_from: "sdk", turn_end: "strong" });
+  });
+  it("hands a thread's json_schema to the server as the turn's output schema, and asks for it in a typed prompt", async () => {
+    const row = await codex();
+    const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false };
+    row.schema = schema;
+    await driver.send(row, { task: "check it" });
+    expect([server.typed, server.schemas]).toEqual([["check it"], [schema]]);
+    server.over(true); await Promise.resolve(); await Promise.resolve();
+    // the server gone: the task is typed, one line that asks for the block
+    server.serving = false;
+    core.report(row.terminal, "idle", 1);
+    await driver.send(row, { task: "again" });
+    expect(core.sent.at(-1)?.text).toBe(`again (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(schema)})`);
   });
   it("ends a turn the server said failed as unknown", async () => {
     const row = await codex();
