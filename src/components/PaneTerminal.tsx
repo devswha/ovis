@@ -1278,6 +1278,7 @@ export function PaneTerminal({
             ended={ended}
             agent={agent}
             agentStatus={agentStatus}
+            backgroundWait={backgroundWait}
             agentSession={agentSession}
             onMetadata={onChatMetadata}
             onRead={onChatRead}
