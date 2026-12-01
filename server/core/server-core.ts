@@ -137,13 +137,18 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
       if (notice) send(client, { type: "device-notice", notice });
     }
   });
-  const websocket: WebSocketHandler<SocketData> = {
+  // however a connection ends (closed, revoked, stalled), its socket closes: the tabs it held go back to their agents.
+  // Bun's own sockets and a relay session's (server/relay/link.ts, direct.ts) both close through these
+  const connectionHandlers: typeof socketHandlers = {
     ...socketHandlers,
-    open: (ws) => socketHandlers.open(ws),
-    message: (ws, message) => socketHandlers.message(ws, message),
-    // however a connection ends (closed, revoked, stalled), its socket closes: the tabs it held go back to their agents
-    close: (ws, code, reason) => { socketHandlers.close(ws, code, reason); browserControl.leave(ws); },
-    drain: (ws) => socketHandlers.drain(ws),
+    close: (client, code, reason) => { socketHandlers.close(client, code, reason); browserControl.leave(client); },
+  };
+  const websocket: WebSocketHandler<SocketData> = {
+    ...connectionHandlers,
+    open: (ws) => connectionHandlers.open(ws),
+    message: (ws, message) => connectionHandlers.message(ws, message),
+    close: (ws, code, reason) => connectionHandlers.close(ws, code, reason),
+    drain: (ws) => connectionHandlers.drain(ws),
   };
   let outputTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -170,7 +175,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }
     },
-    socketHandlers,
+    socketHandlers: connectionHandlers,
     start(): void {
       // ACKs can stop arriving entirely (a suspended tab). Bound the pause even then.
       outputTimer = setInterval(() => {
