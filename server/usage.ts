@@ -746,16 +746,32 @@ async function antigravityUsesApiKey(ctx: UsageContext): Promise<boolean> {
   return await antigravityAuthMode(ctx.home, ctx.env["ANTIGRAVITY_APP_DATA_DIR"]) === "gemini-api-key";
 }
 
+/** The `/usage` run in flight for a context: a report queued behind another waits on it instead of starting its own. */
+const antigravityRuns = new WeakMap<UsageContext, Promise<string | null>>();
+
 const antigravity: UsageProvider = {
   id: "antigravity",
-  // the CLI holds its sign-in: one place stands for it, named by no account, its token a constant and never a credential
-  // (a PC without the CLI reads nothing from it; one set to a Gemini API key never asks: UsageService.collect)
-  async signIns() {
+  // the CLI holds its sign-in: one place stands for it where the CLI keeps its data (only that the folder exists is
+  // looked at), named by no account, its token a constant and never a credential. One set to a Gemini API key never
+  // asks (UsageService.collect)
+  async signIns(ctx) {
+    try { statSync(ctx.env["ANTIGRAVITY_APP_DATA_DIR"] || join(ctx.home, ".gemini", "antigravity-cli")); } catch { return []; }
     return [{ source: "cli", token: "agy-cli", expiresAt: null }];
   },
   async read(ctx) {
-    const cli = record(parseJson(await ctx.run(["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "30s"], 35_000)));
-    // not installed, not signed in, or a CLI with no /usage: nothing to show
+    let run = antigravityRuns.get(ctx);
+    if (!run) {
+      run = ctx.run(["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"], 25_000);
+      antigravityRuns.set(ctx, run);
+      run.then(() => antigravityRuns.delete(ctx), () => antigravityRuns.delete(ctx));
+    }
+    const parsed = parseJson(await run);
+    // no answer (a CLI that is gone, timed out or failed) or not JSON is a failed read, which keeps the last numbers
+    if (parsed === null || typeof parsed !== "object") throw new UsageFailed("bad_response", "agy --print /usage gave no JSON answer");
+    const cli = record(parsed);
+    // a mode switched to a Gemini API key meanwhile: these numbers are no longer its
+    if (await antigravityUsesApiKey(ctx)) return null;
+    // signed out, or a CLI with no /usage: nothing to show
     const windows = cli["status"] === "SUCCESS" ? antigravityWindows(record(record(cli["command"])["data"])["groups"]) : [];
     return windows.length > 0 ? { plan: null, windows } : null;
   },

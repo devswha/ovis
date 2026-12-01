@@ -601,6 +601,7 @@ describe("GET /api/pane/conversation/search", () => {
 describe("usage API", () => {
   it("serves Antigravity's limits from its own CLI on Linux without secret-tool, and names no missing command", async () => {
     const usageState = mkdtempSync(join(tmpdir(), "herdr-usage-antigravity-cli-"));
+    mkdirSync(join(usageState, ".gemini", "antigravity-cli"), { recursive: true });
     const usage = new UsageService({
       home: usageState, env: {}, platform: "linux", now: () => Date.parse("2026-10-06T00:00:00Z"),
       keychain: async () => { throw new Error("usage must not read Antigravity's sign-in"); },
