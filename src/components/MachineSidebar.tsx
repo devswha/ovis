@@ -1,5 +1,5 @@
 import { tally } from "../lib/usageCounters.ts";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Download, EyeOff, Inbox, Pencil, Plug, Plus, RefreshCw, Search, Settings, Trash2, Unplug, X } from "lucide-react";
 import { OWN_UPDATE_OFFER, pairedPc, type Machine, type MachineState, type MachineUpdate, type RemoteOvis } from "../../shared/machines.ts";
 import { copyText } from "../lib/clipboard.ts";
@@ -42,6 +42,7 @@ import { leavePageFromSheet } from "../lib/sheetHistory.ts";
 import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
+import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrder } from "../lib/machineOrder.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { MachineOffLine, useRecheck } from "./MachineOffLine.tsx";
 import { ProgressLine } from "./ProgressBar.tsx";
@@ -272,6 +273,51 @@ export function MachineSidebar(props: Props) {
       if (document.activeElement === target) return;
     }
   });
+  // the PCs move among each other on this device only (lib/machineOrder.ts); not while a filter picks rows,
+  // and not with one PC, whose header is not drawn
+  const machineOrder = useMachineOrder();
+  const [pcDrag, setPcDrag] = useState<{ source: string; over: string | null; side: "before" | "after" } | null>(null);
+  const arrangePcs = props.machines.length > 1 && !filter.active;
+  const moveMachine = (id: string, direction: -1 | 1): void => {
+    const next = machineOrderMoved(roster, machineOrder, props.machines, id, direction);
+    if (next !== null) setMachineOrder(next);
+  };
+  const pcArrange = (id: string): PcArrange | null => !arrangePcs ? null : {
+    drop: pcDrag !== null && pcDrag.over === id && pcDrag.source !== id ? pcDrag.side : undefined,
+    dragging: pcDrag?.source === id,
+    onMove: (direction) => moveMachine(id, direction),
+    onDragStart: (event) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(PC_DRAG_TYPE, id);
+      setPcDrag({ source: id, over: null, side: "before" });
+    },
+    onDragEnd: () => setPcDrag(null),
+    onDragOver: (event) => {
+      if (pcDrag === null || !event.dataTransfer.types.includes(PC_DRAG_TYPE)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const box = event.currentTarget.getBoundingClientRect();
+      // the upper half of a PC's group puts the dragged one before it, the lower half after it
+      const side = event.clientY < box.top + box.height / 2 ? "before" : "after";
+      // no line where the drop would change nothing (the PC itself, or the edge it already sits at)
+      const over = machineOrderDropped(roster, machineOrder, pcDrag.source, id, side) === null ? null : id;
+      if (pcDrag.over !== over || pcDrag.side !== side) setPcDrag({ ...pcDrag, over, side });
+    },
+    onDragLeave: (event) => {
+      // the line goes when the pointer leaves the group for somewhere that is not inside it
+      if (pcDrag?.over !== id || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      setPcDrag({ ...pcDrag, over: null });
+    },
+    onDrop: (event) => {
+      const source = event.dataTransfer.getData(PC_DRAG_TYPE) || pcDrag?.source;
+      if (!source) return;
+      event.preventDefault();
+      const side = pcDrag?.over === id ? pcDrag.side : "before";
+      setPcDrag(null);
+      const next = machineOrderDropped(roster, machineOrder, source, id, side);
+      if (next !== null) setMachineOrder(next);
+    },
+  };
   const hideMachine = (id: string) => {
     const next = withMachineHidden(roster, hiddenIds, id, true);
     focusListAfterHide.current = next.indexOf(id) < HIDDEN_MACHINES_MAX;
@@ -295,7 +341,7 @@ export function MachineSidebar(props: Props) {
     <section className="pcs-sidebar" aria-label={t("PCs")}>
       <div ref={machineList} className="machine-list" id={listId} aria-label={t("PCs and workspaces")}>
         <p className={noMatchWords === null ? "visually-hidden" : "tree-state sidebar-filter-empty"} role="status">{noMatchWords}</p>
-        {props.machines.map((machine) => <MachineGroup key={machine.id} {...props} watching={props.watching || machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />)}
+        {props.machines.map((machine) => <MachineGroup key={machine.id} {...props} watching={props.watching || machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} arrange={pcArrange(machine.id)} />)}
         {/* a driving window on any PC, the phone app and the hosted shell too: the account's PCs this PC does not list yet, added to it one by one */}
         {!props.watching && <SidebarAccountPcs machines={roster} hidden={filter.active} onAdded={props.actions.connectPc} onListed={setAccountRows} onRows={setAccountShown} tails={tails} openable={ownLinks} byKey={byKey} />}
         <p className={loadingWords === null ? "visually-hidden" : "tree-state"} role="status">{loadingWords}</p>
@@ -381,7 +427,21 @@ export function manageActions(machine: Pick<Machine, "kind" | "herdr_profile_id"
   return actions;
 }
 
-function MachineGroup({ machine, headerless = false, canHide, onHide, tail, ...props }: Props & { machine: Machine; headerless?: boolean; canHide: boolean; onHide(): void; tail?: string | undefined }) {
+/** the drag type of a PC's header: only another PC's group takes it */
+const PC_DRAG_TYPE = "application/x-ovis-pc";
+
+interface PcArrange {
+  drop: "before" | "after" | undefined;
+  dragging: boolean;
+  onMove(direction: -1 | 1): void;
+  onDragStart(event: DragEvent<HTMLElement>): void;
+  onDragEnd(): void;
+  onDragOver(event: DragEvent<HTMLElement>): void;
+  onDragLeave(event: DragEvent<HTMLElement>): void;
+  onDrop(event: DragEvent<HTMLElement>): void;
+}
+
+function MachineGroup({ machine, headerless = false, canHide, onHide, tail, arrange = null, ...props }: Props & { machine: Machine; headerless?: boolean; canHide: boolean; onHide(): void; tail?: string | undefined; arrange?: PcArrange | null }) {
   const t = useT();
   const compact = useSettings().settings.sidebarRows === "one";
   const drawer = useMediaQuery(DRAWER_QUERY);
@@ -472,6 +532,11 @@ function MachineGroup({ machine, headerless = false, canHide, onHide, tail, ...p
       case "remove": return { id, disabled, label: t("Remove PC…"), icon: Trash2, danger: true, divider: true, run: () => setConfirmRemove(true) };
     }
   });
+  // the header is the same element after the move: its title keeps the keyboard's focus, as a moved workspace row does
+  const movePc = (direction: -1 | 1): void => {
+    arrange?.onMove(direction);
+    window.requestAnimationFrame(() => titleButton.current?.focus({ preventScroll: true }));
+  };
   const menuItems = (): RowMenuItem[] => [
     { id: "new", disabled: !canCreate, label: createTitle, icon: Plus, run: () => props.onNew(machine.id) },
     ...(machine.kind === "local" ? [] : manageItems().map((item, index) => index === 0 ? { ...item, divider: true } : item)),
@@ -514,12 +579,14 @@ function MachineGroup({ machine, headerless = false, canHide, onHide, tail, ...p
             window.requestAnimationFrame(() => titleButton.current?.focus({ preventScroll: true }));
           }}
     /> : undefined;
-  return <section className={`machine-group${current ? " is-current" : ""}${online ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}`} hidden={hidden && lostWords === null} aria-label={t("PC {name}", { name: machine.name })}>
+  return <section className={`machine-group${current ? " is-current" : ""}${online ? "" : " is-offline"}${context ? " is-filter-context" : ""}${headerless ? " is-headerless" : ""}${folded ? " is-folded" : ""}${compact ? "" : " is-two-line"}${arrange?.dragging ? " is-dragging" : ""}`} hidden={hidden && lostWords === null} aria-label={t("PC {name}", { name: machine.name })}
+    data-drop={arrange?.drop} onDragOver={arrange?.onDragOver} onDragLeave={arrange?.onDragLeave} onDrop={arrange?.onDrop}>
     {!headerless && <MachineHeader machine={machine} folded={folded} onToggle={toggle} compact={compact} current={current} name={renameField} tail={tail} titleRef={titleButton}
       agents={online && agentCount > 0 ? { count: agentCount, words: agentCount === 1 ? t("1 agent") : t("{n} agents", { n: agentCount }) } : null}
       dot={online || lostWords !== null ? null : { state: machineDotState(machine), title: quiet ? dotWords : stateWords }}
       actions={lostWords !== null ? <button type="button" className="sidebar-row-action machine-lost" aria-label={lostWords.word} title={lostWords.word} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={lostMenu !== null} onClick={(event) => setLostMenu(lostMenu === null ? event.currentTarget : null)}><span className="machine-dot is-error" aria-hidden="true" /></button> : null}
-      menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }} />}
+      menu={{ handlers: pressMenu, open: menu !== null, sheet, onOpen: (anchor) => setMenu({ anchor, point: undefined }) }}
+      arrange={arrange === null ? undefined : { onDragStart: arrange.onDragStart, onDragEnd: arrange.onDragEnd, onMove: movePc }} />}
     {noticed && <MachineActionNotice machine={machine} onSetup={props.onSetup} />}
     {lostWords !== null ? <p className="machine-state visually-hidden" role="status">{lostWords.word}</p>
     : away !== null && !quiet ? <MachineOffLine state={away === "off" ? "off" : "unreachable"} reason={awayReason} title={awayReason ?? machineErrorText(machine.error!, t)} checking={recheck.checking} failure={recheck.failure} onCheck={props.watching || machine.kind === "relay" ? undefined : recheck.check} returnFocus={() => titleButton.current} />
