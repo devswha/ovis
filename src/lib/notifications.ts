@@ -58,8 +58,20 @@ export async function refreshNotificationState(): Promise<NotificationState> {
   return notificationState();
 }
 
+const grantedListeners = new Set<() => void>();
+
+/** `listener` runs whenever the phone app's notifications were just allowed (alerts turned on): the account's doorbell follows (account/doorbell.ts). */
+export function onNotificationsGranted(listener: () => void): () => void {
+  grantedListeners.add(listener);
+  return () => { grantedListeners.delete(listener); };
+}
+
 export async function requestNotificationPermission(): Promise<NotificationState> {
-  if (hasNativePlugin(PUSH_PLUGIN)) return askApp("requestPermissions");
+  if (hasNativePlugin(PUSH_PLUGIN)) {
+    const answer = await askApp("requestPermissions");
+    if (answer === "granted") for (const listener of grantedListeners) listener();
+    return answer;
+  }
   if (nativeAlerts()) return requestForkNotificationPermission();
   if (typeof globalThis.Notification === "undefined") return "unsupported";
   const permission = await globalThis.Notification.requestPermission();
@@ -115,7 +127,7 @@ export function pageNotifications(): boolean {
 
 export async function showTestNotification(title: string, body: string): Promise<boolean> {
   if (typeof globalThis.Notification === "undefined" || globalThis.Notification.permission !== "granted") return false;
-  const options: NotificationOptions = { body, tag: "ovis-test", icon: "/icons/icon-192.png?v=sheep1" };
+  const options: NotificationOptions = { body, tag: "ovis-test", icon: "/icons/icon-192.png?v=mono1" };
   try {
     const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
     if (registration?.active) await registration.showNotification(title, options);

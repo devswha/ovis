@@ -10,7 +10,7 @@ import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, T
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
 import { AGENTS_VIEWS, NAVIGATIONS, type ForkSettings } from "./settings.ts";
-import { FORK_TABS, forkPageLabel, forkTab, onForkTab, pickForkTab, type ForkTab } from "./page.ts";
+import { FORK_TABS, forkPageLabel, forkPageNote, forkTab, onForkTab, pickForkTab, type ForkTab } from "./page.ts";
 
 /** Settings → Fork: the rows only this fork has, by what they change, kept apart from SettingsDialog.tsx. */
 export function ForkPage({ assistantMachines }: { assistantMachines?: readonly Machine[] }) {
@@ -29,6 +29,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
   const tabName = (group: ForkTab): string => t(group === "fork-places" ? "Places|fork" : group === "fork-chat" ? "Chat" : group === "fork-agents" ? "Agents" : "Look|fork");
   return <>
     {!searching && <div className="fork-settings-tabs">
+      <p className="settings-hint">{forkPageNote(t)}</p>
       <Segmented label={forkPageLabel(t)} value={tab} onChange={pickForkTab} options={FORK_TABS.map((group) => ({ value: group, label: tabName(group) }))} />
     </div>}
     {shows("fork-places") && <SettingsGroup title={t("Places|fork")} section="fork-places">

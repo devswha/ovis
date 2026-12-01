@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HARNESS_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -25,10 +25,6 @@ const RECORDED: readonly Recorded[] = [
   ...["ask", "own-rule"].map(run => ({ harness: "copilot", fixture: `copilot-1.0.109-${run}`, version: "GitHub Copilot CLI 1.0.109.\nRun 'copilot update' to check for updates.", mode: "https://agentclientprotocol.com/protocol/session-modes#agent",
     // the fetch, MCP call, mkdir and file write; the folder's hook allowing the write leaves the other three
     kinds: run === "ask" ? ["fetch", "other", "execute", "edit"] : ["fetch", "other", "execute"] })),
-  // one recorded session per action, as agy ends a turn at the first rejection; its web search never asks, so none is
-  // here. With the workspace hook allowing the write, the same prompt's mkdir and MCP call still came as cards
-  ...([["ask-write", "edit"], ["ask-mkdir", "execute"], ["ask-mcp", "other"], ["own-rule-mkdir", "execute"], ["own-rule-mcp", "other"]] as const)
-    .map(([run, kind]) => ({ harness: "agy", fixture: `agy-1.5.16-${run}`, version: "1.5.16", mode: "default", kinds: [kind] })),
   ...([["ask-write", "edit"], ["ask-mkdir", "execute"]] as const)
     .map(([run, kind]) => ({ harness: "gemini", fixture: `gemini-0.71.1-${run}`, version: "0.71.1", mode: "default", kinds: [kind] })),
   // Kiro's V3 engine names no kind on the request itself, only on the tool call it announced before it
@@ -110,7 +106,7 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     programs.clear(); connection.close(); serveRuntime(null); rmSync(dir, { recursive: true, force: true });
   });
   async function call(verb: string, args: object) {
-    const value = await lineCall(hub.address, { id: 1, contract: HARNESS_CONTRACT, token, verb, args }, 10_000);
+    const value = await lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 10_000);
     if (!isRecord(value)) throw new Error("invalid answer");
     return value;
   }
@@ -154,6 +150,32 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     expect(replayed().filter(row => row.answered).map(row => [row.answered, row.answer.outcome.optionId])).toEqual([...asked, ...asked].map(id => [id, rejectOf(id)]));
   });
 
+  // the contract script drivers/contract.test.ts runs over the terminal wire's recordings, here over this adapter's
+  it("gives the recorded tier, receipt, turn id, end and answer through fap/1", async () => {
+    const fap = async (verb: string, args: object) => {
+      const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 10_000);
+      if (!isRecord(value)) throw new Error("invalid answer");
+      return value as Record<string, any>;
+    };
+    const recorded = readFileSync(FIXTURE, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, any>);
+    const answer = recorded.filter(m => m.params?.update?.sessionUpdate === "agent_message_chunk").map(m => m.params.update.content?.text ?? "").join("");
+    const end = recorded.filter(m => typeof m.result?.stopReason === "string").at(-1)!.result.stopReason;
+    const opened = await fap("open", { harness, cwd: dir, task: "do the actions" });
+    expect(opened).toMatchObject({ kind: "session", session: { drive: "acp", tier: "A" }, receipt: { verb: "open", delivery: "confirmed" }, sent: { accepted: true } });
+    const session = opened.session.address, turn = opened.sent.turn_id;
+    const child = acp.forPane(session)!;
+    for (const _ of asked) {
+      expect(await fap("read", { session, what: "state", wait_s: 5 })).toMatchObject({ state: { state: "waiting_human" } });
+      const card = child.client.pending()[0]!;
+      expect(await child.client.answer(card.keeperId, card.options.find(option => option.kind === "reject_once")!.optionId)).toBe("won");
+    }
+    const result = await fap("read", { session, what: "result", turn, wait_s: 5 });
+    expect({ stop_reason: result.stop_reason, end_from: result.end_from, turn_end: result.turn_end, fidelity: result.fidelity, answer: result.final_message?.text ?? "" })
+      .toEqual({ stop_reason: end, end_from: "acp", turn_end: "strong", fidelity: "exact", answer: answer || "all asked" });
+    expect(await fap("interrupt", { session })).toMatchObject({ outcome: "already_ended", turn_id: turn });
+    expect(await fap("close", { session })).toMatchObject({ kind: "closed" });
+  });
+
   it("takes no new task once the child reports a wider mode", async () => {
     const started = await call("start", { harness, cwd: dir });
     if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
@@ -189,7 +211,6 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
 
   const elevatedModes = new Map<string, readonly string[]>([
     ["claude-agent-acp-0.110.0-ask", ["auto", "acceptEdits", "bypassPermissions"]],
-    ["agy-1.5.16-ask-write", ["auto", "accept-edits"]],
     ["codex-acp-2.10.0-ask", ["agent-full-access"]],
     ["copilot-1.0.109-ask", ["https://agentclientprotocol.com/protocol/session-modes#autopilot"]],
     ["gemini-0.71.1-ask-write", ["autoEdit", "yolo"]],

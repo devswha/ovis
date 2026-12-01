@@ -14,7 +14,7 @@ export type Navigation = typeof NAVIGATIONS[number];
 export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];
 
-const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.flatMap((item): KeyBarItem[] =>
+const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.filter((item) => item.type !== "panel").flatMap((item): KeyBarItem[] =>
   item.type === "modifier" && item.modifier === "shift" ? [item, { type: "modifier", modifier: "super" }] : [item]);
 
 /** Fork choices. New devices keep upstream's behavior. */

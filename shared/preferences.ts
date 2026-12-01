@@ -14,7 +14,7 @@ export const SHARED_SETTING_KEYS = [
   "showThinking", "quickReplies", "showQuickReplies", "showUsage", "usageCount",
   "usageGlance", "usageOrder", "usageHidden", "claudeLaunchMode", "codexLaunchMode",
   "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentBrowserTools",
-  "builtInBrowser", "browserBlockedSites", "agentHarnessTool",
+  "builtInBrowser", "browserBlockedSites", "agentHarnessTool", "piApprovals", "agentPermissions", "agentModels",
   ...FORK_SHARED_SETTING_KEYS,
 ] as const;
 export type SharedSettingKey = (typeof SHARED_SETTING_KEYS)[number];

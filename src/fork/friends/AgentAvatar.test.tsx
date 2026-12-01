@@ -103,7 +103,7 @@ describe("AgentAvatar", () => {
       await showPaneEndedNotification("p1", "Terminal", undefined, "m1");
       device(false, {});
       await showPaneStatusNotification("p1", "Pi", "done", undefined, "m1");
-      expect(shown.map((entry) => entry.icon)).toEqual(["/friends/neko.png", "/icons/icon-192.png?v=sheep1", "/icons/icon-192.png?v=sheep1", "/icons/icon-192.png?v=sheep1"]);
+      expect(shown.map((entry) => entry.icon)).toEqual(["/friends/neko.png", "/icons/icon-192.png?v=mono1", "/icons/icon-192.png?v=mono1", "/icons/icon-192.png?v=mono1"]);
     } finally {
       pane.agent = agent;
       if (notification) Object.defineProperty(globalThis, "Notification", notification);
