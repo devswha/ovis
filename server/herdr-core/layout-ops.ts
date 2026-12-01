@@ -296,7 +296,9 @@ export async function readCore(hc: Pick<HcConnection, "call" | "hello">, read: R
     const hello = await helloAnswer;
     if (!Bun.semver.satisfies(hello.version, ">=0.1.21")) return undefined;
     if (!hello.methods.includes("server.status")) return hello.logoutWarning;
-    return hc.call("server.status", {}, 1000).then((status) => {
+    // the line's own wait, as the other calls of this read: a shorter one that runs out while hc is silent ends the
+    // whole line, every attach on it too
+    return hc.call("server.status", {}).then((status) => {
       const warning = logoutWarning(status);
       lastLogoutWarning.set(hello, warning ?? null);
       return warning;

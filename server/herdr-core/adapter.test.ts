@@ -11,6 +11,7 @@ import { encodeFrame, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTra
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { adapterAddress } from "./pipe.ts";
 import { parseCheckouts } from "./worktrees.ts";
+import { readCore } from "./layout-ops.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
 import type { HcTerminal } from "./snapshot.ts";
@@ -189,6 +190,34 @@ describe("herdr-core adapter", () => {
     failed = true;
     expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
   });
+  it("keeps the line when the core says nothing for a while during a read with the logout probe", async () => {
+    const held = Promise.withResolvers<void>();
+    const later = <T>(value: T) => held.promise.then(() => value);
+    const core = new FakeCore({
+      hello: () => ({ version: "0.1.23" }),
+      "terminal.list": () => later({ terminals: [], hidden_finished: 0 }),
+      "doc.get": () => later({ value: null, version: 0 }),
+      "server.status": () => later({ keeps_running_after_logout: false, logout_linger_user: "u" }),
+    });
+    const hc = new HcConnection(() => core);
+    await hc.hello();
+    jest.useFakeTimers();
+    try {
+      const read = readCore(hc, { host: null });
+      // every call goes out synchronously once hello's answer is taken, a few microtasks on
+      for (let turn = 0; turn < 20 && !core.calls.some((call) => call.method === "server.status"); turn++) await Promise.resolve();
+      expect(core.calls.map((call) => call.method)).toContain("server.status");
+      // a core busy for a second and a half answers every call late, as a stalled transport does
+      jest.advanceTimersByTime(1500);
+      held.resolve();
+      expect((await read).shown.logout_warning).toEqual({ linger_user: "u" });
+      expect(core.killed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+      hc.close();
+    }
+  });
+
   it("refuses a second adapter on a live socket and leaves the first serving", async () => {
     const { socket, hc } = await setup([terminal("t1")]);
     await sessionSnapshot(socket);
