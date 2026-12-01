@@ -16,6 +16,7 @@ export const DEVICES_KO: Record<string, string> = {
   "This signs the device out. Pairings outside the account stay.": "이 기기에서 로그아웃합니다. 계정 밖에서 직접 연결한 PC는 그대로입니다.",
   "To remove an older device, sign in again with two-step verification.": "먼저 등록한 기기를 제거하려면 2단계 인증으로 다시 로그인하세요.",
   "Use a Google sign-in that confirms two-step verification to remove an older device.": "먼저 등록한 기기를 제거하려면 2단계 인증을 확인할 수 있는 Google 로그인이 필요합니다.",
+  "Approve on {pc} or an older device already allowed on it.": "{pc}에서 허락하세요. 이 PC에 이미 연결된 이전 기기에서도 허락할 수 있어요.",
   "Online": "온라인",
   "Sign in to this PC's account.": "이 PC의 계정으로 로그인하세요.",
   "This PC is in your account.": "이 PC는 내 계정에 있습니다.",

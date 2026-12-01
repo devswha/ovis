@@ -16,6 +16,7 @@ export const DEVICES_JA: Record<string, string> = {
   "This signs the device out. Pairings outside the account stay.": "このデバイスからサインアウトします。アカウント外のペアリングは残ります。",
   "To remove an older device, sign in again with two-step verification.": "先に登録したデバイスを削除するには、2 段階認証で再度サインインしてください。",
   "Use a Google sign-in that confirms two-step verification to remove an older device.": "先に登録したデバイスを削除するには、2 段階認証を確認できる Google ログインが必要です。",
+  "Approve on {pc} or an older device already allowed on it.": "{pc}または、このPCへの接続が許可されている先に登録した端末で承認してください。",
   "Online": "オンライン",
   "Sign in to this PC's account.": "この PC のアカウントにサインインしてください。",
   "This PC is in your account.": "この PC はあなたのアカウントに接続されています。",

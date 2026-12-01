@@ -49,6 +49,13 @@ Messages say only what the person needs now, not everything the app knows:
   me** closes it here and confirms matching open admissions on connected PCs; **Not me** is
   available only to an older device. Keep both controls in place while sending. Each PC decides
   whether to accept its admission answer; the card does not authorize commands.
+- A PC's optional new-device approval belongs in **PCs & devices** as one switch.
+  The approval card names the waiting device and the target PC; the older device shows
+  the system, location and time beside its single Allow action. The PC's own card
+  also offers Decline to revoke the key here. Turning the switch off does not decide
+  cards already waiting. Use the existing Ovis
+  pairing card rather than a terminal permission dialog: this decision is about a PC
+  connection, not an agent tool call.
 - The resting screen is calm: a destructive control looks neutral until it asks to confirm;
   danger color is for the moment of risk. PC removal is the exception: its red tint and border
   stay visible before and after the first click arms the second, so the destructive consequence is

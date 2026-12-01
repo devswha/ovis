@@ -16,6 +16,7 @@ export const DEVICES_ZH: Record<string, string> = {
   "This signs the device out. Pairings outside the account stay.": "此设备将退出登录。账号以外的配对不受影响。",
   "To remove an older device, sign in again with two-step verification.": "要移除更早注册的设备，请使用两步验证重新登录。",
   "Use a Google sign-in that confirms two-step verification to remove an older device.": "要移除更早注册的设备，需要通过可确认两步验证的 Google 登录。",
+  "Approve on {pc} or an older device already allowed on it.": "请在 {pc} 上批准，或使用已获准连接该电脑且较早注册的设备批准。",
   "Online": "在线",
   "Sign in to this PC's account.": "请登录这台 PC 所在的账号。",
   "This PC is in your account.": "这台 PC 已连接到你的账号。",
