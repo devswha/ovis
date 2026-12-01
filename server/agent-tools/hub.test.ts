@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import * as prompts from "../prompt.ts";
 import * as conversation from "../conversation.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
@@ -71,7 +71,13 @@ it("every agent caller where a person ticked Antigravity reaches its launch: its
   const launched: string[] = [];
   hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: kind => { launched.push(kind); return { argv: ["/bin/true"] }; }, which: () => null, detector });
   hub.listen();
-  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
+  // agy's program on PATH, whatever this PC has installed: the listing resolves its ACP launch there
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000).finally(() => { process.env.PATH = path; }) as Record<string, any>;
   expect(listed.harnesses.find((h: Record<string, any>) => h.id === "agy")).toMatchObject({ available: true, ovis: { tier: "A" } });
   const reached = async (reply: Promise<unknown>) => {
     const before = launched.length;
