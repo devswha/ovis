@@ -12,7 +12,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { once } from "node:events";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ChromeDownloadState } from "../../shared/protocol.ts";
@@ -22,6 +24,8 @@ export type { ChromeDownloadState };
 export const CFT_LIST = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
 /** a Stable build is about 200 MB; far over that is not one */
 export const MAX_DOWNLOAD = 512 * 1024 ** 2;
+/** how long a download may send nothing before it fails */
+export const STALL_MS = 60_000;
 
 export type CftPlatform = "linux64" | "linux-arm64" | "mac-arm64" | "mac-x64" | "win64";
 
@@ -89,7 +93,7 @@ export class ChromeDownload {
   private readonly home: string;
   private readonly record: string;
 
-  constructor(dir: string, readonly platform: CftPlatform, private tools: ChromeDownloadTools = { fetch: (url, init) => fetch(url, init), unpack }) {
+  constructor(dir: string, readonly platform: CftPlatform, private tools: ChromeDownloadTools = { fetch: (url, init) => fetch(url, init), unpack }, private stallMs = STALL_MS) {
     this.home = join(dir, "chrome-for-testing");
     this.record = join(this.home, "installed.json");
   }
@@ -111,8 +115,10 @@ export class ChromeDownload {
     return this.status;
   }
 
-  /** downloads and installs the build, or joins the download already running; resolves to its program */
+  /** downloads and installs the build, or joins the download already running; resolves to its program. One installed stays: it may be running */
   start(): Promise<string> {
+    const installed = this.installed();
+    if (installed !== null) return Promise.resolve(installed);
     this.running ??= this.download().then((program) => {
       this.status = { state: "idle" };
       return program;
@@ -154,28 +160,37 @@ export class ChromeDownload {
   }
 
   private async fetchArchive(url: string, file: string): Promise<void> {
-    const response = await this.tools.fetch(url, { redirect: "error" });
-    if (!response.ok || response.body === null) throw new Error(`Google's storage did not give the browser (${response.status}).`);
-    const md5 = storedMd5(response.headers);
-    const total = Number(response.headers.get("content-length"));
-    if (md5 === null || !Number.isSafeInteger(total) || total <= 0) throw new Error("Google's storage did not state the browser's checksum and size.");
-    if (total > MAX_DOWNLOAD) throw new Error(`The browser is larger than ${MAX_DOWNLOAD / 1024 ** 2} MB.`);
-    const hash = createHash("md5");
-    const out = createWriteStream(file, { mode: 0o600 });
-    let received = 0;
+    // a download that sends nothing for stallMs ends as failed, so the owner can start it again
+    const stalled = new AbortController();
+    let timer = setTimeout(() => stalled.abort(), this.stallMs);
     try {
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        received += chunk.byteLength;
-        if (received > total) throw new Error("The browser came larger than Google's storage said.");
-        hash.update(chunk);
-        this.status = { state: "downloading", received, total };
-        if (!out.write(chunk)) await once(out, "drain");
-      }
+      const response = await this.tools.fetch(url, { redirect: "error", signal: stalled.signal });
+      if (!response.ok || response.body === null) throw new Error(`Google's storage did not give the browser (${response.status}).`);
+      const md5 = storedMd5(response.headers);
+      const total = Number(response.headers.get("content-length"));
+      if (md5 === null || !Number.isSafeInteger(total) || total <= 0) throw new Error("Google's storage did not state the browser's checksum and size.");
+      if (total > MAX_DOWNLOAD) throw new Error(`The browser is larger than ${MAX_DOWNLOAD / 1024 ** 2} MB.`);
+      const hash = createHash("md5");
+      let received = 0;
+      const counted = new Transform({
+        transform: (chunk: Buffer, _encoding, done) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => stalled.abort(), this.stallMs);
+          received += chunk.byteLength;
+          if (received > total) return done(new Error("The browser came larger than Google's storage said."));
+          hash.update(chunk);
+          this.status = { state: "downloading", received, total };
+          done(null, chunk);
+        },
+      });
+      // a failed write (a full disk) fails the download, as a failed read does
+      await pipeline(Readable.fromWeb(response.body as unknown as WebReadableStream), counted, createWriteStream(file, { mode: 0o600 }), { signal: stalled.signal });
+      if (received !== total) throw new Error("The download of the browser ended early.");
+      if (hash.digest("base64") !== md5) throw new Error("The browser's checksum does not match the one Google's storage states.");
+    } catch (error) {
+      throw stalled.signal.aborted ? new Error(`The download of the browser stopped: nothing came for ${Math.round(this.stallMs / 1000)} s.`) : error;
     } finally {
-      out.end();
-      await once(out, "close");
+      clearTimeout(timer);
     }
-    if (received !== total) throw new Error("The download of the browser ended early.");
-    if (hash.digest("base64") !== md5) throw new Error("The browser's checksum does not match the one Google's storage states.");
   }
 }

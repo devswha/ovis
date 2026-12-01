@@ -178,8 +178,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       if (!admit(client)) return;
       if (client.data.relay) { client.data.relay.bind(relayClient(client)); return; }
       clients.add(client);
-      const features = featuresOf(client);
-      sendFeatures(client, features);
+      sendFeatures(client, featuresOf(client));
       // what this device has not seen, before anything else on its stream (T57)
       const replay = client.data.deviceId === undefined ? null : notices?.replay(client.data.deviceId);
       if (replay) send(client, { type: "device-notice-replay", replay });
@@ -187,7 +186,8 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
         const read = await snapshot;
-        send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features, connection: client.data.connectionId });
+        // listed again: a feature can change while the snapshot is read (the browser downloaded meanwhile)
+        send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features: featuresOf(client), connection: client.data.connectionId });
       } catch (error) {
         const fault = faultOf(error, "snapshot_failed", herdrFailure);
         send(client, { type: "error", code: fault.code, message: fault.message });
