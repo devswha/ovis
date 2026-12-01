@@ -38,6 +38,11 @@ function fileId(path: string): string | null {
 
 type Holder = NonNullable<ReturnType<typeof windowsFileUsers>>[number];
 type Proof = { readonly name: string; readonly id: string; readonly users: readonly Holder[] };
+function sameHolders(expected: readonly Holder[], current: readonly Holder[] | null): boolean {
+  return current !== null && current.length === expected.length && expected.every(user =>
+    current.some(other => user.pid === other.pid && user.started === other.started));
+}
+
 // Per-pane search hints, never authorization. Replacing a slot also prevents an older scan from
 // putting its hint back after a newer refresh or after the pane is forgotten.
 const proofHints = new Map<string, { proof?: Proof }>();
@@ -111,9 +116,9 @@ export async function windowsOmpHeld(route: OmpRoute, holders = windowsFileUsers
     // transcript need not change any directory mtime, and a file write can change the ranking.
     if (hint && paths.includes(hint.name) && hint.users.every(user => route.pids.includes(user.pid)) && fileId(hint.name) === hint.id) {
       const confirmed = owners([hint.name], true);
-      if (!confirmed || fileId(hint.name) !== hint.id) return unknown;
-      if (confirmed.length === hint.users.length && hint.users.every(user =>
-        confirmed.some(current => user.pid === current.pid && user.started === current.started))) proof = hint;
+      // A failed hint lookup is not a failed proof: the full scan may find a different file.
+      if (confirmed !== null && fileId(hint.name) !== hint.id) return unknown;
+      if (sameHolders(hint.users, confirmed)) proof = hint;
     }
     if (!proof) {
       if (!await scan(paths.slice(0, 32))) return unknown;
@@ -132,6 +137,8 @@ export async function windowsOmpHeld(route: OmpRoute, holders = windowsFileUsers
     for (let at = 0; at < others.length; at += 1024) {
       if (owners(others.slice(at, at + 1024))?.length !== 0) return unknown;
     }
+    // The warm probe preceded exclusion; the file may no longer have its exclusive holder.
+    if (proof === hint && others.length > 0 && !sameHolders(users, owners([name], true))) return unknown;
     if (fileId(name) !== id) return unknown;
     if (paneId !== undefined && proofHints.get(paneId) === slot) slot.proof = proof;
     return { ...route, openFilesOf: pid => users.some(user => user.pid === pid) ? [name] : [], heldIdentityOf: path => path === name ? id : undefined };
