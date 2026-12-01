@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useMachineSessions } from "./machineSessionContext.tsx";
 import type { ServerBrowserFeature } from "../../shared/protocol.ts";
+import type { MachineSessionRegistry } from "./machineSession.ts";
 
 export type DesktopBrowserProfile = "mine" | "agent";
 
@@ -84,14 +85,17 @@ export function builtInBrowserForAgents(): boolean {
 }
 
 /**
- * What this page's own PC offers of a browser of its own for the agents it starts (server/browser-host/host.ts), where
- * no desktop app lends its built-in one: running one, which Settings offers in the built-in browser's place, or Chrome
- * for Testing to download where the PC has no Chrome or Edge. Read again whenever the PC lists its features anew, as
- * it does once that download is in.
+ * What `machineId`'s server offers of a browser of its own for its agents (server/browser-host/host.ts): running one, or
+ * Chrome for Testing to download where the PC has no Chrome or Edge. Followed as its connection says so: the features
+ * arrive with the connection's features frame, which may come after this page first draws, and again once that
+ * download is in, so the answer is state, not a read.
  */
-export function useServerBrowserOffer(): ServerBrowserFeature | null {
-  const socket = useMachineSessions()?.peek("local")?.socket;
-  const read = useCallback((): ServerBrowserFeature | null => socket === undefined || inDesktopApp() ? null
+export function useServerBrowserOffer(machineId: string | null, given?: MachineSessionRegistry): ServerBrowserFeature | null {
+  // App draws the sessions' provider itself, so it hands its registry in; a page inside it reads the provider's
+  const provided = useMachineSessions();
+  const sessions = given ?? provided;
+  const socket = machineId === null ? undefined : sessions?.peek(machineId)?.socket;
+  const read = useCallback((): ServerBrowserFeature | null => socket === undefined ? null
     : socket.hostsBrowser() ? "server-browser" : socket.offersBrowserDownload() ? "server-browser-download" : null, [socket]);
   const [offer, setOffer] = useState(read);
   useEffect(() => {
@@ -101,9 +105,14 @@ export function useServerBrowserOffer(): ServerBrowserFeature | null {
   return offer;
 }
 
-/** whether this page's own PC runs a browser of its own for its agents (useServerBrowserOffer) */
+/** whether `machineId`'s server runs a browser of its own (useServerBrowserOffer) */
+export function useHostsBrowser(machineId: string | null, given?: MachineSessionRegistry): boolean {
+  return useServerBrowserOffer(machineId, given) === "server-browser";
+}
+
+/** whether this page's own PC runs a browser of its own for its agents, where no desktop app lends its built-in one */
 export function useServerBrowser(): boolean {
-  return useServerBrowserOffer() === "server-browser";
+  return useHostsBrowser("local") && !inDesktopApp();
 }
 
 /** the running agents given the built-in browser and holding it now (their pane, and the agent it was issued for) */

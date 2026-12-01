@@ -14,7 +14,7 @@ import { dictationLocale, VOICE_CONFIG_EVENT } from "../lib/voice.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
 import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
-import { hasDesktopBrowser, useServerBrowserOffer } from "../lib/desktopBrowser.ts";
+import { hasDesktopBrowser, inDesktopApp, useServerBrowserOffer } from "../lib/desktopBrowser.ts";
 import { CHROME_DOWNLOAD_POLL_MS, chromeDownload } from "../lib/serverBrowser.ts";
 import type { ChromeDownloadState } from "../../shared/protocol.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
@@ -26,7 +26,8 @@ const WRAP_PREVIEW_CODE = "const total = items.reduce(sum, 0);";
 
 export function ChatPage() {
   const { settings, update } = useSettings();
-  const browserOffer = useServerBrowserOffer();
+  // outside the desktop app, which lends its own built-in browser
+  const browserOffer = useServerBrowserOffer(inDesktopApp() ? null : "local");
   const serverBrowser = browserOffer === "server-browser";
   const t = useT();
   const touch = useMediaQuery("(pointer: coarse)");
