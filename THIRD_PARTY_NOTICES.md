@@ -89,7 +89,7 @@ The desktop app (`app/electron`) ships these programs unmodified, downloaded at 
 their official releases and checked against the SHA-256 pinned in `app/electron/scripts/runtimes.ts`.
 None of them is in this repository.
 
-- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.17 (`hc`), under Apache-2.0, from
+- [herdr-core](https://github.com/herdrdev/herdr-core) 0.1.23 (`hc`), under Apache-2.0, from
   `releases.herdr.dev`. Its `LICENSE` and `THIRD-PARTY-NOTICES` ship beside it, in the app's
   `resources/ovis/licenses/herdr-core/`.
 - [Bun](https://github.com/oven-sh/bun) 1.4.4, under MIT. Its `LICENSE.md` ships beside it, in
@@ -285,6 +285,15 @@ Copyright (c) 2026 T3 Tools Inc.
 - `src/lib/userMessageFold.ts`, `src/components/ChatTurn.tsx` <-
   `apps/web/src/components/chat/MessagesTimeline.logic.ts`,
   `apps/web/src/components/chat/MessagesTimeline.tsx`
+- `src/components/ComposerModel.tsx`, `src/components/ComposerModel.css` <-
+  `apps/web/src/components/chat/ModelPickerContent.tsx`,
+  `apps/web/src/components/chat/ModelListRow.tsx`,
+  `apps/web/src/components/chat/ComposerModelEffort.tsx`,
+  `apps/web/src/components/chat/ProviderModelPicker.tsx`,
+  `apps/web/src/components/ui/combobox.tsx`, at revision
+  `571c999606c5aee8f8041f1995a8fbad701832d6`: the model picker's parts and their measures (the
+  search row, a model's row, the reasoning column and its head, the two widths), drawn in this
+  app's own components and tokens
 
 ## TanStack Highlight
 

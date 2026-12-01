@@ -23,6 +23,7 @@ import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composerDraft.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
+import { onComposerFiles } from "../lib/browserPick.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { commentsWait, holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey, type ReplyComment } from "../lib/replyComments.ts";
 import { ReplyCommentsChip, useReplyComments } from "./ReplyComments.tsx";
@@ -40,13 +41,11 @@ import {
   composerStatusCompact,
   composerStatusHint,
   composerStatusWord,
-  contextLeftPercent,
   type DraftRefusal,
   draftSendNote,
   editBetween,
   followMention,
   followPlace,
-  formatTokens,
   imageMention,
   insertMentionAt,
   mentionWhole,
@@ -68,7 +67,8 @@ import { composerLabelDraw } from "../lib/composerLabelFit.ts";
 import { composerFull, formatChars, pasteOverflow } from "../lib/composerLength.ts";
 import { normalizeComposerImageFile } from "../lib/composerImageMime.ts";
 import { paneStatus } from "../lib/status.ts";
-import { modelLabel } from "../lib/modelName.ts";
+import { ContextRing } from "./ComposerContextRing.tsx";
+import { ModelSwitch, reportedModelName, usePaneModel } from "./ComposerModel.tsx";
 import { useFacesArrived } from "../lib/fontFaces.ts";
 import { activeTrigger, applyCompletion, type ActiveTrigger } from "../lib/mentions.ts";
 import { resolveComposerMenuActiveItemId } from "../lib/composerMenuHighlight.ts";
@@ -77,7 +77,10 @@ import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, m
 import { AgentMark } from "./AgentMark.tsx";
 import { Artifacts } from "./Artifacts.tsx";
 import { OmpBtw } from "./OmpBtw.tsx";
+import { SideQuestions } from "./SideQuestions.tsx";
+import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
+import { isTaskAgent } from "../../shared/task-agents.ts";
 import { MicButton, VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { useT } from "../lib/i18n.ts";
@@ -168,25 +171,6 @@ function readSlashUsage(): Record<string, number> {
   }
 }
 
-/** `focusable`: on desktop a keyboard reaches the ring and its focus shows the number; a phone keeps it inert */
-function ContextRing({ context, focusable }: { context: NonNullable<ConversationMetadata["context"]>; focusable: boolean }) {
-  const t = useT();
-  const left = contextLeftPercent(context);
-  if (left === null || context.window === null) return null;
-  const label = t("Context {percent}% left", { percent: left });
-  const detail = t("{used} of {window} tokens", { used: formatTokens(context.used), window: formatTokens(context.window) });
-  const radius = 6;
-  const circumference = 2 * Math.PI * radius;
-  return <span className={`composer-context${left <= 20 ? " is-low" : ""}`} tabIndex={focusable ? 0 : undefined} data-tooltip={`${label} · ${detail}`} title={`${label} · ${detail}`}>
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <circle className="composer-context-track" cx="8" cy="8" r={radius} />
-      <circle className="composer-context-used" cx="8" cy="8" r={radius}
-        strokeDasharray={`${circumference * (100 - left) / 100} ${circumference}`} transform="rotate(-90 8 8)" />
-    </svg>
-    <span className="visually-hidden">{label} · {detail}</span>
-  </span>;
-}
-
 export function Composer({
   connected,
   connectedBefore = false,
@@ -217,7 +201,7 @@ export function Composer({
   const activeRef = useRef(active);
   activeRef.current = active;
   const machineId = useMachineId();
-  const { fetchPaneFiles } = useMachineApi();
+  const { fetchPaneFiles, askSideQuestion, closeSideQuestion } = useMachineApi();
   const { settings, resolvedLanguage } = useSettings();
   const mobile = useMediaQuery("(max-width: 640px), (pointer: coarse)");
   const viewOnly = role === "observe";
@@ -1010,6 +994,13 @@ export function Composer({
     [pumpUploads, syncPlaces, t],
   );
 
+  useEffect(() => {
+    if (viewOnly) return;
+    return onComposerFiles(paneStorageId(machineId, paneId), (files) => {
+      uploadImages(files, textRef.current.length);
+    });
+  }, [machineId, paneId, uploadImages, viewOnly]);
+
   const retryUpload = useCallback((attachment: Attachment) => {
     setNote(null);
     setAttachments((current) => current.map((item) => (item.id === attachment.id ? { ...item, state: "uploading" } : item)));
@@ -1048,6 +1039,19 @@ export function Composer({
     if (composingRef.current) return false;
     if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
     if (terminalTyped?.name === "resume" && onOpenHistory) { setMenuDismissed(true); onOpenHistory(); return true; }
+    // `/btw <question>` asks beside the conversation and never enters it; OMP answers its own /btw in its terminal
+    const side = agent !== null && kind !== "omp" ? sideQuestionOf(text) : null;
+    if (side !== null) {
+      if (carried.length > 0 || attachments.length > 0) { setNote(t("A side question can't carry files or comments.")); return false; }
+      if (!side) { setNote(t("Write your question after /btw.")); return false; }
+      sideQuestions.ask(paneStorageId(machineId, paneId), side, (question, signal, thread) => askSideQuestion(paneId, question, signal, thread),
+        (thread) => { closeSideQuestion(thread).catch((error: unknown) => console.error("side question close", error)); });
+      replaceText("");
+      setCaret(0);
+      caretRef.current = 0;
+      setNote(null);
+      return true;
+    }
     // the pick alone, unchanged: its space only closed the menu here, and OpenCode would send `/new ` as a prompt
     const picked = carried.length === 0 && text === barePick.current && /^\/\S+ $/u.test(text);
     const message = carried.length > 0 ? messageWithComments(carried, text) : picked ? text.trimEnd() : text;
@@ -1123,7 +1127,18 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [attachments, carried, commentsKey, connected, dictation.forget, draftKey, forgetErased, machineId, movePlaces, onClaim, onOpenHistory, onSend, releasePreview, roomless, sending, syncPlaces, t, terminalTyped, text, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, closeSideQuestion, carried, commentsKey, connected, dictation.forget, draftKey, forgetErased, kind, machineId, movePlaces, onClaim, onOpenHistory, onSend, paneId, releasePreview, replaceText, roomless, sending, syncPlaces, t, terminalTyped, text, uploading, viewOnly]);
+  /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
+  const addToMessage = useCallback((quoted: string) => {
+    const current = textRef.current.trimEnd();
+    const next = current ? `${current}\n\n${quoted}` : quoted;
+    // never cut: a side conversation that does not fit whole leaves the box as it was
+    if (next.length > MAX_COMPOSER_CHARS) { setNote(t("The side conversation does not fit in the box")); return; }
+    setTextAndCaret(next, next.length);
+    // quoted lines go to an agent only: a shell would read `> quote` as a redirect
+    composerDrafts.markAgentOnly(draftKey);
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [draftKey, setTextAndCaret, t]);
   const sendRef = useRef(send);
   sendRef.current = send;
   const connectedRef = useRef(connected);
@@ -1384,8 +1399,13 @@ export function Composer({
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text, noRoom: roomless !== undefined });
-  const model = metadata?.model ? modelLabel(metadata.model) : null;
-  const modelShown = Boolean(metadata?.model || metadata?.reasoning_effort);
+  const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
+  const { model: shownModel, effort: shownEffort } = paneModel.shown;
+  const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
+  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
+  // a pane whose agent names nothing yet still shows the pill where there is something to say of its model (a read that
+  // failed, or why it is picked in its terminal) or something to pick (its agent listed choices)
+  const modelShown = Boolean(shownModel || shownEffort || paneModel.trouble || paneModel.state);
   const usageDetail = usageWindows.map((window) => {
     const reset = formatResetIn(window.resets_at, Date.now());
     return `${windowLabel(window)} ${meterText(window, settings.usageCount)}${reset ? ` · ${t("Resets in {time}", { time: reset })}` : ""}`;
@@ -1406,7 +1426,7 @@ export function Composer({
   const noteLine = note === null ? null : typeof note === "string" ? note : "failure" in note
     ? [failedReason === null ? t("{name} could not be attached", { name: note.attachment.file.name }) : t("{name} could not be attached: {reason}", { name: note.attachment.file.name, reason: failedReason }), note.attachment.leftOut].filter((part) => part !== null).join(" ")
     : note.note;
-  useLayoutEffect(fitStatus, [fitStatus, agent, metadata?.model, metadata?.reasoning_effort, metadata?.permission_mode,
+  useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, metadata?.permission_mode,
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
@@ -1421,6 +1441,23 @@ export function Composer({
   useEffect(() => {
     if (menuOpen) document.getElementById(`${menuId}-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [menuOpen, menuId, selectedIndex, choices]);
+
+  const modelInner = (
+    <>
+      {/* a name where one is known for certain, or the agent lists the model by one (reportedModelName); any other id is drawn as received, in the identifier face */}
+      <span className={`composer-model${model ? model.named ? "" : " is-id" : " is-none"}`} title={shownModel ?? t("Model not available")}>{model?.text ?? t("Model —")}</span>
+      {/* behind a name the id as received is still read; a touch cannot reach the title */}
+      {model?.named && <span className="composer-model-id visually-hidden">{shownModel}</span>}
+      {/* no level recorded: nothing is drawn for it, no dot and no dash; the sentence is still read */}
+      <span className={`composer-reasoning${shownEffort ? "" : " visually-hidden"}`} title={shownEffort ? t("Reasoning effort: {effort}", { effort: shownEffort }) : t("Reasoning effort not available")}>
+        <span className="composer-reasoning-full visually-hidden">{t("Reasoning {effort}", { effort: shownEffort ?? "—" })}</span>
+        {shownEffort && <>
+          <span className="composer-reasoning-dot" aria-hidden="true">·</span>
+          <span className="composer-reasoning-short" aria-hidden="true">{shownEffort}</span>
+        </>}
+      </span>
+    </>
+  );
 
   return (
     <div className={`composer${notices ? " has-notices" : ""}`} role="group" aria-label={t("Message composer")} data-dictating={dictation.voice.state !== "idle" ? "" : undefined} inert={inert || undefined}>
@@ -1478,6 +1515,8 @@ export function Composer({
             </div>)}
         </div>
       )}
+
+      <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
 
       <div
         ref={surfaceRef}
@@ -1735,7 +1774,7 @@ export function Composer({
             </button>
           )}
           {dictation.shown && <MicButton dictation={dictation} disabled={viewOnly} />}
-          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode" || kind === "pi"} plan={plan} />
+          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode" || isTaskAgent(kind)} plan={plan} />
           {agent === "claude" && <Artifacts paneId={paneId} status={agentStatus} />}
           {agent === "omp" && <OmpBtw paneId={paneId} />}
         </div>
@@ -1750,25 +1789,13 @@ export function Composer({
             <span className="composer-agent-label visually-hidden">{agentLabel}</span>
             <span className="composer-status-separator visually-hidden" aria-hidden="true">·</span>
             <strong className="visually-hidden">{t(composerStatusWord(shownStatus))}</strong>
-            {/* the mark, the model, the level and the context ring as one quiet pill. It only shows: no role,
-                no focus, nothing to press but the ring inside it. A pane that names no model draws no pill
+            {/* the mark, the model, the level and the context ring as one quiet pill. Nothing to press but the model where
+                its agent takes a change from here (ComposerModel.tsx), and on a touch screen the ring, which shows its
+                number (ComposerContextRing.tsx). A pane that names no model draws no pill
                 (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
-            <span className={`composer-pill${metadata?.model ? "" : " is-bare"}`}>
+            <span className={`composer-pill${shownModel ? "" : " is-bare"}`}>
               {agent && <AgentMark agent={agent} size={14} />}
-              {modelShown && <span className="composer-model-info" aria-label={t("Model and reasoning")}>
-                {/* a name only for an id modelLabel can name for certain; any other id is drawn as received, in the identifier face */}
-                <span className={`composer-model${model ? model.named ? "" : " is-id" : " is-none"}`} title={metadata?.model ?? t("Model not available")}>{model?.text ?? t("Model —")}</span>
-                {/* behind a name the id as received is still read; a touch cannot reach the title */}
-                {model?.named && <span className="composer-model-id visually-hidden">{metadata?.model}</span>}
-                {/* no level recorded: nothing is drawn for it, no dot and no dash; the sentence is still read */}
-                <span className={`composer-reasoning${metadata?.reasoning_effort ? "" : " visually-hidden"}`} title={metadata?.reasoning_effort ? t("Reasoning effort: {effort}", { effort: metadata.reasoning_effort }) : t("Reasoning effort not available")}>
-                  <span className="composer-reasoning-full visually-hidden">{t("Reasoning {effort}", { effort: metadata?.reasoning_effort ?? "—" })}</span>
-                  {metadata?.reasoning_effort && <>
-                    <span className="composer-reasoning-dot" aria-hidden="true">·</span>
-                    <span className="composer-reasoning-short" aria-hidden="true">{metadata.reasoning_effort}</span>
-                  </>}
-                </span>
-              </span>}
+              {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
               {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
                   icon on a phone, where the row has no room for them; every other mode draws nothing */}
               {metadata?.permission_mode === "plan" && (mobile
@@ -1778,7 +1805,7 @@ export function Composer({
                 : <span className="composer-mode is-text">
                   <span className="composer-reasoning-dot" aria-hidden="true">·</span>{t("Plan mode")}
                 </span>)}
-              {metadata?.context && <ContextRing context={metadata.context} focusable={!mobile} />}
+              {metadata?.context && <ContextRing context={metadata.context} pressable={mobile} />}
               {usage !== undefined && isCurrent(usage) && usageLimit !== undefined && <span
                 className={`composer-usage${usageLimit.used_percent >= HIGH_PERCENT ? " is-high" : ""}${usage.recorded ? " is-recorded" : ""}`}
                 title={`${usageName(usage)}${usageRecorded ? `\n${usageRecorded.join("\n")}` : ""}\n${usageDetail}`}

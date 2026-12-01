@@ -50,6 +50,19 @@ export interface BrowserBounds {
   height: number;
 }
 
+export interface PickedBrowserElement {
+  address: string;
+  title: string;
+  tag: string;
+  role: string;
+  id: string;
+  classes: string[];
+  name: string;
+  text: string;
+  rect: BrowserBounds;
+  imageDataUrl: string | null;
+}
+
 interface Bridge {
   current(): Promise<unknown>;
   onChange(listener: (browser: unknown) => void): () => void;
@@ -59,12 +72,14 @@ interface Bridge {
   open?(url: string): Promise<number | null>;
   show?(id: number, bounds: BrowserBounds): void;
   hide?(): void;
-  freeze?(): Promise<unknown>;
+  freeze?(id: number): Promise<unknown>;
+  agentPanes?(): Promise<unknown>;
   navigate?(id: number, url: string): Promise<boolean>;
   go?(id: number, step: "back" | "forward" | "reload" | "stop"): void;
   hold?(id: number, held: boolean): void;
   agentTools?: boolean;
-  agents?(): Promise<unknown>;
+  pick?(id: number): Promise<unknown>;
+  cancelPick?(id?: number): void;
   onOpened?(listener: (id: unknown) => void): () => void;
   showable?(showable: boolean): void;
 }
@@ -113,16 +128,6 @@ export function useHostsBrowser(machineId: string | null, given?: MachineSession
 /** whether this page's own PC runs a browser of its own for its agents, where no desktop app lends its built-in one */
 export function useServerBrowser(): boolean {
   return useHostsBrowser("local") && !inDesktopApp();
-}
-
-/** the running agents given the built-in browser and holding it now (their pane, and the agent it was issued for) */
-export async function browserHolders(): Promise<{ pane: string; kind: string }[]> {
-  const listed = await bridge()?.agents?.().catch(() => null);
-  if (!Array.isArray(listed)) return [];
-  return listed.flatMap((row) => {
-    const held = record(row);
-    return typeof held?.["pane"] === "string" && typeof held["kind"] === "string" ? [{ pane: held["pane"], kind: held["kind"] }] : [];
-  });
 }
 
 const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -211,6 +216,23 @@ export async function browserTabThumbnail(id: number): Promise<string | null> {
   return typeof picture === "string" && picture.startsWith("data:image/") ? picture : null;
 }
 
+/** The running agents started with the built-in browser as their tool and holding it now: each one's pane and agent; null where main cannot tell. */
+export async function browserHolders(): Promise<{ pane: string; kind: string }[] | null> {
+  const agentPanes = bridge()?.agentPanes;
+  if (typeof agentPanes !== "function") return null;
+  const listed = await agentPanes().catch(() => null);
+  if (!Array.isArray(listed)) return null;
+  return listed.flatMap((row) => {
+    const held = record(row);
+    return typeof held?.["pane"] === "string" && typeof held["kind"] === "string" ? [{ pane: held["pane"], kind: held["kind"] }] : [];
+  });
+}
+
+/** The panes whose agent was started with the built-in browser as its tool; null where main cannot tell. */
+export async function browserAgentPanes(): Promise<string[] | null> {
+  return (await browserHolders())?.map(({ pane }) => pane) ?? null;
+}
+
 /** Whether this page runs in the desktop app, whose built-in browser a setting turns on. */
 export function hasDesktopBrowser(): boolean {
   return bridge() !== undefined;
@@ -254,14 +276,14 @@ export function hideBrowserTab(): void {
   bridge()?.hide?.();
 }
 
-/** Steps the shown tab aside, with a picture of it as it was (a PNG data URL), or null when the app has none. */
-export async function freezeBrowserTab(): Promise<string | null> {
+/** Steps the shown tab aside; returns its PNG data URL only if it matches the requested tab and can be pictured. */
+export async function freezeBrowserTab(id: number): Promise<string | null> {
   const found = bridge();
   if (typeof found?.freeze !== "function") {
     found?.hide?.();
     return null;
   }
-  const picture = await found.freeze().catch(() => null);
+  const picture = await found.freeze(id).catch(() => null);
   return typeof picture === "string" && picture.startsWith("data:image/png;base64,") ? picture : null;
 }
 
@@ -278,6 +300,47 @@ export function goBrowserTab(id: number, step: "back" | "forward" | "reload" | "
 /** a person takes an agent's tab (the agent waits) or hands it back */
 export function holdBrowserTab(id: number, held: boolean): void {
   bridge()?.hold?.(id, held);
+}
+
+function pickedElement(value: unknown): PickedBrowserElement | null {
+  const row = record(value);
+  const rectRow = record(row?.["rect"]);
+  if (!row || !rectRow || typeof row["address"] !== "string" || typeof row["tag"] !== "string" || row["tag"] === "") return null;
+  const x = rectRow["x"], y = rectRow["y"], width = rectRow["width"], height = rectRow["height"];
+  if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") return null;
+  if (![x, y, width, height].every((n) => Number.isFinite(n) && n >= 0)) return null;
+  const rawClasses = row["classes"];
+  const classes = Array.isArray(rawClasses) ? rawClasses.filter((item): item is string => typeof item === "string" && item !== "") : [];
+  const rawImage = row["imageDataUrl"];
+  const imageDataUrl = typeof rawImage === "string" && rawImage.startsWith("data:image/png;base64,") ? rawImage : null;
+  return {
+    address: row["address"],
+    title: typeof row["title"] === "string" ? row["title"] : "",
+    tag: row["tag"],
+    role: typeof row["role"] === "string" ? row["role"] : "",
+    id: typeof row["id"] === "string" ? row["id"] : "",
+    classes,
+    name: typeof row["name"] === "string" ? row["name"] : "",
+    text: typeof row["text"] === "string" ? row["text"] : "",
+    rect: { x, y, width, height },
+    imageDataUrl,
+  };
+}
+
+/** Whether the desktop bridge supports one-shot element picking. */
+export function canPickBrowserElement(): boolean {
+  return typeof bridge()?.pick === "function";
+}
+
+/** Starts a one-shot element pick on the shown tab `id`; null when cancelled or unavailable. */
+export async function pickBrowserElement(id: number): Promise<PickedBrowserElement | null> {
+  const pick = bridge()?.pick;
+  if (typeof pick !== "function") return null;
+  return pickedElement(await pick(id).catch(() => null));
+}
+
+export function cancelBrowserPick(id?: number): void {
+  bridge()?.cancelPick?.(id);
 }
 
 /**

@@ -20,8 +20,12 @@ export function doorPath(userData: string, platform: string): string | null {
 const BROWSER_TARGET = "ovis-built-in-browser";
 /** the one context every agent tab is in (Playwright asserts a page has one; it is not among Target.getBrowserContexts, so clients take it for the default) */
 const AGENT_CONTEXT = "ovis-agent-tabs";
-/** page-level Target methods a tab's own debugger may take: its frames and workers, never a new page or another tab */
-const PAGE_TARGET = new Set(["Target.setAutoAttach", "Target.attachToTarget", "Target.detachFromTarget", "Target.getTargetInfo", "Target.setDiscoverTargets", "Target.sendMessageToTarget"]);
+/**
+ * The Target methods a tab's own session may take: attaching to its own frames and workers, and reading itself. A tab's
+ * in-process debugger is trusted by Chromium, so its discovery and attach-by-id reach every page of the app (the Ovis
+ * window, the person's own tabs, another launch's): those never pass.
+ */
+const PAGE_TARGET = new Set(["Target.setAutoAttach", "Target.detachFromTarget", "Target.getTargetInfo"]);
 
 /** one CDP client: the tabs of one launch, each attached under a session of its own */
 class CdpClient implements CdpSession {
@@ -37,6 +41,9 @@ class CdpClient implements CdpSession {
   /** each tab's own target id in Chromium, which clients take for its main frame's id (Playwright does) */
   private ids = new Map<number, string>();
   private syncing: Promise<void> = Promise.resolve();
+  /** commands waiting for the person to hand a tab back, woken when the connection ends */
+  private waiting = new Set<() => void>();
+  private disposed = false;
 
   constructor(private tabs: BrowserTabs, private grant: AgentGrant, private send: CdpSend) {
     this.unlisten = tabs.listen(() => this.sync());
@@ -44,7 +51,16 @@ class CdpClient implements CdpSession {
   }
 
   dispose(): void {
+    this.disposed = true;
+    for (const wake of [...this.waiting]) wake();
     this.unlisten();
+    // the tab's own debugger keeps a session (and what it enabled, request interception included) until it is detached
+    for (const [sessionId, id] of this.pages) {
+      const contents = this.tabs.agentContents(this.grant.grant, id);
+      if (contents !== null && contents.debugger.isAttached()) void contents.debugger.sendCommand("Target.detachFromTarget", { sessionId }).catch(() => {});
+    }
+    this.pages.clear();
+    this.children.clear();
     for (const { contents, message, detach, release } of this.listeners.values()) {
       contents.debugger.off("message", message as never);
       contents.debugger.off("detach", detach);
@@ -135,6 +151,10 @@ class CdpClient implements CdpSession {
       this.listeners.set(id, { contents, message, detach, release: this.tabs.drive(id) });
     }
     const { sessionId } = await contents.debugger.sendCommand("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
+    if (this.disposed) {
+      void contents.debugger.sendCommand("Target.detachFromTarget", { sessionId }).catch(() => {});
+      return null;
+    }
     this.pages.set(sessionId, id);
     this.send({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { ...this.info(tab), attached: true }, waitingForDebugger: false } });
     return sessionId;
@@ -205,6 +225,7 @@ class CdpClient implements CdpSession {
       case "Target.closeTarget": {
         const id = this.tabOfTarget(params["targetId"]);
         if (id === null || !this.own().some((tab) => tab.id === id)) return { success: false };
+        if (this.tabs.heldBy(this.grant.grant, id)) throw new Error("The person has taken control of this tab: it closes once they hand it back, or they close it.");
         this.tabs.close(id);
         return { success: true };
       }
@@ -220,14 +241,20 @@ class CdpClient implements CdpSession {
     const sessionId = command.sessionId!;
     const id = this.pages.get(sessionId) ?? this.children.get(sessionId);
     if (id === undefined) throw new Error(`No session ${sessionId}.`);
-    if (command.method.startsWith("Browser.") || (command.method.startsWith("Target.") && !PAGE_TARGET.has(command.method))) throw new Error(`${command.method} is not offered on a tab of the Ovis built-in browser.`);
+    const ownTarget = command.method !== "Target.getTargetInfo" || command.params?.["targetId"] === undefined || command.params["targetId"] === this.ids.get(id);
+    if (command.method.startsWith("Browser.") || (command.method.startsWith("Target.") && (!PAGE_TARGET.has(command.method) || !ownTarget))) throw new Error(`${command.method} is not offered on a tab of the Ovis built-in browser.`);
     let tab = this.tabs.agentTab(this.grant.grant, id);
     // the person holds the tab: the command waits until they hand it back (failing it would leave a client such as
     // Playwright believing the page's context gone); the client's own timeouts still apply
-    while (typeof tab === "string" && this.tabs.heldBy(this.grant.grant, id)) {
-      await new Promise<void>((changed) => { const off = this.tabs.listen(() => { off(); changed(); }); });
+    while (typeof tab === "string" && this.tabs.heldBy(this.grant.grant, id) && !this.disposed) {
+      await new Promise<void>((changed) => {
+        const wake = () => { off(); this.waiting.delete(wake); changed(); };
+        const off = this.tabs.listen(wake);
+        this.waiting.add(wake);
+      });
       tab = this.tabs.agentTab(this.grant.grant, id);
     }
+    if (this.disposed) throw new Error("The connection ended.");
     if (typeof tab === "string") throw new Error(tab);
     const run = () => tab.contents.debugger.sendCommand(command.method, command.params ?? {}, sessionId) as Promise<object>;
     return command.method.startsWith("Input.") ? this.tabs.asAgentInput(id, run) : run();
@@ -253,6 +280,7 @@ function desktopBack(tabs: BrowserTabs): CdpBack {
       return pages;
     },
     seen: (grant) => tabs.reown(grant),
+    revoked: (alive) => tabs.closeRevokedGrants(alive),
   };
 }
 

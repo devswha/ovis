@@ -1,5 +1,5 @@
 ### Changed
-- Desktop app: an agent given the built-in browser (Settings → Agents → Browser tool) now drives its
+- Desktop app: an agent given the built-in browser (Settings → Browser) now drives its
   tabs with Playwright MCP, through an endpoint on this computer that shows it only its own tabs.
   The agent also finds that endpoint in `OVIS_BROWSER_CDP_URL` (its key in the file
   `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its own can use the same tabs. OmO can be

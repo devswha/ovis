@@ -10,15 +10,15 @@ writeFileSync(join(dir, "claude-k.token"), `${token}\n`, { mode: 0o600 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the built-in browser's MCP launch", () => {
-  it("hands the server it starts the endpoint with the token in the environment, and nothing of it in the arguments", async () => {
+  it("hands the server it starts the endpoint, and the token as a header in the environment, never in an address or the arguments", async () => {
     const tokenFile = join(dir, "claude-k.token");
-    const echo = "process.stdin.on('data', (line) => process.stdout.write(JSON.stringify({ heard: String(line).trim(), endpoint: process.env.PLAYWRIGHT_MCP_CDP_ENDPOINT, url: process.env.OVIS_BROWSER_CDP_URL, file: process.env.OVIS_BROWSER_TOKEN_FILE, argv: process.argv.join(' ') })))";
+    const echo = "process.stdin.on('data', (line) => process.stdout.write(JSON.stringify({ heard: String(line).trim(), endpoint: process.env.PLAYWRIGHT_MCP_CDP_ENDPOINT, headers: process.env.PLAYWRIGHT_MCP_CDP_HEADERS, url: process.env.OVIS_BROWSER_CDP_URL, file: process.env.OVIS_BROWSER_TOKEN_FILE, argv: process.argv.join(' ') })))";
     const run = Bun.spawn([process.execPath, join(import.meta.dir, "browser-cdp.ts"), "--endpoint", "http://127.0.0.1:4321", "--token-file", tokenFile, "--", process.execPath, "-e", echo, "--", "a"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     run.stdin.write("hello\n");
     run.stdin.end();
     const answer = JSON.parse(await new Response(run.stdout).text());
     expect(await run.exited).toBe(0);
-    expect(answer).toMatchObject({ heard: "hello", endpoint: `http://127.0.0.1:4321/${token}`, url: "http://127.0.0.1:4321", file: tokenFile });
+    expect(answer).toMatchObject({ heard: "hello", endpoint: "http://127.0.0.1:4321", headers: `Authorization: Bearer ${token}`, url: "http://127.0.0.1:4321", file: tokenFile });
     expect(answer.argv.split(" ").at(-1)).toBe("a");
     expect(answer.argv).not.toContain(token);
   });

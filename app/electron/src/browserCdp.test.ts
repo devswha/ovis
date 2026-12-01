@@ -67,7 +67,14 @@ beforeAll(async () => {
   mkdirSync(join(root, "tokens"));
   writeToken(keyA, tokens.a, "pa");
   writeToken(keyB, tokens.b, "pb");
-  site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+  site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/profile") {
+      const signedIn = request.headers.get("cookie")?.includes("fixture=1");
+      return new Response(signedIn ? "<title>Signed in</title>" : "<title>Signed out</title>", { headers: { "content-type": "text/html", ...(url.searchParams.has("signIn") ? { "set-cookie": "fixture=1; Path=/" } : {}) } });
+    }
+    return new Response(PAGE, { headers: { "content-type": "text/html" } });
+  } });
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, "browserCdp.harness.ts")], outdir: join(root, "build"), target: "node", format: "cjs", external: ["electron"] });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const electron = resolve(import.meta.dir, "..", "node_modules", "electron", "dist", "electron");
@@ -99,6 +106,9 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
     expect((await get("/json/version", { authorization: `Bearer ${tokens.a}`, host: `ovis.example:${port}` })).status).toBe(404);
     const version = await (await get(`/${tokens.a}/json/version`)).json() as { webSocketDebuggerUrl: string };
     expect(version.webSocketDebuggerUrl).toBe(`ws://127.0.0.1:${port}/devtools/browser/${tokens.a}`);
+    // named in a header, the token is never put in an address the client may print
+    const byHeader = await (await get("/json/version", { authorization: `Bearer ${tokens.a}` })).json() as { webSocketDebuggerUrl: string };
+    expect(byHeader.webSocketDebuggerUrl).toBe(`ws://127.0.0.1:${port}/devtools/browser`);
     expect(statSync(join(root, "user-data", "browser", "cdp.json")).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(join(root, "user-data", "browser", "cdp.json"), "utf8"))).toEqual({ port });
   });
@@ -133,6 +143,86 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
     }
   }, 60_000);
 
+  it("keeps a tab's own session from finding or reaching any other page of the app", async () => {
+    run.stdin.write("window\n");
+    const windowTarget = (await until("WINDOW ")).slice("WINDOW ".length);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/${tokens.a}`);
+    const answers = new Map<number, (answer: { result?: Record<string, unknown>; error?: unknown }) => void>();
+    const events: { method: string; params: Record<string, unknown> }[] = [];
+    socket.addEventListener("message", (message) => {
+      const parsed = JSON.parse(String(message.data)) as { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: unknown };
+      if (parsed.id !== undefined) answers.get(parsed.id)?.(parsed);
+      else if (parsed.method !== undefined) events.push({ method: parsed.method, params: parsed.params ?? {} });
+    });
+    await new Promise((open) => socket.addEventListener("open", open, { once: true }));
+    let next = 0;
+    const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) => new Promise<{ result?: Record<string, unknown>; error?: unknown }>((answered) => {
+      const id = ++next;
+      answers.set(id, answered);
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+    try {
+      const { result: created } = await send("Target.createTarget", { url: "about:blank" });
+      const own = created!["targetId"] as string;
+      const { result: attached } = await send("Target.attachToTarget", { targetId: own, flatten: true });
+      const sessionId = attached!["sessionId"] as string;
+      expect((await send("Target.setDiscoverTargets", { discover: true }, sessionId)).error).toBeDefined();
+      expect((await send("Target.attachToTarget", { targetId: windowTarget, flatten: true }, sessionId)).error).toBeDefined();
+      expect((await send("Target.getTargetInfo", { targetId: windowTarget }, sessionId)).error).toBeDefined();
+      expect((await send("Target.sendMessageToTarget", { targetId: windowTarget, message: "{}" }, sessionId)).error).toBeDefined();
+      expect((await send("Target.getTargetInfo", {}, sessionId)).result?.["targetInfo"]).toMatchObject({ targetId: own });
+      expect(events.some((event) => JSON.stringify(event.params).includes(windowTarget))).toBe(false);
+      // nor does it close its tab while the person holds it
+      const held = (await tabIds()).at(-1)!;
+      await harness(`hold ${held}`);
+      expect((await send("Target.closeTarget", { targetId: own })).error).toBeDefined();
+      await harness(`release ${held}`);
+      expect((await send("Target.closeTarget", { targetId: own })).result).toEqual({ success: true });
+    } finally {
+      socket.close();
+    }
+  }, 60_000);
+
+  it("shares a website's sign-in within a launch, never with another launch", async () => {
+    const [a, b] = [await connect(tokens.a), await connect(tokens.b)];
+    const profile = `http://a.localhost:${site.port}/profile`;
+    try {
+      const signIn = await a.contexts()[0]!.newPage();
+      await signIn.goto(`${profile}?signIn`);
+      const same = await a.contexts()[0]!.newPage();
+      await same.goto(profile);
+      const other = await b.contexts()[0]!.newPage();
+      await other.goto(profile);
+      expect([await same.title(), await other.title()]).toEqual(["Signed in", "Signed out"]);
+      for (const page of [signIn, same, other]) await page.close();
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  }, 60_000);
+
+  it("closes a launch's tabs when its token is taken back, making room for the next agent's", async () => {
+    const key = `claude-${"c".repeat(32)}`, token = "C".repeat(43);
+    writeToken(key, token, "pc");
+    const full = await connect(token);
+    const b = await connect(tokens.b);
+    const profile = `http://a.localhost:${site.port}/profile`;
+    try {
+      // every agent tab there may be, the ones earlier tests left included
+      while ((await tabIds()).length < 8) await (await full.contexts()[0]!.newPage()).goto(profile);
+      await expect(b.contexts()[0]!.newPage()).rejects.toThrow();
+      const ended = new Promise<void>((done) => full.once("disconnected", () => done()));
+      rmSync(join(root, "tokens", `${key}.token`));
+      await ended;
+      const next = await b.contexts()[0]!.newPage();
+      await next.goto(profile);
+      expect(await next.title()).toBe("Signed out");
+      await next.close();
+    } finally {
+      await b.close();
+    }
+  }, 60_000);
+
   it("holds an agent's command while the person holds its tab, and goes on once they hand it back", async () => {
     const a = await connect(tokens.a);
     try {
@@ -151,12 +241,17 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
     }
   }, 60_000);
 
-  it("ends a connection whose token was taken back", async () => {
+  it("ends a connection the moment its token is taken back, a command waiting on a held tab included", async () => {
     const a = await connect(tokens.a);
+    const page = a.contexts()[0]!.pages()[0] ?? await a.contexts()[0]!.newPage();
+    const [id] = await tabIds();
+    await harness(`hold ${id}`);
+    const waiting = page.evaluate(() => document.title).then(() => "answered", () => "ended");
     const ended = new Promise<void>((done) => a.once("disconnected", () => done()));
     rmSync(join(root, "tokens", `${keyA}.token`));
-    await expect(a.contexts()[0]!.newPage()).rejects.toThrow();
     await ended;
+    expect(await waiting).toBe("ended");
+    await harness(`release ${id}`);
     expect((await fetch(`http://127.0.0.1:${port}/json/version`, { headers: { authorization: `Bearer ${tokens.a}` } })).status).toBe(404);
   }, 60_000);
 });
@@ -187,7 +282,7 @@ describe("the endpoint's tokens and port", () => {
       const door = new BrowserCdpDoor(() => null, join(dir, "tokens"), portFile);
       await door.start();
       const first = door.address;
-      expect(statSync(join(dir, "browser")).mode & 0o777).toBe(0o700);
+      if (process.platform !== "win32") expect(statSync(join(dir, "browser")).mode & 0o777).toBe(0o700);
       // the app quitting: its agents keep their tokens and endpoint
       door.stop(true);
       expect([existsSync(portFile), existsSync(join(dir, "tokens", `${keyA}.token`))]).toEqual([true, true]);

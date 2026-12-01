@@ -10,7 +10,8 @@ import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import * as runtime from "../herdr-core/runtime.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { HARNESS_SKILL } from "../../shared/harness-skill.ts";
-import { TOOL_SCHEMAS, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_CALL_SCHEMAS, TOOL_SCHEMAS, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { faceCalls } from "./fap-face.ts";
 import { AgentToolHub } from "./hub.ts";
 import { forgetLocalRun, launchHarnessTool, useAgentToolHub } from "./launch.ts";
 import { mcpMessage } from "./mcp.ts";
@@ -45,7 +46,7 @@ it.skipIf(process.platform === "win32")("one launch config holds both relays; no
       const door = { socket: launch.socket, tokenFile: launch.tokenFile };
       expect(await mcpMessage(door, { method: "initialize", id: 1 })).toMatchObject({result:{ instructions: HARNESS_SKILL }});
       const tools = await mcpMessage(door, { method: "tools/list", id: 2 });
-      expect(tools).toMatchObject({ result: { tools: Object.entries(TOOL_SCHEMAS).map(([v,schema]) => ({ name: `agent_${v}`, inputSchema: schema })) } });
+      expect(tools).toMatchObject({ result: { tools: faceCalls(Object.keys(TOOL_SCHEMAS).filter(v => v !== "report" && v !== "claim")).map(name => ({ name, inputSchema: FAP_CALL_SCHEMAS[name] })) } });
       expect(JSON.stringify(tools)).not.toContain(token);
       const replacement = spyOn(shell, "startShellAgent").mockRejectedValueOnce(new Error("fixture: replacement missing"));
       try {
@@ -70,9 +71,9 @@ it.skipIf(process.platform === "win32")("the built-in browser goes in the launch
   try {
     hub.listen();
     const builtIn = { command: ["/opt/ovis/ovis-server", "browser-cdp"] as [string, string], url: "http://127.0.0.1:4321", tokenFile: "/state/browser-tokens/claude-k.token" };
-    const given = config(launchHarnessTool("t1", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn }));
+    const given = config(launchHarnessTool("t1", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn: () => builtIn }));
     expect(given["ovis-browser"]).toEqual({ type: "stdio", command: "/opt/ovis/ovis-server", args: ["browser-cdp", "--endpoint", builtIn.url, "--token-file", builtIn.tokenFile, "--", "npx", "-y", "@playwright/mcp@0.0.86"] });
-    expect(Object.keys(config(launchHarnessTool("t2", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn: null })))).toEqual(["ovis-agent"]);
+    expect(Object.keys(config(launchHarnessTool("t2", "claude", { platform: "linux", browsers: { claude: "ovis" }, builtIn: () => null })))).toEqual(["ovis-agent"]);
     expect(Object.keys(config(launchHarnessTool("t3", "claude", { platform: "linux", browsers: { claude: "ovis" } })))).toEqual(["ovis-agent"]);
   } finally { useAgentToolHub(null); serveRuntime(null); hub.close(); rmSync(dir,{recursive:true,force:true}); }
 });
@@ -119,7 +120,7 @@ it.skipIf(process.platform === "win32")("OmO and pi get the relay from a launch 
     const relay = Bun.spawn([server.command, ...server.args], { stdin: "pipe", stdout: "pipe" });
     relay.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`); relay.stdin.end();
     const reply = JSON.parse((await new Response(relay.stdout).text()).trim());
-    expect(reply.result.tools.map((t: { name: string }) => t.name)).toContain("agent_ls");
+    expect(reply.result.tools.map((t: { name: string }) => t.name)).toContain("thread_list");
     // an OmO without the call loads the extension and gets no tool
     expect(() => extension({})).not.toThrow();
     forgetLocalRun("t1");
@@ -141,10 +142,10 @@ it.skipIf(process.platform === "win32")("an OmO given the built-in browser gets 
       extension({ registerMcpServer: (name: string, config: { args: string[]; exposure: string }) => names.push([name, config]) });
       return names;
     };
-    const given = await registered(launchHarnessTool("t1", "omo", { platform: "linux", browsers: { omo: "ovis" }, builtIn }));
+    const given = await registered(launchHarnessTool("t1", "omo", { platform: "linux", browsers: { omo: "ovis" }, builtIn: () => builtIn }));
     expect(given.map(([name]) => name)).toEqual(["ovis-agent", "ovis-browser"]);
     expect(given[1]![1]).toMatchObject({ exposure: "direct", requestTimeoutMs: 100_000, args: ["browser-cdp", "--endpoint", builtIn.url, "--token-file", builtIn.tokenFile, "--", "npx", "-y", "@playwright/mcp@0.0.86"] });
     // a tool OmO is not offered (an npx one) is not added from a stored choice
-    expect((await registered(launchHarnessTool("t2", "omo", { platform: "linux", browsers: { omo: "playwright" }, builtIn: null }))).map(([name]) => name)).toEqual(["ovis-agent"]);
+    expect((await registered(launchHarnessTool("t2", "omo", { platform: "linux", browsers: { omo: "playwright" }, builtIn: () => null }))).map(([name]) => name)).toEqual(["ovis-agent"]);
   } finally { useAgentToolHub(null); serveRuntime(null); hub.close(); rmSync(dir,{recursive:true,force:true}); }
 });

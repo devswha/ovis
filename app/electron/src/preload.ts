@@ -63,8 +63,6 @@ if (isConnectionScreen) {
     // whether an agent can be given the built-in browser: not on Windows yet
     agentTools: process.platform !== "win32",
     current: (): Promise<unknown> => ipcRenderer.invoke("ovis:tabs"),
-    // the panes whose agents were given it and hold it now
-    agents: (): Promise<unknown> => ipcRenderer.invoke("ovis:tabs-agents"),
     onChange: (listener: (browser: unknown) => void): (() => void) => {
       const heard = (_event: unknown, browser: unknown) => listener(browser);
       ipcRenderer.on("ovis:tabs", heard);
@@ -81,13 +79,17 @@ if (isConnectionScreen) {
     open: (url: string): Promise<number | null> => ipcRenderer.invoke("ovis:tabs-open", url),
     show: (id: number, bounds: { x: number; y: number; width: number; height: number }): void => ipcRenderer.send("ovis:tabs-show", id, bounds),
     hide: (): void => ipcRenderer.send("ovis:tabs-hide"),
-    freeze: (): Promise<string | null> => ipcRenderer.invoke("ovis:tabs-freeze"),
+    freeze: (id: number): Promise<string | null> => ipcRenderer.invoke("ovis:tabs-freeze", id),
+    // the panes whose agents were given it and hold it now, each with its agent
+    agentPanes: (): Promise<unknown> => ipcRenderer.invoke("ovis:tabs-agent-panes"),
     thumbnail: (id: number): Promise<string | null> => ipcRenderer.invoke("ovis:tabs-thumbnail", id),
     reveal: (id: string): void => ipcRenderer.send("ovis:tabs-reveal", id),
     close: (id: number): void => ipcRenderer.send("ovis:tabs-close", id),
     navigate: (id: number, url: string): Promise<boolean> => ipcRenderer.invoke("ovis:tabs-navigate", id, url),
     go: (id: number, step: "back" | "forward" | "reload" | "stop"): void => ipcRenderer.send("ovis:tabs-go", id, step),
     hold: (id: number, held: boolean): void => ipcRenderer.send("ovis:tabs-hold", id, held),
+    pick: (id: number): Promise<unknown> => ipcRenderer.invoke("ovis:tabs-pick", id),
+    cancelPick: (id?: number): void => ipcRenderer.send("ovis:tabs-pick-cancel", id),
   });
   // the server's pages sign in to the account through the system browser (src/accountSignIn.ts);
   // main answers only its own server's pages, and only while an account service is named

@@ -4,7 +4,7 @@ import { useEffect, useState, type RefObject } from "react";
  * What floats over the page without being a dialog: menus and lists, the toast, notices, hints, a peeking sidebar.
  * A built-in browser tab is drawn by the app above the page, so any of these over its place would fall under it.
  */
-export const FLOATING_SELECTOR = '.menu,[role="menu"],[role="listbox"],[role="tooltip"],.droplet,.work-image-preview,.tab-strip-notice,.relay-pairing-layer,.first-hint,.sidebar.is-peek';
+export const FLOATING_SELECTOR = '.menu,[role="menu"],[role="listbox"],[role="tooltip"],.droplet-card,.work-image-preview,.tab-strip-notice,.relay-pairing-layer,.first-hint,.sidebar.is-peek';
 
 /** whether one of `nodes`, shown, overlaps `place` */
 export function floatingOver(place: DOMRect, nodes: Iterable<Element>): boolean {

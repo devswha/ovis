@@ -108,9 +108,13 @@ void app.whenReady().then(async () => {
   const drawnBefore = window.contentView.children.length;
   tabs.show(cover.id, { x: 0, y: 0, width: 400, height: 300 });
   await new Promise((done) => setTimeout(done, 300));
-  const frozen = await tabs.freeze();
+  const frozen = await tabs.freeze(cover.id);
   result["freeze"] = { picture: frozen === null || frozen.startsWith("data:image/png"), drawn: window.contentView.children.length > drawnBefore };
-    // shown, hidden again, then pictured: it is on the stage only while its picture is taken
+  tabs.show(cover.id, { x: 0, y: 0, width: 400, height: 300 });
+  const wrongTab = tabs.freeze(pictured.id);
+  const drawnDuringMismatch = window.contentView.children.length > drawnBefore;
+  result["freezeMismatch"] = { picture: await wrongTab, drawn: drawnDuringMismatch };
+  // shown, hidden again, then pictured: it is on the stage only while its picture is taken
   tabs.show(cover.id, { x: 0, y: 0, width: 400, height: 300 });
   tabs.hide();
   result["afterShown"] = {

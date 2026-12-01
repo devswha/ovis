@@ -6,11 +6,11 @@ import "./BrowserSidePanel.css";
 import { usePaneArtifacts } from "./Artifacts.tsx";
 import { formatBytes } from "../lib/bridgeProgress.ts";
 import { formatChatTimestamp } from "../lib/chatTimestamp.ts";
-import { browserTabThumbnail, closeBrowserTab, revealBrowserResult, type DesktopBrowser, type DesktopBrowserResult } from "../lib/desktopBrowser.ts";
+import { browserAgentPanes, browserTabThumbnail, closeBrowserTab, revealBrowserResult, type DesktopBrowser, type DesktopBrowserResult } from "../lib/desktopBrowser.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
 import { agentName } from "../lib/runtimeMove.ts";
 import { useSettings } from "../lib/settings.ts";
-import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL, isBrowserToolAgent } from "../../shared/browser-tools.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { downloadServerBrowserResult, serverBrowserPicture, type ServerBrowserResult, type ServerBrowserTab } from "../lib/serverBrowser.ts";
 import type { AgentStatus } from "../../shared/protocol.ts";
@@ -65,9 +65,23 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
       key: String(tab.id), title: tab.title, address: tab.address, loading: tab.loading, held: tab.held, agent: tab.owner === null ? null : agentOf(tab.owner),
       picture: () => browserTabThumbnail(tab.id), close: () => closeBrowserTab(tab.id), open: () => onOpen(tab.id),
     }));
-  // the agents told to browse here (Settings → Agents → Browser tool), so it is plain which one opens its pages in this panel
+  // the agents told to browse here (Settings → Browser → Browser tool), so it is plain which one opens its pages in this panel
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
+  // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
+  // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
+  const [lookup, setLookup] = useState<{ readonly paneId: string; readonly hasTool: boolean } | null>(null);
+  const told = pane !== null && pane.agent !== null && isBrowserToolAgent(pane.agent) && settings.agentBrowserTools[pane.agent] === BUILT_IN_BROWSER_TOOL ? pane : null;
+  const paneId = told?.id;
+  useEffect(() => {
+    if (paneId === undefined) return;
+    let current = true;
+    void browserAgentPanes().then((panes) => {
+      if (current) setLookup(panes === null ? null : { paneId, hasTool: panes.includes(paneId) });
+    });
+    return () => { current = false; };
+  }, [paneId, pane?.status, cards.length]);
+  const without = told?.agent != null && lookup?.paneId === told.id && !lookup.hasTool ? agentName(told.agent) : null;
   const kept = browser?.results ?? [];
   const fromServer = server?.results ?? [];
   const results = artifacts.length + kept.length + fromServer.length;
@@ -99,9 +113,10 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
           {server?.name && <span className="browser-side-pc">{server.name}</span>}
           <span className="browser-side-count">{cards.length}</span>
         </h2>
+        {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
         {cards.length === 0
           ? <p className="browser-side-empty">{users.length === 0 || server !== null
-            ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Agents.")
+            ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Browser.")
             : t("{agents} browses here from its next start. Ask it to open a page.", { agents: users.join(", ") })}</p>
           : cards.map((tab) => <TabCard key={tab.key} tab={tab} />)}
       </section>

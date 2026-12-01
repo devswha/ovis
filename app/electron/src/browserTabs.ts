@@ -1,8 +1,8 @@
 /**
  * The desktop app's built-in browser: tabs drawn by the main process (WebContentsView) where the
- * Ovis page keeps their place, in one of two profiles that share no cookie or storage: `mine`, the
- * tabs a person opens, and `agent`, the tabs an agent drives. Every request, navigation, redirect,
- * frame and socket of either profile is decided by shared/browser-policy.ts before it leaves the PC.
+ * Ovis page keeps their place. The person's tabs have a persistent profile; each agent launch
+ * has its own in-memory profile. Every request, navigation, redirect, frame and socket is decided
+ * by shared/browser-policy.ts before it leaves the PC.
  * A tab carries no preload and no bridge to the app; a window it opens is a tab of its profile. A
  * tab is listed only once an address it committed was allowed, with that address shown without
  * its query.
@@ -11,6 +11,7 @@ import { BrowserWindow, screen, session as sessions, WebContentsView, type Sessi
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { BrowserResults, type BrowserResult } from "./browserResults.ts";
+import { startElementPick, type ActivePick, type PickedBrowserElement } from "./browserPicker.ts";
 import { stageSupported } from "./browserState.ts";
 import { isIP } from "node:net";
 import { canonicalHost, decide, hostForm, machineHost, ovisAt, shownAddress, urlPort, type Allowed, type BrowserPolicy } from "../../../shared/browser-policy.ts";
@@ -61,7 +62,7 @@ export const MAX_DOWNLOADS = 50;
 const owners = new WeakMap<Session, BrowserTabs>();
 /** the sessions whose download listener (an event, which would stack) is added */
 const downloadsWatched = new WeakSet<Session>();
-const downloads = new WeakMap<Session, number>();
+const downloads = new Map<BrowserProfile, number>();
 
 export interface BrowserTab {
   id: number;
@@ -108,7 +109,10 @@ export interface AgentTab {
   address: string;
 }
 
-const PARTITION: Record<BrowserProfile, string> = { mine: "persist:ovis-browser-mine", agent: "persist:ovis-browser-agent" };
+const MINE_PARTITION = "persist:ovis-browser-mine";
+/** each agent launch's own in-memory profile: one launch's sign-ins never reach another's tabs */
+const agentPartition = (grant: string | null): string => `ovis-agent-${grant ?? "unowned"}`;
+const TAB_HELD = "The user has taken control of this tab: wait until they hand it back.";
 /** what a page of the person's own tabs may use; an agent tab gets nothing it would have to ask for */
 const MINE_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
@@ -129,13 +133,15 @@ export class BrowserTabs {
   /** the picture being taken, which the next one waits for, and each tab's picture asked for and not yet taken */
   private pictures: Promise<void> = Promise.resolve();
   private waitingPictures = new Map<number, Promise<string | null>>();
+  /** the one-shot element pick currently active on a shown tab, if any */
+  private activePick: { tabId: number; pick: ActivePick } | null = null;
   /** the sessions this BrowserTabs has guarded: webRequest and permission handlers replace the previous ones */
-  private guarded = new Set<Session>();
+  private guarded = new WeakSet<Session>();
   /** told of every change of the tabs beside `changed` (browserCdp.ts's connections) */
   private listeners = new Set<() => void>();
   /** each agent tab's Input.* commands of its agent's CDP session in flight: their events are the agent's, not a person's */
   private agentInput = new Map<number, number>();
-  /** agent tabs CDP clients work on (browserCdp.ts), with how many: kept drawing in the window, out of its sight (drive) */
+  /** agent tabs CDP clients work on (browserCdp.ts), with how many: kept painting out of sight (drive) */
   private driven = new Map<number, number>();
 
   constructor(
@@ -155,7 +161,8 @@ export class BrowserTabs {
     this.policy = policy;
     for (const tab of [...this.tabs.values()]) {
       const url = tab.view.webContents.getURL();
-      if (url !== "" && !this.decide(url, null).allowed) this.close(tab.id);
+      // an empty agent tab made for a CDP client (openBlankFor) is decided when it loads an address
+      if (url !== "" && !(url === "about:blank" && tab.profile === "agent") && !this.decide(url, null).allowed) this.close(tab.id);
     }
   }
 
@@ -194,7 +201,7 @@ export class BrowserTabs {
     // each profile has its own limit: a person's tabs never leave an agent without one, nor the other way round
     const sameProfile = [...this.tabs.values()].filter((tab) => tab.profile === profile).length;
     if (sameProfile >= MAX_BROWSER_TABS || !this.decide(url, null).allowed) return null;
-    const partition = sessions.fromPartition(PARTITION[profile]);
+    const partition = sessions.fromPartition(profile === "mine" ? MINE_PARTITION : agentPartition(grant));
     this.guard(partition, profile);
     const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
     // a page lays out at its view's size, drawn or not: one no person has placed yet gets a desktop window's
@@ -209,13 +216,16 @@ export class BrowserTabs {
   close(id: number): void {
     const tab = this.tabs.get(id);
     if (!tab) return;
+    if (this.activePick?.tabId === id) this.cancelPick(id);
     this.tabs.delete(id);
     if (this.shown === id) this.hide();
     this.driven.delete(id);
     const window = this.window();
     if (window && !window.isDestroyed()) window.contentView.removeChildView(tab.view);
     if (this.stage && !this.stage.isDestroyed()) this.stage.contentView.removeChildView(tab.view);
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    // while the app quits a view can be gone with its contents before their "destroyed" calls this: nothing to close then
+    const contents = tab.view.webContents as Electron.WebContents | undefined;
+    if (contents && !contents.isDestroyed()) contents.close();
     this.tell();
   }
 
@@ -245,12 +255,11 @@ export class BrowserTabs {
   }
 
   /**
-   * Steps the shown tab aside for something of the page over its place (a dialog, a menu), with a picture of it as it was
-   * for the page to show meanwhile: taken first, so the page's menu is under the tab only for that moment. A show or hide
-   * asked for while the picture is taken wins.
+   * Steps the shown tab aside for a dialog or menu. Only picture it if it is the tab the page asked for.
+   * A show or hide asked for while the picture is taken wins.
    */
-  async freeze(): Promise<string | null> {
-    const tab = this.shown === null ? undefined : this.tabs.get(this.shown);
+  async freeze(id: number | null): Promise<string | null> {
+    const tab = id !== null && this.shown === id ? this.tabs.get(id) : undefined;
     if (!tab) {
       this.hide();
       return null;
@@ -263,6 +272,7 @@ export class BrowserTabs {
 
   hide(): void {
     this.placed += 1;
+    if (this.activePick !== null) this.cancelPick();
     const tab = this.shown === null ? undefined : this.tabs.get(this.shown);
     this.shown = null;
     const window = this.window();
@@ -418,8 +428,43 @@ export class BrowserTabs {
   hold(id: number, held: boolean): void {
     const tab = this.tabs.get(id);
     if (!tab || tab.profile !== "agent" || tab.held === held) return;
+    if (!held && this.activePick?.tabId === id) this.cancelPick(id);
     tab.held = held;
     this.tell();
+  }
+
+  releaseHolds(): void {
+    for (const tab of this.tabs.values()) if (tab.held) this.hold(tab.id, false);
+  }
+
+  /**
+   * Starts a one-shot element pick on a shown tab the person controls (`mine`, or an `agent` tab
+   * they hold). Resolves to the picked element (with a cropped PNG) or null when cancelled,
+   * hidden, navigated away, or closed.
+   */
+  pick(id: number): Promise<PickedBrowserElement | null> {
+    this.cancelPick();
+    const tab = this.tabs.get(id);
+    if (!tab || tab.allowed === null || this.shown !== id || (tab.profile === "agent" && !tab.held)) {
+      return Promise.resolve(null);
+    }
+    const started = startElementPick(tab.view.webContents, {
+      address: shownAddress(tab.allowed),
+      title: tab.title,
+      bounds: () => tab.view.getBounds(),
+    });
+    const entry = { tabId: id, pick: { cancel: started.cancel } };
+    this.activePick = entry;
+    return started.promise.finally(() => {
+      if (this.activePick === entry) this.activePick = null;
+    });
+  }
+
+  cancelPick(id?: number): void {
+    const current = this.activePick;
+    if (!current || (id !== undefined && current.tabId !== id)) return;
+    this.activePick = null;
+    current.pick.cancel();
   }
 
   /**
@@ -461,6 +506,10 @@ export class BrowserTabs {
     return this.list().filter((tab) => this.tabs.get(tab.id)?.grant === grant);
   }
 
+  closeRevokedGrants(isLive: (grant: string) => boolean): void {
+    for (const tab of this.tabs.values()) if (tab.grant !== null && !isLive(tab.grant)) this.close(tab.id);
+  }
+
   /** A launch's tabs now shown under `pane` (herdr moved its pane): its agent keeps them, a pane given the old id does not. */
   reown(agent: AgentGrant): void {
     let moved = false;
@@ -474,7 +523,7 @@ export class BrowserTabs {
    */
   async openBlankFor(agent: AgentGrant): Promise<number | null> {
     if ([...this.tabs.values()].filter((tab) => tab.profile === "agent").length >= MAX_BROWSER_TABS) return null;
-    const partition = sessions.fromPartition(PARTITION.agent);
+    const partition = sessions.fromPartition(agentPartition(agent.grant));
     this.guard(partition, "agent");
     const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
@@ -519,7 +568,7 @@ export class BrowserTabs {
   agentTab(grant: string, id: number): AgentTab | string {
     const tab = this.tabs.get(id);
     if (!tab || tab.grant !== grant || tab.allowed === null) return "No such tab of yours: list them with browser_tabs.";
-    if (tab.held) return "The user has taken control of this tab: wait until they hand it back.";
+    if (tab.held) return TAB_HELD;
     return { id, contents: tab.view.webContents, address: shownAddress(tab.allowed) };
   }
 
@@ -590,8 +639,8 @@ export class BrowserTabs {
     downloadsWatched.add(partition);
     partition.on("will-download", (_event, item, from) => {
       const tabs = owners.get(partition);
-      const count = (downloads.get(partition) ?? 0) + 1;
-      downloads.set(partition, count);
+      const count = (downloads.get(profile) ?? 0) + 1;
+      downloads.set(profile, count);
       if (!tabs || count > MAX_DOWNLOADS || item.getTotalBytes() > tabs.maxDownloadBytes) return item.cancel();
       item.on("updated", () => { if (item.getReceivedBytes() > tabs.maxDownloadBytes) item.cancel(); });
       const folder = join(tabs.downloads, profile);

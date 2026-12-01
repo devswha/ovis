@@ -18,6 +18,11 @@ void app.whenReady().then(async () => {
     if (command === "hold") tabs.hold(Number(id), true);
     if (command === "release") tabs.hold(Number(id), false);
     if (command === "list") console.log(`TABS ${JSON.stringify(tabs.list())}`);
+    if (command === "window") {
+      // the Ovis window's own target id, which an agent's tab session must never reach
+      if (!window.webContents.debugger.isAttached()) window.webContents.debugger.attach("1.3");
+      void (window.webContents.debugger.sendCommand("Target.getTargetInfo") as Promise<{ targetInfo: { targetId: string } }>).then(({ targetInfo }) => console.log(`WINDOW ${targetInfo.targetId}`));
+    }
     if (command === "thumb") void tabs.thumbnail(Number(id)).then((picture) => console.log(`THUMB ${picture?.length ?? 0}`));
     if (command === "quit") app.quit();
     console.log(`DONE ${line}`);

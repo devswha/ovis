@@ -1,5 +1,5 @@
 /** The core and its terminals keep running, as for every hc client. */
-import { app, autoUpdater as squirrel, BrowserWindow, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { app, autoUpdater as squirrel, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, session, shell, Tray, type MenuItemConstructorOptions } from "electron";
 import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, rmSync, watchFile, type WriteStream } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,9 @@ import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWo
 import { appUpdateState, checkFeeds, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
+import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
 import { hideWindow } from "./windowClose.ts";
+import { desktopRelays, onPcPage, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
 import { openOutside } from "./openOutside.ts";
 import { choosableLinkBrowser, findBrowsers, linkBrowserChoices, linkBrowserFor, readLinkBrowser, webAddress, writeLinkBrowser, type FoundBrowsers, type LinkBrowser } from "./browsers.ts";
@@ -62,7 +64,32 @@ const stateDir = process.env["OVIS_STATE_DIR"] || join(app.getPath("userData"), 
 const connectPage = join(app.getAppPath(), "renderer", "connect.html");
 const connectPageUrl = pathToFileURL(connectPage).href;
 const preload = join(app.getAppPath(), "out", "preload.js");
-const iconPath = app.isPackaged ? join(process.resourcesPath, "icon.png") : join(app.getAppPath(), "..", "assets", "icon-only.png");
+let iconTone: DesktopIconTone = process.platform === "darwin" ? "dark" : "light";
+
+function currentIconPath(tone: DesktopIconTone = iconTone): string {
+  return desktopIconPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath(), tone });
+}
+
+function trayIconImage(tone: DesktopIconTone = iconTone): Electron.NativeImage {
+  const size = trayIconSize(process.platform);
+  const image = nativeImage.createFromPath(currentIconPath(tone)).resize({ width: size, height: size });
+  if (isTemplateTrayIcon(process.platform)) image.setTemplateImage(true);
+  return image;
+}
+
+async function readWindowsSystemLightTheme(): Promise<boolean | null> {
+  if (process.platform !== "win32") return null;
+  const { code, out } = await programOutput("reg.exe", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "SystemUsesLightTheme"], 3_000);
+  return code === 0 ? parseWindowsSystemLightTheme(out) : null;
+}
+
+const refreshDesktopIcon = latestRefresh(readWindowsSystemLightTheme, (systemLightTheme) => {
+  const next = desktopIconTone({ platform: process.platform, systemLightTheme, shouldUseDarkColors: nativeTheme.shouldUseDarkColors });
+  if (next === iconTone) return;
+  iconTone = next;
+  tray?.setImage(trayIconImage(next));
+  if (process.platform !== "darwin") window?.setIcon(nativeImage.createFromPath(currentIconPath(next)));
+});
 
 let window: BrowserWindow | null = null;
 let cancelHide: (() => void) | null = null;
@@ -362,6 +389,9 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** the address the window's page is on its way to, until it commits or fails: a close meanwhile leaves a PC's page too */
+let loadingTo: string | null = null;
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1280,
@@ -372,7 +402,7 @@ function createWindow(): void {
     backgroundColor: "#12100e",
     autoHideMenuBar: true,
     show: false,
-    ...(process.platform === "linux" ? { icon: iconPath } : {}),
+    ...(process.platform !== "darwin" ? { icon: currentIconPath() } : {}),
     webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   keepMenuBarHidden(window);
@@ -382,11 +412,24 @@ function createWindow(): void {
     event.preventDefault();
     cancelHide?.();
     cancelHide = window ? hideWindow(window, process.platform) : null;
+    // another PC of the account is reached only while the window is open: its page goes, and its relay session with it,
+    // also one still loading (a PC chosen just before the close), whose load the app's own page replaces
+    const pcPage = (url: string | null): boolean => url !== null && onPcPage(url, serverOrigin());
+    if (server && window && (pcPage(window.webContents.getURL()) || pcPage(loadingTo))) void window.loadURL(server.url).catch((error: unknown) => console.error(`Opening ${server?.url} failed: ${message(error)}`));
   });
   window.on("closed", () => { window = null; cancelHide = null; });
   guard(window.webContents);
   window.webContents.on("did-finish-load", () => tellLink(true));
-  window.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) { browser?.hide(); tabsShowable = false; } });
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      loadingTo = details.url;
+      tabsShowable = false;
+      browser?.hide();
+      browser?.releaseHolds();
+    }
+  });
+  window.webContents.on("did-navigate", () => { loadingTo = null; });
+  window.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) loadingTo = null; });
   void window.loadFile(connectPage);
 }
 
@@ -540,8 +583,7 @@ function rebuildTrayMenu(): void {
 }
 
 function createTray(): void {
-  const image = nativeImage.createFromPath(iconPath).resize({ width: process.platform === "darwin" ? 18 : 24 });
-  tray = new Tray(image);
+  tray = new Tray(trayIconImage());
   tray.setToolTip("Ovis");
   tray.on("click", showWindow);
   rebuildTrayMenu();
@@ -566,6 +608,15 @@ function createMenu(): void {
     ? [{ role: "appMenu" }, { label: text("File"), submenu: [openInBrowser, { type: "separator" }, { role: "close" }] }, { role: "editMenu" }, view, { role: "windowMenu" }]
     : [{ label: text("File"), submenu: [openInBrowser, { type: "separator" }, { label: text("Quit"), accelerator: "CmdOrCtrl+Q", click: () => app.quit() }] }, { role: "editMenu" }, view];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/** The server's pages in this window may reach Ovis's relays, for the account's other PCs (relayPages.ts). */
+function admitRelays(): void {
+  const relays = desktopRelays(process.env);
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (!ours(details.url) || details.responseHeaders === undefined) { callback({}); return; }
+    callback({ responseHeaders: widenedHeaders(details.responseHeaders, relays) });
+  });
 }
 
 function allowPermissions(): void {
@@ -653,7 +704,7 @@ function announceUpdate(): void {
     body: text("Restart to update."),
     silent: true,
     // a Linux desktop draws the app's own icon only for an installed package
-    ...(process.platform === "linux" ? { icon: nativeImage.createFromPath(iconPath).resize({ width: 128 }) } : {}),
+    ...(process.platform === "linux" ? { icon: nativeImage.createFromPath(currentIconPath()).resize({ width: 128 }) } : {}),
   });
   updateNotification?.close();
   updateNotification = notification;
@@ -914,7 +965,9 @@ if (!app.requestSingleInstanceLock()) {
   const tabId = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) ? value : null;
   const steered = (tabs: BrowserTabs, id: number | null) => id !== null && tabs.list().some((tab) => tab.id === id && (tab.profile === "mine" || tab.held));
   ipcMain.handle("ovis:tabs", (event) => browserFor(event) ? browserView() : null);
-  ipcMain.handle("ovis:tabs-agents", (event) => browserFor(event) ? grantedPanes(join(stateDir, BROWSER_TOKENS_DIR)) : []);
+  // which panes' agents were started with the built-in browser as their tool, and as which agent, so the page can tell
+  // the one that was not (the right panel) and Settings how many of an agent's running launches have it
+  ipcMain.handle("ovis:tabs-agent-panes", (event) => browserFor(event) && cdpDoor ? grantedPanes(join(stateDir, BROWSER_TOKENS_DIR)) : null);
   ipcMain.handle("ovis:tabs-open", (event, url: unknown) => typeof url === "string" ? browserFor(event)?.open(url, "mine") ?? null : null);
   ipcMain.on("ovis:tabs-show", (event, id: unknown, bounds: unknown) => {
     const box = bounds as Partial<BrowserBounds> | null;
@@ -923,7 +976,7 @@ if (!app.requestSingleInstanceLock()) {
     if (tabs && tab !== null && numbers) tabs.show(tab, box as BrowserBounds);
   });
   ipcMain.on("ovis:tabs-hide", (event) => browserFor(event)?.hide());
-  ipcMain.handle("ovis:tabs-freeze", (event) => browserFor(event)?.freeze() ?? null);
+  ipcMain.handle("ovis:tabs-freeze", (event, id: unknown) => browserFor(event)?.freeze(tabId(id)) ?? null);
   ipcMain.on("ovis:tabs-showable", (event, showable: unknown) => { if (serverPage(event.senderFrame)) tabsShowable = showable === true; });
   ipcMain.handle("ovis:tabs-thumbnail", (event, id: unknown) => {
     const tab = tabId(id);
@@ -949,6 +1002,18 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on("ovis:tabs-hold", (event, id: unknown, held: unknown) => {
     const tab = tabId(id);
     if (tab !== null && typeof held === "boolean") browserFor(event)?.hold(tab, held);
+  });
+  ipcMain.handle("ovis:tabs-pick", (event, id: unknown) => {
+    const tabs = browserFor(event), tab = tabId(id);
+    if (!tabs || tab === null || !steered(tabs, tab)) return null;
+    return tabs.pick(tab);
+  });
+  ipcMain.on("ovis:tabs-pick-cancel", (event, id: unknown) => {
+    const tabs = browserFor(event);
+    if (!tabs) return;
+    const tab = id === undefined ? undefined : tabId(id);
+    if (id !== undefined && tab === null) return;
+    tabs.cancelPick(tab ?? undefined);
   });
   app.on("before-quit", (event) => {
     if (stopped) return;
@@ -987,9 +1052,13 @@ if (!app.requestSingleInstanceLock()) {
     // found before the first link: on Windows that takes several registry reads
     if (savedLinkBrowser) void browsers();
     allowPermissions();
+    admitRelays();
+    iconTone = desktopIconTone({ platform: process.platform, systemLightTheme: null, shouldUseDarkColors: nativeTheme.shouldUseDarkColors });
     createMenu();
     createWindow();
     createTray();
+    void refreshDesktopIcon();
+    nativeTheme.on("updated", () => void refreshDesktopIcon());
     setInterval(updateAwake, 5_000);
     powerMonitor.on("on-ac", updateAwake);
     powerMonitor.on("on-battery", updateAwake);

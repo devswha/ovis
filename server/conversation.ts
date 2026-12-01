@@ -53,6 +53,7 @@ import { forgetGjcPane, forgetGjcState, gjcPidUnderShell, gjcTranscriptFileForPa
 import { isOmoProcess, omoProcessIdentity, omoSessionForPane, processEnviron, processInfo as omoPaneProcessInfo, withOmoDescendants, type ProcessInfo as OmoProcessInfo } from "./omo.ts";
 import { processAlive, processStartedAtAsync } from "./process-start.ts";
 import { ompBlobStore, ompHeldOpen, ompPaneRoute, ompRouteOwns, ompRouteStore, ompRouteTranscript } from "./omp.ts";
+import { forgetWindowsOmpProof } from "./omp-windows.ts";
 import { forgetOpencodeRead, forgetOpencodeState, OPENCODE_IMAGE_REF, opencodeConversation, opencodeDatabasePath, opencodeFreshSession, opencodeImage, opencodeReadKey, opencodeSessionId, opencodeToolOutput } from "./opencode.ts";
 import { PI_NPM_ENTRY, piTranscriptPath, unwrittenSession } from "./pi.ts";
 import { cmdModelCatalogPath, cmdTranscriptPath } from "./cmd.ts";
@@ -60,7 +61,7 @@ import { primeTranscriptPath } from "./prime.ts";
 import { defaultDevinDbPath, DevinHistoryUnavailable, devinConversation, forgetDevinState } from "./devin.ts";
 import { forgetGrokState, GROK_IMAGE_REF, grokImage, grokProjection, grokToolOutput, parseGrokTranscript, GrokUnavailable } from "./grok.ts";
 import { resolveGrokStore } from "./grok-store.ts";
-import { AGY_CATALOG_BYTES, AgyUnavailable, agyCatalogOffThread, agyDatabasePath, agyToolOutput, forgetAgyState, parseAgyTranscript, withAgyHistory, type AgyProjection } from "./agy.ts";
+import { AGY_CATALOG_BYTES, AGY_MEDIA_REF, AgyUnavailable, agyCatalogOffThread, agyDatabasePath, agyImage, agyToolOutput, forgetAgyState, parseAgyTranscript, withAgyHistory, type AgyProjection } from "./agy.ts";
 import { agyFreshSession, resolveAgyStore, sameAgyStore, type AgyStore } from "./agy-store.ts";
 import { FileBusyError } from "./file-pool.ts";
 import { museSession, museToolOutput, MuseUnavailable, parseMuseTranscript } from "./muse.ts";
@@ -68,7 +69,7 @@ import { MuseLogUnreadable, resolveMuseSession } from "./muse-store.ts";
 import { LettaUnavailable, lettaToolOutputOffThread, parseLettaTranscript } from "./letta.ts";
 import { programName } from "./agent-identity.ts";
 import { lettaLocalSettings, resolveLettaTranscript } from "./letta-store.ts";
-import { followKimiUndo, forgetKimiWindowsTable, kimiToolOutput, kimiTranscriptForPane, parseKimiTranscript, type KimiUndo } from "./kimi.ts";
+import { followKimiUndo, forgetKimiPane, forgetKimiWindowsTable, kimiToolOutput, kimiTranscriptForPane, parseKimiTranscript, type KimiUndo } from "./kimi.ts";
 import { windowsTableWatermark } from "./windows-processes.ts";
 import { withinRetentionBudget } from "./retention-budget.ts";
 import { forgetAllPiIndexes, forgetPiIndex, piAbandonedTurns, piBranchRecords, piBranchSegments } from "./pi-tree.ts";
@@ -1369,6 +1370,7 @@ export function forgetTranscriptState(): void {
   forgetSubagents();
   forgetOpencodeState();
   forgetOmpBlobTypes();
+  forgetWindowsOmpProof();
   liveScans.clear();
   copilotTurnScans.clear();
   settledTurns.clear();
@@ -1403,6 +1405,8 @@ export function forgetPaneTranscriptState(paneId: string): void {
   copilotBindings.delete(paneId);
   launchedAgents.forget(paneId);
   forgetGjcPane(paneId);
+  forgetWindowsOmpProof(paneId);
+  forgetKimiPane(paneId);
   if (reads === undefined) return;
   const shared = (pick: (other: PaneReads) => Set<string>, value: string): boolean => [...paneReads.values()].some((other) => pick(other).has(value));
   for (const session of reads.sessions) if (!shared((other) => other.sessions, session)) writtenSessions.delete(session);
@@ -1828,19 +1832,26 @@ function ompBlobIdentity({ path, root, identity }: { path: string; root: string;
  * omp's transcript: herdr hands over the absolute path, accepted only inside the store the pane's
  * omp processes write to (omp.ts ompPaneRoute, from their own argv and environment), as a session
  * of the pane's directory; else the pane's omp process names it. Only where herdr shows no omp
- * process, and on Windows, which shows no process's environment, is herdr's path held to the
+ * process, and on Windows, where the candidate layout cannot authorize a reported path, is herdr's path held to the
  * user's own default and profile stores instead.
  * `identity`: the authorized file's exact dev:ino (authorizedTranscript), so later reads can be held to it.
  */
 export async function ompTranscriptPath(paneId: string, cwd: string, known?: KnownProcesses): Promise<{ path: string; blobs: string | null; identity?: string }> {
+  const began = forgets;
   const agent = await agentGet(paneId);
   const session = agent.agent_session;
   const path = session?.kind === "path" && typeof session.value === "string" ? session.value : null;
   const home = userHome();
-  let route = process.platform === "win32" ? null : await ompPaneRoute(paneId, known);
-  if (route === null && known != null && process.platform !== "win32") route = await ompPaneRoute(paneId);
+  const windows = process.platform === "win32";
+  const reportedStore = windows ? ompSessionStore(path, home) : null;
+  let route = reportedStore !== null ? null : await ompPaneRoute(paneId, known);
+  if (route === null && known != null && reportedStore === null) route = await ompPaneRoute(paneId);
+  if (windows) {
+    if (forgottenSince(paneId, began)) throw new ConversationUnavailable("no_session_path");
+    if (route === null || route === "unproved") forgetWindowsOmpProof(paneId);
+  }
   if (route === "unproved") throw new ConversationUnavailable("no_session_path");
-  const store = route === null ? ompSessionStore(path, home) : path === null ? null : ompRouteStore(route, path);
+  const store = windows ? reportedStore : route === null ? ompSessionStore(path, home) : path === null ? null : ompRouteStore(route, path);
   if (path !== null && store !== null) {
     // omp names its session file at start and writes it with the first answer
     const unwritten = unwrittenSession(path, store);
@@ -1850,9 +1861,12 @@ export async function ompTranscriptPath(paneId: string, cwd: string, known?: Kno
     if (inStore !== null && (route === null || ompRouteOwns(route, inStore.path, cwd))) return { ...ompAuthorizedTranscript(inStore), identity: inStore.identity };
     if (route === null) throw new ConversationUnavailable("no_session_path");
   }
-  const held = route === null ? null : ompRouteTranscript(await ompHeldOpen(route, capabilities().agents === "reported"), cwd);
+  if (route === null) throw new ConversationUnavailable("no_session_path");
+  route = await ompHeldOpen(route, capabilities().agents === "reported");
+  const held = ompRouteTranscript(route, cwd);
   if (held === null) throw new ConversationUnavailable("no_session_path");
-  const authorized = authorizedTranscript(held, route!.layout.sessions);
+  const authorized = authorizedTranscript(held, route.layout.sessions);
+  if (windows && (!authorized || authorized.identity !== route.heldIdentityOf?.(held))) throw new ConversationUnavailable("no_session_path");
   return authorized === null ? { path: held, blobs: null } : { ...ompAuthorizedTranscript(authorized), identity: authorized.identity };
 }
 
@@ -2117,9 +2131,9 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
         const catalog = await agyCatalogOffThread(found.path);
         // Step zero alone can also be an existing conversation whose ledger is gone. Keep a
         // greeting already shown for this session or its unused process, but never infer one.
-        const firstTurn = pane.agent_status === "working" && catalog.size === 1 && catalog.has(0)
+        const firstTurn = pane.agent_status === "working" && catalog.indices.size === 1 && catalog.indices.has(0)
           && (agyHistoryId === `unwritten:${found.session}` || agyHistoryId === `unwritten:agy:${pane.pane_id}:${found.pid}:${found.started}`);
-        if ((catalog.size !== 0 && !firstTurn) || !sameAgyStore(found, await resolveAgyStore(pane))) throw new ConversationUnavailable("transcript_missing");
+        if ((catalog.indices.size !== 0 && !firstTurn) || !sameAgyStore(found, await resolveAgyStore(pane))) throw new ConversationUnavailable("transcript_missing");
         throw new ConversationNotStarted(found.session, "agy-transcript", found.path);
       }
       return { source: "agy-transcript", path: found.path, agy: found };
@@ -2781,9 +2795,8 @@ export async function agyTranscriptPage(path: string, page: ConversationPage = {
         ...read,
         metadata,
         activity: projection.activity,
-        version: model !== read.metadata.model || reasoning_effort !== read.metadata.reasoning_effort
-          ? answerVersion(read.version, `${model}\0${reasoning_effort}`)
-          : read.version,
+        // a stopped reply ends the turn in the database alone, the ledger unchanged: the version must still move
+        version: answerVersion(read.version, `${model}\0${reasoning_effort}\0${projection.activity}`),
       };
     }, authorized);
   }
@@ -2887,7 +2900,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
     const asset = await child.client.history.asset(ref);
     return typeof asset === "string" ? null : asset;
   }
-  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref)) return null;
+  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref) && !AGY_MEDIA_REF.test(ref)) return null;
   const snapshot = await sessionSnapshot();
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined || typeof pane.cwd !== "string" || pane.cwd.length === 0) return null;
@@ -2907,6 +2920,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
   }
   if (resolved.source === "grok-transcript") return grokImage(resolved.path, ref);
   if (resolved.source === "copilot-transcript") return copilotImage(resolved.path, ref);
+  if (resolved.source === "agy-transcript") return agyImage(resolved.path, ref);
   // the store is held to the identity it had where the transcript was authorized (ompAuthorizedTranscript):
   // a path above it swapped since cannot move the read elsewhere
   if (resolved.source === "omp-transcript") return ompTranscriptImage(resolved.path, ref, resolved.ompBlobs ?? null);

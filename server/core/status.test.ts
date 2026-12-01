@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../shared/protocol.ts";
+import { readBrowserToolSetting, builtInBrowserFor, withBrowserTool } from "../agent-launch.ts";
 import * as claudeStore from "../claude-store.ts";
 import * as conversation from "../conversation.ts";
 import { CopilotActivity } from "../copilot-activity.ts";
@@ -23,6 +24,27 @@ import { connectionData, type Client } from "./connections.ts";
 import { createPendingDelivery } from "./pending.ts";
 import { at, claude, collectorSnapshot, handlers, hub, line, opencode, originalCollector, root, workingClaude } from "./status.fake.ts";
 import { notePaneFolders, otherHostsShare } from "../windows-share.ts";
+
+it.each(["event", "snapshot"] as const)("revokes a pane's browser grant when its agent leaves (%s)", (via) => {
+  hub();
+  const dir = mkdtempSync(join(root, "browser-grant-"));
+  const door = join(dir, "cdp.json");
+  writeFileSync(door, JSON.stringify({ port: 4321 }));
+  readBrowserToolSetting(() => ({ claude: "ovis" }), dir, { enabled: () => true, door, tokensDir: dir, command: ["ovis", "browser-cdp"] });
+  const pane = { ...claude, pane_id: "browser-owner", agent_status: "idle" };
+  try {
+    const config = withBrowserTool("claude", [], "linux", builtInBrowserFor("claude", pane.pane_id))?.[1];
+    if (!config) throw new Error("The launch did not get a browser config");
+    handlers.onStatus(pane.pane_id, "idle", "claude");
+    handlers.onBaseline([pane]);
+    expect(existsSync(config)).toBe(true);
+    if (via === "event") handlers.onStatus(pane.pane_id, "unknown", null);
+    else handlers.onBaseline([{ ...pane, agent: null }], new Set(), Date.now() + 1);
+    expect(existsSync(config)).toBe(false);
+  } finally {
+    readBrowserToolSetting(() => undefined, dir);
+  }
+});
 
 it.skipIf(process.platform !== "linux")("exposes a Copilot badge change without announcing a Chat session change", async () => {
   jest.useFakeTimers();
@@ -673,6 +695,72 @@ describe("the status hub's grok tasks", () => {
 });
 
 describe("the status hub's agy tasks", () => {
+  it("lists an hour-old agy command after bridge restart without a fresh Waiting alert", async () => {
+    const path = join(root, "agy-bridge-restart.jsonl");
+    writeFileSync(path, line({ step_index: 1, type: "GENERIC", status: "RUNNING", created_at: new Date(at - 3_600_000).toISOString(),
+      content: "Tool is running as a background task with task id: s1/task-2" }));
+    const h = hub();
+    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "s1", path, pid: 1, started: "x" });
+    const bound = spyOn(processStart, "processStartUpperBoundAsync").mockResolvedValue(null);
+    try {
+      const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "agy", agent_status: "idle" };
+      h.herdrSays(pane);
+      handlers.onBaseline([pane]);
+      await h.snapshot();
+      await h.status.taskAgents.refresh([pane as HerdrPane]);
+      const result = (await h.snapshot()).panes[0]!;
+      expect([result.background_tasks, result.background_wait === true, h.alerts.includes("working")]).toEqual([1, false, false]);
+    } finally { store.mockRestore(); bound.mockRestore(); }
+  });
+
+  it("seeds an already resting pane without inventing a rest on a delayed first scan", async () => {
+    const path = join(root, "grok-old-task.jsonl");
+    writeFileSync(path, line({ timestamp: (at - 720_000) / 1000, params: { update: { sessionUpdate: "background_tasks",
+      tasks: [{ task_id: "server", status: "running", started_at: new Date(at - 720_000).toISOString() }] } } }));
+    const h = hub();
+    const store = spyOn(grokStore, "resolveGrokSession").mockResolvedValue(null);
+    const bound = spyOn(processStart, "processStartLowerBound").mockReturnValue(at - 750_000);
+    try {
+      const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "grok", agent_status: "idle",
+        agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value: "s1" } };
+      h.herdrSays(pane);
+      handlers.onBaseline([pane]);
+      await h.snapshot();
+      store.mockResolvedValue({ path, pid: 1 });
+      await h.status.taskAgents.track(pane as HerdrPane);
+      const result = (await h.snapshot()).panes[0]!;
+      expect([result.background_tasks, result.background_wait === true]).toEqual([1, false]);
+    } finally { store.mockRestore(); bound.mockRestore(); }
+  });
+
+  it("holds an unseen turn that replaces a task without increasing the running count", async () => {
+    const path = join(root, "agy-replacement.jsonl");
+    const step = (type: string, status: string, offset: number, content: string) =>
+      line({ step_index: offset, type, status, created_at: new Date(at + offset).toISOString(), content });
+    const start = (t: number, n: number) => step("GENERIC", "RUNNING", t, `Tool is running as a background task with task id: s1/task-${n}`);
+    writeFileSync(path, step("USER_INPUT", "DONE", 0, "first"));
+    const h = hub();
+    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "s1", path, pid: 1, started: "x" });
+    const bound = spyOn(processStart, "processStartUpperBoundAsync").mockResolvedValue(null);
+    try {
+      setSystemTime(at + 1000);
+      const pane = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent: "agy", agent_status: "idle" };
+      h.herdrSays(pane);
+      handlers.onBaseline([pane]);
+      await h.snapshot();
+      await h.status.taskAgents.refresh([pane as HerdrPane]);
+      appendFileSync(path, start(900, 2));
+      h.status.taskAgents.poll();
+      expect((await h.snapshot()).panes[0]?.background_wait).toBe(true);
+      setSystemTime(at + 2000);
+      appendFileSync(path, step("USER_INPUT", "DONE", 1900, "second") +
+        step("SYSTEM_MESSAGE", "DONE", 1901, '[Message] sender=s1/task-2 content=Task id "s1/task-2" finished') + start(1902, 3));
+      h.status.taskAgents.poll();
+      const result = (await h.snapshot()).panes[0]!;
+      expect([result.background_tasks, result.background_wait]).toEqual([1, true]);
+    } finally { setSystemTime(); store.mockRestore(); bound.mockRestore(); }
+  });
+
   it("holds an agy turn that ended on its background task, and alerts its finish once the task's turn ends", async () => {
     const path = join(root, "agy-transcript.jsonl");
     const step = (type: string, status: string, offset: number, content: string) => line({ step_index: offset, source: type === "USER_INPUT" ? "USER_EXPLICIT" : "MODEL", type, status, created_at: new Date(at + offset).toISOString(), content });

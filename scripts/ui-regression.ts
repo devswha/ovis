@@ -189,6 +189,7 @@ try {
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => errors.push(error.message));
     const painted = new Set<string>();
+    const paneFrames: Array<{ type: "attach" | "detach" | "pty-data"; pane_id: string }> = [];
     const sockets: import("playwright-core").WebSocket[] = [];
     const inputs: Array<{ type: "input" | "submit"; pane_id: string; text: string; delivery?: "immediate" | "queue"; stop?: true }> = [];
     const pendingActions: Array<{ pane_id: string; pending_id: string; action: string }> = [];
@@ -201,14 +202,20 @@ try {
       sockets.push(socket);
       socket.on("framereceived", ({ payload }) => {
         const message = JSON.parse(String(payload));
-        if (message.type === "pty-data") painted.add(message.pane_id);
+        if (message.type === "pty-data") {
+          painted.add(message.pane_id);
+          paneFrames.push({ type: "pty-data", pane_id: message.pane_id });
+        }
         if (message.type === "input-ready") inputStates.set(message.pane_id, { ready: message.ready !== false, at: Date.now(), socket });
       });
       socket.on("framesent", ({ payload }) => {
         const { id: _receipt, ...message } = JSON.parse(String(payload));
         if (message.type === "input" || message.type === "submit") inputs.push(message);
         if (message.type === "pending-action") pendingActions.push(message);
-        if (message.type === "attach" || message.type === "detach") inputStates.set(message.pane_id, { ready: false, at: Date.now(), socket });
+        if (message.type === "attach" || message.type === "detach") {
+          inputStates.set(message.pane_id, { ready: false, at: Date.now(), socket });
+          paneFrames.push({ type: message.type, pane_id: message.pane_id });
+        }
       });
     });
     await page.goto(`${origin}/?pane=${encodeURIComponent(paneA)}`);
@@ -426,14 +433,27 @@ try {
     await agentRow(paneB).waitFor();
     assert.equal(await page.locator(".machine-group .machine-header").count(), 0, "the lone Host is drawn without its header");
     assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).count(), 1, "its + offers New workspace");
+    // the terminal marks its presented screen (data-pane-content) only in the Terminal view
+    await page.locator(".view-switch").getByRole("button", { name: "Terminal", exact: true }).click();
+    await page.locator(`.pane-frame.is-current[data-layout-pane="${paneA}"] .terminal-stack[data-pane-content]`).waitFor();
+    const leftA = paneFrames.length;
     await agentRow(paneB).locator(".agent-select").click();
     await agentRow(paneB).locator('.agent-select[aria-current="true"]').waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ovis:selection") ?? "null")),
       { machine_id: "local", pane_id: paneB }, "Agent selection retains its machine and pane target");
-    painted.delete(paneA);
     await agentRow(paneA).locator(".agent-select").click();
     await agentRow(paneA).locator('.agent-select[aria-current="true"]').waitFor();
-    await until(() => painted.has(paneA), "returning from Agents paints the current pane");
+    // A visited tab's pane may stay attached with its screen drawn (#1061), and a mirrored pane (no PTY host) sends no
+    // output for a screen that holds still (#5054): A's terminal must present its screen, and if it was detached on the
+    // way, it must be attached again and drawn after that attach.
+    await until(async () => {
+      const since = paneFrames.slice(leftA).filter((frame) => frame.pane_id === paneA).map((frame) => frame.type);
+      const detached = since.lastIndexOf("detach");
+      const attached = detached < 0 ? -1 : since.indexOf("attach", detached);
+      const drawn = detached < 0 || (attached >= 0 && since.includes("pty-data", attached));
+      return drawn && await page.locator(`.pane-frame.is-current[data-layout-pane="${paneA}"] .terminal-stack[data-pane-content]`).isVisible();
+    }, "returning from Agents paints the current pane");
+    await page.locator(".view-switch").getByRole("button", { name: "Chat", exact: true }).click();
     await workspaceHeader(workspaces[0]!).locator('.workspace-select[aria-current="true"]').waitFor();
 
     const cachedRoster = await (await context.request.get(`${origin}/api/machines`)).json() as { machines: Machine[] };
@@ -767,7 +787,7 @@ try {
 
     assert.equal(await page.locator(".sidebar").getByRole("button", { name: "Add PC", exact: true }).count(), 0, "the sidebar has no Add PC button");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Devices and PCs");
+    await openSettingsPage(page, "PCs & devices");
     await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Add a connection", exact: true }).click();
     const connectSheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
     await connectSheet.locator('.connect-tabs [data-tab="ssh"]').click();
@@ -2368,6 +2388,8 @@ try {
     await checkHeldDraftPaneSwitch(browser, origin, paneA, paneB);
 
     const touch = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    // a Custom bar: it keeps the Input line switch both ways (Lean and Basic show it only while the line is on)
+    await touch.addInitScript(() => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ keyBarItems: [{ type: "key", key: "Escape" }] })); });
     const touchPage = await touch.newPage();
     const touchEvidence = evidenceDirectory ? await watchBrowserEvidence(touch, touchPage, "touch-terminal-input") : undefined;
     csp.push(await watchCsp(touchPage));
@@ -2468,7 +2490,7 @@ try {
     await securedPage.keyboard.press("Escape");
     await securedPage.getByRole("dialog", { name: "Command palette", exact: true }).waitFor({ state: "hidden" });
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "PCs & devices");
     await openSettingsFolds(securedPage);
     const settingsSignOut = securedPage.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Sign out of this PC", exact: true });
     const signOutConfirm = securedPage.getByRole("alertdialog", { name: "Sign out of this browser?", exact: true });
@@ -2496,7 +2518,7 @@ try {
     await securedPage.reload();
     await securedPage.locator(".app-header.is-zoned").waitFor();
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "PCs & devices");
     await settingsSignOut.click();
     await signOutConfirm.getByRole("button", { name: "Sign out", exact: true }).click();
     await securedPage.getByTestId("token-gate").waitFor();

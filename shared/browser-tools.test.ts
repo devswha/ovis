@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { BROWSER_TOOL_SERVER, browserToolArgs, browserToolChoices, browserToolCommand, browserToolConfig, withBrowserToolArgs } from "./browser-tools.ts";
+import { BROWSER_TOOL_SERVER, browserToolArgs, browserToolChoices, browserToolCommand, browserToolConfig, withBrowserToolArgs, withBuiltInBrowserTool } from "./browser-tools.ts";
 
 describe("the browser tool chosen for an agent", () => {
   it("keeps only a known tool for an agent that takes one", () => {
@@ -55,5 +55,20 @@ describe("the built-in browser tool", () => {
     expect(browserToolCommand("ovis", "linux")).toEqual(["ovis-server", "browser-cdp", "--", "npx", "-y", "@playwright/mcp@0.0.86"]);
     expect(browserToolCommand("ovis", "darwin", { command: ["/Applications/Ovis.app/ovis-server", "browser-cdp"], url: "http://127.0.0.1:4321", tokenFile: "/s/claude-k.token" }))
       .toEqual(["/Applications/Ovis.app/ovis-server", "browser-cdp", "--endpoint", "http://127.0.0.1:4321", "--token-file", "/s/claude-k.token", "--", "npx", "-y", "@playwright/mcp@0.0.86"]);
+  });
+});
+
+describe("turning the built-in browser on", () => {
+  it("keeps a stored None instead of filling it with the built-in browser", () => {
+    const stored = browserToolChoices({ claude: "none", codex: "playwright" });
+    expect(withBuiltInBrowserTool(stored, true)).toEqual({ claude: "none", codex: "playwright", copilot: "ovis", omo: "ovis" });
+  });
+
+  it("gives every agent with no browser tool the built-in browser and keeps one chosen before", () => {
+    expect(withBuiltInBrowserTool({ codex: "playwright" }, true)).toEqual({ claude: "ovis", codex: "playwright", copilot: "ovis", omo: "ovis" });
+  });
+
+  it("changes nothing where agents have no way into the built-in browser", () => {
+    expect(withBuiltInBrowserTool({ codex: "playwright" }, false)).toEqual({ codex: "playwright" });
   });
 });

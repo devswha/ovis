@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HARNESS_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
+import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -110,7 +110,7 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     programs.clear(); connection.close(); serveRuntime(null); rmSync(dir, { recursive: true, force: true });
   });
   async function call(verb: string, args: object) {
-    const value = await lineCall(hub.address, { id: 1, contract: HARNESS_CONTRACT, token, verb, args }, 10_000);
+    const value = await lineCall(hub.address, { id: 1, contract: LEGACY_CONTRACT, token, verb, args }, 10_000);
     if (!isRecord(value)) throw new Error("invalid answer");
     return value;
   }
@@ -143,7 +143,11 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
       });
     } else expect(replayed()[0]?.sessionNew).not.toHaveProperty("configOptions");
     // Kimi Code reports `default` whatever mode the person saved: the child sets it before its first task
-    if (harness === "kimi") expect(replayed().slice(1, 3)).toEqual([{ setMode: "default" }, { prompt: expect.stringContaining("do the actions") }]);
+    if (harness === "kimi") {
+      // `start` answers once the task is sent: the agent writes its prompt line when it takes it, then asks its first card
+      await until(acp.forPane(session)!.client, "the task in the replay", () => replayed().some(row => "prompt" in row));
+      expect(replayed().slice(1, 3)).toEqual([{ setMode: "default" }, { prompt: expect.stringContaining("do the actions") }]);
+    }
     else expect(replayed().some(row => "setMode" in row)).toBe(false);
     expect(started.session.version).toBe(version.match(/\d+\.\d+\.\d+/)?.[0]);
     expect(acp.forPane(session)?.client.sessionMode).toBe(mode);
@@ -152,6 +156,32 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     await rejectEveryCard(session);
     expect(acp.forPane(session)?.client.sessionMode).toBe(mode);
     expect(replayed().filter(row => row.answered).map(row => [row.answered, row.answer.outcome.optionId])).toEqual([...asked, ...asked].map(id => [id, rejectOf(id)]));
+  });
+
+  // the contract script drivers/contract.test.ts runs over the terminal wire's recordings, here over this adapter's
+  it("gives the recorded tier, receipt, turn id, end and answer through fap/1", async () => {
+    const fap = async (verb: string, args: object) => {
+      const value = await lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 10_000);
+      if (!isRecord(value)) throw new Error("invalid answer");
+      return value as Record<string, any>;
+    };
+    const recorded = readFileSync(FIXTURE, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, any>);
+    const answer = recorded.filter(m => m.params?.update?.sessionUpdate === "agent_message_chunk").map(m => m.params.update.content?.text ?? "").join("");
+    const end = recorded.filter(m => typeof m.result?.stopReason === "string").at(-1)!.result.stopReason;
+    const opened = await fap("open", { harness, cwd: dir, task: "do the actions" });
+    expect(opened).toMatchObject({ kind: "session", session: { drive: "acp", tier: "A" }, receipt: { verb: "open", delivery: "confirmed" }, sent: { accepted: true } });
+    const session = opened.session.address, turn = opened.sent.turn_id;
+    const child = acp.forPane(session)!;
+    for (const _ of asked) {
+      expect(await fap("read", { session, what: "state", wait_s: 5 })).toMatchObject({ state: { state: "waiting_human" } });
+      const card = child.client.pending()[0]!;
+      expect(await child.client.answer(card.keeperId, card.options.find(option => option.kind === "reject_once")!.optionId)).toBe("won");
+    }
+    const result = await fap("read", { session, what: "result", turn, wait_s: 5 });
+    expect({ stop_reason: result.stop_reason, end_from: result.end_from, turn_end: result.turn_end, fidelity: result.fidelity, answer: result.final_message?.text ?? "" })
+      .toEqual({ stop_reason: end, end_from: "acp", turn_end: "strong", fidelity: "exact", answer: answer || "all asked" });
+    expect(await fap("interrupt", { session })).toMatchObject({ outcome: "already_ended", turn_id: turn });
+    expect(await fap("close", { session })).toMatchObject({ kind: "closed" });
   });
 
   it("takes no new task once the child reports a wider mode", async () => {

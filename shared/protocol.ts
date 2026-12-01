@@ -96,7 +96,13 @@ export type PaneContext = { used: number; window: number | null };
  * agent waits for (`permission`, `question`, `auth`), its message in its own words (never
  * translated), and how far it is, 0 to 100.
  */
-export type HerdrPane = PaneInfo & {
+/** Display hint only: a confirmed terminal send has not yet received an hc report. */
+export interface SidebarWorkHint { fap_working?: true }
+/** The core's own status and the source machine's epoch time when it last changed. */
+export interface CoreStatusTime { state: AgentStatus; status_ms: number }
+
+export type HerdrPane = PaneInfo & SidebarWorkHint & {
+  core_status_time?: CoreStatusTime;
   /** Latest verified Copilot UI activity sample, for badges only. */
   copilot_processing?: boolean;
   background_tasks?: number; background_wait?: true; plan?: PlanSummary; context?: PaneContext;
@@ -124,10 +130,14 @@ export type HerdrPane = PaneInfo & {
    */
   changed_at?: number;
 };
+/** This PC's core confirmed that programs stop at the last logout. */
+export interface LogoutWarning { linger_user: string | null }
+
 /** Missing finish fields on an older bridge mean no finish can be acknowledged here. */
 export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
   panes: HerdrPane[];
   workspaces: HerdrWorkspace[];
+  logout_warning?: LogoutWarning;
   /** Random per bridge start and observed herdr socket/marker replacement, independently per PC. */
   finish_epoch?: string;
   /**
@@ -443,6 +453,18 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *  GET    /api/pane/btw?pane_id=        -> OmpBtwHistory (the side conversations an OMP pane's session
  *         saved with /btw, newest first, under hard caps; `more` when a cap left some out; empty for any
  *         other pane or one without any)
+ *  POST   /api/pane/side-question { pane_id, question, thread? } -> SideQuestionAnswer (a side question, the chat's
+ *         `/btw`: asked of a copy of the pane's conversation (Claude Code, Codex, OmO), or through agy's own /btw; the
+ *         conversation itself is not changed. `thread`: a follow-up in the side conversation an answer named.
+ *         422 side_question_unsupported for an agent with no such way, 409 side_question_busy while too many are
+ *         asked at once, 410 side_question_gone for a thread thrown away)
+ *  POST   /api/pane/side-question/close { thread } -> { ok: true } (the card closed: its copy is thrown away)
+ *  GET    /api/pane/model?pane_id=      -> PaneModelState (shared/pane-model.ts: the models and reasoning efforts
+ *         the pane's agent offers and runs, read from it as data: an ACP child, a Codex on Ovis's own server, an
+ *         OmO terminal; 404 no_model_control for any other pane)
+ *  POST   /api/pane/model { pane_id, model } | { pane_id, effort } -> PaneModelChanged (one of the choices the
+ *         GET listed, else 400 invalid_model_choice; what the agent reports after it; 409 model_change_failed when
+ *         the agent refused it or did not answer)
  *  GET    /api/pane/plan?pane_id=       -> PanePlan (the plan the pane's Claude Code, Codex or OmO session
  *         keeps: its task list or checklist, read from the transcript; null when it keeps none)
  *  GET    /api/pane/files?pane_id=&q=&limit=  -> { files: string[] } (paths relative to the pane
@@ -905,6 +927,31 @@ export interface OmpBtwHistory {
   more: boolean;
 }
 
+/** POST /api/pane/side-question */
+export interface SideQuestionRequest {
+  pane_id: string;
+  question: string;
+  /** a follow-up in the side conversation an earlier answer named */
+  thread?: string;
+}
+
+/**
+ * The answer to a side question. `via`: `fork`, a copy of the conversation asked and thrown away; `agent`, the agent's
+ * own side question (agy's /btw); `summary`, a new conversation given a short summary of this one (agy when its
+ * terminal cannot take /btw now).
+ */
+export interface SideQuestionAnswer {
+  answer: string;
+  via: "fork" | "agent" | "summary";
+  /**
+   * the side conversation kept for follow-ups until the card closes, 30 minutes pass without a question, the server
+   * keeps more than eight (the one asked longest ago goes, its card open or not: its next follow-up is answered 410), or
+   * the server starts again; null where none is kept, the copy thrown away as soon as it answered. A client from before
+   * this field reads none.
+   */
+  thread?: string | null;
+}
+
 /** How far a pane's plan has got, for the sidebar: `current` names the step in progress. */
 /** The keeper's hold a person's Stop set on an ACP child, as the release route takes it back. */
 export interface AcpHold { child_id: string; generation: number }
@@ -1286,7 +1333,11 @@ export type ClientRole = "interact" | "observe";
 
 /** A pending message's outcome. `resumed`: replayed after a reconnect, only to the device and browser
  * (`receipt_resume_id`) that sent it, for its exact id; it settles a saved copy and never sends input. */
-export interface PendingRemoval { id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true }
+export interface PendingRemoval {
+  id: string; outcome: "sent" | "discarded" | "consumed" | "dismissed"; resumed?: true;
+  /** a message sent from the queue: the FAP turn it became and its receipt, as a message typed at once gets in `submit-result` */
+  turn_id?: string; receipt?: Record<string, unknown>;
+}
 
 /** A follow-up accepted by this bridge, scoped to the connection that submitted it. */
 export interface PendingMessage {
@@ -1323,6 +1374,11 @@ export type ClientMessage =
    * (the pane closed, or its screen could not be read 10 times in a row); at most 32 per connection
    * (`too_many_prompt_watches`). GET /api/pane/prompt stays authoritative. */
   | { type: "prompt-watch"; pane_id: string; enabled: boolean }
+  /**
+   * FAP's events on this connection (servers listing "fap-events"): every session's facts, never text, as the agent tool's
+   * stream gives them (docs/harness-contract.md). `after` is the last `{epoch, seq}` seen, for what was missed since.
+   */
+  | { type: "fap-events"; enabled: boolean; after?: { epoch: string; seq: number } }
   /** a pane another web bridge holds (`attach_held`): take herdr's attach slot from it, here, now */
   | { type: "take-over"; pane_id: string }
   /** `stop`: the composer's Stop (text a lone ESC). The bridge sends it in the pane's turn, after typing
@@ -1486,7 +1542,7 @@ export interface ClientConnectionTrace {
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3"
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events"
   | ServerBrowserFeature
   /** a person may take an agent's tab of that browser: `browser-control` and `browser-input` */
   | "browser-control";
@@ -1551,7 +1607,9 @@ export type ServerMessage =
    * `sending_at`: on an ok for a message this request typed (an immediate send, or one with
    * `typed_now`), the PC's clock (ISO 8601) before it typed anything, as a queued row's `sending_at`:
    * the message's turn is written after it on that clock. An older server never sends it. */
-  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string }
+  | { type: "submit-result"; id: number; pane_id: string; ok: boolean; pending?: PendingMessage; replayed?: true; typed_now?: true; sending_at?: string; code?: string; message?: string; draft?: string; box?: string;
+    /** a message typed now into an agent's terminal: its FAP turn and receipt (docs/harness-contract.md), absent elsewhere */
+    turn_id?: string; receipt?: Record<string, unknown> }
   | { type: "pending-result"; id: number; pane_id: string; pending_id: string; ok: boolean; code?: string; message?: string }
   /** ok once herdr accepted the inserted bytes (`pane.send_text` answered), never that the program
    * took or ran them; a refusal names why and nothing was typed, except `insert_failed`, whose bytes
@@ -1573,11 +1631,14 @@ export type ServerMessage =
   | { type: "secret-result"; id: number; pane_id: string; ok: boolean; code?: string }
   /** agent-status push for ANY pane, attached or not (server-side status collector) */
   | { type: "pane-status"; pane_id: string; agent_status: AgentStatus; finish_id?: number; finish_epoch?: string; /** a pane's running background tasks (OmO's, or a Claude Code pane's subagents and commands), when the frame is about them: it changes no status */ background_tasks?: number; /** every frame says it: absent, the pane does not wait on its turn's background work */ background_wait?: true; /** a pane's plan, when the frame is about it (null: it keeps none now); it changes no status */ plan?: PlanSummary | null; /** a pane's context, when the frame is about it (null: none reported now); it changes no status */ context?: PaneContext | null; /** the hub's time of this status change (HerdrPane.changed_at), when the frame changes the status */ changed_at?: number }
+    & SidebarWorkHint & { core_status_time?: CoreStatusTime }
   /** Native transcript invalidation for an interested attached pane; signature is opaque, not a REST ETag. Refetch the existing conversation endpoint. */
   | { type: "conversation-changed"; pane_id: string; signature: string }
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }
+  /** one line of the FAP events stream (`missed`, `event`, `heartbeat`, or a refusal), as its fap/1 envelope */
+  | { type: "fap"; line: Record<string, unknown> }
   /** a pane's process exited (pushed even when nobody is attached to it) */
   | { type: "pane-exited"; pane_id: string }
   /** session structure changed (pane created/closed): refetch /api/session */

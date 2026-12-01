@@ -1,8 +1,9 @@
 /**
  * `ovis-server browser-cdp --endpoint <url> --token-file <path> -- <command…>`: starts the browser MCP server an agent is
  * given for the desktop app's built-in browser (shared/browser-tools.ts) on that browser's endpoint. The token is read
- * from its file here and handed on in the environment only, PLAYWRIGHT_MCP_CDP_ENDPOINT carrying it in the endpoint's
- * path (app/electron/src/browserCdp.ts): a command line, which other processes of the PC can read, never holds it.
+ * from its file here and handed on in the environment only, as the Bearer header PLAYWRIGHT_MCP_CDP_HEADERS sends with
+ * every connection (app/electron/src/browserCdp.ts): neither a command line, which other processes of the PC can read,
+ * nor an address, which Playwright puts in its errors and so in the agent's transcript, ever holds it.
  * The server's answers pass through as they are, but for its `initialize` answer, which carries BROWSER_INSTRUCTIONS first.
  */
 import { readFileSync } from "node:fs";
@@ -50,7 +51,7 @@ export function cdpLaunch(argv: readonly string[]): { command: [string, ...strin
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) return "The Ovis built-in browser's token file does not hold a token.";
   return {
     command: [program, ...args],
-    env: { PLAYWRIGHT_MCP_CDP_ENDPOINT: `${endpoint}/${token}`, [BROWSER_CDP_ENV.url]: endpoint, [BROWSER_CDP_ENV.tokenFile]: tokenFile },
+    env: { PLAYWRIGHT_MCP_CDP_ENDPOINT: endpoint, PLAYWRIGHT_MCP_CDP_HEADERS: `Authorization: Bearer ${token}`, [BROWSER_CDP_ENV.url]: endpoint, [BROWSER_CDP_ENV.tokenFile]: tokenFile },
   };
 }
 

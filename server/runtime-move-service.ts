@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { HerdrRuntimeFacts, RuntimeName } from "../shared/machines.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot } from "../shared/herdr-api.generated.ts";
 import type { MovePlan, MovePlanResponse, MoveStatus, MoveStopAllOffer } from "../shared/runtime-move.ts";
-import { agentLaunch, builtInBrowserFor, withBrowserTool } from "./agent-launch.ts";
+import { agentLaunch, builtInBrowserFor, dropBuiltInBrowserLaunch, withBrowserTool } from "./agent-launch.ts";
 import { OVIS_AGENT_LAUNCH_LABEL } from "./agent-tools/launch.ts";
 import { freeAgentName } from "./agent-name.ts";
 import { agentPrompt, agentStart, HerdrError, layoutSetSplitRatio, paneGet, paneProcessInfo, paneRename, paneSendKeys, paneSplitForMove, sessionSnapshot, tabCreate, tabRename, workspaceCreate } from "./herdr/client.ts";
@@ -171,7 +171,11 @@ export async function coreDestination(stateDir: string, id: string): Promise<Mov
             ...(builtIn ? { browserDoor: { url: builtIn.url, tokenFile: builtIn.tokenFile } } : {}) }, socket);
           return;
         } catch (error) {
-          if (!(error instanceof HerdrError && error.code === "agent_pane_busy" && Date.now() < deadline)) throw error;
+          if (!(error instanceof HerdrError && error.code === "agent_pane_busy" && Date.now() < deadline)) {
+            // an agent that did not start takes no token with it
+            if (builtIn) dropBuiltInBrowserLaunch(builtIn.key);
+            throw error;
+          }
           await Bun.sleep(250);
         }
       }

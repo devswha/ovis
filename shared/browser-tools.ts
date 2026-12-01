@@ -1,5 +1,5 @@
 /**
- * The browser tool an agent Ovis starts may be given (Settings → Agents → Browser tool): an MCP server the agent
+ * An external browser tool an agent Ovis starts may be given (Settings → Browser → Browser tool): an MCP server the agent
  * runs itself, pinned to one version, whose browser keeps its profile only for the session (`--isolated`), so
  * none of the user's sign-ins goes with it. Ovis neither sees nor limits that browser.
  *
@@ -48,8 +48,9 @@ export const BROWSER_TOOL_IDS = [...Object.keys(BROWSER_TOOLS), BUILT_IN_BROWSER
 export const BROWSER_TOOL_AGENTS = ["claude", "codex", "copilot", "omo"] as const;
 export type BrowserToolAgent = (typeof BROWSER_TOOL_AGENTS)[number];
 export type McpArgsAgent = Exclude<BrowserToolAgent, "omo">;
-/** the shared setting `agentBrowserTools`: an agent that is absent gets none */
-export type BrowserToolChoices = Partial<Record<BrowserToolAgent, BrowserToolId>>;
+export type BrowserToolChoice = BrowserToolId | "none";
+/** An absent agent can receive a default; an explicit "none" cannot. */
+export type BrowserToolChoices = Partial<Record<BrowserToolAgent, BrowserToolChoice>>;
 
 /** the name the tool's MCP server has in the agent, so the user's own servers of the same tool keep theirs */
 export const BROWSER_TOOL_SERVER = "ovis-browser";
@@ -58,13 +59,13 @@ export const isBrowserToolAgent = (kind: string): kind is BrowserToolAgent => (B
 export const takesMcpArgs = (kind: string): kind is McpArgsAgent => isBrowserToolAgent(kind) && kind !== "omo";
 export const browserToolsFor = (agent: BrowserToolAgent): BrowserToolId[] => takesMcpArgs(agent) ? BROWSER_TOOL_IDS : [BUILT_IN_BROWSER_TOOL];
 
-/** the choices kept from a stored value: only a tool offered to an agent that takes one */
+/** the choices kept from a stored value: None or a tool offered to an agent that takes one */
 export function browserToolChoices(value: unknown): BrowserToolChoices {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
   const choices: BrowserToolChoices = {};
   for (const agent of BROWSER_TOOL_AGENTS) {
     const tool = (value as Record<string, unknown>)[agent];
-    if ((browserToolsFor(agent) as unknown[]).includes(tool)) choices[agent] = tool as BrowserToolId;
+    if (tool === "none" || (browserToolsFor(agent) as unknown[]).includes(tool)) choices[agent] = tool as BrowserToolChoice;
   }
   return choices;
 }
@@ -73,6 +74,18 @@ export function browserToolChoices(value: unknown): BrowserToolChoices {
 function npx(name: string, version: string, platform: string, ...args: string[]): [string, ...string[]] {
   const run: [string, ...string[]] = ["npx", "-y", `${name}@${version}`, ...args];
   return platform === "win32" ? ["cmd", "/c", ...run] : run;
+}
+
+/**
+ * The choices once the built-in browser is turned on: an agent with no browser tool yet gets the built-in browser, so a new
+ * one started from Ovis browses where the person watches; a tool chosen before is kept. Unchanged where agents have no way
+ * into the built-in browser (`offered` false: Windows, or not the desktop app).
+ */
+export function withBuiltInBrowserTool(choices: BrowserToolChoices, offered: boolean): BrowserToolChoices {
+  if (!offered) return choices;
+  const chosen: BrowserToolChoices = { ...choices };
+  for (const agent of BROWSER_TOOL_AGENTS) chosen[agent] ??= BUILT_IN_BROWSER_TOOL;
+  return chosen;
 }
 
 /**

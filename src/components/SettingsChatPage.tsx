@@ -1,23 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, AudioLines, Ban, Brain, ClipboardPaste, CornerDownLeft, ExternalLink as ExternalLinkIcon, FileClock, FilePen, Globe, Languages, Layers, ListCollapse, MessageSquareReply, Mic, MoveHorizontal, PanelRight, Plus, Send, Sparkles, TextCursorInput, WandSparkles, WrapText, X, type LucideIcon } from "lucide-react";
+import { AppWindow, AudioLines, Brain, ClipboardPaste, CornerDownLeft, FileClock, FilePen, Languages, Layers, ListCollapse, MessageSquareReply, Mic, MoveHorizontal, PanelRight, Plus, Send, Sparkles, TextCursorInput, WandSparkles, WrapText, X, type LucideIcon } from "lucide-react";
 
-import { WEB_LINK_TARGETS } from "../lib/webPanel.ts";
 import { FILE_OPEN_TARGETS } from "../lib/filePresentation.ts";
 import { CHAT_WIDTHS, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, enterSendsOn, useSettings, forgetPaneViews, type DictationLanguage, type VoiceButton } from "../lib/settings.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
 import { FilesPanelRow } from "./FilesPanelRow.tsx";
-import { LinkBrowserRow } from "./LinkBrowserRow.tsx";
 import { SettingsBare, Segmented, SettingsFold, SettingsGroup, SettingsRow, SettingsSelect, Toggle, useTouchPhone } from "./SettingsControls.tsx";
 import { fetchVoiceStatus, saveVoiceConfig } from "../lib/api.ts";
 import type { VoiceStatus } from "../../shared/voice.ts";
 import { dictationLocale, VOICE_CONFIG_EVENT } from "../lib/voice.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
-import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
-import { hasDesktopBrowser, inDesktopApp, useServerBrowserOffer } from "../lib/desktopBrowser.ts";
-import { CHROME_DOWNLOAD_POLL_MS, chromeDownload } from "../lib/serverBrowser.ts";
-import type { ChromeDownloadState } from "../../shared/protocol.ts";
-import { browserBlockedSites } from "../../shared/browser-policy.ts";
 
 function WrapPreview({ wrap }: { wrap: boolean }) {
   return <span className={wrap ? "settings-wrap-preview is-wrapped" : "settings-wrap-preview"}><code>{WRAP_PREVIEW_CODE}</code></span>;
@@ -27,8 +20,6 @@ const WRAP_PREVIEW_CODE = "const total = items.reduce(sum, 0);";
 export function ChatPage() {
   const { settings, update } = useSettings();
   // outside the desktop app, which lends its own built-in browser
-  const browserOffer = useServerBrowserOffer(inDesktopApp() ? null : "local");
-  const serverBrowser = browserOffer === "server-browser";
   const t = useT();
   const touch = useMediaQuery("(pointer: coarse)");
   const filePanelAvailable = useMediaQuery(FILE_PANEL_DOCK_QUERY);
@@ -105,22 +96,16 @@ export function ChatPage() {
         </div>}
       </SettingsGroup>
 
-      <SettingsGroup title={t("Files")} section="file-viewer">
-        {/* a narrow screen opens every file in a popup: the choice is left out there */}
-        {filePanelAvailable && <SettingsRow icon={PanelRight} label={t("Open files")} description={t("Where a file opens when you press its name in the chat, the terminal or Files; the viewer's header button then moves an open file. Beside the pane is for text and code on a wide window: pictures, PDFs and folders always open in a popup.")} wide reset={["fileOpen"]}>
+      {/* a narrow screen opens every file in a popup: the choice, the group's one row, is left out there */}
+      {filePanelAvailable && <SettingsGroup title={t("Files")} section="file-viewer">
+        <SettingsRow icon={PanelRight} label={t("Open files")} description={t("Where a file opens when you press its name in the chat, the terminal or Files; the viewer's header button then moves an open file. Beside the pane is for text and code on a wide window: pictures, PDFs and folders always open in a popup.")} wide reset={["fileOpen"]}>
           <Segmented label={t("Open files")} value={settings.fileOpen} onChange={(fileOpen) => update({ fileOpen })} options={FILE_OPEN_TARGETS.map((fileOpen) => ({ value: fileOpen, label: fileOpen === "panel" ? t("Beside the pane") : t("In a popup") }))} />
-        </SettingsRow>}
-        <SettingsRow icon={Globe} label={t("Web links")} description={t(filePanelAvailable ? "Where a web address opens when you click it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open beside the pane: any other site opens in a new tab." : "Where a web address opens when you press it; Shift-click opens it the other way. Only a page this PC serves, such as a dev server on localhost, can open in the app: any other site opens in a new tab.")} wide reset={["webLinks"]}>
-          <Segmented label={t("Web links")} value={settings.webLinks} onChange={(webLinks) => update({ webLinks })} options={WEB_LINK_TARGETS.map((webLinks) => ({ value: webLinks, label: webLinks === "panel" ? t(filePanelAvailable ? "Beside the pane" : "In the app") : t("In a new tab") }))} />
         </SettingsRow>
-        <LinkBrowserRow />
-        {(hasDesktopBrowser() || serverBrowser) && <BuiltInBrowserRows server={serverBrowser} />}
-        {!hasDesktopBrowser() && browserOffer === "server-browser-download" && <ChromeDownloadRow />}
-      </SettingsGroup>
+      </SettingsGroup>}
 
       <VoiceMain />
 
-      <SettingsFold kind="more" keys={["autoSendQueued", "wrapCode", "editTextFiles", "reopenFileOnReturn", "filesPanel", "reuseExternalLinkTab", ...(settings.voiceInput === "off" ? [] : ["voiceLanguage", "voiceEngine", "voicePolishChat", "voicePolishTerminal"] as const)]}>
+      <SettingsFold kind="more" keys={["autoSendQueued", "wrapCode", "editTextFiles", "reopenFileOnReturn", "filesPanel", ...(settings.voiceInput === "off" ? [] : ["voiceLanguage", "voiceEngine", "voicePolishChat", "voicePolishTerminal"] as const)]}>
         <SettingsGroup title={t("Composer")} section="composer-more">
           <SettingsRow icon={Send} label={t("Send queued messages automatically")} description={t("On every device, a message sent while the agent is working goes by itself when the agent finishes. When off, it waits until you press Send now.")} reset={["autoSendQueued"]}>
             <Toggle label={t("Send queued messages automatically")} checked={settings.autoSendQueued} onChange={(autoSendQueued) => update({ autoSendQueued })} />
@@ -137,85 +122,11 @@ export function ChatPage() {
             <Toggle label={t("Reopen files on return")} checked={settings.reopenFileOnReturn} onChange={(reopenFileOnReturn) => update({ reopenFileOnReturn })} />
           </SettingsRow>
           <FilesPanelRow />
-          {canReuseExternalLinkTab() && <SettingsRow icon={ExternalLinkIcon} label={t("Reuse tab for external links")} description={t("Links that open outside Ovis reuse one browser tab and do not open a new one each time.")} reset={["reuseExternalLinkTab"]}
-            condition={<span className="settings-condition">{t("The site in that tab can see and navigate this Ovis tab.")}</span>}>
-            <Toggle label={t("Reuse tab for external links")} checked={settings.reuseExternalLinkTab} onChange={(reuseExternalLinkTab) => update({ reuseExternalLinkTab })} />
-          </SettingsRow>}
         </SettingsGroup>
         <VoiceMore />
       </SettingsFold>
     </SettingsBare.Provider>
   );
-}
-
-/**
- * The desktop app's built-in browser (app/electron/src/browserTabs.ts), or, on a PC without the app, the browser its
- * server runs for its agents (`server`, server/browser-host/host.ts).
- */
-function BuiltInBrowserRows({ server }: { server: boolean }) {
-  const t = useT();
-  const { settings, update } = useSettings();
-  // what is typed in the blocked-sites box is kept when it goes away too (Settings closed with Escape before a blur);
-  // a box only replaced (the list saved, or reset to its default) has no edit of its own to keep
-  const update$ = useRef(update);
-  update$.current = update;
-  const holdBlockedBox = useCallback((box: HTMLTextAreaElement | null) => {
-    if (box === null) return;
-    return () => {
-      if (box.dataset["edited"] === "true") update$.current({ browserBlockedSites: browserBlockedSites(box.value.split("\n")) });
-    };
-  }, []);
-  return <>
-    <SettingsRow icon={AppWindow} label={t("Built-in browser")} description={server
-      ? t("This PC runs a browser without a window for the agents Ovis starts here, one you choose as an agent's browser tool: it signs in to nothing you use elsewhere, and keeps what you sign in to for the next agent.")
-      : t("Opens web pages in tabs inside this app: they are listed under Browser in the sidebar and open beside the pane. Its tabs are signed in to nothing you use elsewhere, and an agent's tabs keep cookies of their own.")} reset={["builtInBrowser"]}>
-      <Toggle label={t("Built-in browser")} checked={settings.builtInBrowser} onChange={(builtInBrowser) => update({ builtInBrowser })} />
-    </SettingsRow>
-    {settings.builtInBrowser && <SettingsRow icon={Ban} label={t("Blocked sites")} description={t("The built-in browser never loads these sites or their subdomains, in your tabs or an agent's. One site per line.")} wide reset={["browserBlockedSites"]}>
-      <textarea ref={holdBlockedBox} key={settings.browserBlockedSites.join("\n")} className="input settings-blocked-sites" rows={4} aria-label={t("Blocked sites")} placeholder="bank.example" defaultValue={settings.browserBlockedSites.join("\n")}
-        autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} onInput={(event) => { event.currentTarget.dataset["edited"] = "true"; }} onBlur={(event) => {
-          // what is kept, shown as kept: lines that are not a site are dropped from the box too
-          const kept = browserBlockedSites(event.currentTarget.value.split("\n"));
-          event.currentTarget.value = kept.join("\n");
-          delete event.currentTarget.dataset["edited"];
-          update({ browserBlockedSites: kept });
-        }} />
-    </SettingsRow>}
-  </>;
-}
-
-/**
- * A PC without Chrome or Edge, whose server would run its agents' browser (server/browser-host/download.ts): its owner
- * downloads Chrome for Testing for it here, once. When that is in, the PC lists its browser and the rows above take this
- * one's place.
- */
-function ChromeDownloadRow() {
-  const t = useT();
-  const [status, setStatus] = useState<ChromeDownloadState>({ state: "idle" });
-  const busy = status.state === "downloading" || status.state === "installing";
-  useEffect(() => {
-    let alive = true;
-    // a press made meanwhile has the newer word
-    void chromeDownload().then((next) => { if (alive) setStatus((current) => current.state === "idle" ? next : current); });
-    return () => { alive = false; };
-  }, []);
-  useEffect(() => {
-    if (!busy) return;
-    let alive = true;
-    const timer = setInterval(() => void chromeDownload().then((next) => { if (alive) setStatus(next); }), CHROME_DOWNLOAD_POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, [busy]);
-  const percent = status.state === "downloading" && status.total > 0 ? Math.floor(status.received / status.total * 100) : 0;
-  return <>
-    <SettingsRow icon={AppWindow} label={t("Built-in browser")} description={t("This PC has no Chrome or Edge for the browser Ovis runs for its agents. Ovis can download Chrome for Testing from Google for it, once (about 200 MB), apart from every browser you use.")}>
-      <button type="button" className="btn" disabled={busy} onClick={() => { setStatus({ state: "downloading", received: 0, total: 0 }); void chromeDownload(true).then(setStatus); }}>
-        {status.state === "downloading" ? t("Downloading {percent}%", { percent: String(percent) })
-          : status.state === "installing" ? t("Installing…")
-          : status.state === "failed" ? t("Try again") : t("Download Chrome")}
-      </button>
-    </SettingsRow>
-    {status.state === "failed" && status.error !== "" && <p className="settings-item settings-hint" role="alert">{status.error}</p>}
-  </>;
 }
 
 function languageName(names: Intl.DisplayNames | null, tag: string): string {

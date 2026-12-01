@@ -4,6 +4,7 @@ import {
   ANSI_RE,
   CARD_BODY_MAX,
   KEY,
+  SELECTED_RE,
   SOLID_RULE_RE,
   cleanLine,
   findLastIndex,
@@ -19,6 +20,7 @@ import {
   type ParsedPrompt,
   type PromptDraft,
 } from "./shared.ts";
+import { folderTrustPrompt, trustRows } from "./trust.ts";
 
 /**
  * Antigravity CLI's (`agy`) `ask_question` TUI (`third_party/jetski/cli/model/ask_question.go`):
@@ -61,8 +63,11 @@ export const AGY_ASK_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?\benter\s+(?:Submit
  *
  * On narrow panes (47 cols), `ctrl+g edit/expand command` can clip to `ctrl+g edit/expand`.
  */
-export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b)/i;
-const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)))+$/i;
+export const AGY_APPROVAL_HINT_RE = /↑\/↓\s+Navigate\b[\s\S]*?(?:\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b|\benter\s+(?:Confirm|Select)\b|\bf\s+full\s+diff\b)/i;
+// 1.5.19: a file creation or edit names `f full diff`; once the conversation holds an artifact, a command adds `ctrl+r Review`
+const AGY_APPROVAL_HINT_WHOLE_RE = /^↑\/↓\s+Navigate(?:\s*·\s*(?:tab\s+Amend|ctrl\+g\s+edit\/expand(?:\s+command)?|enter\s+(?:Confirm|Select)|f\s+full\s+diff|ctrl\+r\s+Review))+$/i;
+/** The tip a 1.5.19 file edit prints above its question: Antigravity's own key, not part of what is asked about. */
+const AGY_EDIT_TIP_RE = /^shift\+tab to auto-approve file edits$/u;
 const AGY_APPROVAL_COMMAND_HINT_RE = /\btab\s+Amend\b|\bctrl\+g\s+edit\/expand\b/i;
 
 const AGY_HIDDEN_LINES_RE = /^⋯\s*\(\d+\s+lines?\s+hidden\)$/u;
@@ -77,9 +82,9 @@ const AGY_FOOTER_RE = /^(?:esc to cancel {2,}| {20,})(?:[a-z][\w-]* · )?[\p{L}\
  * output, a shell's prompt after Antigravity exited among it: the question above is then an old one, and its keys
  * would go to whatever has the pane now.
  */
-function agyHintEndsScreen(lines: string[], hintIndex: number, hint: RegExp): boolean {
+function agyHintEndsScreen(lines: string[], hintIndex: number, hint: RegExp, rows?: number): boolean {
   // a narrow pane wraps the hint: its rows are the fewest from hintIndex on that hold all of it
-  const span = [1, 2, 3].find((rows) => hint.test(lines.slice(hintIndex, hintIndex + rows).join(" "))) ?? 1;
+  const span = rows ?? [1, 2, 3].find((count) => hint.test(lines.slice(hintIndex, hintIndex + count).join(" "))) ?? 1;
   const below = lines.slice(hintIndex + span).filter((line) => cleanLine(line) !== "");
   if (below.length === 0) return true;
   if (below.length !== 1) return false;
@@ -102,9 +107,11 @@ export function agyWriteInWaits(screen: string): boolean {
 
 /**
  * The open `Write-in...` editor: its `Your answer:` label (the nearest above the hint, however many rows a long answer
- * wraps onto) and its input rows, with the first row's `> ` taken off.
+ * wraps onto) and its input rows, with the first row's `> ` taken off. Antigravity 1.5.19 marks no row: the field is
+ * empty rows, or the answer indented two spaces on every row it wraps onto, and that indent is taken off instead.
+ * An answer of 1.5.19's that starts with `>` looks like 1.5.6's mark, so such a field has both readings.
  */
-function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; rows: string[] } | null {
+function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: number; readings: string[][] } | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const shown = lines.map(cleanLine).filter(Boolean);
   if (!shown.slice(-6).some((_, at, tail) => AGY_WRITE_IN_HINT_RE.test(tail.slice(at, at + 3).join(" ")))) return null;
@@ -114,13 +121,13 @@ function agyWriteInEditor(screen: string): { lines: string[]; answerIndex: numbe
   if (answerIndex < 0) return null;
   const rows = lines.slice(answerIndex + 1, hintIndex);
   while (rows.at(-1)?.match(/^ *$/)) rows.pop();
-  const first = rows[0];
-  if (first === undefined || !/^\s*>/.test(first)) return null;
-  rows[0] = first.replace(/^\s*> ?/, "");
+  const readings: string[][] = [];
+  if (rows[0] !== undefined && /^\s*>/.test(rows[0])) readings.push([rows[0].replace(/^\s*> ?/, ""), ...rows.slice(1)]);
+  if (rows.every((row) => /^ {2}\S/.test(row))) readings.push(rows.map((row) => row.slice(2)));
+  if (readings.length === 0) return null;
   // The last row can be padded with spaces. A row that wraps still carries its trailing text.
-  const last = rows.at(-1);
-  if (last !== undefined) rows[rows.length - 1] = last.replace(/ +$/, "");
-  return { lines, answerIndex, rows };
+  for (const reading of readings) if (reading.length) reading[reading.length - 1] = reading.at(-1)!.replace(/ +$/, "");
+  return { lines, answerIndex, readings };
 }
 
 /** The text a write-in types: Antigravity's one-line field takes each line break as a space (customSteps). */
@@ -132,17 +139,20 @@ export function agyCustomEditorMatches(screen: string, expected: ParsedPrompt, c
   if (!editor) return false;
   const draft = agyTypedWriteIn(answer);
   // A soft wrap can split a word or hide one separating space; whitespace within a row is still exact.
-  let positions = new Set([0]);
-  for (const [index, row] of editor.rows.entries()) {
-    const next = new Set<number>();
-    for (const at of positions) {
-      if (draft.startsWith(row, at)) next.add(at + row.length);
-      if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+  const reads = (rows: string[]): boolean => {
+    let positions = new Set([0]);
+    for (const [index, row] of rows.entries()) {
+      const next = new Set<number>();
+      for (const at of positions) {
+        if (draft.startsWith(row, at)) next.add(at + row.length);
+        if (index > 0 && draft[at] === " " && draft.startsWith(row, at + 1)) next.add(at + 1 + row.length);
+      }
+      if (next.size === 0) return false;
+      positions = next;
     }
-    if (next.size === 0) return false;
-    positions = next;
-  }
-  if (!partial && !positions.has(draft.length)) return false;
+    return partial || positions.has(draft.length);
+  };
+  if (!editor.readings.some(reads)) return false;
   const { lines, answerIndex } = editor;
   const syntheticHint = [
     "↑/↓ Navigate",
@@ -395,7 +405,9 @@ function readAgyApproval(screen: string): ParsedAgyApproval | null {
   const question = cleanLine(lines[questionIndex]!);
   if (!question.endsWith("?")) return null;
 
-  const rawBodyLines = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  const shownBody = lines.slice(headerIndex + 2, questionIndex).map(cleanLine).filter(Boolean);
+  // the edit dialog's tip stands right above its question; the same words inside a command stay in it
+  const rawBodyLines = title === "Pending edit" && AGY_EDIT_TIP_RE.test(shownBody.at(-1) ?? "") ? shownBody.slice(0, -1) : shownBody;
   if (rawBodyLines.length === 0) return null;
   // A command's own lines can draw a title over a rule: the header found is then inside the command, and the rows
   // above it (and any fold marker there) would be missing from the card. Only the dialog's one
@@ -464,6 +476,58 @@ export function parseAgyApproval(screen: string): ParsedPrompt | null {
   });
 }
 
+/**
+ * Antigravity's folder trust, drawn at start in a folder not yet trusted (1.5.6, 1.5.20):
+ *
+ *   Accessing workspace:
+ *
+ *   /home/user/project
+ *
+ *   Do you trust the contents of this project?
+ *
+ *   Antigravity CLI requires permission to read, edit, and execute files here.
+ *
+ *   > Yes, I trust this folder
+ *     No, exit
+ *
+ *     ↑/↓ Navigate · enter Confirm
+ *                                                              Gemini 4 Neon · high
+ *
+ * Its first start draws its color scheme and terms over the same hint: only the folder's header and question make
+ * it the trust.
+ */
+const AGY_TRUST_HINT_RE = /^↑\/↓\s+Navigate\s*·\s*enter\s+Confirm$/i;
+const AGY_TRUST_QUESTION_RE = /^Do you trust\b/i;
+
+export function parseAgyTrust(screen: string): ParsedPrompt | null {
+  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
+  const hintIndex = findLastIndex(lines, (line) => /^↑\/↓\s+Navigate\b/i.test(cleanLine(line)));
+  // the whole hint, on one row or wrapped onto a second, at a space or inside a word
+  const [first, second] = [cleanLine(lines[hintIndex] ?? ""), cleanLine(lines[hintIndex + 1] ?? "")];
+  const hintRows = AGY_TRUST_HINT_RE.test(first) ? 1 : [" ", ""].some((glue) => AGY_TRUST_HINT_RE.test(`${first}${glue}${second}`)) ? 2 : 0;
+  if (hintIndex < 0 || hintRows === 0 || !agyHintEndsScreen(lines, hintIndex, AGY_TRUST_HINT_RE, hintRows)) return null;
+  let end = hintIndex - 1;
+  while (end >= 0 && !cleanLine(lines[end]!)) end -= 1;
+  let start = end;
+  while (start > 0 && cleanLine(lines[start - 1]!)) start -= 1;
+  const rows = lines.slice(start, end + 1).map(cleanLine);
+  const named = trustRows(rows.map((row) => row.replace(SELECTED_RE, "")));
+  const selectedIndex = rows.findIndex((row) => SELECTED_RE.test(row));
+  if (named === null || selectedIndex < 0 || rows.filter((row) => SELECTED_RE.test(row)).length !== 1) return null;
+
+  // the question, on as many rows as the pane wraps it onto
+  const questionIndex = findLastIndex(lines.slice(0, start), (line) => AGY_TRUST_QUESTION_RE.test(cleanLine(line)));
+  let questionEnd = questionIndex;
+  while (questionEnd >= 0 && questionEnd + 1 < start && cleanLine(lines[questionEnd + 1]!)) questionEnd += 1;
+  const headerIndex = findLastIndex(lines.slice(0, Math.max(0, questionIndex)), (line) => cleanLine(line) === "Accessing workspace:");
+  if (questionIndex < 0 || headerIndex < 0 || !cleanLine(lines[questionEnd]!).endsWith("?")) return null;
+  // a long path wraps with nothing marking where, so its rows stay rows
+  const folder = lines.slice(headerIndex + 1, questionIndex).map(cleanLine).filter(Boolean).join("\n");
+  const note = joinWrapped(lines.slice(questionEnd + 1, start), screenWidth(lines));
+  if (!folder || !note) return null;
+  return folderTrustPrompt("agy", "agy-trust", { folder, note, ...named, selectedIndex });
+}
+
 export const readers: readonly DialogReader[] = [{
   id: "agy-question",
   agents: ["agy"],
@@ -481,5 +545,14 @@ export const readers: readonly DialogReader[] = [{
   list: "none",
   parse(screen) {
     return parseAgyApproval(screen);
+  },
+}, {
+  id: "agy-trust",
+  agents: ["agy"],
+  priority: 10,
+  reread: "before-commit",
+  list: "none",
+  parse(screen) {
+    return parseAgyTrust(screen);
   },
 }];

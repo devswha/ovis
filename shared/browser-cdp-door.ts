@@ -10,7 +10,7 @@
  * restarts keeps the endpoint it was given (shared/browser-tools.ts BROWSER_CDP_ENV).
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
@@ -63,6 +63,8 @@ export interface CdpBack {
   pages(grant: AgentGrant): Promise<CdpPage[]>;
   /** a request of `grant` came in: a pane moved since, its tabs follow its token */
   seen?(grant: AgentGrant): void;
+  /** a token was taken back: the tabs of every launch `alive` says no longer holds one close */
+  revoked?(alive: (grant: string) => boolean): void;
 }
 
 /** the launch whose token file holds `token` and the pane beside it, read now */
@@ -98,7 +100,8 @@ export function tokenOwner(tokensDir: string, token: string): AgentGrant | null 
 
 /**
  * The panes whose agents hold a token now, with the agent the token was issued for (its key's `<kind>-` prefix,
- * server/agent-launch.ts): Settings tells by them whether a running agent got this browser.
+ * server/agent-launch.ts; empty for a key issued without one): the right panel and Settings tell by them whether a
+ * running agent got this browser.
  */
 export function grantedPanes(tokensDir: string): { pane: string; kind: string }[] {
   let names: string[];
@@ -110,8 +113,8 @@ export function grantedPanes(tokensDir: string): { pane: string; kind: string }[
   const granted = new Map<string, { pane: string; kind: string }>();
   for (const name of names) {
     const key = BROWSER_OWNER_FILE.exec(name)?.[1];
-    const kind = key === undefined ? undefined : /^([a-z0-9-]+)-[0-9a-f]{32}$/.exec(key)?.[1];
-    if (kind === undefined || !names.includes(`${key}.token`)) continue;
+    if (key === undefined || !names.includes(`${key}.token`)) continue;
+    const kind = /^([a-z0-9-]+)-[0-9a-f]{32}$/.exec(key)?.[1] ?? "";
     try {
       const pane = readFileSync(join(tokensDir, name), "utf8").trim();
       if (/^[A-Za-z0-9_-]{1,120}$/.test(pane)) granted.set(pane, { pane, kind });
@@ -184,6 +187,8 @@ class WsConnection {
       const opcode = first & 15;
       if (opcode === 8) return this.close();
       if (opcode === 9) {
+        // a control frame carries at most 125 bytes
+        if (body.length > 125) return this.close();
         this.socket.write(Buffer.concat([Buffer.from([0x8a, body.length]), body.subarray(0, 125)]));
         continue;
       }
@@ -205,7 +210,9 @@ const TAKEN_BACK = "This agent's token for the Ovis browser was taken back.";
 export class CdpDoor {
   private server: Server | null = null;
   private port = 0;
-  private clients = new Set<{ ws: WsConnection; session: CdpSession }>();
+  private clients = new Set<{ ws: WsConnection; session: CdpSession; still: () => boolean }>();
+  /** the token folder watched while the endpoint is open: a token taken back ends its connections at once */
+  private tokensWatch: FSWatcher | null = null;
 
   /** `back` is null while the browser is off: the endpoint answers nothing then */
   constructor(private back: () => CdpBack | null, private tokensDir: string, private portFile: string) {}
@@ -235,6 +242,9 @@ export class CdpDoor {
     });
     const server = before === 0 ? await listen(0) : await listen(before).catch(() => listen(0));
     this.server = server;
+    mkdirSync(this.tokensDir, { recursive: true, mode: 0o700 });
+    this.tokensWatch = watch(this.tokensDir, () => this.dropRevoked());
+    this.tokensWatch.on("error", () => {});
     this.port = (server.address() as { port: number }).port;
     writeFileSync(this.portFile, `${JSON.stringify({ port: this.port })}\n`, { mode: 0o600 });
     chmodSync(this.portFile, 0o600);
@@ -247,6 +257,8 @@ export class CdpDoor {
   stop(keep = false): void {
     this.server?.close();
     this.server = null;
+    this.tokensWatch?.close();
+    this.tokensWatch = null;
     for (const { ws } of this.clients) ws.close();
     this.clients.clear();
     if (keep) return;
@@ -256,7 +268,11 @@ export class CdpDoor {
     } catch {}
   }
 
-  /** CDP's discovery: /json/version and /json/list, under the token's path or with the token as a Bearer header */
+  /**
+   * CDP's discovery: /json/version and /json/list, under the token's path or with the token as a Bearer header. A client
+   * that names its token in a header is given an address without it, so it is never in a URL the client may print
+   * (Playwright puts the address in its errors, which an agent reads into its transcript).
+   */
   private async answerHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const found = this.check(request);
     const json = /^(?:\/[A-Za-z0-9_-]{32,256})?\/json(\/version|\/list)?\/?$/.exec(request.url ?? "");
@@ -265,12 +281,12 @@ export class CdpDoor {
       response.writeHead(404).end();
       return;
     }
-    const { owner, token } = found;
+    const { owner, token, inPath } = found;
     try {
       let body: object;
       if (json[1] === "/version") {
         const { product, userAgent, jsVersion } = await back.version();
-        body = { Browser: product, "Protocol-Version": "1.3", "User-Agent": userAgent, "V8-Version": jsVersion, webSocketDebuggerUrl: `ws://127.0.0.1:${this.port}/devtools/browser/${token}` };
+        body = { Browser: product, "Protocol-Version": "1.3", "User-Agent": userAgent, "V8-Version": jsVersion, webSocketDebuggerUrl: `ws://127.0.0.1:${this.port}/devtools/browser${inPath ? `/${token}` : ""}` };
       } else {
         body = (await back.pages(owner)).map((page) => ({ ...page, type: "page" }));
       }
@@ -281,14 +297,15 @@ export class CdpDoor {
   }
 
   /** the launch a request is for: no Origin (no web page), our own Host, and a launch's token in its path or as a Bearer header */
-  private check(request: IncomingMessage): { owner: AgentGrant; token: string } | null {
+  private check(request: IncomingMessage): { owner: AgentGrant; token: string; inPath: boolean } | null {
     if (request.headers.origin !== undefined) return null;
     if (request.headers.host !== `127.0.0.1:${this.port}` && request.headers.host !== `localhost:${this.port}`) return null;
-    const token = /^\/(?:devtools\/browser\/)?([A-Za-z0-9_-]{32,256})(?:\/|$)/.exec(request.url ?? "")?.[1] ?? /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.authorization ?? "")?.[1];
+    const inPath = /^\/(?:devtools\/browser\/)?([A-Za-z0-9_-]{32,256})(?:\/|$)/.exec(request.url ?? "")?.[1];
+    const token = inPath ?? /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(request.headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : tokenOwner(this.tokensDir, token);
     if (owner === null) return null;
     this.back()?.seen?.(owner);
-    return { owner, token: token! };
+    return { owner, token: token!, inPath: inPath !== undefined };
   }
 
   private upgrade(request: IncomingMessage, socket: Duplex): void {
@@ -302,13 +319,28 @@ export class CdpDoor {
     const { owner, token } = found;
     const accept = createHash("sha1").update(key + WS_GUID).digest("base64");
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    const still = () => tokenOwner(this.tokensDir, token)?.grant === owner.grant;
+    // read again on every message: its own file only, as a token taken back is its file removed
+    const still = () => {
+      try {
+        const held = Buffer.from(readFileSync(join(this.tokensDir, `${owner.grant}.token`), "utf8").trim()), given = Buffer.from(token);
+        return held.length === given.length && timingSafeEqual(held, given) && existsSync(join(this.tokensDir, `${owner.grant}.pane`));
+      } catch {
+        return false;
+      }
+    };
     const entry = {
       ws: new WsConnection(socket, (text) => void this.message(entry, text, still), () => { entry.session.dispose(); this.clients.delete(entry); }),
       session: undefined as unknown as CdpSession,
+      still,
     };
     entry.session = back.open(owner, (message) => entry.ws.send(JSON.stringify(message)));
     this.clients.add(entry);
+  }
+
+  /** a token taken back ends its connections, and its launch's tabs close, making room for the next agent's */
+  private dropRevoked(): void {
+    for (const entry of [...this.clients]) if (!entry.still()) entry.ws.close();
+    this.back()?.revoked?.((grant) => existsSync(join(this.tokensDir, `${grant}.token`)));
   }
 
   private async message(entry: { ws: WsConnection; session: CdpSession }, text: string, still: () => boolean): Promise<void> {
@@ -319,7 +351,8 @@ export class CdpDoor {
       return;
     }
     // any JSON value parses: `null` or a number is no command
-    if (typeof command !== "object" || command === null || typeof command.id !== "number" || typeof command.method !== "string") return;
+    if (typeof command !== "object" || command === null || typeof command.id !== "number" || typeof command.method !== "string"
+      || (command.params !== undefined && (typeof command.params !== "object" || command.params === null)) || (command.sessionId !== undefined && typeof command.sessionId !== "string")) return;
     const reply = (body: object) => entry.ws.send(JSON.stringify({ id: command.id, ...(command.sessionId ? { sessionId: command.sessionId } : {}), ...body }));
     if (!still()) {
       reply({ error: { code: -32000, message: TAKEN_BACK } });
