@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ChromePipe, chromeProgram } from "./chrome.ts";
-import { processRows, treeMemory } from "./host.ts";
+import { processRows, processTreeMemory, treeMemory } from "./host.ts";
 
 /** where each system keeps Chrome or Edge, as a server finds the one its PC has (chrome.ts chromeProgram) */
 describe("the Chrome or Edge a server finds on its PC", () => {
@@ -38,6 +41,24 @@ describe("the Chrome or Edge a server finds on its PC", () => {
 });
 
 describe("the memory of a browser's processes", () => {
+  it("sums a Linux tree in kB as /proc tells it, whatever the kernel's page size", async () => {
+    const proc = mkdtempSync(join(tmpdir(), "ovis-proc-"));
+    try {
+      const status = (pid: number, parent: number, rss: string | null) => {
+        mkdirSync(join(proc, String(pid)));
+        writeFileSync(join(proc, String(pid), "status"), `Name:\tchrome\nPid:\t${pid}\nPPid:\t${parent}\n${rss === null ? "" : `VmRSS:\t${rss} kB\n`}`);
+      };
+      status(100, 1, "4096");
+      status(101, 100, "1024");
+      // a kernel thread under it has none
+      status(102, 101, null);
+      status(200, 1, "999");
+      expect(await processTreeMemory(100, "linux", proc)).toBe(5120 * 1024);
+    } finally {
+      rmSync(proc, { recursive: true, force: true });
+    }
+  });
+
   it("sums the browser and every process below it, from a Mac's ps (KiB) or Windows' list (bytes)", () => {
     const ps = "  100     1  1000\n  101   100   500\n  102   101   250\n  200     1  9999\n";
     expect(treeMemory(100, processRows(ps, 1024))).toBe(1750 * 1024);

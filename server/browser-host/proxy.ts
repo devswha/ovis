@@ -21,6 +21,19 @@ export interface ProxyRules {
 
 const resolveAll = async (host: string): Promise<string[]> => (await lookup(host, { all: true, verbatim: true })).map(({ address }) => address);
 
+/** whether one of `addresses` at `port` is an Ovis server saved by its name (a PC added by its tailnet name), as that name resolves now */
+async function namedOvis(addresses: readonly string[], port: number, policy: BrowserPolicy, resolve: (host: string) => Promise<string[]>): Promise<boolean> {
+  const wanted = new Set(addresses.map(hostForm));
+  for (const server of policy.ovis) {
+    const name = canonicalHost(server.host);
+    if (server.port !== port || machineHost(name) === "localhost" || isIP(name.replace(/^\[|\]$/g, "")) !== 0) continue;
+    // a name that does not resolve now is reached by no address
+    const at = await resolve(name).catch(() => []);
+    if (at.some((each) => wanted.has(hostForm(each)))) return true;
+  }
+  return false;
+}
+
 /** where a request for `address` may connect: the address checked and its port, or why it may not */
 export async function reach(address: string, rules: ProxyRules): Promise<{ host: string; port: number } | BrowserRefusal> {
   const decision = decide(address, rules.policy());
@@ -29,12 +42,13 @@ export async function reach(address: string, rules: ProxyRules): Promise<{ host:
   const host = canonicalHost(url.hostname), port = urlPort(url);
   if (rules.ownAddresses().includes(host)) return "ovis";
   const bare = host.replace(/^\[|\]$/g, "");
-  if (isIP(bare) !== 0) return { host: bare, port };
+  const resolve = rules.resolve ?? resolveAll;
+  if (isIP(bare) !== 0) return await namedOvis([bare], port, rules.policy(), resolve) ? "ovis" : { host: bare, port };
   // a loopback name is decided by the policy (a dev server is reached under it), and is this PC's alone
   if (machineHost(host) === "localhost") return { host: "127.0.0.1", port };
   let resolved: string[];
   try {
-    resolved = await (rules.resolve ?? resolveAll)(bare);
+    resolved = await resolve(bare);
   } catch {
     return "invalid";
   }
@@ -42,7 +56,7 @@ export async function reach(address: string, rules: ProxyRules): Promise<{ host:
   const own = new Set(rules.ownAddresses());
   const policy = rules.policy();
   if (resolved.length === 0) return "invalid";
-  if (resolved.some((each) => own.has(hostForm(each)) || ovisAt(hostForm(each), port, policy))) return "ovis";
+  if (resolved.some((each) => own.has(hostForm(each)) || ovisAt(hostForm(each), port, policy)) || await namedOvis(resolved, port, policy, resolve)) return "ovis";
   if (!decide(address, policy).allowed) return "blocked";
   return { host: resolved[0]!, port };
 }
@@ -114,6 +128,8 @@ export class PolicyProxy {
       response.writeHead(403, { "content-type": "text/plain" }).end(`Ovis does not load this address (${reached}).`);
       return;
     }
+    // the browser gave up on it while its address was looked up
+    if (response.destroyed) return;
     const url = new URL(address);
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(request.headers)) if (value !== undefined && !HOP.has(name)) headers[name] = value;
@@ -124,6 +140,9 @@ export class PolicyProxy {
       answer.pipe(response);
     });
     upstream.on("error", () => { if (!response.headersSent) response.writeHead(502).end(); else response.destroy(); });
+    // ended with the proxy, and when the browser gives up on it before it is answered whole (a site that never answers)
+    upstream.on("socket", (socket) => this.hold(socket));
+    response.once("close", () => { if (!response.writableFinished) upstream.destroy(); });
     request.pipe(upstream);
   }
 }

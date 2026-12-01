@@ -125,13 +125,16 @@ export function processRows(table: string, unit: number): ProcessRow[] {
   });
 }
 
+/** each process's parent and resident memory from its `status`, which counts it in kB whatever the kernel's page size */
 function linuxRows(proc: string): ProcessRow[] {
   return readdirSync(proc).flatMap((name): ProcessRow[] => {
     if (!/^\d+$/.test(name)) return [];
     try {
-      const stat = readFileSync(join(proc, name, "stat"), "utf8");
-      const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-      return [[Number(name), parent, Number(readFileSync(join(proc, name, "statm"), "utf8").split(" ")[1]) * 4096]];
+      const status = readFileSync(join(proc, name, "status"), "utf8");
+      const parent = Number(/^PPid:\s+(\d+)/m.exec(status)?.[1]);
+      // a kernel thread has no resident memory of its own
+      const kib = Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0);
+      return Number.isSafeInteger(parent) ? [[Number(name), parent, kib * 1024]] : [];
     } catch {
       return [];
     }
@@ -260,8 +263,28 @@ class Running {
   /** a tab is a launch's: its connections are told, and attached where they asked to be */
   /** tab creations, one at a time: each is held to the limits only once the one before it has its tab */
   private creations: Promise<unknown> = Promise.resolve();
-  oneAtATime<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.creations.then(work);
+  /** the launch whose tab is being made now: that tab counts against the limits before the browser has it */
+  private making: string | null = null;
+
+  /** whether `grant`'s launch may have one more tab, a popup of its pages included */
+  roomFor(grant: string): boolean {
+    return this.pagesOf(grant).length + (this.making === grant ? 1 : 0) < MAX_AGENT_TABS && this.owners.size + (this.making === null ? 0 : 1) < MAX_TABS;
+  }
+
+  /** a new tab of `grant`'s launch, made by `make` once the one made before it is there and while there is room */
+  makeTab(grant: string, make: () => Promise<string>): Promise<string> {
+    const next = this.creations.then(async () => {
+      if (!this.roomFor(grant)) throw refused("You have the most tabs there may be: close one first.");
+      this.making = grant;
+      try {
+        const targetId = await make();
+        this.making = null;
+        await this.adopt(targetId, grant);
+        return targetId;
+      } finally {
+        this.making = null;
+      }
+    });
     this.creations = next.catch(() => {});
     return next;
   }
@@ -313,7 +336,7 @@ class Running {
         // a popup of a launch's tab is that launch's, within its limits
         const opener = info.openerId === undefined ? undefined : this.owners.get(info.openerId);
         if (message.method === "Target.targetCreated" && info.type === "page" && opener !== undefined) {
-          if (this.pagesOf(opener).length >= MAX_AGENT_TABS || this.owners.size >= MAX_TABS) void this.pipe.send("Target.closeTarget", { targetId: info.targetId }).catch(() => {});
+          if (!this.roomFor(opener)) void this.pipe.send("Target.closeTarget", { targetId: info.targetId }).catch(() => {});
           else void this.adopt(info.targetId, opener).catch(() => {});
         }
         return;
@@ -599,12 +622,8 @@ class Client implements CdpSession {
         const url = typeof params["url"] === "string" && params["url"] !== "" ? params["url"] : "about:blank";
         if (params["browserContextId"] !== undefined) throw refused("The Ovis browser has one profile: open the tab without a browser context.");
         if (url !== "about:blank" && !decide(url, running.policy()).allowed) throw refused("That address is blocked or is not a web address.");
-        return running.oneAtATime(async () => {
-          if (running.pagesOf(this.grant.grant).length >= MAX_AGENT_TABS || running.owners.size >= MAX_TABS) throw refused("You have the most tabs there may be: close one first.");
-          const { targetId } = await running.pipe.send("Target.createTarget", { url, ...(params["background"] === true ? { background: true } : {}) }) as { targetId: string };
-          await running.adopt(targetId, this.grant.grant);
-          return { targetId };
-        });
+        const targetId = await running.makeTab(this.grant.grant, async () => (await running.pipe.send("Target.createTarget", { url, ...(params["background"] === true ? { background: true } : {}) }) as { targetId: string }).targetId);
+        return { targetId };
       }
       case "Target.closeTarget":
         this.own(running, params["targetId"]);
@@ -944,7 +963,7 @@ export class ServerBrowser {
   private async launch(): Promise<Running> {
     await this.closing;
     const program = this.options.program();
-    if (program === null) throw refused("This PC has no Chrome or Edge for the Ovis browser: download Chrome for Testing in Ovis's Settings, under Chat.");
+    if (program === null) throw refused("This PC has no Chrome or Edge for the Ovis browser: download Chrome for Testing in Ovis's Settings, under Browser.");
     const profile = join(this.options.dir, "profile");
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     let ports: number[] = [];
@@ -978,8 +997,15 @@ export class ServerBrowser {
       this.ended(running);
       if (this.running !== null) void this.running.then((current) => { if (current === running) this.running = null; }, () => {});
     });
-    await pipe.send("Target.setDiscoverTargets", { discover: true });
-    await pipe.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });
+    try {
+      await pipe.send("Target.setDiscoverTargets", { discover: true });
+      await pipe.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });
+    } catch (error) {
+      // a browser that would not be set up goes (its proxy with it), and the profile is free once its process ended
+      pipe.close();
+      await pipe.exited;
+      throw error;
+    }
     this.current = running;
     return running;
   }
