@@ -1,10 +1,59 @@
-import { expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "./herdr/client.ts";
 import { ompTranscriptPath } from "./conversation.ts";
-import { ompHeldOpen, ompPaneRoute, ompRouteTranscript } from "./omp.ts";
+import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, type OmpRoute } from "./omp.ts";
+import { windowsOmpHeld } from "./omp-windows.ts";
+
+describe("Windows omp ownership", () => {
+  let root: string, dir: string, route: OmpRoute;
+  const owner = { pid: process.pid + 1, started: 1n };
+  const peer = { pid: process.pid + 2, started: 2n };
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "omp-rm-")));
+    dir = join(root, "store");
+    mkdirSync(dir);
+    route = { pids: [owner.pid, peer.pid], askedAt: Date.now(), environOf: () => undefined, launchDir: null,
+      layout: { sessions: dir, terminalSessions: root, depth: 1 } };
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  function transcript(name: string, cwd = root): string {
+    const path = join(dir, `${name}.jsonl`);
+    writeFileSync(path, JSON.stringify({ type: "session", cwd }));
+    return path;
+  }
+  async function bound(holders: NonNullable<Parameters<typeof windowsOmpHeld>[1]>) {
+    return ompRouteTranscript(await windowsOmpHeld(route, holders), root);
+  }
+  it("rejects a transcript shared with a foreign holder, but permits the bridge's own handle", async () => {
+    const file = transcript("shared");
+    const shared = (pid: number) => bound(() => [owner, { pid, started: 3n }]);
+    expect(await shared(process.pid)).toBe(file);
+    expect(await shared(process.pid + 3)).toBeNull();
+  });
+  it("rejects two held sessions across pane PIDs even when only one header matches the cwd", async () => {
+    const mine = transcript("mine"), other = transcript("other", dir);
+    expect(await bound(paths => [...(paths.includes(mine) ? [owner] : []), ...(paths.includes(other) ? [peer] : [])])).toBeNull();
+  });
+  it("refuses a second file acquired while the first file is being rechecked", async () => {
+    const mine = transcript("mine"), other = transcript("other");
+    let visits = 0;
+    expect(await bound(paths => {
+      if (paths.length === 1 && paths[0] === mine) visits++;
+      return paths.includes(mine) || (visits >= 2 && paths.includes(other)) ? [owner] : [];
+    })).toBeNull();
+  });
+  it("finds a held recent file in an over-cap store without binding a held file outside the newest 1024", async () => {
+    const old = transcript("old");
+    utimesSync(old, 1, 1);
+    for (let i = 0; i < 1023; i++) transcript(`filler-${i}`);
+    const recent = transcript("recent");
+    expect(await bound(paths => paths.includes(recent) ? [owner] : [])).toBe(recent);
+    expect(await bound(paths => paths.includes(old) ? [owner] : [])).toBeNull();
+  });
+});
 
 it("binds only the JSONL held by the Windows pane's own omp, never its newer same-cwd sibling", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omp-win-")));

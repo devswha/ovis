@@ -4,9 +4,9 @@ import { setImmediate } from "node:timers/promises";
 import { windowsFileUsers } from "./windows-restart-manager.ts";
 import type { OmpRoute } from "./omp.ts";
 
-/** An oversized or partly unread store is not a complete set of candidate transcripts. */
+/** Recency bounds where RM looks; it never identifies a holder. Don't use a partial directory walk. */
 function candidates({ sessions, depth }: OmpRoute["layout"]): string[] | null {
-  const files: string[] = [];
+  const files: { path: string; mtime: number }[] = [];
   let entries = 0;
   function walk(path: string, levels: number): boolean {
     const dir = opendirSync(path);
@@ -15,14 +15,16 @@ function candidates({ sessions, depth }: OmpRoute["layout"]): string[] | null {
         if (++entries > 8192) return false;
         if (levels > 1 && entry.isDirectory() && !walk(join(path, entry.name), levels - 1)) return false;
         if (levels === 1 && entry.isFile() && entry.name.endsWith(".jsonl")) {
-          if (files.length >= 1024) return false;
-          files.push(join(path, entry.name));
+          const file = join(path, entry.name);
+          const stat = lstatSync(file);
+          if (stat.isFile()) files.push({ path: file, mtime: stat.mtimeMs });
         }
       }
       return true;
     } finally { dir.closeSync(); }
   }
-  return walk(realpathSync(sessions), depth) ? files : null;
+  if (!walk(realpathSync(sessions), depth)) return null;
+  return files.sort((a, b) => b.mtime - a.mtime || (a.path < b.path ? -1 : 1)).slice(0, 1024).map(file => file.path);
 }
 
 function fileId(path: string): string | null {
@@ -31,24 +33,25 @@ function fileId(path: string): string | null {
 }
 
 /**
- * One RM session tests the whole store. Its answer is a union, so split only positive batches
- * until a single file names its holder. No directory, mtime, or batch alone identifies a session.
+ * RM reports a union, so split only positive batches until a single file names its holders.
+ * Start with recent candidates; once a file is found one negative batch must exclude every other.
  * RM's start time is in 100ns ticks since 1601; a holder born since herdr was asked is a reused
- * PID, not the pane's process. Refuse a partial scan, and recheck held files after the last yield.
+ * PID, not the pane's process. Only an exclusive, unambiguous session can be returned.
  */
 export async function windowsOmpHeld(route: OmpRoute, holders = windowsFileUsers): Promise<OmpRoute> {
   const unknown = { ...route, openFilesOf: () => null };
   if (route.askedAt === undefined) return unknown;
   const before = BigInt(route.askedAt + 11_644_473_600_000) * 10_000n;
   const births = new Map<number, bigint>();
-  const files = new Map<number, string[]>();
-  const identities = new Map<string, string>();
+  const found = new Map<string, { id: string; pids: number[] }>();
   const deadline = performance.now() + 3000;
   let queries = 0;
-  function owners(paths: string[]) {
+  function owners(paths: string[], exclusive = false) {
     if (++queries > 64 || performance.now() >= deadline) return null;
-    const matched = holders(paths)?.filter(user => route.pids.includes(user.pid));
-    if (!matched) return null;
+    const raw = holders(paths);
+    if (!raw) return null;
+    if (exclusive && raw.some(user => user.pid !== process.pid && !route.pids.includes(user.pid))) return [];
+    const matched = raw.filter(user => route.pids.includes(user.pid));
     for (const { pid, started } of matched) {
       const sampled = births.get(pid);
       if (started <= 0n || started >= before || (sampled !== undefined && sampled !== started)) return null;
@@ -61,30 +64,29 @@ export async function windowsOmpHeld(route: OmpRoute, holders = windowsFileUsers
     await setImmediate();
     const one = paths.length === 1 ? paths[0] : undefined;
     const id = one === undefined ? null : fileId(one);
-    const held = owners(paths);
+    const held = owners(paths, one !== undefined);
     if (held === null) return false;
     if (!held.length) return true;
     if (one !== undefined) {
       if (id === null || fileId(one) !== id) return false;
-      identities.set(one, id);
-      for (const { pid } of held) {
-        const previous = files.get(pid) ?? [];
-        previous.push(one);
-        files.set(pid, previous);
-      }
-      return true;
+      found.set(one, { id, pids: held.map(user => user.pid) });
+      return found.size === 1;
     }
     const half = Math.ceil(paths.length / 2);
     return await scan(paths.slice(0, half)) && await scan(paths.slice(half));
   }
   try {
     const paths = candidates(route.layout);
-    if (!paths || !await scan(paths)) return unknown;
-    for (const [pid, names] of files) {
-      for (const name of names) {
-        if (!owners([name])?.some(user => user.pid === pid) || fileId(name) !== identities.get(name)) return unknown;
-      }
-    }
-    return { ...route, openFilesOf: pid => files.get(pid) ?? [], heldIdentityOf: path => identities.get(path) };
+    if (!paths || !await scan(paths.slice(0, 32))) return unknown;
+    if (!found.size && !await scan(paths.slice(32))) return unknown;
+    const match = found.entries().next().value;
+    if (!match) return unknown;
+    const [name, { id, pids }] = match;
+    const confirmed = owners([name], true);
+    if (!confirmed || !pids.every(pid => confirmed.some(user => user.pid === pid)) || fileId(name) !== id) return unknown;
+    const others = paths.filter(path => path !== name);
+    // Even a single remaining file is a union query here: any pane holder, shared or not, is ambiguous.
+    if (others.length && owners(others)?.length !== 0) return unknown;
+    return { ...route, openFilesOf: pid => pids.includes(pid) ? [name] : [], heldIdentityOf: path => path === name ? id : undefined };
   } catch { return unknown; } // Missing directory, vanished file, or unavailable Restart Manager.
 }
