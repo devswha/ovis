@@ -32,7 +32,6 @@ import { opencodeDatabasePath } from "./opencode.ts";
 import { kimiUsage } from "./usage-kimi.ts";
 import { recordedUsages, type RecordedReading, type RecordedSource, type RecordedUsage } from "./usage-recorded.ts";
 import { gjcRecorded } from "./usage-recorded-gjc.ts";
-import { readWindowsCredential } from "./windows-credentials.ts";
 import { ompRecorded } from "./usage-recorded-omp.ts";
 
 export const FRESH_MS = 5 * 60_000;
@@ -108,6 +107,8 @@ export interface UsageProvider {
   /** A token-free reading matched to this sign-in; checked before endpoint expiry/backoff gates. */
   readLocal?(ctx: UsageContext, signIn: SignIn): Reading | null;
   read(ctx: UsageContext, signIn: SignIn): Promise<Reading | null>;
+  /** Drop what the provider kept of its reads, as its sign-ins are looked up anew (UsageService.invalidate). */
+  forget?(ctx: UsageContext): void;
   /**
    * The tools on this PC that keep a record of this provider's limits for a sign-in of their own (usage-recorded.ts):
    * read for what they recorded, never for that sign-in.
@@ -748,8 +749,13 @@ async function antigravityUsesApiKey(ctx: UsageContext): Promise<boolean> {
 
 /** The `/usage` run in flight for a context: a report queued behind another waits on it instead of starting its own. */
 const antigravityRuns = new WeakMap<UsageContext, Promise<string | null>>();
-/** The contexts whose `/usage` has given numbers: only there is a run with no answer a failure rather than nothing to show. */
-const antigravityAnswered = new WeakSet<UsageContext>();
+/**
+ * Per context, the `/usage` runs in a row that gave no answer since the last that gave numbers; absent until one does,
+ * and again after a signed-out answer, a lookup anew (UsageService.invalidate) or too many such runs. Only while it is
+ * present is a run with no answer a failure that keeps the last numbers, rather than nothing to show.
+ */
+const antigravityMisses = new WeakMap<UsageContext, number>();
+const ANTIGRAVITY_MISSES_KEPT = 3;
 
 const antigravity: UsageProvider = {
   id: "antigravity",
@@ -773,15 +779,20 @@ const antigravity: UsageProvider = {
     // no JSON answer (a CLI that is gone, timed out, signed out with an error exit, or failed): where it gave numbers
     // before, a failed read, which keeps them; elsewhere nothing to show
     if (parsed === null || typeof parsed !== "object") {
-      if (antigravityAnswered.has(ctx)) throw new UsageFailed("bad_response", "agy --print /usage gave no JSON answer");
-      return null;
+      const misses = antigravityMisses.get(ctx);
+      if (misses === undefined || misses >= ANTIGRAVITY_MISSES_KEPT) { antigravityMisses.delete(ctx); return null; }
+      antigravityMisses.set(ctx, misses + 1);
+      throw new UsageFailed("bad_response", "agy --print /usage gave no JSON answer");
     }
     const cli = record(parsed);
     // signed out, or a CLI with no /usage: nothing to show
     const windows = cli["status"] === "SUCCESS" ? antigravityWindows(record(record(cli["command"])["data"])["groups"]) : [];
-    if (windows.length === 0) return null;
-    antigravityAnswered.add(ctx);
+    if (windows.length === 0) { antigravityMisses.delete(ctx); return null; }
+    antigravityMisses.set(ctx, 0);
     return { plan: null, windows };
+  },
+  forget(ctx) {
+    antigravityMisses.delete(ctx);
   },
 };
 
@@ -1043,15 +1054,8 @@ export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor,
 const promptedServices = new Set<string>();
 
 async function readKeychain(service: string, account?: string): Promise<KeychainRead> {
-  if (process.platform === "win32") {
-    // the generic credential go-keyring writes on Windows, named `<service>:<account>`
-    try {
-      const value = readWindowsCredential(`${service}:${account ?? ""}`, MAX_READ_BYTES);
-      return value === null ? { status: "missing" } : { status: "found", value: value.trim() };
-    } catch {
-      return { status: "missing" };
-    }
-  }
+  // the macOS keychain only: no provider reads a keychain anywhere else
+  if (process.platform !== "darwin") return { status: "missing" };
   if (promptedServices.has(service)) return { status: "locked" };
   const child = Bun.spawn(["security", "find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], {
     stdin: "ignore", stdout: "pipe", stderr: "ignore",
@@ -1218,6 +1222,7 @@ export class UsageService {
    */
   invalidate(provider: UsageProviderId): void {
     this.searches.delete(provider);
+    this.providers.find((each) => each.id === provider)?.forget?.(this.ctx);
     // the hidden list as it is now: hiding an account starts no report, so the last report's may not name it yet
     const skipped = this.skipped();
     for (const [source, entry] of this.entries) {

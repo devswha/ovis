@@ -903,6 +903,35 @@ describe("providers", () => {
     expect((await service.report(true)).providers).toMatchObject([{ problem: "failed", windows: [{ used_percent: 25 }] }]);
   });
 
+  it("lets an Antigravity meter go once its CLI gave no answer three times in a row", async () => {
+    agyData();
+    commands.set(AGY_USAGE.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.75 }]));
+    const service = new UsageService(context(), only("antigravity"));
+    expect((await service.report()).providers).toMatchObject([{ problem: null }]);
+    commands.delete(AGY_USAGE.join(" "));
+    for (let miss = 0; miss < 3; miss++) {
+      now += RETRY_MS;
+      expect((await service.report(true)).providers).toMatchObject([{ problem: "failed", windows: [{ used_percent: 25 }] }]);
+    }
+    now += RETRY_MS;
+    expect((await service.report(true)).providers).toEqual([]);
+  });
+
+  it.each(["signed out", "looked up anew"])("shows nothing for an Antigravity CLI with no answer once it was %s", async (how) => {
+    agyData();
+    commands.set(AGY_USAGE.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.75 }]));
+    const service = new UsageService(context(), only("antigravity"));
+    expect((await service.report()).providers).toMatchObject([{ problem: null }]);
+    if (how === "signed out") {
+      commands.set(AGY_USAGE.join(" "), JSON.stringify({ status: "ERROR" }));
+      now += MIN_REFRESH_MS;
+      expect((await service.report(true)).providers).toEqual([]);
+    } else service.invalidate("antigravity");
+    commands.delete(AGY_USAGE.join(" "));
+    now += RETRY_MS;
+    expect((await service.report(true)).providers).toEqual([]);
+  });
+
   it("starts one /usage at a time: a report asked while one runs waits on it", async () => {
     agyData();
     const { promise: answered, resolve: answer } = Promise.withResolvers<string>();
