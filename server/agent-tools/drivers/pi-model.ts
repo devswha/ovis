@@ -74,11 +74,20 @@ function paneState(state: PiBridgeModelState, confirming: boolean): PaneModelSta
 }
 
 /**
+ * The pi process each pane's lists were last read from. The pill reads and changes in separate requests, each with a
+ * control of its own: a change picked from one pi's lists must not go to a pi that took its place in between.
+ */
+const readFrom = new Map<string, number>();
+const READ_FROM_MAX = 1_000;
+
+/**
  * The model controls of a plain pi terminal, whose bridge `target` finds again before every read and change: the pane's
  * foreground pi may have changed since. The first read that answers binds the control to that pi process: a change is
- * sent only to it, after its choices were read, and a pi that took its place reads as no control.
+ * sent only to it, after its choices were read, and only when the pane's lists were last read from it too; a pi that
+ * took its place reads as no control.
  */
-export function piModelControl(target: () => Promise<PiForegroundBridge | null>, changeMs = CHANGE_MS): ModelControl {
+export function piModelControl(paneId: string, target: () => Promise<PiForegroundBridge | null>, changeMs = CHANGE_MS): ModelControl {
+  const shown = readFrom.get(paneId);
   let bound: number | null = null;
   let confirming = false;
   const front = async (): Promise<PiForegroundBridge | null> => {
@@ -95,12 +104,16 @@ export function piModelControl(target: () => Promise<PiForegroundBridge | null>,
       const state = answer !== "late" && answer?.status === 200 ? modelState(answer.body, pi.pid) : null;
       if (state === null || !await pi.still()) return null;
       bound = pi.pid;
+      readFrom.delete(paneId);
+      readFrom.set(paneId, pi.pid);
+      if (readFrom.size > READ_FROM_MAX) readFrom.delete(readFrom.keys().next().value!);
       return paneState(state, confirm);
     },
     change: async (change: ModelChange) => {
       const pi = bound === null ? null : await front();
       // asked again right before the write: the request carries the pid, which the extension checks as well
       if (pi === null || !await pi.still()) throw new ModelChangeFailed("pi is no longer the one program in this pane");
+      if (shown !== undefined && shown !== pi.pid) throw new ModelChangeFailed("Another pi runs in this pane now: pick again from its list");
       const request: PiBridgeModelChange = { pid: pi.pid, ...change };
       const answer = await ask(pi.socket, changeMs, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
       // pi sets the model before it awaits other extensions' model_select hooks, and answers after them: the read

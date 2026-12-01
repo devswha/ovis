@@ -84,7 +84,7 @@ export async function terminalModelControl(paneId: string): Promise<ModelControl
   if (socket !== null) return omoModelControl(socket);
   if (pane.agent !== "pi") return null;
   // found again before each call, as long as the pane still shows the same terminal running pi
-  return piModelControl(async () => {
+  return piModelControl(paneId, async () => {
     const now = await paneGet(paneId).catch(() => null);
     return now?.agent === "pi" && now.terminal_id === pane.terminal_id ? await piForegroundBridge(paneId) : null;
   });
