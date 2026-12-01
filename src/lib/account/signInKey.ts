@@ -37,7 +37,7 @@ export async function signInKey(store: AccountStore, service: AccountService, ex
     numbered = true;
     return done;
   });
-  if (numbered) globalThis.window?.dispatchEvent(new window.Event(SIGN_IN_KEY_REGISTERED_EVENT));
+  if (numbered) globalThis.window?.dispatchEvent?.(new Event(SIGN_IN_KEY_REGISTERED_EVENT));
   return done;
 }
 
