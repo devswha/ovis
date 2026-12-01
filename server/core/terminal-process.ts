@@ -1,5 +1,5 @@
 import type { HerdrPane, ServerMessage, SessionSnapshot } from "../../shared/protocol.ts";
-import { AttachOutputTail, AttachStartupProbes, isTakeoverExit } from "../attach-output.ts";
+import { AttachOutputTail, AttachReverseVideo, AttachStartupProbes, isTakeoverExit } from "../attach-output.ts";
 import { AttachBatch } from "./attach-batch.ts";
 import { checkedHerdrSocket, faultOf, HerdrError, type HerdrFailureView, herdrSocketPath, paneRead, paneSendText, sessionSnapshot } from "../herdr/client.ts";
 import type { WindowsControl } from "../windows-control.ts";
@@ -355,6 +355,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       let holding = false;
       let holdTimer: ReturnType<typeof setTimeout> | undefined;
       const probes = onCore ? null : new AttachStartupProbes();
+      const reverseVideo = onCore ? null : new AttachReverseVideo();
       const history = onCore ? new AttachBatch(forward) : null;
       if (history) attachment.history = history;
       const outputTail = new AttachOutputTail();
@@ -399,7 +400,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const release = (): void => {
         clearTimeout(holdTimer);
         if (held === null) return;
-        const data = held + (probes?.flush() ?? "");
+        const data = held + (reverseVideo?.push(probes?.flush() ?? "") ?? "");
         held = null;
         update = null;
         if (data) guard(data);
@@ -658,6 +659,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
             if (taken.replies) session.write(taken.replies);
             data = taken.output;
           } else data = (probes?.flush() ?? "") + data;
+          if (reverseVideo) data = reverseVideo.push(data);
           if (!data) return;
           output = (output + data).slice(-1024);
           if (held === null) return guard(data);
