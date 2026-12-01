@@ -226,6 +226,7 @@ class TabCast implements LiveSource {
   add(viewer: LiveViewer): LiveSource | "busy" {
     if (this.viewers.size >= MAX_VIEWERS) return "busy";
     this.viewers.add(viewer);
+    viewer.controlled = this.running.holds.holder(this.targetId) !== null;
     const { quality, maxWidth } = this.limits();
     if (this.session === null || quality < this.quality || maxWidth < this.width) this.restart(quality, maxWidth);
     return this;
@@ -260,6 +261,11 @@ class TabCast implements LiveSource {
     else if (this.width > SMALLEST_WIDTH) this.restart(this.quality, Math.max(SMALLEST_WIDTH, this.width - 160));
     else return false;
     return true;
+  }
+
+  /** a person took the tab or gave it back */
+  controlled(held: boolean): void {
+    for (const viewer of this.viewers) viewer.controlled = held;
   }
 
   /** the tab went away, or its page is refused now: every viewer is told */
@@ -735,6 +741,7 @@ export class ServerBrowser {
     rmSync(join(this.options.dir, "uploads"), { recursive: true, force: true });
     const holds = new TabHolds((tab, holder) => {
       for (const listener of this.heldListeners) listener(tab, holder);
+      running.casts.get(tab)?.controlled(holder !== null);
       if (running.targets.has(tab)) void this.intercept(running, tab, holder !== null).catch((error: unknown) => console.warn(`The server's browser could not ${holder === null ? "stop taking" : "take"} a tab's file choosers: ${error instanceof Error ? error.message : String(error)}`));
     });
     const running: Running = new Running(pipe, proxy, policy, holds, this.options.dir, this.now());

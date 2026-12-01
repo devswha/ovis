@@ -56,6 +56,23 @@ describe("a live viewer of a server browser's tab", () => {
     expect(sent).toEqual([100, 300]);
   });
 
+  it("paces a viewer through the relay at 5 a second while a person holds the tab, and at 2 once it is given back", () => {
+    const { viewer, sent, advance } = watch(RELAY);
+    viewer.controlled = true;
+    viewer.offer(picture(100));
+    viewer.offer(picture(101));
+    advance(199);
+    expect(sent).toEqual([100]);
+    advance(1);
+    expect(sent).toEqual([100, 101]);
+    viewer.controlled = false;
+    viewer.offer(picture(102));
+    advance(499);
+    expect(sent).toEqual([100, 101]);
+    advance(1);
+    expect(sent).toEqual([100, 101, 102]);
+  });
+
   it("sends a direct viewer pictures as fast as it takes them, up to its pace", () => {
     const { viewer, sent, advance, ack } = watch(DIRECT);
     for (let at = 0; at < 30; at++) {
