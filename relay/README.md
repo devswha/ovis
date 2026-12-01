@@ -407,7 +407,8 @@ beside `relay-ap.ovis.sh` (`REGIONAL_APPS` in `shared/relay-regions.ts`):
    `bun scripts/shell-caddy.ts app-ap.ovis.sh >> /etc/caddy/Caddyfile`. It holds no policy of its
    own: it sends the ones the copy's `_headers` gives Pages, which the mirror writes beside the copy
    (`.policy-page`, `.policy-render`), read on every answer, so a release that changes them changes
-   them here too.
+   them here too. A copy without them is answered 503, never served without a policy: on a box whose
+   site predates them, run the mirror (step 3) once before reloading Caddy with the new site.
 3. `bun relay/shell-mirror.ts --dir /opt/ovis-shell`, from a folder that holds `relay/shell-mirror.ts`,
    `shared/web-policy.ts` and `shared/render-host.ts`, run every few minutes (a systemd timer) as a user
    that owns only that folder. Each run reads the commit `app.ovis.sh` serves from its
