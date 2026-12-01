@@ -29,6 +29,7 @@ export interface ForkSettings {
   foldSubAgents: boolean;
   hideBrand: boolean;
   piModelPicker: boolean;
+  contextCircle: boolean;
   chatMotion: boolean;
   piLiveVoice: boolean;
   computerView: boolean;
@@ -49,7 +50,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  piModelPicker: false, chatMotion: false, piLiveVoice: false,
+  piModelPicker: false, contextCircle: true, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
 };

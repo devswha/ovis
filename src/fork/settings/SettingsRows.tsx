@@ -5,7 +5,7 @@ import { useContext, useEffect, useState } from "react";
 
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BadgeCheck, BellOff, Building2, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BadgeCheck, BellOff, Building2, CircleGauge, Cpu, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
@@ -48,6 +48,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {toggle("readAloud", t("Read aloud"), Volume2, t("A speaker button under a reply reads it aloud."))}
       {settings.readAloud && <ReadAloudVoiceRow />}
       {toggle("piModelPicker", t("Pi model picker"), Cpu, t("A menu in a Pi pane's message box that switches its model."))}
+      {toggle("contextCircle", t("Context circle"), CircleGauge, t("A ring beside the model shows how full its context is. Tap it for the numbers."))}
       {toggle("piLiveVoice", t("Pi live voice"), AudioLines, t("A call button in a Pi pane, to talk with it live."))}
       {settings.piLiveVoice && <LiveVoiceRow />}
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}

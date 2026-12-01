@@ -43,6 +43,7 @@ describe("agents that speak their replies", () => {
   let page: Page;
   let read: string[];
   let spoken: string[];
+  let speechRequested: ReturnType<typeof Promise.withResolvers<void>>;
   beforeAll(() => { Object.assign(globalThis, { AudioContext: FakeAudioContext }); });
   afterAll(() => { Object.assign(globalThis, { AudioContext: realContext }); });
   beforeEach(() => {
@@ -50,10 +51,12 @@ describe("agents that speak their replies", () => {
     page = openPage();
     read = [];
     spoken = [];
+    speechRequested = Promise.withResolvers<void>();
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/api/speech")) {
         spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
+        speechRequested.resolve();
         return new Response(new ArrayBuffer(8));
       }
       const paneId = new URL(url, "http://ovis").searchParams.get("pane_id")!;
@@ -75,23 +78,18 @@ describe("agents that speak their replies", () => {
   } }] as unknown as Machine[];
   function Watcher({ at }: { at: Machine[] }) { useSpeakReplies(at); return null; }
   const show = (statuses: Record<string, string>) => page.render(<SettingsProvider><Watcher at={machines(statuses)} /></SettingsProvider>);
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  /** The conversation read and the speech request take a few turns of the event loop. */
-  const until = async (done: () => boolean) => { for (let turn = 0; turn < 50 && !done(); turn++) await settle(); };
 
   it("speaks each finished turn of an agent switched on once, and nothing that was there on load", async () => {
     window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakingAgents: ["pc:a"] }));
     await show({ a: "idle", b: "idle" });
-    await settle();
     expect(read).toEqual([]);
     await show({ a: "working", b: "working" });
     await show({ a: "done", b: "done" });
-    await until(() => spoken.length > 0);
+    await speechRequested.promise;
     expect(read).toEqual(["a"]);
     expect(spoken).toEqual(["Reply 1 of a."]);
     await show({ a: "done", b: "idle" });
     await show({ a: "idle", b: "idle" });
-    await settle();
     expect(read).toEqual(["a"]);
   });
 
@@ -99,7 +97,6 @@ describe("agents that speak their replies", () => {
     window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: false, speakingAgents: ["pc:a"] }));
     await show({ a: "working" });
     await show({ a: "idle" });
-    await settle();
     expect(read).toEqual([]);
   });
 
@@ -109,12 +106,11 @@ describe("agents that speak their replies", () => {
     await show({ t: "idle" });
     await show({ t: "working" });
     await show({ t: "done" });
-    await until(() => spoken.length > 0);
+    await speechRequested.promise;
     expect(spoken).toEqual(["Reply 1 of t."]);
     talkTo(null, { readAloud: true, speakingAgents: [] });
     await show({ t: "working" });
     await show({ t: "done" });
-    await settle();
     expect(read).toEqual(["t"]);
     expect(JSON.parse(window.localStorage.getItem("ovis:fork-settings")!).speakingAgents).toEqual([]);
   });
@@ -122,7 +118,6 @@ describe("agents that speak their replies", () => {
   it("forgets the agents whose panes are gone", async () => {
     window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakingAgents: ["pc:a", "pc:gone"] }));
     await show({ a: "idle" });
-    await settle();
     expect(JSON.parse(window.localStorage.getItem("ovis:fork-settings")!).speakingAgents).toEqual(["pc:a"]);
   });
 });

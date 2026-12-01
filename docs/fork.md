@@ -9,7 +9,7 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 | `DESIGN.md` | Kept the phone-tab preference and documented upstream's route, waiting count and menu locations. |
 | `app/android/app/src/main/java/sh/ovis/app/MainActivity.java` | Open account rings while retaining the window's PC, its scoped links, and the fork's call and assistant hooks. |
 | `public/sw.js`, `src/lib/notifications.ts` | Keep friend pictures and native permission support. Use the monochrome icon as the fallback and notify upstream listeners when native permission is granted. |
-| `scripts/ci-browser-timings.json`, `server/account/review-ssh-p8.test.ts` | Retire the signed-list timing entries and SSH-add fixture with the removed signed-list flow. Keep the new upstream tab timing. |
+| `scripts/ci-browser-timings.json`, `server/account/review-ssh-p8.test.ts` | Retire the signed-list timings and fixture. Omit the timing for the tab-mark script the fork already keeps off the browser lane. Keep the source bundle identity in the surviving `server/machine-account-add.test.ts` fixture. |
 | `server/core/status.ts` | Move sidebar turn hints and friend workspace metadata together. Stop both the turn hints and the widget scheduler. |
 | `server/dispatch.ts`, `server/index.ts` | Register upstream task agents and retained fork services, including Follow Omarchy. Use the upstream Pi approval setting. |
 | `server/machine-api.ts`, `server/machines.ts` | Keep Pi voice and worktree PR proxy routes beside upstream's agent routes. Keep source-bundle identity and upstream PC identifiers. |
@@ -19,8 +19,8 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 | `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx` | Keep the office, helper folds and Computer button with upstream's resting-row focus and PC menus. |
 | `src/components/Sidebar.tsx`, `src/components/TabStrip.tsx` | Keep checkout actions, job tabs and hidden-pane actions alongside upstream fold controls and rename cleanup. Deduplicate actions only for the selected pane's own single-pane tab. |
 | `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx` | Keep live replies, sent motion, friend marks and Pi edit diffs alongside touch metadata, background wait and Antigravity details. |
-| `src/components/Composer.tsx`, `src/components/PaneTerminal.tsx` | Use upstream's model pill and context ring. Mount the fork's Pi switch in its model slot when upstream has no model driver. Keep Pi voice and custom terminal drags with upstream interrupt support. |
-| `src/components/KeyBar.tsx`, `src/components/KeyBarSettings.tsx`, `src/lib/keyBar.ts` | Keep Super and saved modifier chords with upstream layouts, labels and the new editor. The palette and chord editor offer Super with Computer view. |
+| `src/components/Composer.tsx`, `src/components/PaneTerminal.tsx` | Use upstream's model pill and context ring, with the fork's visibility switch. Mount the Pi switch when upstream has no model driver. Keep Pi voice and custom terminal drags with upstream interrupt support. |
+| `src/components/KeyBar.tsx`, `src/components/KeyBarSettings.tsx`, `src/lib/keyBar.ts` | Preserve Super and saved modifier chords. The settings wrapper follows upstream, with the Computer view option carried into `KeyBarNewKey.tsx` and `KeyBarPalette.tsx`. `KeyBarEditor.tsx` recognizes Super for reordering. |
 | `src/components/SettingsDialog.tsx`, `src/lib/paletteSettings.ts` | Keep the Fork page, search aliases and assistant settings in upstream's grouped Settings. |
 | `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Preserve existing fork migrations, including Return, alongside upstream's dedicated key bar records and old-client fixtures. |
 | `src/lib/i18n.test.ts` | Keep dictionary ownership checks for both sets of components. Restore Closed for fork PRs and share the empty agent label with the office. |
@@ -30,14 +30,33 @@ Upstream replacements:
 
 - `2984ca8a2` makes Pi shell approvals configurable. The hardcoded bypass is gone. Upstream defaults to asking.
 - `10f6e58fa` supplies the context ring and its tap behavior. The fork still supplies a model picker for plain Pi panes using the fork extension.
-- `5a93dbaf7` and `8e367fa8b` replace the old key bar editor. The old expanded row gives way to upstream panels and custom layouts.
+- `074c692c4` replaces the expanded key row with layouts and panels. `5a93dbaf7` and `8e367fa8b` replace the old key bar editor.
 - `532fbcae4` and `2de31c871` retire signed-list pairing and its fixtures. `67a0ccd68` moves the new-PC notice into Settings.
+- `8b933593f` moves text folding and find behavior into a shared helper. The fork's tool detail still uses it.
 - `6c70790bc` removes the composer path strip. `420680e32` shows the waiting count once, and `4e4fc6639` places PC routes and controls on the sidebar row.
 - `a3dbaed3d` replaces the stock icon used as the notification fallback. The fork's friend icons still take precedence.
 
 Upstream did not change the lockfile from the previous merge base. The fork's existing Notes lock entries remain.
 
+The second review compared all 34 conflict paths against both parents. The retired SSH fixture and the key bar wrapper are the two paths that match upstream. The active SSH fixture and the new key bar editor carry their remaining fork behavior. The review also restored Context circle, which fork commit `6477a3218` had retired before this merge. The setting now lives on this device under Settings → Fork → Chat. It defaults to visible and reads saved values from both fork storage and older settings records. Composer hides the ring when the setting is off and measures the status row again when it changes.
+
 Local verification passed generated type and theme freshness checks, TypeScript, the production build, 695 client tests and 1,295 server and shared tests. Chromium covered both fresh and migrated preferences, the fork feature flows, grouped tabs, tab alignment, the rail, Pixel Office and the new key bar editor. The phone speech test had to reveal the action row by tapping the reply first, as upstream's touch UI now requires. The offline install could only populate part of the package tree, so local verification used a complete installed copy. Whitespace checks against upstream passed. The eight whitespace diagnostics in the comparison with the fork's original head also appeared on upstream alone.
+
+### Second review verification
+
+The offline Bun cache was incomplete. The merged checkout now has dependencies from an installed copy with the same lockfile, with the merged Legend List patch applied. Cargo built the Rust PTY host offline. Workflow syntax, generated files, TypeScript and the build passed. Eight browser scripts passed, including Pixel Office, the header ring, the key bar and the fork preference and feature flows. The new Context circle regression failed before the restoration and passed after it. The Super regression passed after its fixture supplied the test window's resize observer.
+
+| Failed check | Result |
+| --- | --- |
+| `scripts/conventions.test.ts` | Speech tests now wait for a request or a playback state. The rerun passed with the unit runner's timeout. TypeScript needed the resolver type inferred from Bun's API. |
+| `scripts/ci-browser-parallel.test.ts` | Removed the stray tab-mark timing. The rerun passed. |
+| `scripts/ci-browser.test.ts` | Registered Pixel Office in the browser lane. The rerun passed. |
+| `src/pwa-notification.test.ts` | Expected the monochrome fallback from `a3dbaed3d`. Friend icon coverage stayed in place. The rerun passed. |
+| `src/components/RowMenu.test.tsx` | The keyboard handler now checks whether the event came from an actual footer. All menu tests passed on rerun. |
+| `server/account/pc-binding.test.ts` | The stale-lock race passed on rerun and on plain upstream. |
+| `server/shell-agent.test.ts`, `server/lan-https.test.ts` | Both failures repeated on the merge and on plain upstream `857ecf526`. The bash login lost the fixture PATH and LAN HTTPS returned 403 where the test expected 401. The branch stays local under the stop rule. |
+
+The first full fast run finished all 1,452 unit files while the review fixes were in progress, so its report recorded a source change. The failed files were rerun against the resulting checkout. The upstream failures still block a push and remote checks.
 
 ## Pixel office
 
@@ -404,7 +423,8 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 | Composer pill on pi | Upstream mark, model and ring | Model and thinking menu | Pi model picker |
 | Chat previews and send-follow | Upstream transcript/follow rules | Live preview, word fade, pop animation and immediate follow | Animated replies |
 | Extra views/actions | Absent | Pi voice, Computer, PRs and read-aloud available | Their individual feature switches |
-| Terminal key bar | Upstream layout without Super | Existing saved layout, or the old fork layout including Super | Existing Key bar editor; adding Super is offered with Computer view |
+| Terminal key bar | Upstream layout without Super | Existing saved layout, or the old fork layout including Super | The editor offers Super with Computer view. `src/fork/computer/fork-key-bar.test.tsx` checks custom chord creation and storage. |
+| Context ring visibility | Visible, as upstream | Existing `contextCircle` choice in `ovis:fork-settings` or the legacy main record | Settings → Fork → Chat → Context circle. `Composer.tsx` gates the upstream ring. Fork composer and settings tests cover rendering, migration and reset. |
 | Running work starts open | Open, as upstream | Existing choice | Existing Open work while the agent runs control |
 
 ### Installation-specific code (pile C)

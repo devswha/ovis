@@ -143,7 +143,7 @@ export function RowMenu({ anchor, point, restoreFocusTo, title, subtitle, alert,
   }, [anchor, onClose, point, sheet]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.target instanceof Element && event.target.closest(".row-menu-footer")) return;
+    if (footer && (event.target as Element).closest?.(".row-menu-footer")) return;
     const stops = [...(surface.current?.querySelectorAll<HTMLElement>(sheet ? SHEET_ITEMS : POPOVER_ITEMS) ?? [])];
     const focused = document.activeElement as HTMLElement;
     const scroller = sheet && headScrolls ? head.current : null;

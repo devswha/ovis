@@ -222,7 +222,7 @@ describe("notification clicks", () => {
     await worker.push({ pane_id: "w1:p1", friend: "kuma", title: "t", body: "b", tag: "a" });
     await worker.push({ pane_id: "w1:p1", title: "t", body: "b", tag: "b" });
     await worker.push({ pane_id: "w1:p1", friend: "../x", title: "t", body: "b", tag: "c" });
-    expect(worker.shown.map((shown) => (shown.options as { icon?: string }).icon)).toEqual(["/friends/kuma.png", "/icons/icon-192.png?v=sheep1", "/icons/icon-192.png?v=sheep1"]);
+    expect(worker.shown.map((shown) => (shown.options as { icon?: string }).icon)).toEqual(["/friends/kuma.png", "/icons/icon-192.png?v=mono1", "/icons/icon-192.png?v=mono1"]);
   });
 
   it("selects the pane before a delayed focus and repeats after the page resumes", async () => {

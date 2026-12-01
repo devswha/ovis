@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "bun:test";
-import { dropSpeech, queueSpeech, speak, speechChunks, stopSpeech, toggleSpeechPause } from "./speech.ts";
+import { dropSpeech, queueSpeech, speak, speechBusy, speechChunks, stopSpeech, toggleSpeechPause } from "./speech.ts";
 
 type Source = { onended: (() => void) | null; connect(): void; start(): void; stop(): void };
 let sources: Source[] = [];
+let audioState: "running" | "suspended";
 class FakeAudioContext {
-  state = "running";
+  get state() { return audioState; }
   currentTime = 0;
   destination = {};
-  async resume() { this.state = "running"; }
-  async suspend() { this.state = "suspended"; }
+  async resume() { audioState = "running"; }
+  async suspend() { audioState = "suspended"; }
   async decodeAudioData() { return { duration: 1 }; }
   createBufferSource(): Source {
     const source: Source = { onended: null, connect() {}, start() {}, stop() {} };
@@ -44,23 +45,35 @@ beforeEach(() => {
   held = new Map();
 });
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-/** The reply being read plays to its end. */
-async function ends(): Promise<void> {
-  await settle();
-  sources.at(-1)!.onended?.();
-  await settle();
+async function waitFor(ready: () => boolean, description: string): Promise<void> {
+  const deadline = Date.now() + 1000;
+  while (!ready()) {
+    if (Date.now() > deadline) throw new Error(`Speech did not ${description}`);
+    await Bun.sleep(5);
+  }
+}
+
+async function starts(index: number): Promise<Source> {
+  await waitFor(() => sources[index] !== undefined, `start source ${index}`);
+  return sources[index]!;
+}
+
+/** Finish the chosen reply and observe the queue advance or become idle. */
+async function ends(index: number, more: boolean): Promise<void> {
+  (await starts(index)).onended!();
+  if (more) await starts(index + 1);
+  else await waitFor(() => !speechBusy(), "become idle");
 }
 
 it("reads queued replies one at a time, in the order they ended", async () => {
   queueSpeech("pc:a", "a:1", "First reply.", "alba");
   queueSpeech("pc:b", "b:1", "Second reply.", "alba");
   queueSpeech("pc:a", "a:2", "Third reply.", "alba");
-  await settle();
+  await starts(0);
   expect(asked).toEqual(["First reply."]);
-  await ends();
+  await ends(0, true);
   expect(asked).toEqual(["First reply.", "Second reply."]);
-  await ends();
+  await ends(1, true);
   expect(asked).toEqual(["First reply.", "Second reply.", "Third reply."]);
 });
 
@@ -68,41 +81,42 @@ it("queues a reply once, however often it is asked for", async () => {
   queueSpeech("pc:a", "a:once", "Only once.", "alba");
   queueSpeech("pc:b", "b:wait", "Waiting.", "alba");
   queueSpeech("pc:b", "b:wait", "Waiting.", "alba");
-  await ends();
-  await ends();
-  expect(asked).toEqual(["Only once.", "Waiting."]);
-  await ends();
+  await ends(0, true);
+  await ends(1, false);
   expect(asked).toEqual(["Only once.", "Waiting."]);
 });
 
 it("drops the queue when a speaker button is tapped, and reads only the tapped reply", async () => {
   queueSpeech("pc:a", "a:3", "Queued one.", "alba");
   queueSpeech("pc:b", "b:3", "Queued two.", "alba");
+  await starts(0);
   speak("c:1", "Tapped reply.", "alba");
-  await ends();
-  expect(asked).toEqual(["Queued one.", "Tapped reply."]);
-  await ends();
+  await ends(1, false);
   expect(asked).toEqual(["Queued one.", "Tapped reply."]);
 });
 
 it("drops the queue on Stop", async () => {
   queueSpeech("pc:a", "a:4", "Before stop.", "alba");
   queueSpeech("pc:b", "b:4", "Never read.", "alba");
-  await settle();
+  const stopped = await starts(0);
   stopSpeech();
-  await ends();
+  expect(speechBusy()).toBe(false);
   expect(asked).toEqual(["Before stop."]);
+  stopped.onended!();
+  queueSpeech("pc:a", "a:after-stop", "After stop.", "alba");
+  await ends(1, false);
+  expect(asked).toEqual(["Before stop.", "After stop."]);
 });
 
 it("stops an agent's reply and drops its queued ones when it works again, and reads the next agent's", async () => {
   queueSpeech("pc:a", "a:5", "Agent a speaks.", "alba");
   queueSpeech("pc:a", "a:6", "Agent a again.", "alba");
   queueSpeech("pc:b", "b:5", "Agent b speaks.", "alba");
-  await settle();
+  await starts(0);
   dropSpeech("pc:a");
-  await settle();
+  await starts(1);
   expect(asked).toEqual(["Agent a speaks.", "Agent b speaks."]);
-  await ends();
+  await ends(1, false);
   expect(asked).toEqual(["Agent a speaks.", "Agent b speaks."]);
 });
 
@@ -111,7 +125,7 @@ it("drops only the queued replies of an agent that is not being read", async () 
   queueSpeech("pc:a", "a:7", "Agent a dropped.", "alba");
   queueSpeech("pc:c", "c:7", "Agent c after.", "alba");
   dropSpeech("pc:a");
-  await ends();
+  await ends(0, true);
   expect(asked).toEqual(["Agent b first.", "Agent c after."]);
 });
 
@@ -121,10 +135,10 @@ it("keeps a reply paused while its later words arrive, the next one waiting", as
   held.set(second!, () => {});
   queueSpeech("pc:a", "a:9", reply, "alba");
   queueSpeech("pc:b", "b:9", "Next reply.", "alba");
-  await settle();
+  await starts(0);
   toggleSpeechPause();
   held.get(second!)!();
-  await settle();
-  await settle();
+  await starts(1);
+  expect(audioState).toBe("suspended");
   expect(asked).not.toContain("Next reply.");
 });
