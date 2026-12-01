@@ -1,5 +1,7 @@
 /**
- * Bounded by the #1147 rules: at most the first 64 KiB of non-Pi files is read. Pi alone uses the
+ * Bounded by the #1147 rules: at most the first 64 KiB of non-Pi files is read (Claude also reads at
+ * most the last 64 KiB when a transcript is larger, because Claude Code appends `customTitle`,
+ * `aiTitle` and `summary` near EOF). Pi alone uses the
  * asynchronous bounded streaming reader in pi-session-metadata.ts (its work/deadline policy
  * is documented there), to find late names and prompts without retaining history. At most 65536 directory
  * entries are walked per listing (taken or passed over) and at most 16384 lstats time the entries
@@ -39,6 +41,7 @@ import { defaultPiSessionReader, PI_CACHE_ENTRIES, PI_HEADER_DEADLINE_MS, PiMeta
 import type { PiLabel } from "./pi-session-label.ts";
 
 export const HEAD_BYTES = 64 * 1024;
+export const TAIL_BYTES = 64 * 1024;
 /**
  * A check is one session file's resolution with its stat (spent even when the resolution fails or
  * lands outside the store), or one resolution or stat of a store, a folder or a database.
@@ -68,6 +71,8 @@ export interface SessionHistoryOptions {
   piReader?: PiSessionReader;
   /** Reads at most `max` bytes from the start of a checked non-Pi file (tests count bytes): descriptor only. */
   readHead?: (fd: number, max: number) => Buffer;
+  /** Reads at most `max` bytes from `offset` near the end of a checked file (tests count bytes): descriptor only. */
+  readTail?: (fd: number, offset: number, max: number) => Buffer;
   stat?: (path: string, bigint?: boolean) => Stats | BigIntStats;
   resolve?: (path: string) => string;
   lstat?: (path: string) => Stats;
@@ -172,6 +177,17 @@ function defaultReadHead(fd: number, max: number): Buffer {
   const buffer = Buffer.alloc(max);
   const length = readSync(fd, buffer, 0, max, 0);
   return buffer.subarray(0, length);
+}
+
+function defaultReadTail(fd: number, offset: number, max: number): Buffer {
+  const buffer = Buffer.alloc(max);
+  let total = 0;
+  while (total < max) {
+    const length = readSync(fd, buffer, total, max - total, offset + total);
+    if (length <= 0) break;
+    total += length;
+  }
+  return buffer.subarray(0, total);
 }
 
 /**
@@ -309,7 +325,12 @@ class Budget {
 }
 
 class Scan {
-  constructor(readonly root: string, readonly budget: Budget, private readonly reader: (fd: number, max: number) => Buffer) {}
+  constructor(
+    readonly root: string,
+    readonly budget: Budget,
+    private readonly reader: (fd: number, max: number) => Buffer,
+    private readonly tailReader: (fd: number, offset: number, max: number) => Buffer = defaultReadTail,
+  ) {}
 
   get exhausted(): boolean { return this.budget.exhausted; }
 
@@ -341,6 +362,23 @@ class Scan {
       try { return [record(JSON.parse(line))]; } catch { return []; }
     });
   }
+
+  tailRecords(file: Found): Json[] {
+    if (file.size <= HEAD_BYTES) return [];
+    const start = Math.max(0, file.size - TAIL_BYTES);
+    const length = Math.min(TAIL_BYTES, file.size - start);
+    if (length <= 0) return [];
+    let tail: Buffer;
+    try {
+      const fd = openChecked(this.budget, file);
+      try { tail = this.tailReader(fd, start, length); } finally { closeSync(fd); }
+    } catch { return []; }
+    const lines = tail.toString("utf8").split("\n");
+    return (start > 0 ? lines.slice(1) : lines).flatMap((line) => {
+      if (line.trim() === "") return [];
+      try { return [record(JSON.parse(line))]; } catch { return []; }
+    });
+  }
 }
 
 function storeRoot(budget: Budget, path: string): string | null {
@@ -348,9 +386,9 @@ function storeRoot(budget: Budget, path: string): string | null {
   return budget.resolve(path);
 }
 
-function scanOf(budget: Budget, path: string, read: SessionHistoryOptions["readHead"]): Scan | null {
+function scanOf(budget: Budget, path: string, read: SessionHistoryOptions["readHead"], readTail?: SessionHistoryOptions["readTail"]): Scan | null {
   const root = storeRoot(budget, path);
-  return root === null ? null : new Scan(root, budget, read ?? defaultReadHead);
+  return root === null ? null : new Scan(root, budget, read ?? defaultReadHead, readTail ?? defaultReadTail);
 }
 
 function newestEntries(budget: Budget, dirs: readonly string[], keep: (entry: Dirent) => boolean, lstats = 1, timeOf: (path: string) => number | null = (path) => budget.modified(path)): string[] {
@@ -533,13 +571,20 @@ function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null
   if (!CLAUDE_SESSION.test(id)) return null;
   const records = scan.records(file);
   let seenCwd: string | null = null;
-  let title: string | null = null;
+  let customTitle: string | null = null;
+  let aiTitle: string | null = null;
+  let summary: string | null = null;
   let firstMessage: string | null = null;
   let startedAt: string | null = null;
+  const absorbTitle = (value: Json) => {
+    customTitle = str(value.customTitle) ?? customTitle;
+    aiTitle = str(value.aiTitle) ?? aiTitle;
+    if (value.type === "summary") summary = str(value.summary) ?? summary;
+  };
   for (const value of records) {
     seenCwd ??= str(value.cwd);
     startedAt ??= iso(value.timestamp);
-    title = str(value.customTitle) ?? str(value.aiTitle) ?? (value.type === "summary" ? str(value.summary) : null) ?? title;
+    absorbTitle(value);
     if (firstMessage === null && value.type === "user" && value.isMeta !== true && value.isSidechain !== true) {
       const text = textOf(record(value.message).content);
       if (text !== null && !CLAUDE_NOT_PROMPT.test(text)) firstMessage = text;
@@ -547,12 +592,17 @@ function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null
   }
   // the project folder's name is lossy (`a_b` and `a-b` share it): a recorded cwd decides
   if (seenCwd !== null && !cwdMatches(scan.budget, seenCwd, cwds)) return null;
+  // Claude Code appends customTitle, aiTitle, and summary near EOF, past HEAD_BYTES on longer sessions
+  if (file.size > HEAD_BYTES) {
+    for (const value of scan.tailRecords(file)) absorbTitle(value);
+  }
+  const title = customTitle ?? aiTitle ?? summary;
   return row("claude", id, { title, firstMessage, startedAt, updatedAt: new Date(file.mtimeMs).toISOString() });
 }
 
-function claudeSessions(cwds: readonly string[], home: string, env: Record<string, string | undefined>, budget: Budget, read: SessionHistoryOptions["readHead"]): Row[] {
+function claudeSessions(cwds: readonly string[], home: string, env: Record<string, string | undefined>, budget: Budget, read: SessionHistoryOptions["readHead"], readTail: SessionHistoryOptions["readTail"]): Row[] {
   const projects = join(env["CLAUDE_CONFIG_DIR"] || join(home, ".claude"), "projects");
-  const scan = scanOf(budget, projects, read);
+  const scan = scanOf(budget, projects, read, readTail);
   if (scan === null) return [];
   return rowsOf(sessionFiles(scan, cwds.map((cwd) => join(projects, claudeProjectDir(cwd)))), (file) => claudeRow(scan, file, cwds));
 }
@@ -1088,7 +1138,7 @@ export function listSessions(agent: SessionHistoryAgent, cwd: string, options: S
   const ompFolders = () => ompSessionFolders(cwds, spellings(home), spellings(options.tmpdir ?? tmpdir()), budget.platform);
   const rows = ((): Row[] | Promise<Row[]> => {
     switch (agent) {
-      case "claude": return claudeSessions(cwds, home, env, budget, read);
+      case "claude": return claudeSessions(cwds, home, env, budget, read, options.readTail);
       case "codex": return codexSessions(cwds, options.codexHome ?? (env["CODEX_HOME"] || join(home, ".codex")), budget, read);
       case "pi": {
         const sessions = env["PI_CODING_AGENT_SESSION_DIR"] || join(env["PI_CODING_AGENT_DIR"] || join(home, ".pi", "agent"), "sessions");
