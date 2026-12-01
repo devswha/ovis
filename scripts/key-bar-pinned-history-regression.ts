@@ -163,15 +163,15 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await shell.close();
   }
 
-  // All keys: no Input line switch while typing goes straight to the terminal, the keyboard control pinned
+  // Basic: no Input line switch while typing goes straight to the terminal, the keyboard control pinned
   const full = await newContext(phone);
   try {
     const page = await openPane(full, baseUrl, DEFAULT_KEY_BAR_ITEMS);
     const bar = page.locator(".key-bar:not(.is-floating)");
     await bar.locator('.key-bar-pinned .key[data-key="keyboard"]').waitFor();
-    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "All keys has no Input line switch while typing goes straight to the terminal");
-    assert.equal(await bar.locator('.key-bar-row [data-key="paste"]').count(), 1, "All keys keeps Paste");
-    console.log("PASS All keys drops the Input line switch, keeps Paste, and pins the keyboard control");
+    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "Basic has no Input line switch while typing goes straight to the terminal");
+    assert.equal(await bar.locator('.key-bar-row [data-key="paste"]').count(), 1, "Basic keeps Paste");
+    console.log("PASS Basic drops the Input line switch, keeps Paste, and pins the keyboard control");
     noPageErrors(page);
   } finally {
     await full.close();
@@ -213,5 +213,24 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     noPageErrors(page);
   } finally {
     await custom.close();
+  }
+
+  // 4. A short screen (a cover screen with its keyboard up) shrinks the arrow pad into the room above
+  // the bar: never over the bar and the key that closes it
+  const short = await newContext({ ...phone, viewport: { width: 360, height: 220 } });
+  try {
+    const page = await openPane(short, baseUrl, KEY_BAR_LEAN_ITEMS);
+    await page.locator('.key-bar .key[data-key="panel:arrows"]').tap();
+    const pad = page.locator(".key-panel-arrows");
+    await page.waitForFunction(() => document.querySelector<HTMLElement>(".key-panel-arrows")?.style.visibility !== "hidden", undefined, { timeout: 5_000 });
+    await settled(page);
+    const padBox = await pad.boundingBox();
+    const barBox = await page.locator(".key-bar").boundingBox();
+    assert.ok(padBox && barBox && padBox.y >= 0 && padBox.y + padBox.height <= barBox.y, `the pad fits above the bar (${JSON.stringify(padBox)}, bar ${JSON.stringify(barBox)})`);
+    if (evidence) await page.screenshot({ path: `${evidence}/key-bar-arrow-pad-short-360.png` });
+    console.log("PASS the arrow pad fits above the bar on a short screen");
+    noPageErrors(page);
+  } finally {
+    await short.close();
   }
 });

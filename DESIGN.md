@@ -1418,6 +1418,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Bordered `--radius-lg` surface with `--shadow-pop`; rows use `--control-h`, `--radius-md`, icon,
   ellipsized main label and optional hint.
 - Hover or `aria-selected` uses `--bg-hover`. Headings are dim uppercase micro labels.
+- Layout: a row menu's bottom sheet (`<=640px`) - a head of any length over the actions and a
+  Cancel that must stay in reach -> `scroll-body-shell`
+  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/viewport-shell/scroll-body-shell.md>);
+  scroll owner: `.row-sheet-items` for the actions, and `.row-sheet-head` for a head past three
+  tenths of the screen; the grip and Cancel scroll with neither; anti-patterns: a head that grows
+  until the actions have no room, a box that scrolls inside the head, a Cancel that scrolls away
+  with the actions.
 - The sidebar's row menu (`.row-menu`) is a `.menu` drawn through a portal at fixed coordinates,
   under its `⋯` with right edges aligned, above it when the screen ends first, and over the drawer.
   Both the button and right-click offer the same native workspace actions: Rename workspace,
@@ -1428,9 +1435,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a grip, the row's name and place, 48px rows and a Cancel button; Tab stays among them. A row
   whose agent waits says what it waits for on a line of its own under the place
   (`.row-sheet-alert`, `--status-blocked`, `--fs-sm`, wrapped and whole): a one-line row has no
-  room for it, and the sheet is where a thumb reads it without opening the pane. The words are
-  the agent's own, of any length: past a fifth of the screen they scroll in their own box, so the
-  name, the actions and Cancel stay in reach. The popover a
+  room for it, and the sheet is where a thumb reads it without opening the pane. The head's
+  words are not the app's (a name, a path, the agent's reason, a plugin's tokens) and can be of
+  any length: past three tenths of the screen, of what a keyboard leaves of it (`--app-height`),
+  the head (`.row-sheet-head`) scrolls as one box from the name down, over a `--space-3` gap
+  that stays, so the actions and Cancel stay in reach on the shortest phone (#3439). Nothing in
+  the head scrolls by itself: a box that scrolls inside one that scrolls leaves a thumb two
+  things to move. While the head scrolls, a keyboard reaches the rest of its words: it is a
+  region named by the sheet's title (`role="region"`) and a stop of Tab, before the first
+  action, with the rows' focus ring, and its own keys scroll it. The sheet still opens with the
+  focus on its first action, and a head that fits is no stop at all. The popover a
   wider screen opens says it too, under its header (`.row-menu-alert`, `--fs-meta`, wrapped and
   whole): a touch screen too wide for the sheet has no tooltip either. There it is the menu's
   description (`aria-describedby`): a screen reader inside a menu reads the items alone. The
@@ -1828,7 +1842,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   carries no rule's operands. Another Ovis server reading this PC with its bridge token gets the
   snapshots whole and applies its own rows. The values are text, never markup; a blank
   or missing token draws nothing; the row's tooltip, and a phone's ⋯ sheet under its place
-  (`.row-sheet-detail`, wrapped, scrolling past a third of the screen so the actions stay in
+  (`.row-sheet-detail`, wrapped, scrolling with the sheet's head so the actions stay in
   reach, and following the row while open), say each whole. A PC that is away draws none, as it draws no
   state. A plugin's line for the agent (`display_agent`) leads the place, as before, where it says
   more than the mark and the title; it changes live like the tokens.
@@ -1888,6 +1902,18 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   It changes only the Agents list; herdr's order and the workspace rows stay as they are.
   A raw counter rollback clears synthetic recency even on older bridges without an epoch.
   This ordering correction never changes finish identities or read records.
+- **Waiting first** on One line rows folds the families that rest (idle or finished) under a
+  **+N resting** line, after the ones that wait or work, with the selected agent in sight through
+  it. While the pointer, the keyboard focus or a touch that just ended is in the list, the rows
+  keep the order and the side of the line they were drawn on, so no row moves under a hand; what
+  the reader does (the filter, the fold, a selection, a pin) draws them anew at once. One change
+  does not wait for the hand to leave: an agent that starts to wait for the reader shows through
+  the closed line in the place it holds, as the selected one does, and moves up with the rest
+  when the hold ends (#3439). The line counts the rows under it that do not wait, and is not
+  drawn when none is left; a keyboard focus it held then goes to the row that took its place
+  (else to the Agents head), since no blur tells of a control that is gone and the list would
+  stay held after the focus had left it. It is the rule the helpers' fold keeps (below): a row
+  that needs the reader is never folded out of sight.
 - Screen readers can browse the named status badges and the transcript without their DOM changes
   speaking. Following T3 Code, separate polite regions announce completed replies in the open chat
   and transitions to input needed or done in other panes, with the agent and workspace named.
@@ -4382,123 +4408,121 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   focus, no hover or pressed state, no pointer cursor and no chevron; the ring inside it is the
   one thing a keyboard reaches on desktop (`tabindex="0"`; while its focus is visible its number
   stands in a tooltip above it, `--bg-elevated` on `--border-strong`, which no box around it
-  clips); mobile keeps the ring inert and out of the tab order. The `title` of the model is the id as received, and the level's is its
+  clips). A touch screen has no hover and no such focus to read the number by, so where the
+  composer is `mobile` (a coarse pointer, or a window `640px` wide or less) the ring is a `button`
+  named by its number (its hidden text alone, by `aria-labelledby`: the drawn tooltip is not read
+  into the name a second time; `ContextRing`, `ComposerContextRing.tsx`, #5020). A press shows the
+  same tooltip; a second press, a press outside it, Escape, typing in the message box or the focus
+  arriving on another control takes it away. A press outside does nothing else: the click it ends
+  in goes no further, so Send or a key of the phone's key row under it does not act. The press on
+  the ring leaves the focus where it is, so a phone's keyboard stays up. Escape goes no further, nor
+  do its repeats while the key is held (in the message box each would also stop the agent's turn),
+  unless a dialog came up over the app, which keeps its own Escape. The button is drawn no larger than the ring: its
+  hit area is `--touch-target` tall under a finger and `--pointer-target` under a mouse, and as wide
+  as nothing else answers, from the model before it to Send's own area after it. This tooltip is the
+  card's to place, not the ring's: it stands over the ring's row from the card's end, on one line
+  where the card has the room and wrapped where it has not (a large Interface font size: between
+  its words, into centered lines of a like length, the dot ending a line and never starting one),
+  so it never leaves a `320px` screen and no box of the row clips it. Under the pointer, pressed or open the ring takes `--text-strong`; a
+  ring with little left keeps `--status-blocked`. The Codex and Claude Code status lines print this
+  percentage in words; the composer's row keeps the ring alone, so here the number is one press
+  away, as it is one focus away on a desktop. The `title` of the model is the id as received, and the level's is its
   sentence; behind a name the id is also repeated as `.visually-hidden` text, since a touch
   cannot reach a title. A pane that names no model draws no pill: the mark and the ring stand
   alone, with a dim `Model —` and the level between them if the pane records only a level.
 - Where the agent does take a change (`GET /api/pane/model` answers: an ACP child, a Codex on Ovis's own server, an
-  OmO terminal), the model and the level are one button in the pill (`.composer-model-switch`, `ComposerModel.tsx`)
-  with a `--icon-size-xs` chevron after them. The chevron's slot draws the spinner once a change has been out about a
-  second (the agent mostly answers within a frame or two, and a glyph that came and went then would only flicker; the
-  header names a lost connection only past a second too) and a `--status-blocked` alert when the agent refused one, so
-  the button keeps its size in every state. While a change is out the button says so at once (its `title` and words
-  that are read, **Changing the model…** or **Changing the reasoning level…** by what was picked) and opens nothing
-  (`aria-disabled`, a progress cursor), since a second choice would not be sent, as T3 Code's picker stays shut while
-  it is disabled; a press on the busy button draws the spinner at once, so that press is answered. Under a mouse and while pressed its
-  words and glyph take `--text-strong`. Under a finger the button answers a `--touch-target` tall while the pill is
-  drawn no taller: the pill lets through what stands over and under it. An agent whose lists leave nothing to choose
-  (no second model, no second level) gets the words alone, as one that takes no change. The button opens the model
-  panel (`.composer-model-menu`): a `.menu` through a portal, over the drawer as the row menu is, its right edge on the
-  button's, with no title and no sentence. It lists what the pane's own agent runs and nothing else: it picks a model,
-  it is not a way to another agent. It follows T3 Code's model picker and is drawn as that one is, its parts and their
-  measures adapted from T3's code into this app's tokens (credited in THIRD_PARTY_NOTICES.md): the lists stand side by
-  side with nothing to open first, the models under a search field that is a rule and no box, each model's row starts
-  with its agent's mark and carries its check right after the name, and the reasoning levels have a column of their
-  own under a head that names the model they are of, with **Default** on the level the agent starts that model on.
-  Left out of T3's picker: its rail of providers, since one agent's models are listed here; the bar under its lists
-  (speed, Ultracode, access); its favourites; its shortcut chips, since no key is bound to a row here; its New and
-  Unavailable badges; and the glass and the tint of its surface, which stays this app's `.menu`.
-  - Brief. Primary action: picking a model. Read first: the model in force among the agent's models, then the field
-    that finds one, then the level in force. Required, each by name: the **Search models…** field and its glyph,
-    every model's mark and name, the check, **Show more**, **No matches**, **Reasoning** and the model's name in the
-    head, every level, its check and **Default**, and after a change the agent refused, its cause.
-  - Each part starts with one row in one box, so the two lists start on one line: `--space-2-5` above it, a row and
-    a hairline tall, `--space-1-5` under its words, and under those a `--border` hairline that stops `--space-3`
-    short of the part's edges. Its words are `--text-dim` at `--fs-md`.
-  - The models (`.composer-model-models`, `--popover-w` wide, T3's 90 units): the first row is the **Search models…**
-    field, a `--icon-size-md` lucide `Search`, `--space-1`, then the field with no box of its own and without the
-    browser's cancel glyph; its focus is the rule under it in `--accent`, two hairlines thick as a ring is, with no
-    outline. Under it the `menuitemradio` rows,
-    `--space-2-5` from the rule and `--space-3` from the sides: the agent's mark (`AgentMark` at `--icon-size-md`,
-    read on no row since the pill names the agent; a mark drawn in the text's colour, Codex's, takes a menu glyph's
-    `--text-dim` there, as it does on the pill), the name, as wide as its words and cut short with an ellipsis,
-    and right after the name of the model the agent runs a `--icon-size-sm` check in `--text-dim`. A model the agent
-    runs without listing it stands first, by its id, so the check is always on a row; a model with no name but its id
-    is drawn in the identifier face (`--font-mono`), as the pill draws one. Picking what is already in
-    force, a model or a level, closes the panel and sends nothing. The field filters
-    by every word typed, in a model's name or its id, and Enter there takes the first match; **No matches** stands
-    centred on the first row's line when none is left. A list of more than seven shows its first six over a dim
-    **Show more** row, which lists the rest in the same box and hands its focus to the model that takes its place; a
-    list whose model in force lies past the sixth row opens whole, scrolled to that model where it lies outside the
-    box. The rows stand in a box of one height whatever is typed: the list's own rows between its paddings, or, for a
-    long one, the upper padding, seven rows and half a row, so a list that scrolls there is cut through the middle of
-    a row (its words cut, not only its padding), at whichever end it goes on, and reads as going on.
-  - The reasoning levels (`.composer-model-efforts`, eight fifteenths of `--popover-w`, T3's 48 units to 90): the
-    first row is the head, **Reasoning** and at its end, at `--fs-xs`, the name of the model the agent runs: the name
-    the pill draws it by where the pill draws that model (as T3 Code's head repeats its trigger's name; a conversation
-    spells an agent's `<provider>/<id>` without its provider), else the name the agent lists it by, its id where the
-    list has no such model, and nothing where it names none. It is cut short before **Reasoning** is. Under
-    it the `menuitemradio` rows, `--space-3` from the sides as the models' are, so their wash and their focus ring end
-    where the rule under the head does, each level drawn as the pill draws it (the agent's own
-    word, its first letter a capital); at the row's end the one in force has a `--icon-size-sm` check in the row's
-    ink, and the one the agent names as that model's own has **Default** in `--text-dim` at `--fs-xs`. A level that
-    is both draws the check, and **Default** is still read (`.visually-hidden`). Only a Codex server names a default
-    (`defaultReasoningEffort` of `model/list`, `default` on the effort in `shared/pane-model.ts`); any other agent's
-    levels carry no such word. An agent that reports no efforts gets no such column, and one that lists no model gets
-    it alone.
-  - Rows are `.menu-item`s at `--fs-md` and regular weight, the one in force too (its check says it), `--control-h`
-    less `--space-half` tall with a mouse and `--touch-target` under a finger, `--space-half` apart. The panel hangs
-    from its edge at the pill, above a pill in the lower half of the screen and below one in the upper half, told by
-    the pill's place alone, and nothing typed or picked in it changes its width or height, so what was pressed never
-    moves. A pick of a model or a level closes it, and the pill then shows what the agent answers. One model has one
-    name on the pill: the agent's answer is shown by the id the conversation gives that model (OmO's agent names a
-    model `<provider>/<id>`, its conversation by the id alone), and a change of level answers for the level alone, so
-    the name does not change when the conversation reports what the agent already answered.
-  - A change the agent refused, or answered with another value, leaves the alert glyph on the pill and its cause in
-    the button's `title`. The alerted pill opens the panel with that cause over both lists (`.composer-model-refused`:
-    a `--icon-size-md` lucide `TriangleAlert` and the sentence, `--status-blocked` at `--fs-md` and `--lh-base`,
-    wrapped, over a `--border` hairline; it describes the dialog, `aria-describedby`), as this app's row menu says what
-    a row waits for (`.row-menu-alert`), since a touch has no tooltip to read it from. Its words can be selected: it
-    takes the focus a press gives it, and no Tab. The alert is settled as that panel closes, and a pick there is the
-    retry.
-  - At `<=640px` (a phone, and a window as narrow) the same parts stand in one column, `--menu-w-wide` at most: the
-    field and the models, which keep to four and a half rows there, then under a `--border` hairline the head and the
-    levels, drawn as beside the models. The whole panel fits one phone screen. A phone gets this popover, not a sheet,
-    and no keyboard until the field is tapped; a mouse finds the field focused as the panel opens. Where the screen
-    leaves the panel less than it asks for, the models' rows give way first, down to a row and a half, and then the
-    levels' rows. A list whose row in force is not whole in its box is shown from that row: as near the box's middle
-    as the row stands whole, with the box's lower edge through the middle of a row, so the list reads as going on;
-    as the panel opens, again whenever a list's box changes size unless a hand has moved the list since (a wheel, a
-    finger, the arrows), and again when the field is emptied of what was typed.
-    While the field has the focus under a finger, the phone's keyboard is over half the screen and what is typed is
-    looked for among the models: there the levels give way first, down to a row and a half under their head, and
-    then the models.
-  - Tab moves between the models and the levels; the arrows, Home and End move within one (Down leaves the field for
-    the first model and Up from it comes back). Escape, a press outside, the focus leaving the panel and a phone's
-    Back close it, and the focus returns to the pill. While a word is being composed in the field, Escape is the
-    input method's own.
+  OmO terminal, and a Claude Code terminal where Ovis runs agent tools), the model and the level are one button in the
+  pill (`.composer-model-switch`, `ComposerModel.tsx`) with a `--icon-size-xs` chevron after them. The chevron's slot
+  draws the spinner once a change has been out about a second (the agent mostly answers within a frame or two, and a
+  glyph that came and went then would only flicker) and a `--status-blocked` alert when the agent refused one, when a
+  change went unanswered past **15 s** (CHANGE_DEADLINE_MS: the server answers a refusal at once and Claude Code's
+  confirmation within 8 s), or when the first read failed, so the button keeps its size in every state. While a change
+  is out the button says so at once (its `title` and words that are read, **Changing the model…** or **Changing the
+  reasoning level…**) and opens nothing (`aria-disabled`, a progress cursor), since a second choice would not be sent;
+  a press on the busy button draws the spinner at once. Under a mouse and while pressed its words and glyph take
+  `--text-strong`. Under a finger the button answers a `--touch-target` tall while the pill is drawn no taller. An
+  agent whose lists leave nothing to choose gets the words alone, as one that takes no change.
+- Claude Code in a terminal takes no change as data: Ovis types its own `/model <id>` or `/effort <level>` through the
+  FAP terminal driver, only into a pane at rest at an empty prompt (the checks a person's task passes: no answer waited
+  on, no turn running, nothing in its box, not even a task Claude put back; and Claude's input box drawn at the live
+  bottom, so no dialog is over it), with the same program in front, still at rest, on a read right before the keys (and
+  hc typing only while it stays idle where it was), and counts the change once Claude wrote it back to its transcript,
+  within 8 s; else the pill shows the alert and the panel the cause, and the model shown stays what Claude reports. What
+  Claude reports already is not typed again. Its models are Claude's own list (its SDK `initialize` answer, asked
+  headless with every hook and MCP server off), typed by the model's id, which names one model in any pane, where an
+  alias may name another under other settings. Claude may keep a model or level picked this way as its default for
+  new sessions, as when a person types it, so its panel says so in one line.
+  omp and Copilot have a `/model` of their own but no safe way here to list theirs (omp's catalog may refresh its
+  sign-in; Copilot lists its models only in a new session): their pill opens one line saying so (404
+  `model_in_terminal`), and nothing else.
+- The pill opens the model panel (`.composer-model-menu`): one column, as T3 Code's model picker without its rail of
+  providers (credited in THIRD_PARTY_NOTICES.md), the Codex app's and Claude app's composer pickers being one list too.
+  It lists what the pane's own agent runs and nothing else: it picks a model, it is not a way to another agent. Left out
+  of T3's picker: its rail, the bar under its lists (speed, Ultracode, access), its favourites, its shortcut chips, its
+  New and Unavailable badges, and the glass of its surface. On a wide screen it is a `.menu` through a portal, over the
+  drawer as the row menu is, `--popover-w` wide, its right edge on the button's, hanging from its edge at the pill
+  (above a pill in the lower half of the screen, below one in the upper half), and nothing typed or picked in it changes
+  its size. On a phone (`SHEET_QUERY`, `<=640px`) it is the app's bottom sheet (`.modal.row-sheet` over a scrim, with
+  its grip, swipe and Back), as the row menu is there: the lists get the screen's width and rows a finger's height.
+  - Brief. Primary action: picking a model. Read first: the model in force among the agent's models, then the level in
+    force. Required, each by name: every model's mark and name, the check, **Show more**, the **Search models…** field
+    and **No matches** on a long list, **Reasoning** and every level, **Default** where the agent names one, after a
+    change the agent refused its cause, where there are no lists why, and for Claude Code its note.
+  - The models (`.composer-model-models`): `menuitemradio` rows, `--space-1-5` from the panel's edges and
+    `--space-half` apart, `--control-h` less `--space-half` tall with a mouse and `--touch-target` under a finger: the
+    maker's mark (`AgentMark`, else the pane's agent's; read on no row since the name says the model), the name, cut
+    short with an ellipsis, and on the model in force the row's own highlight (`--bg-hover`, `--text-strong`,
+    `--fw-selected`, as the app's current row) with a `--icon-size-sm` check at the row's end. A Claude model's name
+    drops the maker's word its mark already shows ("Claude Opus 4.7" reads **Opus 4.7**, as the pill names it), unless
+    two rows would then read the same. A model the agent runs without listing it stands first, by its id, in the
+    identifier face. A list of more than seven has the **Search models…** field over it (a rule and no box, its focus
+    the rule in `--accent`), filtering by every word typed, in a name or an id, Enter taking the first match, **No
+    matches** on the first row's line; it shows its first six over a dim **Show more** row, and stands in a box of seven
+    rows and a half whatever is typed, cut through the middle of a row so it reads as going on, scrolled to the model in
+    force where that one is outside the box. A shorter list stands whole, with no field: seven names need no search.
+  - The reasoning levels (`.composer-model-efforts`), under a `--border` hairline: **Reasoning** at `--fs-xs` in
+    `--text-dim`, then the levels as one `.segmented` row the panel's width wide (wrapping where they do not fit), each
+    the agent's own word with its first letter a capital, the one in force chosen as a segmented option is. The level
+    the agent names as its model's own (only a Codex server names one) has a dotted line under its word, **Default** in
+    its `title` and read. An agent that reports no efforts gets no such row, and one that lists no model gets it alone.
+  - Over the lists, after a change the agent refused or did not answer in time, its cause
+    (`.composer-model-refused`: a `--icon-size-md` lucide `TriangleAlert` and the sentence, `--status-blocked` at
+    `--fs-md`, over a `--border` hairline; it describes the dialog); where there are no lists, why
+    (`.composer-model-note`): the agent's reason in `--text-dim` (omp, Copilot), or, after a first read that failed,
+    **Could not read the agent's models:** and the reason in `--status-blocked` over a **Try again** row that reads
+    again. Their words can be selected. Under everything, for Claude Code, **Claude Code may also keep what you pick
+    as its default for new sessions.** in `--text-dim` at `--fs-xs` over a hairline. The alert is settled as the panel closes,
+    and a pick there is the retry.
+  - A pick closes the panel and the pill then shows what the agent answers; picking what is in force sends nothing. One
+    model has one name on the pill: the agent's answer is shown by the id the conversation gives that model (OmO's agent
+    names a model `<provider>/<id>`, its conversation by the id alone), and a change of level answers for the level
+    alone. Tab moves between the models (the field first, where there is one) and the levels; the arrows, Home and End
+    move within one, Left and Right too along the levels; the sheet is modal, so Tab comes round inside it. Escape, a press outside (on a phone, the scrim), the focus
+    leaving the popover and a phone's Back close it, and the focus returns to the pill. A finger gets no keyboard until
+    it taps the field; a mouse finds the field focused as the panel opens.
 
   | State, and what decides it | Shown | Offered | Requests | Never shown | Leaves by |
   |---|---|---|---|---|---|
   | Not known yet: the pane's first read is out | the model and the level as words | nothing to press | `GET /api/pane/model` | a chevron; a button that opens nothing | the answer |
-  | No change from here: the read answered 404 (`no_model_control`), or the first read failed | the model and the level as words, as before Ovis could change any | nothing to press | the read again when the pane's model, level or status moves | a chevron; a menu; an error | a read that answers |
-  | A later read failed, for another reason than a 404 | the button and, if open, the panel, with what this pane's agent listed last | what was offered | the read again when the pane's model, level or status moves | the button leaving; an open panel closing; another agent's lists | a read that answers |
-  | The lists (the start): the read answered and the button is pressed | field, models each behind the agent's mark (six over **Show more** when more than seven), the head naming the model, levels, a check on what the agent runs, **Default** on the level the agent names as that model's own | a model, a level, a word to filter by | none | another agent; a check or a **Default** on anything the agent did not report | a pick, or closing |
+  | No change from here: the read answered 404 `no_model_control` | the model and the level as words | nothing to press | the read again when the pane's model, level or status moves | a chevron; a menu; an error | a read that answers |
+  | Picked in its terminal: 404 `model_in_terminal` (omp, Copilot, a Claude Code where Ovis runs no agent tools) | the button with its chevron; its panel says why in one line | the panel | the read, as above | lists; a spinner | a read that answers |
+  | First read failed, for another reason than a 404 | the button with the alert; its panel says it could not read, and the reason | **Try again** | the read again on Try again, or when the pane's model, level or status moves | lists; a chevron | a read that answers |
+  | A later read failed | the button and, if open, the panel, with what this pane's agent listed last | what was offered | the read again, as above | the button leaving; an open panel closing; another agent's lists | a read that answers |
+  | The lists: the read answered and the button is pressed | models each behind its maker's mark (the field and six over **Show more** when more than seven), the levels' row, the check and highlight on what the agent runs, **Default** on the level the agent names as that model's own, Claude Code's note | a model, a level, a word to filter by on a long list | none | another agent; a check or a **Default** on anything the agent did not report | a pick, or closing |
   | Filtered: the field holds a word | every model that matches, levels unchanged | a match, Enter for the first | none | **Show more**; a panel of another size | clearing the field |
   | Filtered to nothing | **No matches** in the rows' place | another word | none | an empty box; an error | typing |
-  | Listed whole: **Show more** pressed, or the model in force past the sixth row | every model, scrolling in the same box | a model | none | a taller panel | closing |
-  | A model or a level picked | the panel is gone; the pill says it is busy, its glyph the spinner once the change has been out about a second | nothing: the pill is busy, and a press on it opens nothing | `POST /api/pane/model`, one | a check moved before the agent answers; a second request | the answer: the pill shows what the agent runs, or the alert glyph |
+  | A model or a level picked | the panel is gone; the pill says it is busy, its glyph the spinner once the change has been out about a second | nothing: the pill is busy, and a press on it opens nothing | `POST /api/pane/model`, one | a check moved before the agent answers; a second request | the answer, or the deadline |
   | What is in force picked again | the panel is gone, the pill as it was | the button | none | a spinner | at once |
-  | Refused: the agent answered the change with a refusal, or with another value | the alert glyph on the pill beside the model and level the agent still runs; in the panel the alerted pill opens, the cause over the lists | the lists again: a pick is the retry | the read again, once, after a change that failed; no change until a pick | the choice shown as taken; a spinner | that panel closing, which settles the alert, or a pick |
-  | Nothing to choose: the read answered with no second model and no second level | the model and the level as words | nothing to press | the read, as above | a chevron; a panel of one row or none | a read that lists a choice |
-- Layout: the model panel - a long list that is searched and picked from, with a short second list beside it that
-  goes under it on a narrow screen -> `main-with-rail`
-  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/split-sidebar/main-with-rail.md>); scroll owner:
-  `.composer-model-rows` of the models, where a long list scrolls in its box and which gives way first on a short
-  screen; the levels' rows scroll only on a screen too short for them, beside the models or, on a phone, under them;
-  anti-patterns: a list behind a second press, a list that sets the panel's height as it is filtered, a title or a
-  describing sentence above the lists (the cause of a refused change is the one line said there), a bar of unrelated
-  switches under them, a rail of other agents beside them, a full-height sheet on a phone.
+  | Refused: the agent refused, answered another value, or (Claude Code) did not write the change back in 8 s | the alert glyph beside the model and level the agent still runs; the cause over the lists | the lists again: a pick is the retry | the read again, once | the choice shown as taken | that panel closing, or a pick |
+  | Not answered in time: no answer 15 s after the pick | the alert glyph; **The agent did not answer in time. Check its terminal.** over the lists | the lists again | the read again, once; the request is not cut, and its answer, if it comes, stands | a spinner for ever | that panel closing, a pick, or the late answer |
+  | Another agent in the pane while a change is out | the new agent's pill, free | its lists | its read | a spinner or alert of the change before | - |
+| Nothing to choose: no second model and no second level | the model and the level as words | nothing to press | the read, as above | a chevron; a panel of one row or none | a read that lists a choice |
+- Layout: the model panel - one list picked from, with a short row of levels under it -> `main-with-rail` reduced to
+  its main column (<https://github.com/changeroa/StyleGallery/blob/main/patterns/split-sidebar/main-with-rail.md>);
+  scroll owner: `.composer-model-rows` of the models, where a long list scrolls in its box and which gives way first on
+  a short screen; anti-patterns: a list behind a second press, a list that sets the panel's height as it is filtered, a
+  title or a describing sentence above the lists (a cause or a reason is the one line said there), a bar of unrelated
+  switches under them, a rail of other agents beside them, a phone popover cut short by the keyboard.
 - Before a session's first message no transcript names its model, so the pill takes it from the
   agent's own screen (`server/start-screen.ts`), as the Codex and Claude apps show the model in
   their composers before anything is sent: Claude Code's model under its title, and the live
@@ -4563,7 +4587,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The title names the account and reset times. A limit another tool recorded is underlined dotted, as
   its chip's bar is, and its title names that tool and when, whatever the state of this PC's own
   sign-in of the account; a stale record is left out like a failed limit. This is not active-account detection. Mobile and
-  remote panes omit it. The context ring only shows: its number is in the tooltip, and a press does nothing.
+  remote panes omit it. The context ring draws no number: it is in the tooltip, which a keyboard's
+  focus shows on a desktop, where a press does nothing, and a press shows on a touch screen (above).
 - Working Send on a supporting bridge adds a pending message above the input card, before the
   prompt dock. `PendingMessages` uses the chat's column and user-bubble surface (`--bubble-bg`,
   `--bubble-edge`): plain
@@ -5334,24 +5359,47 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   but keeps the native select and OS picker rather than a custom popup. The decorative arrow
   passes clicks through; forced-colors mode restores the native indicator.
 - Terminal keeps Key bar as a compact description and Edit key bar button. That button opens
-  a detail screen in the same dialog with its own scroll body and a Back to settings control.
-  Back or Escape returns to the Terminal page's scroll position and focuses Edit key bar;
-  closing the dialog resets it for the next open. The detail lists the terminal keys
-  in their display order. Every key can be
-  removed or moved with up/down buttons; those controls keep `--touch-target` hit areas on phones.
-  A leading Lucide grip gives pointer and touch users a shorter path: press to drag, with an
-  insertion line before or after the target row and a raised fill on the source. Only the grip
-  owns the gesture; swiping the row still scrolls. Holding it at the detail body's edge scrolls
-  that body. Release saves once; Escape or pointer cancellation leaves the order untouched.
-  Like [T3 Code's Arrange threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md#pin-and-reorder-threads),
-  the handle supplements Move up/down rather than replacing the no-drag path. This uses the
-  sidebar's existing hit-testing and edge scrolling, with an insertion line instead of animated
-  gaps. The up/down controls remain the keyboard and screen-reader path; the grip is decorative
-  to assistive technology. No transition is added.
-  Add key offers the supported key catalog, and Ctrl/Alt/Shift toggles add or remove held-modifier
-  buttons. Custom combination chooses one key or printable character plus modifiers, with its cap
+  a detail screen in the same dialog with a Back to settings control. Back or Escape returns to
+  the Terminal page's scroll position and focuses Edit key bar; closing the dialog resets it for
+  the next open. The detail (`KeyBarEditor`) is a palette over a phone. The palette scrolls; the
+  phone's lower end stays at the bottom at a phone's own width (`390px`, the whole sheet on a
+  phone): a strip of terminal, then the real `KeyBar` with this device's layout, so what is
+  arranged is what the terminal draws: on a touch screen with its Input line switch, Paste and
+  keyboard control (and the mic where dictation is on), on a desktop the keys alone. Its keys type
+  nothing there: a press picks a key.
+  The palette has three groups: **Basic keys**, **Function keys** (the three panel keys by name,
+  then the rest of the key catalog) and **My keys** (the person's own, each with a delete button,
+  then **New key**, which opens the form for a text key or a combination in place). A palette key
+  that is on the bar is filled (`--accent-tint`, `aria-pressed`); a tap puts it at the bar's end
+  or takes it off.
+  A key is picked up by holding it (`HOLD_MS`, with a short buzz where the device has one) or,
+  with a mouse, by dragging; a swipe still scrolls the palette and the bar's row. The bar in the
+  phone is a phone's bar under a mouse too: while its row runs past its end, a sideways mouse drag
+  over its keys scrolls it as a swipe does (the release picks no key), a wheel turns it sideways,
+  and a key is lifted by holding still or by pulling it up out of the row. The lifted key
+  follows the pointer as a raised copy, and the bar's keys step aside to show where it lands (a
+  `--dur-base` transform, none under reduced motion); held at an end of the row, the row scrolls.
+  A key passes a neighbour when the middle of its cap passes the middle of that neighbour's place,
+  so a key held and let go where it was stays there, and the slot saved is the slot shown.
+  Dropped on the bar it is added or moved there. A bar key let go off the bar is taken off, and
+  while one is up the terminal strip says so (**Drop here to take it off the bar**, in
+  `--danger-tint` once the pointer has left the bar). Release saves once; Escape or a cancelled
+  touch leaves the bar as it was, and while a key is up the keyboard edits nothing. The mic, the keyboard control, the Input line switch, Paste and
+  Attach are not keys of the bar: they cannot be lifted, and a press says why in the status line.
+  No drag is required. The palette's taps add and remove; a picked key gets **Move left**, **Move
+  right** and **Remove** beside its cap and place (`^C · 3/12`); with a keyboard the bar is one
+  tab stop, where the arrow keys choose a key, Shift with an arrow moves it and Delete takes it
+  off. **Undo** steps back through the visit's own changes (20 at most). A tab still open draws
+  the bar another tab arranged (the settings provider takes the key bar's storage changes up
+  without saving them), an edit here is made on the bar storage holds, and a change of the bar
+  from anywhere else ends what Undo can take back. **Restore defaults** returns the Basic row,
+  keeping the bar that was there as the Custom one.
+  None of the coding-agent apps this file compares against has a key bar to arrange, so the
+  gesture is the phone's own: a home screen's hold, drag and drop into the dock, under a palette
+  of what can be added, as a system's customize-toolbar sheet lays it out.
+  New key's combination chooses one key or printable character plus modifiers, with its cap
   previewed before Add. Saved combinations send exactly those modifiers; ordinary keys inherit the
-  held modifiers. Restore defaults returns the original row. The keyboard mode control stays first.
+  held modifiers. The keyboard mode control stays first.
 - A font family is a text field saved when it is left, on Enter or when the dialog closes, not
   per keystroke.
 - PCs & devices follows WhatsApp's **Linked devices**: the account on top, then one list of
@@ -6003,15 +6051,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   terminal key and register exact combinations. Removing a held modifier clears it immediately.
   A deliberately empty row retains only the Input line switch, Paste and the keyboard control on a
   touch screen.
-- The editor's **Panel keys** add two keys that open a panel over the bar, beside the key, instead
+- Three of the editor's **Function keys** open a panel over the bar, beside the key, instead
   of typing (`KeyPanel`, fixed in `document.body` so the scrolling row cannot clip it): **Arrow
   pad** (`Move`), thumb-sized arrows round Enter, with Backspace and Clear line (Ctrl+U) above
   the sides and ^C below on the left, and **Quick replies** (`TextQuote`), Chat's saved replies sent as
   a terminal line. A press outside the panel or its key, or Escape, closes it. **Then another key**
-  in Custom combination chains up to four keys into one key that sends them in order (Ctrl+B,
-  then T), for a multiplexer's prefix.
+  in New key's Custom combination chains up to four keys into one key that sends them in order
+  (Ctrl+B, then T), for a multiplexer's prefix.
 - A third panel key, **History** (`History`), is in both fixed layouts (a bar stored before it
-  that is exactly Lean or All keys gets it once, `withHistoryKey`; one saved without it stays so).
+  that is exactly Lean or Basic gets it once, `withHistoryKey`; one saved without it stays so).
   It lists what was sent to this PC's terminals from this device, newest first (`sentHistory.ts`):
   input-line sends (a quick reply and a text key's line too) and lines typed straight into the
   terminal and ended with Enter, followed as they are typed and let go when an arrow, Tab, Escape
@@ -6029,11 +6077,26 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   line, no control characters, typed in, with **Press Enter after it** sending it as a line), and
   an optional **Key name** (16 characters) for a text key, a combination or a sequence, drawn on
   its cap (`.key-label`, ending in an ellipsis past `9rem`) while its accessible name says what it
-  sends.
+  sends. A key of the person's own stays in **My keys** when it leaves the bar (`keyBarOwnKeys`,
+  this device only, under its own key `ovis:key-bar-own`, which a build from before it never
+  writes) until its delete button removes it, from the bar and from a custom bar set aside too.
+  My keys hold 64; past that New key makes none and says so, and a key of the person's own that
+  they have no room to keep stays on the bar (Remove and Restore defaults say why) rather than
+  push an older one out. Restore defaults keeps the keys of the custom bar it replaces as well,
+  so none is left held nowhere. A key made while the bar is full is kept in My keys. The status
+  line speaks of the bar as storage holds it, and stops once a change from elsewhere made room.
+  On a touch screen a Custom bar adds **Bar style** under My keys: two keys, each with the bar in
+  small beside its name, **Lean** (the rounded row floating over the keyboard) and **Basic** (the
+  bar across the screen). The choice is `keyBarCustomStyle` (this device only, `ovis:key-bar-
+  custom-style`, Basic until chosen) and `keyBarFloats` reads it for the terminal, the editor and
+  the Terminal page's preview alike. A bar edited out of Lean or Basic starts in that layout's
+  style, so an edit never changes how the bar looks. A floating Custom bar keeps Paste beside its
+  Input line switch at the row's start (Lean, which has no switch there, keeps Paste at its end),
+  so Paste's note shows where the tap was.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
-  caps: **Lean**, **All keys** (the default row
+  caps: **Lean**, **Basic** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar
-  Custom). Choosing Lean or All keys keeps a custom bar aside (`keyBarCustomItems`) and Custom
+  Custom). Choosing Lean or Basic keeps a custom bar aside (`keyBarCustomItems`) and Custom
   brings it back; with none kept, Custom opens the editor.
 - **Lean** draws the bar as one rounded row floating over the keyboard (`.key-bar.is-floating`:
   `--radius-pill`, `--bg-elevated`, `--shadow-pop`, `--space-2` from the screen's sides), its
@@ -6061,7 +6124,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   recording pill above it is never clipped by the scroller.
 - On a touch screen the row starts with controls that are not keys: the **Input line** switch
   (`TextCursorInput`, the input line's own glyph, `aria-pressed` while the input line is on) and **Paste** (below). Lean and
-  All keys show the switch only while the input line is on, to put it away: typing straight into
+  Basic show the switch only while the input line is on, to put it away: typing straight into
   the terminal keeps Korean and Japanese composition, and Settings → Terminal input mode and Chat
   keep the line reachable. Their Paste, with typing going straight in, reads the clipboard in the
   tap and opens the input line with it (Lean's below). A Custom bar keeps the switch. Pinned at

@@ -7,6 +7,10 @@ D18, D19, D21 and D23 on 2026-11-24 and updated the D19 default on 2026-11-25
 [Ask another coding agent](harness-tool.md) and `shared/harness-contract.schema.json`. The terminal
 fallback (FAP's terminal wire) and starts on other machines (G3) are built; Windows transport is not.
 
+The protocol a caller sees is FAP as Sisyphus Labs specifies it (owner, 2026-11-30): see
+[FAP in Ovis](fap.md) for the link to the spec, Ovis's extensions and where it differs. This page is
+the design record behind it and the safety rules Ovis keeps on top.
+
 - Source: the direction plan `ovis-direction-1123` (`PLAN.ko.md`, revision 2), chapters 11 and 12
   and step H0 of 4.7. ACP background is in its chapters 10 and 13.
 - Code cited at `origin/main` 1d71a718d (2026-11-24).
@@ -38,7 +42,8 @@ fallback (FAP's terminal wire) and starts on other machines (G3) are built; Wind
 
 ## fap/1
 
-The wire id is `fap/1` (FAP, design `~/.dori-sa/reports/fap-design/DESIGN.md`; the owner took every
+Ovis's own calls before it followed the FAP spec; each FAP call now rides on them ([FAP in Ovis](fap.md)),
+and they still answer under their own names for one release. The wire id is `fap/1` (FAP, design `~/.dori-sa/reports/fap-design/DESIGN.md`; the owner took every
 recommendation of its section 7 on 2026-11-29). It is `ovis-harness/0` plus the changes below;
 `shared/harness-contract.schema.json` stays the one source, and its `legacy_tools` keep the `/0`
 verbs.
@@ -201,9 +206,11 @@ orchestrator (dori, omo, a skill) or by the agent itself. Ovis has three roles (
 3. **The safety rails.** Limits, human approval and a record for every agent an agent starts.
 
 The harness tool therefore offers one start, one send and one result at a time, done safely. It has
-no queue, schedule, automatic retry, fan-out, "look at the result and decide the next step", no
+no schedule, automatic retry, fan-out, "look at the result and decide the next step", no
 approval verb and no machine commands (plan 12.2). If any of these comes in, Ovis has become an
-orchestrator.
+orchestrator. A message a caller sends while its child's turn runs waits behind that turn (FAP
+`delivery: follow_up`, at most eight per child) and goes, unchanged, when the turn ends: the order
+is the caller's, and Ovis decides nothing about what to send.
 
 **Where ACP stands.** ACP is a secondary channel beside the terminal (plan 10, 13; this replaces
 the earlier "ACP is not Ovis's path"). In this contract it is four things:
@@ -509,6 +516,11 @@ script over every recorded ACP adapter. The rules below were first built for Cla
   with a second source (hc's OSC 7501 status left `working`, or the transcript holds the answer);
   one source alone is `weak`; hc alone ends it only after the hook had 15 s. A dialog never ends a
   turn. `final_message` is the transcript text after our own entry and before the next one.
+- The hook's end is weighed as it comes, not at hc's next report: OmO tells hc it rests 10-20 ms
+  before its hook tells the end, and a background job can keep hc quiet for minutes after. A run
+  the hook tells began while no turn is open (the agent woke itself) is kept as a turn of its own,
+  ended by its hook with hc at rest, its answer the agent's words written after it began; with no
+  hook end (a restart lost the hook), hc's rest for 15 s ends it, weak, as `unknown`.
 - Not built yet: answering the child's questions (`unsupported`; a person answers in Ovis),
   multi-line tasks, handing a child back after a person took it over, reading the mode Codex's
   server tells (`thread/settings/updated`) or OmO's extension can read, and a terminal wire for

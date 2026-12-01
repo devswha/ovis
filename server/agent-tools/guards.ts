@@ -6,12 +6,14 @@ interface Field {
   readonly maxLength?: number; readonly maxItems?: number; readonly items?: Field;
   readonly required?: readonly string[]; readonly properties?: Readonly<Record<string, Field>>; readonly oneOf?: readonly Field[];
   /** a map of free names (`env`): each name matches `propertyNames`, each value `additionalProperties`, at most `maxProperties` */
-  readonly additionalProperties?: Field | false; readonly propertyNames?: Field; readonly maxProperties?: number;
+  readonly additionalProperties?: Field | boolean; readonly propertyNames?: Field; readonly maxProperties?: number;
 }
 function valid(field: Field, val: unknown): boolean {
   if (field.oneOf) return field.oneOf.filter(f => valid(f, val)).length === 1;
+  // a JSON object of the caller's own shape (json_schema): checked whole where it is used
+  if (field.type === "object" && field.additionalProperties === true) return isRecord(val);
   if (field.type === "object" && field.additionalProperties) {
-    const values = field.additionalProperties, names = field.propertyNames ?? {};
+    const values = field.additionalProperties as Field, names = field.propertyNames ?? {};
     return isRecord(val) && Object.keys(val).length <= (field.maxProperties ?? 0) && Object.entries(val).every(([name, v]) => valid(names, name) && valid(values, v));
   }
   if (field.type === "object") {
@@ -19,8 +21,8 @@ function valid(field: Field, val: unknown): boolean {
     return isRecord(val) && !field.required?.some(k => !Object.hasOwn(val, k))
       && Object.entries(val).every(([name, v]) => Object.hasOwn(properties, name) && properties[name] !== undefined && valid(properties[name], v));
   }
-  if (field.type === "array") return Array.isArray(val) && val.length > 0 && val.length <= (field.maxItems ?? 0)
-    && val.every(i => Number.isSafeInteger(i) && i >= (field.items?.minimum ?? 0) && i <= (field.items?.maximum ?? 0));
+  if (field.type === "array") return Array.isArray(val) && val.length > 0 && val.length <= (field.maxItems ?? 0) && val.every(i => field.items !== undefined && valid(field.items, i));
+  if (field.type === "boolean") return typeof val === "boolean";
   if (field.type === "integer") return typeof val === "number" && Number.isSafeInteger(val) && val >= (field.minimum ?? 1) && val <= (field.maximum ?? 45);
   return typeof val === "string" && val.trim() !== "" && (!field.maxLength || val.length <= field.maxLength) && (!field.enum || field.enum.includes(val)) && (!field.pattern || new RegExp(field.pattern).test(val));
 }

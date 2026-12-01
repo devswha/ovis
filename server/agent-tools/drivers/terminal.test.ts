@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
@@ -15,13 +15,15 @@ class FakeCore implements FapCore {
   readonly terminals = new Map<string, Terminal>();
   readonly runs: TerminalRunParams[] = [];
   readonly sent: { terminal: string; text: string }[] = [];
+  /** the status each send asked hc to type only under */
+  readonly sentIf: (string | undefined)[] = [];
   next = 2;
   sendAnswer: SendResult | Error = { turn: 0, status: "idle", started: true };
   /** what the TUI's hook tells while hc is still pasting */
   duringSend: () => void = () => {};
   constructor() { this.terminals.set("t1", this.make("t1", { [SPACE]: "w1", [TAB]: "tab1", "ovis.workspace": "Repo" })); }
   private make(address: string, labels: Record<string, string>): Terminal {
-    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40 } as unknown as Terminal;
+    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } } as unknown as Terminal;
   }
   report(address: string, state: string | null, turn?: number, kind?: string) {
     const t = this.terminals.get(address)!;
@@ -36,8 +38,9 @@ class FakeCore implements FapCore {
   }
   down = false;
   async get(terminal: string) { if (this.down) throw new Error("hc did not answer"); return this.terminals.get(terminal) ?? null; }
-  async send(terminal: string, text: string) {
+  async send(terminal: string, text: string, only?: string) {
     this.sent.push({ terminal, text });
+    this.sentIf.push(only);
     this.duringSend();
     if (this.sendAnswer instanceof Error) throw this.sendAnswer;
     return this.sendAnswer;
@@ -52,7 +55,7 @@ const SPACE = "herdr.space", TAB = "herdr.tab";
 
 let dir: string, core: FakeCore, ledger: Ledger, runs: RunStore, now: number, turns: ConversationTurn[], mode: string | null, rebound: [string, string][];
 let versionOut: string | null;
-let server: { serving: boolean; answer: "unsent" | "started"; end: "answered" | "failed" | null; over: (told: boolean) => void; typed: string[] };
+let server: { serving: boolean; answer: "unsent" | "started"; end: "answered" | "failed" | null; over: (told: boolean) => void; typed: string[]; schemas?: unknown[] };
 let driver: TerminalDriver, run: Run, hook: boolean, held: unknown[], events: FapEvents, draft: string | null, cleared: (string | null)[], takeOver: (() => void) | null;
 const approvals: TerminalApprovals = {
   launchArgs: (_kind, _pane, args) => hook ? ["--settings", "/hooks.json", ...(args ?? [])] : [...(args ?? [])],
@@ -75,14 +78,14 @@ function make(guards?: ConstructorParameters<typeof TerminalDriver>[0]["guards"]
     approvals,
     servers: { codex: {
       launch: () => "/state/ovis-codex-x/launch", rebind: () => {}, forget: () => {}, serving: () => server.serving, lastEnd: () => server.end,
-      startTurn: async (_pane, input, _id, mayWrite) => {
+      startTurn: async (_pane, input, _id, mayWrite, outputSchema) => {
         if (server.answer === "unsent" || !mayWrite()) return "unsent";
-        server.typed.push(input);
+        server.typed.push(input); (server.schemas ??= []).push(outputSchema);
         const { promise, resolve } = Promise.withResolvers<boolean>();
         server.over = resolve;
         return { turn: "started", over: promise };
       },
-    } }, conversation: async () => turns, answerGraceMs: 0, events, ...(guards && { guards }),
+    } }, conversation: async () => turns, answerGraceMs: 0, restCheckMs: 10, events, ...(guards && { guards }),
     // the input box as freeClaudeBox reads it: our own interrupted task may be cleared, any other text refuses
     freeInput: async (_pane, _kind, sent) => {
       takeOver?.();
@@ -162,6 +165,40 @@ describe("send", () => {
     if ("error" in row) throw new Error(JSON.stringify(row));
     expect(await driver.send(row, { task: "two\nlines" })).toMatchObject({ error: { code: "bad_request" } });
     expect(core.sent).toEqual([]);
+  });
+  it("opens a copy of a stored session where the agent's launch forks one, and nothing else", async () => {
+    const open = (kind: string, fork_session: string) => driver.open({ run, kind, cwd: dir, key: runs.reserve(1), args: { fork_session }, regranted: () => null });
+    const row = await open("claude", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77");
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(core.runs.at(-1)!.argv).toEqual(["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "default", "--resume", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77", "--fork-session"]);
+    expect(await open("claude", "--dangerously-skip-permissions")).toMatchObject({ error: { code: "unsupported" } });
+    versionOut = "omp 1.0.0";
+    expect(await open("omp", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77")).toMatchObject({ error: { code: "unsupported" } });
+    expect(core.runs).toHaveLength(1);
+  });
+  it("pins Claude Code's own mode for a lead's accept-edits child, holds its sends to that mode, and refuses a preset the agent has no mode for", async () => {
+    // what Claude Code 2.1.330's hook told for each launch mode, recorded live: the pinned values are those
+    const recorded = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/claude-2.1.330-preset-modes.json"), "utf8")) as { runs: { permission_mode_arg: string; told: string }[] };
+    const told = (arg: string) => recorded.runs.find(r => r.permission_mode_arg === arg)!.told;
+    const row = await driver.open({ run, kind: "claude", cwd: dir, key: runs.reserve(1), args: { permission_preset: "accept-edits" }, regranted: () => null, lead: true });
+    if ("error" in row) throw new Error(JSON.stringify(row));
+    expect(core.runs.at(-1)!.argv).toEqual(["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "acceptEdits"]);
+    expect(row.preset).toBe("accept-edits");
+    expect(row.mode).toBeUndefined();
+    expect(await driver.open({ run, kind: "claude", cwd: dir, key: runs.reserve(1), args: { mode: "write", permission_preset: "auto" }, regranted: () => null, lead: true })).toMatchObject({ error: { code: "bad_request" } });
+    mode = told("manual");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "not_granted" } });
+    mode = told("acceptEdits");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ kind: "accepted" });
+    expect(await driver.open({ run, kind: "claude", cwd: dir, key: runs.reserve(1), args: { permission_preset: "auto" }, regranted: () => null })).toMatchObject({ error: { code: "not_granted" } });
+    versionOut = "omp 1.0.0";
+    expect(await driver.open({ run, kind: "omp", cwd: dir, key: runs.reserve(1), args: { permission_preset: "accept-edits" }, regranted: () => null, lead: true })).toMatchObject({ error: { code: "unsupported" } });
+  });
+  it("pins for each preset of Claude Code's description the mode its hook told when launched with that preset's mode", () => {
+    const recorded = JSON.parse(readFileSync(join(import.meta.dir, "../fixtures/claude-2.1.330-preset-modes.json"), "utf8")) as { runs: { permission_mode_arg: string; told: string }[] };
+    const presets = JSON.parse(readFileSync(join(import.meta.dir, "../../../shared/agents/claude.json"), "utf8")).wires.find((w: { wire: string }) => w.wire === "terminal").launch.preset_args as Record<string, { args: string[]; pinned: string }>;
+    expect(Object.keys(presets).sort()).toEqual(["accept-edits", "auto"]);
+    for (const { args, pinned } of Object.values(presets)) expect(recorded.runs.find(r => r.permission_mode_arg === args.at(-1))?.told).toBe(pinned);
   });
   it("is refused while a dialog waits, while the TUI works, and after its mode changed", async () => {
     const row = await opened();
@@ -413,6 +450,83 @@ describe("events", () => {
     ]);
     expect(JSON.stringify(seen)).not.toContain("2+2");
   });
+  /** the next event of `type`, told with no further call to the driver, or a failure after 2 s */
+  const next = (type: string) => {
+    let off = () => {}, timer: ReturnType<typeof setTimeout> | undefined;
+    const told = new Promise<any>(resolve => { off = events.listen(event => { if (event.type === type) resolve(event); }); });
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no ${type} was told`)), 2_000); });
+    return Promise.race([told, late]).finally(() => { off(); clearTimeout(timer); });
+  };
+  it("tell a turn's end the hook told after hc already rested, with no further report from hc", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "what is 2+2?" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    // recorded on OmO 5.1.90: its idle report reached hc 10-20 ms before its agent_end, and a background job kept the
+    // session quiet afterwards, so no report of hc's came to end the turn for minutes
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    const ended = next("turn_ended");
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.1`, stop_reason: "end_turn", end_from: "hook", turn_end: "strong" });
+  });
+  it("keep a turn the agent began by itself as its own: told, ended by its hook, answered in its own words, and nothing sent into it", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "start a background job" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null }); driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    expect(row.turns[0]!.end).toBe("end_turn");
+    // the job's end wakes the agent, which begins a turn no one sent
+    const started = next("turn_started");
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    expect(await started).toMatchObject({ turn_id: `${row.id}.2` });
+    expect(await driver.send(row, { task: "next" })).toMatchObject({ error: { code: "busy" } });
+    expect(core.sent).toHaveLength(1);
+    core.report(row.terminal, "working", 1);
+    await driver.observe(row);
+    turns = [user("start a background job", now - 1), said("STARTED"), { ...said("DONE"), ts: new Date(now + 5).toISOString() }];
+    const ended = next("turn_ended");
+    // hc's count need not move: no count was read before a turn no one sent
+    core.report(row.terminal, "idle", 1);
+    driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.2`, end_from: "hook", turn_end: "strong" });
+    expect(await driver.result(row, `${row.id}.2`)).toMatchObject({ final_message: { text: "DONE" } });
+    mode = "default";
+    expect(await driver.send(row, { task: "next" })).toMatchObject({ kind: "accepted", turn_id: `${row.id}.3` });
+  });
+  it("end a turn the agent began itself whose hook end never came, from hc's rest past the hook's grace, as not known how", async () => {
+    const row = await opened();
+    const started = next("turn_started");
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    await started;
+    core.report(row.terminal, "working", 0);
+    await driver.observe(row);
+    // at rest with no hook end (Ovis restarted and lost the hook, or the run was stopped in the terminal); hc tells nothing more
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    expect(row.turns[0]!.end).toBeNull();
+    const ended = next("turn_ended");
+    now += 15_000;
+    expect(await ended).toMatchObject({ turn_id: `${row.id}.1`, stop_reason: "unknown", end_from: "terminal", turn_end: "weak" });
+  });
+  it("give a turn's answer only up to the turn the agent began itself right after it", async () => {
+    const row = await opened();
+    await driver.send(row, { task: "start a job" });
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null }); driver.hookTurn(row.terminal, { turn: "ended", prompt: null });
+    core.report(row.terminal, "idle", 1);
+    await driver.observe(row);
+    now += 10_000;
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    const at = (ms: number) => new Date(ms).toISOString();
+    turns = [user("start a job", now - 9_990), { ...said("STARTED"), ts: at(now - 9_000) }, { ...said("DONE"), ts: at(now + 5) }];
+    expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ final_message: { text: "STARTED" } });
+  });
+  it("keep no turn of its own for a child a person holds", async () => {
+    const row = await opened();
+    driver.personTyped(row.terminal);
+    driver.hookTurn(row.terminal, { turn: "began", prompt: null });
+    expect(row.turns).toEqual([]);
+  });
 });
 
 /**
@@ -499,6 +613,40 @@ describe("a Codex child on its own server", () => {
     server.over(true); await Promise.resolve(); await Promise.resolve();
     expect(await driver.result(row, `${row.id}.1`)).toMatchObject({ stop_reason: "end_turn", end_from: "sdk", turn_end: "strong" });
   });
+  it("hands a thread's json_schema to the server as the turn's output schema, and asks for it in a typed prompt", async () => {
+    const row = await codex();
+    const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false };
+    row.schema = schema;
+    await driver.send(row, { task: "check it" });
+    expect([server.typed, server.schemas]).toEqual([["check it"], [schema]]);
+    server.over(true); await Promise.resolve(); await Promise.resolve();
+    // the server gone: the task is typed, one line that asks for the block
+    server.serving = false;
+    core.report(row.terminal, "idle", 1);
+    await driver.send(row, { task: "again" });
+    expect(core.sent.at(-1)?.text).toBe(`again (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(schema)})`);
+  });
+  it("asks for a schema the server cannot take strictly in the prompt it sends there, and a keyed retry stays the same task", async () => {
+    const row = await codex();
+    const loose = { type: "object", properties: { ok: { type: "boolean" } } };
+    row.schema = loose;
+    await driver.send(row, { task: "check it", key: "k1" });
+    expect(server.schemas).toEqual([undefined]);
+    expect(server.typed).toEqual([`check it (End your answer with one fenced JSON block that matches this JSON Schema: ${JSON.stringify(loose)})`]);
+    // the original went with the strict schema through the server, its retry is typed with the line: still the same task
+    row.schema = { ...loose, required: ["ok"], additionalProperties: false };
+    const strictRow = await codex();
+    strictRow.schema = row.schema;
+    await driver.send(strictRow, { task: "again", key: "k2" });
+    server.serving = false;
+    expect(await driver.send(strictRow, { task: "again", key: "k2" })).toMatchObject({ kind: "accepted", duplicate: true, turn_id: `${strictRow.id}.1` });
+    // and the other way: typed with the line first, through the server once it is back
+    const typedFirst = await codex();
+    typedFirst.schema = strictRow.schema;
+    await driver.send(typedFirst, { task: "third", key: "k3" });
+    server.serving = true;
+    expect(await driver.send(typedFirst, { task: "third", key: "k3" })).toMatchObject({ kind: "accepted", duplicate: true });
+  });
   it("ends a turn the server said failed as unknown", async () => {
     const row = await codex();
     await driver.send(row, { task: "fix it" });
@@ -534,5 +682,54 @@ describe("a send hc never confirmed", () => {
     now += 15_000;
     expect(await driver.send(row, { task: "two" })).toMatchObject({ kind: "accepted", turn_id: `${row.id}.2` });
     expect(row.turns[0]).toMatchObject({ end: "unknown", term: { end_from: "terminal", turn_end: "weak" } });
+  });
+});
+
+describe("command", () => {
+  const atPrompt = async () => true;
+  it("types the agent's own line into a pane at rest at an empty prompt, only while hc still sees it idle, and keeps no turn for it", async () => {
+    core.report("t1", "idle");
+    expect(await driver.command("t1", "claude", "/model claude-sonnet-5-5", atPrompt)).toBeNull();
+    expect([core.sent, core.sentIf]).toEqual([[{ terminal: "t1", text: "/model claude-sonnet-5-5" }], ["idle"]]);
+    expect(driver.adoptedRow("t1")?.turns).toEqual([]);
+  });
+  it("types nothing while the agent works, waits on a person, shows a dialog, holds a person's draft, or has ended", async () => {
+    core.report("t1", "working");
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "busy" } });
+    core.report("t1", "blocked", 0, "approval");
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "waiting_human" } });
+    core.report("t1", "idle");
+    expect(await driver.command("t1", "claude", "/model x", async () => false)).toMatchObject({ error: { code: "busy" } });
+    draft = "half a message";
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "taken_over" } });
+    draft = null;
+    await core.kill("t1");
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "unknown_session" } });
+    expect(core.sent).toEqual([]);
+  });
+  it("types nothing once another program took the pane's foreground, or the agent began working, while the checks ran", async () => {
+    core.report("t1", "idle");
+    takeOver = () => { const t = core.terminals.get("t1")!; core.terminals.set("t1", { ...t, foreground: { argv: ["sh"], cwd: "/", name: "sh", pid: 8 } }); };
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "unsupported" } });
+    core.report("t1", "idle");
+    core.terminals.set("t1", { ...core.terminals.get("t1")!, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } });
+    takeOver = () => core.report("t1", "working");
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "busy" } });
+    expect(core.sent).toEqual([]);
+  });
+  it("clears nothing from the box, not even a task Claude put back after the person's own interrupt", async () => {
+    core.report("t1", "idle");
+    const row = driver.adopt("t1", "claude");
+    row.turns.push({ key: null, n: 1, seq: 0, end: "cancelled", term: { base: 0, at: 0, text: "fix the tests", began: null, hook: null, ended_at: null } });
+    draft = "fix the tests";
+    expect(await driver.command("t1", "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "taken_over" } });
+    expect([cleared, core.sent]).toEqual([[], []]);
+  });
+  it("types nothing into an agent's child whose turn still runs", async () => {
+    const row = await opened();
+    expect(await driver.send(row, { task: "work" })).toMatchObject({ kind: "accepted" });
+    core.report(row.terminal, "idle");
+    expect(await driver.command(row.terminal, "claude", "/model x", atPrompt)).toMatchObject({ error: { code: "busy" } });
+    expect(core.sent).toEqual([{ terminal: row.terminal, text: "work" }]);
   });
 });

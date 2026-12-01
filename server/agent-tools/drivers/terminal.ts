@@ -5,6 +5,7 @@ import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared
 import type { SessionRef, SessionState, TerminalWire } from "../../../shared/harness-contract.generated.ts";
 import { modeHeld, terminalWire } from "../../../shared/agent-descriptions.ts";
 import { childTier } from "../harnesses.ts";
+import { HOOK_GRACE_MS, sendingToSidebar, type SidebarObserver } from "../sidebar-turn.ts";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
 import { SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../herdr-core/snapshot.ts";
@@ -19,6 +20,7 @@ import { untrusted } from "../turns.ts";
 import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
+import { schemaPrompt, strictProblem } from "../json-schema.ts";
 
 /** The `place.workspace` a lead names for a new workspace of the child's own (FAP design 11.6). */
 export const NEW_WORKSPACE = "new";
@@ -44,6 +46,10 @@ function personWire(kind: string): TerminalWire {
  * The checks that are an agent caller's alone: a person is the one who takes over, and their mode is their own. A
  * person's Stop is for whatever hc says runs, not only a turn kept here (one typed in the terminal, or before a restart).
  */
+/** an agent's session id as a fork names it on the agent's command line: never a flag */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
+/** the mode a child's hook must tell: the one its preset's launch pinned, else the agent's ordinary one */
+const pinnedMode = (agent: TerminalWire, row: ToolChild) => row.preset ? agent.launch.preset_args?.[row.preset]?.pinned : agent.mode.pinned;
 const PERSON_SKIPS = new Set(["taken_over", "command_prefix", "time_limit", "mode_changed", "mode_unknown", "no_turn"]);
 /** the panes a device drives that are kept at once, and the turns kept of each: the oldest go first */
 const ADOPTED_PANES = 64, ADOPTED_TURNS = 16;
@@ -53,8 +59,6 @@ function wireOf(kind: string): TerminalWire | null {
 }
 /** how long an opened TUI has to report its first status before the open fails */
 const READY_MS = 45_000;
-/** how long a turn hc reports ended may wait for the hook that ends it before the hc report alone ends it (weak) */
-const HOOK_GRACE_MS = 15_000;
 /** how long the hook's end waits for a second source (hc or the transcript) before it stands alone, as weak */
 const CONFIRM_MS = 3_000;
 /** how long a result whose end is known waits, in real time, for the transcript to hold the answer */
@@ -67,6 +71,8 @@ export interface TerminalApprovals {
   held(paneId: string): readonly unknown[];
   toldMode(paneId: string): { mode: string; session: string } | null;
   toldSession(paneId: string, kind?: string): { session: string } | null;
+  /** the mode a preset's launch pinned: a prompt the hook tells in another is refused before it runs */
+  pinMode?(paneId: string, mode: string): void;
 }
 /** A TUI's own server Ovis starts beside it (the Codex app server, server/approvals/codex.ts): the terminal wire's `sdk` source. */
 export interface AgentServer {
@@ -79,7 +85,8 @@ export interface AgentServer {
   /** how the last turn of the pane's thread ended, as the server said: answered, failed, or not known */
   lastEnd(pane: string): "answered" | "failed" | null;
   /** `input` as a new turn of the pane's own thread: the turn it became, the turn running instead, or nothing sent */
-  startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
+  /** `outputSchema`: a FAP json_schema the server holds this turn's final message to */
+  startTurn(pane: string, input: string, clientId: string, mayWrite: () => boolean, outputSchema?: Record<string, unknown>): Promise<"unsent" | "unknown" | { turn: "started" | "running"; over: Promise<boolean> }>;
 }
 /**
  * What the terminal wire saw of one child, one entry per fact as it came (`at`, epoch ms): what herdr-core said of its
@@ -102,11 +109,11 @@ function traced(options: TerminalDriverOptions, trace: (entry: TraceEntry) => vo
     ...options,
     core: { ...core,
       get: async pane => { const t = await core.get(pane); note({ pane, kind: "hc", terminal: t && { reported: t.reported, status: t.status, turn: t.turn, finished_ms: t.finished_ms } }); return t; },
-      send: async (pane, text) => { const result = await core.send(pane, text); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
+      send: async (pane, text, only) => { const result = await core.send(pane, text, only); note({ pane, kind: "sent", result: { turn: result.turn, started: result.started ?? null } }); return result; },
       events: core.events.bind(core), run: core.run.bind(core), interrupt: core.interrupt.bind(core), kill: core.kill.bind(core) },
     conversation: async pane => { const turns = await options.conversation(pane); note({ pane, kind: "conversation", turns }); return turns; },
-    ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may) => {
-      const served = await codex.startTurn(pane, input, id, may);
+    ...(codex && { servers: { codex: { ...codex, startTurn: async (pane, input, id, may, schema) => {
+      const served = await codex.startTurn(pane, input, id, may, schema);
       if (typeof served === "object") void served.over.then(told => note({ pane, kind: "sdk", told }));
       return served;
     } } } }),
@@ -124,7 +131,10 @@ interface TerminalDriverOptions {
   /** the transcript turns Ovis's reader gives for a pane, newest last */
   readonly conversation: (paneId: string) => Promise<readonly ConversationTurn[]>;
   readonly answerGraceMs?: number;
+  /** how long after a self-started turn's rest it is looked at again, when no hook end came (tests give their own) */
+  readonly restCheckMs?: number;
   readonly events?: FapEvents;
+  readonly sidebar?: SidebarObserver;
   readonly servers?: { readonly codex?: AgentServer };
   /** records what the driver sees (TraceEntry), for a fixture */
   readonly trace?: (entry: TraceEntry) => void;
@@ -157,6 +167,8 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(done => {
 
 interface SendCheck {
   readonly row: ToolChild; readonly task: string; readonly agent: TerminalWire; readonly t: Terminal | null;
+  /** the caller's own text, before any line a schema adds: a key's retry is the same task whichever way it goes */
+  readonly given?: string;
   readonly last: ToolChild["turns"][number] | undefined; readonly duplicate: ToolChild["turns"][number] | undefined; readonly now: number;
   readonly approvals: TerminalApprovals | null; readonly settled: () => boolean | Promise<boolean>;
   /** empties the TUI's input box of the task our own interrupt put back, or refuses over any other text there */
@@ -187,13 +199,13 @@ export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
   // (FAP design 3.4 step 4); a line break there is LF, and every other control character is refused everywhere
   { id: "one_line", stage: "before", check: c => { const body = c.multiline ? c.task.replaceAll("\n", " ") : c.task;
     return !hasNoControlCharacters(body) || /[\r\n]/.test(body) || c.task.length > Math.min(MAX_FIRST_MESSAGE_CHARS, c.agent.input.max_chars)
-      ? refuse("bad_request", c.multiline ? "A task for this agent is at most 20000 characters with no control characters but line breaks."
-        : "A terminal task is one line of at most 20000 characters with no control characters.") : null; } },
-  { id: "key_reused", stage: "before", check: c => c.duplicate?.term && c.duplicate.term.text !== c.task ? refuse("bad_request", "This key was used for another task.") : null },
+      ? refuse("bad_request", (c.multiline ? "A task for this agent is at most 20000 characters with no control characters but line breaks."
+        : "A terminal task is one line of at most 20000 characters with no control characters.") + (c.given !== undefined && c.given !== c.task ? " The thread's json_schema line counts toward it." : "")) : null; } },
+  { id: "key_reused", stage: "before", check: c => c.duplicate?.term && ![c.task, c.given, c.given !== undefined && c.row.schema ? schemaPrompt(c.given, c.row.schema) : undefined].includes(c.duplicate.term.text) ? refuse("bad_request", "This key was used for another task.") : null },
   { id: "time_limit", stage: "after", check: c => c.now - c.row.created >= childLimitMs(c.row) ? refuse("time_limit", "This child no longer takes new work.") : null },
   { id: "turn_running", stage: "after", check: async c => c.last && c.last.end === null && !(await c.settled()) ? refuse("busy", "The child's turn is still running.") : null },
   { id: "not_at_prompt", stage: "after", check: c => !c.sdk && c.t?.status?.state !== "idle" && c.t?.status?.state !== "done" ? refuse("busy", "The child is not at its prompt.") : null },
-  { id: "mode_changed", stage: "after", check: c => { const told = c.agent.mode.told_by ? c.approvals?.toldMode(c.row.terminal) : null; return told && told.mode !== c.agent.mode.pinned ? refuse("not_granted", "Child permission mode changed.") : null; } },
+  { id: "mode_changed", stage: "after", check: c => { const told = c.agent.mode.told_by ? c.approvals?.toldMode(c.row.terminal) : null; return told && told.mode !== pinnedMode(c.agent, c.row) ? refuse("not_granted", "Child permission mode changed.") : null; } },
   // a hook tells the mode with every prompt; once one began, a mode no hook tells (the hub restarted) is not a known one
   { id: "mode_unknown", stage: "after", check: c => c.agent.mode.told_by && c.approvals && !c.approvals.toldMode(c.row.terminal) && c.row.turns.some(x => x.term?.began != null)
     ? refuse("not_granted", "The child's permission mode can no longer be confirmed.") : null },
@@ -219,6 +231,8 @@ export const INTERRUPT_GUARDS: readonly Guard<InterruptCheck>[] = [
 export class TerminalDriver implements SessionDriver {
   readonly wire = "terminal" as const;
   private readonly told = new Map<string, string>();
+  /** self-started turns at rest whose end the hook has not told, with a look again pending */
+  private readonly restChecks = new WeakSet<ToolChild["turns"][number]>();
   private readonly options: TerminalDriverOptions;
   constructor(options: TerminalDriverOptions) { this.options = options.trace ? traced(options, options.trace) : options; }
   opens(kind: string): boolean { const wire = wireOf(kind); return wire !== null && this.options.which(wire.launch.binary) !== null; }
@@ -256,6 +270,7 @@ export class TerminalDriver implements SessionDriver {
     const turn: ToolChild["turns"][number] = { key: null, n, seq: 0, end: null, term: { base: Number.MAX_SAFE_INTEGER, at, text, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
     const record = this.options.ledger.audit({ ...row, starter: by }, "send", n);
+    sendingToSidebar(this.options.sidebar, row)?.();
     void this.options.core.get(row.terminal).then(t => {
       turn.seq = t?.turn ?? 0; turn.term!.base = t?.turn ?? 0;
       if (t?.status?.state === "working" && turn.end === null) this.started(row, turn);
@@ -273,7 +288,7 @@ export class TerminalDriver implements SessionDriver {
     const open = row?.turns.at(-1);
     const term = open?.term;
     // the row is written before anything is typed, and Claude may tell of the prompt before hc answers the send
-    if (!row || !open || !term || open.end !== null) return;
+    if (!row || !open || !term || open.end !== null) { if (turn.turn === "began") this.selfStarted(paneId, turn); return; }
     // what the chat typed is written once its typing is done, after the agent may have told of the prompt: the end that
     // comes then is that prompt's (the chat types into an agent at rest)
     const typedFirst = row.principal === "device" && term.began === null;
@@ -281,6 +296,23 @@ export class TerminalDriver implements SessionDriver {
     else if (typedFirst || (term.began !== null && (term.began === "" || turn.prompt === null || turn.prompt === term.began))) { term.hook = turn.failed ? "failed" : "ended"; term.hook_at = this.options.now(); }
     else return;
     this.options.ledger.save();
+    // hc may have told the rest before the hook told the end (OmO's agent_end comes 10-20 ms after its idle report):
+    // looked at now, or the end waits for hc's next report, which a quiet session may not give for minutes
+    if (turn.turn === "ended") void this.observe(row).catch(() => undefined);
+  }
+
+  /**
+   * A turn the agent's hook told began while none of this child's is open: one it began by itself (woken by its own
+   * background work, a monitor or a schedule), or one typed into its terminal outside Ovis. It is kept as a turn of the
+   * child's, with its own turn id and events, so that a parent sees it run and nothing is sent into it.
+   */
+  private selfStarted(paneId: string, turn: TurnEvent): void {
+    const row = this.options.ledger.children.get(paneId);
+    if (row?.drive !== "terminal" || row.held || !row.hooked || row.turns.at(-1)?.end === null) return;
+    const self: ToolChild["turns"][number] = { key: null, n: (row.turns.at(-1)?.n ?? 0) + 1, seq: 0, end: null,
+      term: { base: 0, at: this.options.now(), text: "", began: turn.prompt ?? "", hook: null, ended_at: null, self: true } };
+    row.turns.push(self); this.options.ledger.save();
+    this.started(row, self);
   }
 
   /**
@@ -336,6 +368,7 @@ export class TerminalDriver implements SessionDriver {
     turn.end = stop; term.end_from = from; term.turn_end = strong ? "strong" : "weak";
     this.options.ledger.save();
     this.options.ledger.audit(row, "turn", turn.n, stop);
+    this.options.sidebar?.ended(row.terminal, `${row.id}.${turn.n}`);
     this.options.events?.emit({ session: row.terminal, type: "turn_ended", turn_id: `${row.id}.${turn.n}`, stop_reason: stop, end_from: from, turn_end: term.turn_end });
   }
 
@@ -344,9 +377,16 @@ export class TerminalDriver implements SessionDriver {
     const executable = wire ? this.options.which(wire.launch.binary) : null;
     if (!wire || !executable) return refuse("unsupported", "This agent cannot be opened in a terminal for an agent here.");
     const { machine } = this.options;
-    const write = args.mode === "write";
-    if ((write || args.env !== undefined || isRecord(args.place) && args.place.workspace === NEW_WORKSPACE) && (!lead || machine)) {
-      key.cancel(); return refuse("not_granted", "Only a lead agent opens a child that edits, takes variables or a new workspace: Lead agents is off in Ovis.");
+    // the FAP preset full-access is the write mode, so a caller that names it never gets the ordinary mode instead
+    const write = args.mode === "write" || args.permission_preset === "full-access";
+    // a FAP preset the agent's own mode can hold (accept-edits, auto), pinned by its launch like the write mode
+    const presetName = args.permission_preset === "accept-edits" || args.permission_preset === "auto" ? args.permission_preset : null;
+    // one launch mode: the write mode and another preset at once would pin one and report the other
+    if (args.mode === "write" && args.permission_preset !== undefined && args.permission_preset !== "full-access") { key.cancel(); return refuse("bad_request", "mode write is the preset full-access: name one of them."); }
+    const preset = presetName ? wire.launch.preset_args?.[presetName] : undefined;
+    if (presetName && !preset) { key.cancel(); return refuse("unsupported", `This agent has no ${presetName} mode Ovis can pin.`); }
+    if ((write || preset || args.env !== undefined || isRecord(args.place) && args.place.workspace === NEW_WORKSPACE) && (!lead || machine)) {
+      key.cancel(); return refuse("not_granted", "Only a lead agent opens a child that edits, takes variables, a new workspace or a preset wider than read-only: Lead agents is off in Ovis.");
     }
     // a pin of the mode that edits and runs commands, only where the agent's own arguments pin it (no hook to tell it)
     if (write && (!wire.launch.write_args || wire.mode.told_by)) { key.cancel(); return refuse("unsupported", "This agent has no mode that edits which Ovis can pin."); }
@@ -364,16 +404,22 @@ export class TerminalDriver implements SessionDriver {
     const version = output === null ? undefined : parseVersion(output, "reported") ?? undefined;
     const uid = randomBytes(8).toString("hex");
     const pending = `fap-${uid}`;
-    const modeArgs = write ? wire.launch.write_args! : wire.launch.mode_args;
+    const modeArgs = write ? wire.launch.write_args! : preset ? preset.args : wire.launch.mode_args;
+    // a fork opens a copy of the source child's stored session (FAP fork_from), where the agent's launch can
+    const forkArgs = typeof args.fork_session === "string" ? wire.launch.fork_args?.map(arg => arg === "{session}" ? String(args.fork_session) : arg) : [];
+    if (!forkArgs || typeof args.fork_session === "string" && !SESSION_ID.test(args.fork_session)) { key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
     const withHook = wire.approvals?.hook ? this.options.approvals?.launchArgs(kind, pending, [...modeArgs], version ?? null, cwd) : undefined;
     const hooked = withHook !== undefined && withHook.length > modeArgs.length;
+    // its hook tells no mode before the first prompt: the hub refuses that prompt, and every later one, in another mode
+    if (hooked && preset) this.options.approvals?.pinMode?.(pending, preset.pinned);
     // a pin is measured on an agent that says what version it is: a program that does not cannot be held to it
     if (version === undefined) { key.cancel(); return refuse("unsupported", "This program did not tell its version, so its permission mode cannot be held."); }
     // a mode only the hook tells cannot be known without it: this version, or this launch, takes no hook
     if (!hooked && wire.mode.pinned === undefined && wire.mode.none !== true) { key.cancel(); return refuse("unsupported", "This version of the agent takes no hook to tell its permission mode, so it cannot be a child here."); }
     // on the agent's own server where this version runs on one (rank a), else the TUI alone
     const program = wire.launch.via === "codex-server" ? this.options.servers?.codex?.launch(pending, modeArgs, version ?? null) ?? null : null;
-    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs)];
+    if (program && forkArgs.length > 0) { this.options.servers?.codex?.forget(pending); key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
+    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs), ...forkArgs];
     let terminal: Terminal;
     try {
       // no_notify: hc would otherwise type a note into the parent agent when this child ends
@@ -388,7 +434,7 @@ export class TerminalDriver implements SessionDriver {
     if (program) this.options.servers?.codex?.rebind(pending, terminal.address);
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
       principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }),
-      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write && { mode: "write" as const }) };
+      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write ? { mode: "write" as const } : presetName && { preset: presetName }), ...(isRecord(args.json_schema) && { schema: args.json_schema }) };
     if (typeof args.key === "string") {
       // a run that ended while hc started its child (agent tools turned off) keeps nothing running for it
       try { this.options.runs.rememberStart(run.id, args.key, key.id); }
@@ -466,7 +512,7 @@ export class TerminalDriver implements SessionDriver {
   ref(row: ToolChild): SessionRef {
     return { address: row.terminal, uid: row.id, drive: "terminal", tier: row.machine ? "C" : childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: row.machine ?? "local", harness: row.harness,
       ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent",
-      ...(row.lead && { lead: true, mode: row.mode ?? "ordinary" }) };
+      ...(row.lead && { lead: true, mode: row.mode ?? row.preset ?? "ordinary" }) };
   }
 
   async state(row: ToolChild): Promise<SessionState> {
@@ -494,12 +540,17 @@ export class TerminalDriver implements SessionDriver {
     const window = terminalWire(row.harness)?.tested.multiline;
     const multiline = agent.input.multiline === "bracketed" && !!row.version && !!window && meetsMinVersion(row.version, window.from) && !meetsMinVersion(row.version, window.below);
     // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
-    const task = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
+    const given = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
+    const sdk = this.server(row)?.serving(row.terminal) === true;
+    // a thread's schema: the agent's own server holds the answer to a strict one; otherwise the prompt asks for it, and is
+    // checked as sent (a schema can reach a terminal child its create did not hold to the strict form: an ACP start that fell here)
+    const native = sdk && row.schema !== undefined && strictProblem(row.schema) === null;
+    const task = !native && row.schema ? schemaPrompt(given, row.schema) : given;
     const t = await this.options.core.get(row.terminal);
     const last = row.turns.at(-1);
     const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
       approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
-      freeInput: () => this.freeInput(row, last), sdk: this.server(row)?.serving(row.terminal) === true, multiline };
+      freeInput: () => this.freeInput(row, last), sdk, multiline, given };
     const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
     for (const guard of guards) if (guard.stage === "before") { const refused = await guard.check(c); if (refused) return refused; }
     if (c.duplicate) return c.duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.")
@@ -512,8 +563,9 @@ export class TerminalDriver implements SessionDriver {
     if (signal?.aborted) return refuse("unavailable", "The request ended before anything was typed.");
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
     row.turns.push(turn); this.options.ledger.save();
+    const confirmSidebar = sendingToSidebar(this.options.sidebar, row);
     if (c.sdk) {
-      const served = await this.server(row)!.startTurn(row.terminal, task, `fap-${row.id}-${n}`, () => !row.held);
+      const served = await this.server(row)!.startTurn(row.terminal, task, `fap-${row.id}-${n}`, () => !row.held, native ? row.schema : undefined);
       if (served === "unknown") return refuse("unavailable", "Delivery could not be confirmed. Read before sending again.");
       if (served !== "unsent") {
         if (served.turn === "running") { row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save(); return refuse("busy", "The child's thread runs another turn."); }
@@ -525,6 +577,7 @@ export class TerminalDriver implements SessionDriver {
           else { turn.term!.sdk_lost = true; this.options.ledger.save(); }
         });
         const record = this.options.ledger.audit(row, "send", n);
+        confirmSidebar?.();
         this.started(row, turn);
         return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false, receipt: receiptOf(record, "send", key, false, "confirmed") });
       }
@@ -545,10 +598,44 @@ export class TerminalDriver implements SessionDriver {
     }
     turn.seq = sent.turn; this.options.ledger.save();
     const record = this.options.ledger.audit(row, "send", n);
+    confirmSidebar?.();
     // a start hc saw; one only typed is told once hc reports the TUI working (observe)
     if (sent.started === true) this.started(row, turn);
+    // a short turn may have begun and ended while hc was still answering the send, its end left waiting for this count
+    if (turn.term!.hook !== null) void this.observe(row).catch(() => undefined);
     return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate: false,
       receipt: receiptOf(record, "send", key, false, sent.started === true ? "started" : "typed") });
+  }
+  /**
+   * One line of the agent's own (Claude's `/model sonnet`) typed into pane `pane` for its model switch (claude-model.ts),
+   * through every check a person's task passes (not ended, nothing a person must answer, no turn running, at its prompt,
+   * an empty input box: nothing in it is cleared, not even a task Claude put back after an interrupt), and kept as no
+   * turn: it starts none. `atPrompt` says the pane still runs that agent at its own prompt (no dialog over it), asked
+   * once the program in the pane's foreground is read; that program must still be the one there, at rest, on a fresh
+   * read right before the keys, and where that read says idle hc itself types only while it still is (hc has no
+   * compare-and-type for a program done with its turn, so this narrows the window as an interrupt does; it cannot close
+   * it). Null once typed; the refusal where a check stands.
+   */
+  async command(pane: string, harness: string, text: string, atPrompt: () => Promise<boolean>): Promise<Refusal | null> {
+    const row = this.options.ledger.children.get(pane) ?? this.adopt(pane, harness);
+    const t = await this.options.core.get(pane);
+    const program = t?.foreground?.pid;
+    if (!await atPrompt()) return refuse("busy", "The agent is not at its own prompt.");
+    const last = row.turns.at(-1);
+    const c: SendCheck = { row, task: text, agent: personWire(harness), t, last, duplicate: undefined, now: this.options.now(), approvals: this.options.approvals,
+      settled: () => last !== undefined && t !== null && this.settle(row, last, t), freeInput: () => this.freeInput(row, undefined), sdk: false, multiline: false };
+    for (const guard of (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !PERSON_SKIPS.has(guard.id))) {
+      const refused = await guard.check(c);
+      if (refused) return "error" in refused ? refused : refuse("busy", "The agent is not at its prompt.");
+    }
+    const now = await this.options.core.get(pane);
+    if (!now || now.finished_ms != null || program === undefined || now.foreground?.pid !== program) return refuse("unsupported", "The agent no longer runs in this pane.");
+    if (now.status?.state !== "idle" && now.status?.state !== "done") return refuse("busy", "The agent is not at its prompt.");
+    try { await this.options.core.send(pane, text, now.status.state === "idle" ? "idle" : undefined); return null; }
+    catch (error) {
+      return error instanceof Error && /is blocked/.test(error.message) ? refuse("waiting_human", "A person must answer the agent first.")
+        : refuse("unavailable", "The command could not be typed. Check the agent's terminal.");
+    }
   }
   async answer(): Promise<object> { return refuse("unsupported", "A terminal child's questions are answered by a person in Ovis."); }
 
@@ -636,7 +723,8 @@ export class TerminalDriver implements SessionDriver {
     if (term.sdk && !term.sdk_lost && this.server(row)?.serving(row.terminal)) return false;
     const state = t.status?.state ?? null;
     if (state === "working" || state === "blocked") { term.ended_at = null; return false; }
-    const hcEnded = (t.turn ?? 0) > term.base && (state === "idle" || state === "done");
+    // a turn the agent began itself was sent by no one, so no count was read before it: hc at rest is its second source
+    const hcEnded = (term.self === true || (t.turn ?? 0) > term.base) && (state === "idle" || state === "done");
     if (hcEnded && term.ended_at === null) term.ended_at = this.options.now();
     if (!hcEnded) term.ended_at = null;
     // a person's line may start no turn (a command, a menu's answer), or end before hc's count was read: once hc rests
@@ -650,11 +738,24 @@ export class TerminalDriver implements SessionDriver {
       if (!hcEnded && (state !== null || this.options.now() - (term.hook_at ?? 0) < CONFIRM_MS)) return false;
       end = { from: "hook", strong: hcEnded };
     }
-    // with the hook in, only the hook ends a turn: Claude tells no Stop while background work or a schedule goes on
-    else if (!(row.hooked && terminalWire(row.harness)?.turn_end.includes("hook")) && hcEnded && term.ended_at !== null && this.options.now() - term.ended_at >= HOOK_GRACE_MS) end = { from: "terminal", strong: false };
+    // with the hook in, only the hook ends a turn we sent: Claude tells no Stop while background work or a schedule goes
+    // on. A turn the agent began itself is no one's to wait for: its end may never come (a restart lost the hook, or
+    // the run was stopped in the terminal), so hc's rest past the hook's grace ends it, as not known how
+    else if ((term.self || !(row.hooked && terminalWire(row.harness)?.turn_end.includes("hook"))) && hcEnded && term.ended_at !== null && this.options.now() - term.ended_at >= HOOK_GRACE_MS) end = { from: "terminal", strong: false };
+    else if (term.self && hcEnded) this.lookAgain(row, turn);
     if (!end) return false;
-    this.ended(row, turn, term.hook === "failed" ? "unknown" : "end_turn", end.from, end.strong);
+    this.ended(row, turn, term.hook === "failed" || term.self && term.hook === null ? "unknown" : "end_turn", end.from, end.strong);
     return true;
+  }
+
+  /** A self-started turn at rest is looked at again once the hook's grace is over: no report of hc's may come to do it. */
+  private lookAgain(row: ToolChild, turn: ToolChild["turns"][number]): void {
+    if (this.restChecks.has(turn)) return;
+    this.restChecks.add(turn);
+    setTimeout(() => {
+      this.restChecks.delete(turn);
+      if (turn.end === null && this.options.ledger.children.get(row.terminal) === row) void this.observe(row).catch(() => undefined);
+    }, this.options.restCheckMs ?? HOOK_GRACE_MS).unref();
   }
 
   /**
@@ -667,14 +768,15 @@ export class TerminalDriver implements SessionDriver {
     let turns: readonly ConversationTurn[];
     try { turns = await this.options.conversation(row.terminal); } catch { return null; }
     const until = row.turns.find(t => t.n > turn.n)?.term?.at ?? Infinity;
-    const at = turns.findIndex(entry => {
-      const ts = entry.ts === null ? NaN : Date.parse(entry.ts);
-      return entry.role === "user" && ts >= term.at && ts < until && textOf(entry).trim() === term.text.trim();
-    });
-    if (at < 0) return null;
+    const inTurn = (entry: ConversationTurn) => { const ts = entry.ts === null ? NaN : Date.parse(entry.ts); return ts >= term.at && ts < until; };
+    // a turn the agent began itself has no entry of ours: its words are its own, from the first written after it began
+    const from = term.self ? turns.findIndex(entry => entry.role === "assistant" && inTurn(entry))
+      : turns.findIndex(entry => entry.role === "user" && inTurn(entry) && textOf(entry).trim() === term.text.trim()) + 1;
+    if (from < (term.self ? 0 : 1)) return null;
     const words: string[] = [];
-    for (const entry of turns.slice(at + 1)) {
-      if (entry.role === "user") break;
+    for (const entry of turns.slice(from)) {
+      // up to the next turn: one the agent began itself after this one has no entry of ours to stop at
+      if (entry.role === "user" || entry.ts !== null && Date.parse(entry.ts) >= until) break;
       const text = textOf(entry);
       if (text) words.push(text);
     }
