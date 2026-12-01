@@ -22,7 +22,7 @@ import { harnessPresets, type HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, PEER_RUN, RunStore, type Run } from "./runs.ts";
 import { cardShows, crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
 import { RemoteDriver } from "./drivers/remote.ts";
-import { terminalWire } from "../../shared/agent-descriptions.ts";
+import { personOnly, terminalWire } from "../../shared/agent-descriptions.ts";
 import { schemaPrompt, schemaProblem, strictProblem, structuredOutcome } from "./json-schema.ts";
 import { pcServerId } from "../../shared/machines.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
@@ -51,6 +51,11 @@ const FREE_INPUT_MS = 20_000;
 const HEARTBEAT_MS = 15_000;
 /** a paired device's id (devices.ts): the only caller another PC's agent may come through */
 const DEVICE_ID = /^[0-9a-f]{16}$/;
+/** An agent's call to drive an agent only a person may prompt (its description's `person_only`), refused with the reason. */
+const personOnlyRefusal = (kind: string): Refusal | null => {
+  const why = personOnly(kind);
+  return why && refuse("person_only", `${why.reason} See ${why.see}`);
+};
 /** the variables a lead may give its child (FAP design 11.9): an allow list, never Ovis's, the core's or a loader's */
 const LEAD_ENV = /^(TMPDIR|DORI_[A-Z0-9_]{1,59})$/;
 /** the most report bytes one read answers, inside a socket answer's own cap */
@@ -446,6 +451,9 @@ export class AgentToolHub {
     const session = String(args.session ?? "");
     if (verb === "open") {
       const localSpec = !call.legacy && (args.on === undefined || args.on === "local") && (args.wire === undefined || args.wire === "fap");
+      // whatever the grant says, on this PC or another: an agent only a person may prompt is never an agent's child
+      const barred = personOnlyRefusal(String(args.harness));
+      if (barred) return barred;
       if (run.depth < this.setting.depth && !this.granted(String(args.harness), localSpec && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
@@ -496,6 +504,9 @@ export class AgentToolHub {
     // a claim waits in the current owner's queue: what that owner already asked runs first, and nothing it asks after
     if (verb === "claim") return this.serial(row.starter, async () => allowed() ? this.claim(run, row, String(args.secret)) : deny());
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
+    // a child opened before its agent became a person's only takes no more tasks; it can still be read and closed
+    const barred = verb === "send" ? personOnlyRefusal(row.harness) : null;
+    if (barred) return barred;
     // still this run's own child: checked again after every wait, since a restarted lead may claim it meanwhile
     const mine = () => !!allowed() && this.ledger.children.get(session) === row && row.starter === run.id;
     // a lane's reports stay readable after it ended, until its lead closes it (FAP design 11.9)

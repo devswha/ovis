@@ -5,7 +5,7 @@ import * as conversation from "../conversation.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAP_CONTRACT, LEGACY_CONTRACT, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { AcpChildren } from "../acp/children.ts";
 import { lineCall } from "../line-call.ts";
 import { PreferenceStore } from "../preferences.ts";
@@ -62,6 +62,27 @@ it("fap/1 says unsupported, not unavailable, for a wire or place this child cann
   expect(await fap("open", { harness: "gjc", place: { workspace: "w1" } })).toMatchObject({ error: { code: "unsupported" } });
   expect(await fap("open", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
   expect(await fap("open", { harness: "gjc", place: { in: "parent", workspace: "w1" } })).toMatchObject({ error: { code: "bad_request" } });
+});
+it("no agent opens Antigravity, even where a person ticked it: its own run, a lead, a start elsewhere, another PC's agent", async () => {
+  hub.close();
+  setting = { level: "start", depth: 1, harnesses: ["agy"], lead: true };
+  // every catalog agent installed here at a measured version
+  const detector = { state: async () => ({ installed: true, version: "1.5.16" }), pathProblem: () => null } as never;
+  hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null, detector });
+  hub.listen();
+  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
+  const row = (id: string) => listed.harnesses.find((h: Record<string, any>) => h.id === id);
+  expect(row("agy")).toMatchObject({ available: false, ovis: { tier: "A", person_only: { reason: expect.stringContaining("personal Google sign-in"), see: expect.stringContaining("discuss.ai.google.dev") } } });
+  expect(row("gjc")).toMatchObject({ available: true });
+  expect(row("gjc").ovis).not.toHaveProperty("person_only");
+  const refused = { error: { code: "person_only", message: expect.stringContaining("Gemini API key") } };
+  expect(await fap("open", { harness: "agy", task: "x" })).toMatchObject(refused);
+  expect(await call("start", { harness: "agy" })).toMatchObject(refused);
+  expect(await fap("open", { harness: "agy", on: "desk", key: "k1" })).toMatchObject(refused);
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "thread_create", args: { harness: "agy", prompt: "x" } }, 2000))
+    .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "person_only" } } });
+  const peer = { contract: FAP_CONTRACT, caller: { run: "r1" }, verb: "open", args: { harness: "agy", task: "x" } };
+  expect(await hub.device(peer, { id: "a1b2c3d4e5f60718", role: "drive" }, new AbortController().signal)).toMatchObject(refused);
 });
 it("a view policy refuses open and owner reads, and interrupt and close still need a child", async () => {
   setting = { level: "view", depth: 1, harnesses: ["gjc"] };

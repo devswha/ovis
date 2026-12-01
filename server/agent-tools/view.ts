@@ -2,6 +2,7 @@ import type { AcpChildren } from "../acp/children.ts";
 import type { AgentDetector } from "../agent-catalog-detect.ts";
 import { agentCatalogFor } from "../agent-catalog-routes.ts";
 import { catalogPlatform } from "../../shared/agent-catalog.ts";
+import { personOnly } from "../../shared/agent-descriptions.ts";
 import { answer, refuse } from "../../shared/harness-tool.ts";
 import { paneConversation } from "../conversation.ts";
 import { paneRead, sessionSnapshot } from "../herdr/client.ts";
@@ -35,7 +36,8 @@ export class HarnessView {
         const attached = this.native.attached();
         return answer("harnesses", { harnesses: agents.map(agent => ({ kind: agent.id, installed: agent.state.installed, version: agent.state.version,
           signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false, agent.state.version ?? null),
-          tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null, fork: harnessForks(agent.id), presets: harnessPresets(agent.id) })).concat(attached.specs.map(spec => {
+          tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null, fork: harnessForks(agent.id), presets: harnessPresets(agent.id),
+          ...(personOnly(agent.id) && { person_only: personOnly(agent.id) }) })).concat(attached.specs.map(spec => {
             const installed = findProgram(spec.command[0]) !== null;
             // an agent that speaks FAP enforces its preset itself, so it takes all four
             return { kind: spec.id, installed, version: null, signed_in: null, tier: installed ? "A" : null, fork: false, presets: ["full-access", "auto", "accept-edits", "read-only"],
