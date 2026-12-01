@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, jest, setSystemTime } from "bun:test";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, PROMPT_HOLD_MS, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../claude-input.ts";
-import { type AdapterOptions, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
+import { type AdapterOptions, DRAFT_HOLD_MS, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
 import { SeenMarker } from "./seen-label.ts";
 import { encodeFrame, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "./connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
@@ -23,7 +23,7 @@ class FakeCore implements HcTransport {
   readonly exited: Promise<unknown>;
   readonly typed: { channel: number; text: string }[] = [];
   readonly closed: number[] = [];
-  readonly calls: { method: string; params: Record<string, unknown> }[] = [];
+  readonly calls: { id?: number; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
   killed = false;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -79,7 +79,7 @@ class FakeCore implements HcTransport {
       return;
     }
     const message = JSON.parse(new TextDecoder().decode(payload)) as { id?: number; method: string; params: Record<string, unknown> };
-    this.calls.push({ method: message.method, params: message.params });
+    this.calls.push({ id: message.id, method: message.method, params: message.params });
     // a notification ($/cancelRequest) is never answered
     if (message.id === undefined) return;
     const handler = this.handlers[message.method];
@@ -229,44 +229,36 @@ describe("herdr-core adapter", () => {
     ]);
   });
 
-  it("waits for a prompt hc holds while the terminal has a draft typed there, as long as hc holds it", async () => {
-    // hc 0.1.20+ holds a send until the person sends or clears their draft, at most a minute by default
-    const arrived = Promise.withResolvers<void>();
-    const held = Promise.withResolvers<{ turn: number }>();
-    const { socket } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
-      "terminal.send": () => { arrived.resolve(); return held.promise; },
+  // hc 0.1.20+ holds a send while the terminal has a draft typed there, up to a minute; the person cannot send or
+  // clear it from Ovis while the message holds the pane, so hc is asked to drop it, and its own answer decides
+  for (const [held, outcome] of [["dropped", "input_draft"], ["begun typing", "sent"]] as const) {
+    it(`asks hc to drop a prompt it still holds after DRAFT_HOLD_MS, and answers as hc does: ${held}, ${outcome}`, async () => {
+      const arrived = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<{ turn: number }>();
+      const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
+        "terminal.send": () => { arrived.resolve(); return answer.promise; },
+      });
+      jest.useFakeTimers();
+      try {
+        const prompt = agentPrompt("t1", "hello from chat", socket).then(() => "sent", (error: unknown) => error);
+        await arrived.promise;
+        const core = cores.find((candidate) => candidate.calls.some((call) => call.method === "terminal.send"))!;
+        const send = core.calls.find((call) => call.method === "terminal.send")!;
+        const cancels = () => core.calls.filter((call) => call.method === "$/cancelRequest").map((call) => call.params);
+        jest.advanceTimersByTime(DRAFT_HOLD_MS - 1);
+        expect(cancels()).toEqual([]);
+        jest.advanceTimersByTime(1);
+        expect(cancels()).toEqual([{ id: send.id }]);
+        if (outcome === "sent") answer.resolve({ turn: 1 });
+        else answer.reject(Object.assign(new Error("send cancelled before typing"), { kind: "cancelled" }));
+        const result = await prompt;
+        if (outcome === "sent") expect(result).toBe("sent");
+        else expect(result).toMatchObject({ code: "input_draft", message: AGENT_INPUT_DRAFT_MESSAGE, fromReply: true });
+      } finally {
+        jest.useRealTimers();
+      }
     });
-    jest.useFakeTimers();
-    try {
-      const prompt = agentPrompt("t1", "hello from chat", socket).then(() => "sent", (error: unknown) => error instanceof HerdrError ? error.code : "other");
-      await arrived.promise;
-      jest.advanceTimersByTime(60_000);
-      held.resolve({ turn: 1 });
-      expect(await prompt).toBe("sent");
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it("gives up on a prompt hc still holds after PROMPT_HOLD_MS: cancels it at hc, so it is never typed, and refuses it as input_draft", async () => {
-    const arrived = Promise.withResolvers<void>();
-    const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
-      "terminal.send": () => { arrived.resolve(); return new Promise(() => {}); },
-    });
-    jest.useFakeTimers();
-    try {
-      const prompt = agentPrompt("t1", "hello from chat", socket).then(() => null, (error: unknown) => error);
-      await arrived.promise;
-      jest.advanceTimersByTime(PROMPT_HOLD_MS);
-      const refusal = await prompt;
-      expect(refusal).toBeInstanceOf(HerdrError);
-      expect(refusal).toMatchObject({ code: "input_draft", message: AGENT_INPUT_DRAFT_MESSAGE, fromReply: true });
-      const core = cores.find((candidate) => candidate.calls.some((call) => call.method === "terminal.send"))!;
-      expect(core.calls.filter((call) => call.method === "$/cancelRequest")).toHaveLength(1);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
+  }
 
   it("refuses legacy prompts before writing to a terminal owned by an ACP keeper", async () => {
     const { socket, cores } = await setup([terminal("t1", {

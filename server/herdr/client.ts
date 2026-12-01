@@ -24,12 +24,10 @@ import { liveSessionsRefused, sameSocket } from "./test-session.ts";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 /**
- * How long herdr-core may hold a prompt: from 0.1.20 it waits while the terminal holds text a person typed
- * and did not send, until they send or clear it there, at most a minute after their last key by default
- * (its `draft_wait`). The herdr-core adapter gives up on the send after this, and agentPrompt waits longer
- * so that its answer, not a timeout of its own, is what the caller hears.
+ * agent.prompt's answer: past the herdr-core adapter's own 30 s for hc's send (which waits for a person's
+ * typing and for the turn it starts), so that the adapter's answer, not a timeout here, is what the caller hears.
  */
-export const PROMPT_HOLD_MS = 70_000;
+const PROMPT_TIMEOUT_MS = 35_000;
 const diagnostics = new ConnectionDiagnostics("herdr.rpc");
 let pendingRpcs = 0;
 
@@ -823,13 +821,12 @@ export async function paneSendText(paneId: string, text: string, socketPath?: st
 
 /**
  * herdr's own agent.prompt: pastes `text` into the pane's agent (bracketed), then its
- * Enter 300ms later, and returns after the Enter (herdr-core first waits out a draft typed in the terminal,
- * PROMPT_HOLD_MS). Refuses with agent_blocked while the
+ * Enter 300ms later, and returns after the Enter. Refuses with agent_blocked while the
  * agent waits for an answer, agent_not_found / agent_not_ready without an agent in front.
  * `guard`, when given, is asked once connected, right before the prompt is written (herdrRpc).
  */
 export async function agentPrompt(target: string, text: string, socketPath?: string, guard?: () => boolean): Promise<void> {
-  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_HOLD_MS + 5_000, guard);
+  await herdrRpc("agent.prompt", { target, text }, socketPath, PROMPT_TIMEOUT_MS, guard);
 }
 
 export async function paneSendKeys(paneId: string, keys: string[], socketPath?: string, guard?: () => boolean): Promise<void> {
