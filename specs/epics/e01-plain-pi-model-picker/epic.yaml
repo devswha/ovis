@@ -1,0 +1,29 @@
+id: e01
+title: Plain pi in the composer model picker
+scope: scope.yaml
+stories:
+  - id: e01s01
+    title: Control plain pi through the upstream picker
+    bcps: 8
+    delta: ADDED
+    status: failing
+    verify: >-
+      bun test integrations/pi-ask.test.ts scripts/install-pi-integration.test.ts scripts/server-artifact.test.ts server/pi.test.ts server/dialogs/pi-ask-user-route.test.ts server/agent-tools/drivers server/pane-model.test.ts src/components/ComposerModel.test.tsx server/conventions.test.ts src/conventions.test.ts scripts/conventions.test.ts
+  - id: e01s02
+    title: Retire the fork picker without changing context or live replies
+    bcps: 5
+    delta: REMOVED
+    depends_on: [e01s01]
+    status: failing
+    verify: >-
+      bun test src/fork/chat src/fork/settings/settings.test.ts server/conversation-metadata.test.ts server/conversation.test.ts src/components/ComposerModel.test.tsx src/lib/i18n.test.ts src/fork/conventions.test.ts src/conventions.test.ts server/conventions.test.ts
+  - id: e01s03
+    title: Verify both builds and open the fork PR
+    bcps: 5
+    depends_on: [e01s01, e01s02]
+    status: failing
+    verify: >-
+      bash specs/epics/e01-plain-pi-model-picker/verify-release.sh upstream && bash specs/epics/e01-plain-pi-model-picker/verify-release.sh smoke
+      && bun test integrations/pi-ask.test.ts scripts/install-pi-integration.test.ts scripts/server-artifact.test.ts server/pi.test.ts server/dialogs/pi-ask-user-route.test.ts server/agent-tools/drivers server/pane-model.test.ts src/components/ComposerModel.test.tsx src/fork/chat src/fork/settings/settings.test.ts server/conversation-metadata.test.ts server/conversation.test.ts src/lib/i18n.test.ts src/fork/conventions.test.ts src/conventions.test.ts server/conventions.test.ts scripts/conventions.test.ts
+      && bunx tsc --noEmit -p . && bun run typecheck
+      && test "$(gh pr view "$(git branch --show-current)" --repo ricardofelixb/ovis --json state,isDraft,baseRefName,headRefOid --jq '[.state,.isDraft,.baseRefName,.headRefOid] | @tsv')" = "$(printf 'OPEN\tfalse\tmain\t%s' "$(git rev-parse HEAD)")"

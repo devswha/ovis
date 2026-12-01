@@ -1,0 +1,26 @@
+story_id: e01s01
+title: Control plain pi through the upstream picker
+spec: e01s01-upstream-picker.md
+status: failing
+bcps: 8
+verify: >-
+  bun test integrations/pi-ask.test.ts scripts/install-pi-integration.test.ts scripts/server-artifact.test.ts server/pi.test.ts server/dialogs/pi-ask-user-route.test.ts server/agent-tools/drivers server/pane-model.test.ts src/components/ComposerModel.test.tsx server/conventions.test.ts src/conventions.test.ts scripts/conventions.test.ts
+tasks:
+  - id: e01s01t01
+    risk: P0
+    allure: {severity: critical, categories: [Bridge compatibility, Model read]}
+    description: Read the verified pi bridge through the pane model API and the existing composer pill. Keep OmO first and preserve the old ask and command routes.
+    verify: bun test integrations/pi-ask.test.ts server/pi.test.ts server/dialogs/pi-ask-user-route.test.ts server/agent-tools/drivers/terminal-model.test.ts server/pane-model.test.ts src/components/ComposerModel.test.tsx
+    status: passing
+  - id: e01s01t02
+    risk: P0
+    allure: {severity: critical, categories: [Process identity, Model changes]}
+    description: Carry model and thinking changes through the same socket and confirm effective state. Cover refusal, process changes, and route validation.
+    verify: bun test integrations/pi-ask.test.ts server/pi.test.ts server/agent-tools/drivers server/pane-model.test.ts src/components/ComposerModel.test.tsx
+    status: passing
+  - id: e01s01t03
+    risk: P1
+    allure: {severity: high, categories: [Integration packaging]}
+    description: Test the installer and release artifact, document setup, add an upstream changelog fragment, and commit only upstream-ready changes.
+    verify: bun test scripts/install-pi-integration.test.ts scripts/server-artifact.test.ts scripts/conventions.test.ts server/conventions.test.ts src/conventions.test.ts
+    status: passing

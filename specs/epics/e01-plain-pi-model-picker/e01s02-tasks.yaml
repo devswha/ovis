@@ -1,0 +1,20 @@
+story_id: e01s02
+title: Retire the fork picker without changing context or live replies
+spec: e01s02-remove-fork-picker.md
+status: failing
+bcps: 5
+verify: >-
+  bun test src/fork/chat src/fork/settings/settings.test.ts server/conversation-metadata.test.ts server/conversation.test.ts src/components/ComposerModel.test.tsx src/lib/i18n.test.ts src/fork/conventions.test.ts src/conventions.test.ts server/conventions.test.ts
+tasks:
+  - id: e01s02t01
+    risk: P0
+    allure: {severity: critical, categories: [Composer regression, Settings migration]}
+    description: Remove the old picker, terminal key path, Settings switch and picker-only presentation, translations and tests. Restore the upstream ModelSwitch line.
+    verify: bun test src/fork/chat src/fork/settings/settings.test.ts src/components/ComposerModel.test.tsx src/lib/i18n.test.ts src/fork/conventions.test.ts src/conventions.test.ts
+    status: failing
+  - id: e01s02t02
+    risk: P0
+    allure: {severity: critical, categories: [Transcript compatibility, Context ring]}
+    description: Retain the context-window and live-reply reads; remove only picker-only consumption and obsolete inventory. Commit fork cleanup separately.
+    verify: bun test server/conversation-metadata.test.ts server/conversation.test.ts server/conventions.test.ts src/fork/chat
+    status: failing

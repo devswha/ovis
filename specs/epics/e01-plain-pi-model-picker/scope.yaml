@@ -1,0 +1,33 @@
+feature_name: Plain pi in the composer model picker
+core_value: Switch models and thinking levels for plain pi from the same composer picker that already works for pi under OmO.
+summary: |
+  Plain pi currently has no upstream model control. Make the composer show the choices pi cycles through, include the current model when it is outside that list, and confirm changes from pi. Keep the same picker and the same OmO behavior.
+
+  Replace the fork's Pi model picker with this support. Keep the upstream-ready changes separate from fork cleanup so they can be contributed later, after review on the fork.
+in_scope:
+  - {story: e01s01, outcome: The existing composer picker lists plain pi's choices and confirms or refuses model and thinking changes through the installed bridge. OmO keeps its own control.}
+  - {story: e01s02, outcome: The fork no longer has a second picker or its setting, and the context ring and live replies still work.}
+  - {story: e01s03, outcome: Verify the upstream changes on upstream/main and exercise real pi in isolation before opening one fork PR.}
+out_of_scope:
+  - {item: New picker UI or styling, reason: Plain pi should use the existing UI as it is.}
+  - {item: Context-window data on the pi bridge or changes to upstream context discovery, reason: This work is only about the picker.}
+  - {item: Changes to the personal ovis-model extension or its live-reply stream, reason: The fork still uses its entries for the context ring and its live file for replies.}
+  - {item: Sending an upstream issue or PR or merging the fork PR, reason: The maintainer decides after testing.}
+constraints:
+  - Use the existing Ovis pi integration and local socket. No second extension, custom session entries, or typed commands for model control.
+  - Leave OmO and other agents unchanged. Follow upstream conventions and preserve existing clients and bridge features.
+  - Put upstream-ready changes in separate commits before fork cleanup. Open one PR on the fork only.
+  - Never test against live pi, live hc or herdr sessions, or the user's Ovis port. Remove all scratch services and files.
+success_criteria:
+  - Plain pi offers its scoped models, each model's supported thinking levels, and its current model and level in the upstream composer picker.
+  - Model and thinking changes round-trip through the existing pane model API and match what pi reports. Unknown models and models without a login are refused with a reason.
+  - OmO behavior, the ask bridge, the command list, the fork's context ring, and live replies still work. The fork-only picker and its switch are gone.
+  - Scoped tests and type checks pass. The upstream commits apply and pass their touched tests on upstream/main. An isolated real hc and pi run proves both changes through the API before the fork PR opens.
+references:
+  - CONTRIBUTING.md
+  - server/AGENTS.md
+  - src/AGENTS.md
+  - docs/guide.md
+  - docs/fork.md
+  - shared/pane-model.ts
+  - shared/pi-ask-bridge.ts
