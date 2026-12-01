@@ -30,8 +30,8 @@
  *   the credit; a program's CLOSE waits behind its output; a viewer's own CLOSE is answered at once.
  * - A core that is stopped (`hc server stop`): each live terminal finishes with reason `server_stop`
  *   (signal 1), its viewers' streams hear that CLOSE first and the `finished` event after it (from
- *   0.1.23 on, the event first and the CLOSE after it), and then every line ends; the event stream
- *   gets no CLOSE of its own (core.fake.live.test.ts, every version).
+ *   0.1.23 on, which sends the two apart in either order, this fake sends the event first), and then
+ *   every line ends; the event stream gets no CLOSE of its own (core.fake.live.test.ts, every version).
  * - Calls and errors in hc's shapes (codes, `data.kind`, `hint`), as an isolated core answered them.
  *
  * Not modelled: plain mode past hello, observers' `resize_notifications` repaints, the 4 MiB
@@ -351,7 +351,7 @@ export class FakeHcCore {
   /**
    * The core is stopped: every live terminal finishes with reason `server_stop`, and then every line
    * ends. Before hc 0.1.23 each of its streams closes with that reason before the `finished` event
-   * goes out; from 0.1.23 on the event comes first, as when a program ends.
+   * goes out; from 0.1.23 on the two go out apart, in either order, and here the event comes first.
    */
   stop(): void {
     const [major = 0, minor = 0, patch = 0] = this.version.split(".").map(Number);

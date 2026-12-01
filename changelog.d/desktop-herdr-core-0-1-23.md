@@ -3,5 +3,5 @@
   its fixes since: the core recovers from a full disk, a second core with another state folder no
   longer takes over the running one, PowerShell 7 and other programs under system PATH entries are
   found on Windows, and the core starts on older Linux with systemd 239. On macOS the app still ships
-  the plain `herdr-core`, signed with the app, so nothing new appears in the Dock and no new
-  permission prompt shows. An app update moves the running core to 0.1.23 and keeps its terminals.
+  the plain `herdr-core`, signed with the app, not the separate Herdr Core app. An app update moves
+  the running core to 0.1.23 and keeps its terminals.
