@@ -77,7 +77,17 @@ afterAll(async () => {
   await host.stop(false);
   site.stop(true);
   own.stop(true);
-  rmSync(root, { recursive: true, force: true });
+  // Windows lets go of the profile once the browser's last helper process ended, a moment after the browser itself
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || Date.now() > deadline) throw error;
+      await Bun.sleep(25);
+    }
+  }
 });
 
 describe.skipIf(program === null)("a server's own browser behind the agents' endpoint", () => {
