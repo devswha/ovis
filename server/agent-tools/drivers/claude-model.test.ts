@@ -2,6 +2,7 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { refuse } from "../../../shared/harness-tool.ts";
 import { parseConversationMetadata } from "../../conversation-metadata.ts";
+import { ConversationReadPending } from "../../conversation-shared.ts";
 import { claudeChoices, claudeModelControl, claudeModelList, initializeModels, type ClaudeModelSources } from "./claude-model.ts";
 import { ModelChangeFailed } from "./driver.ts";
 
@@ -73,7 +74,7 @@ it("types nothing for what Claude reports already: a value that stood before the
   expect(typed).toEqual(["/model claude-sonnet-5-5"]);
 });
 
-it("types nothing without a read of what Claude runs before it, waits out a later read that is not ready, and fails a read where Claude listed nothing", async () => {
+it("types nothing without a read of what Claude runs before it, and waits out a later read that is not ready", async () => {
   const unread = recordedClaude({ reported: async () => { throw new Error("not ready"); } });
   expect(await unread.control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
     .toEqual(new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment"));
@@ -82,7 +83,12 @@ it("types nothing without a read of what Claude runs before it, waits out a late
   const { control, typed } = recordedClaude({ confirmMs: 1_000, reported: async () => { const next = reads.shift(); if (next === null) throw new Error("not ready"); return next!; } });
   await control.change({ model: "claude-sonnet-5-5" });
   expect([typed, reads]).toEqual([["/model claude-sonnet-5-5"], []]);
-  expect(await recordedClaude({ offered: async () => null }).control.read().catch((error: unknown) => String(error))).toBe("Error: Claude Code did not list its models");
+});
+
+it("leaves the pick to Claude's terminal where Claude listed nothing, and lists without a model in force while its transcript is not read yet", async () => {
+  expect(await recordedClaude({ offered: async () => null }).control.read()).toBeNull();
+  const unread = await recordedClaude({ reported: async () => { throw new ConversationReadPending(); } }).control.read();
+  expect([unread?.models.length, unread?.efforts, unread?.current]).toEqual([4, [], { model: null, effort: null }]);
 });
 
 it("says why nothing was typed where the pane is not at rest at an empty prompt, and types nothing it does not list", async () => {

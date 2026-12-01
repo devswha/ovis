@@ -114,10 +114,12 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
   return {
     read: async (): Promise<PaneModelState | null> => {
       const listed = await sources.offered();
-      // a list Claude did not give is a failed read, to be tried again, not a pane with nothing to pick
-      if (listed === null) throw new Error("Claude Code did not list its models");
+      // a list Claude did not give (it did not start, or did not answer in time) leaves its terminal the place to pick:
+      // Claude is asked again once MISSED_MS passed, and the pill reads again as the pane moves
+      if (listed === null) return null;
       const offered = claudeChoices(listed);
-      const now = await sources.reported();
+      // a transcript not read yet names no model in force: the list stands without one
+      const now = await reported() ?? { model: null, effort: null };
       const levels = now.model === null ? [] : offered.get(now.model)?.levels ?? [];
       if (offered.size < 2 && levels.length === 0) return null;
       return { via: "claude", models: [...offered.values()].map(({ choice }) => choice), efforts: levels.map((level) => ({ id: level, label: level })), current: now };
