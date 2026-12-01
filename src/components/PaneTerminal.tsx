@@ -812,13 +812,12 @@ export function PaneTerminal({
     const sent = sendTerminalLine(reply);
     if (sent !== false) void sent.then((result) => { if (result !== true) setInputError(result); });
   }, [commitComposing, sendTerminalLine]);
-  // Lean and Basic have no Input line switch while typing goes straight to the terminal (a
-  // Custom bar keeps it), so their Paste reads the clipboard in the tap and opens the input line
-  // with the text in it: still never typed into the grid, and nothing sent
+  // With typing going straight to the terminal, a Custom bar's Paste names its Input line switch
+  // (pasteIntoLine). Lean's, Basic's and that of a bar without the switch read the clipboard in the
+  // tap and open the input line with the text in it: still never typed into the grid, and nothing sent
   // (a browser that cannot read the clipboard opens the line all the same, for the keyboard's own paste)
-  const layout = keyBarLayoutOf(settings.keyBarItems);
   const floatingBar = coarse && keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle);
-  const lineSwitch = layout === "custom";
+  const lineSwitch = keyBarLayoutOf(settings.keyBarItems) === "custom" && settings.keyBarItems.some((item) => item.type === "control" && item.control === "direct");
   // a password prompt that shows while the clipboard answers gets nothing either: the draft is kept in the clear
   const secretActiveRef = useRef(secretActive);
   secretActiveRef.current = secretActive;
@@ -1559,7 +1558,7 @@ export function PaneTerminal({
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
-        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} lineSwitch={lineSwitch} active={active} onPanelTop={setPanelTop}
+        haptics={coarse && settings.keyBarHaptics} floating={floatingBar} active={active} onPanelTop={setPanelTop}
         mic={coarse && directTyping && !viewOnly && !secretActive ? <KeyBarMic owner={paneStorageId(machineId, paneId)} active={active} connected={connected && !held && inputReady} onInsert={insertTerminalText} onHold={holdDictation} onNote={setInputError} /> : undefined} />}
       {presented && paneId !== null && !secretField && !observing && chatView && coarse && settings.chatKeyRow && keyboardShown && <KeyBar
         disabled={!connected || !inputReady || held || ended || viewOnly} onKey={pressKey} holdScope={`${paneStorageId(machineId, paneId)}:chat`}
