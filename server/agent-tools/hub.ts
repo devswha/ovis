@@ -7,8 +7,8 @@ import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
 import type { SidebarObserver } from "./sidebar-turn.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
-import { FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, FAP_STREAM_SCHEMAS, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, UNASKED_HARNESSES, VIEW_VERBS, answer, fapCallName, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
-import { eventLine, faceAnswer, faceCall, faceEvents, turnView, type FacePort } from "./fap-face.ts";
+import { FAP_CONTRACT, FAP_FACE, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, UNASKED_HARNESSES, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type FapCallName, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { callProblem, eventLine, faceAnswer, faceCall, faceEvents, givenArgs, turnView, type FacePort } from "./fap-face.ts";
 import { fail } from "./fap-errors.ts";
 import { FapFiles } from "./fap-files.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
@@ -355,7 +355,7 @@ export class AgentToolHub {
   }
   private async call(input: unknown, signal: AbortSignal, socket: Socket): Promise<object> {
     if (!isRecord(input) || (input.contract !== FAP_FACE && input.contract !== FAP_CONTRACT && input.contract !== LEGACY_CONTRACT)) return refuse("unknown_contract", "Unknown contract.");
-    const reply = await this.answerCall(input, input.contract, signal, socket);
+    const reply = await this.answerCall(input.contract === FAP_FACE ? { ...input, args: givenArgs(input.args) } : input, input.contract, signal, socket);
     return input.contract === LEGACY_CONTRACT ? toLegacy(input.verb, reply) : input.contract === FAP_FACE ? faceAnswer(reply) : reply;
   }
   private async answerCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
@@ -380,8 +380,8 @@ export class AgentToolHub {
     const { verb, args, pane_hint: hint } = input;
     if (input.principal !== "pane" || Object.keys(input).some(k => !PANE_CALL_FIELDS.has(k)) || (hint !== undefined && (typeof hint !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(hint)))) return refuse("bad_request", "Invalid pane call.");
     const stream = contract !== LEGACY_CONTRACT && verb === "events";
-    const valid = contract === FAP_FACE ? stream ? validArgs(FAP_STREAM_SCHEMAS.events, args) : fapCallName(verb) && validArgs(FAP_CALL_SCHEMAS[verb], args)
-      : stream ? validArgs(STREAM_SCHEMAS.events, args) : this.parse(contract, verb, args);
+    if (contract === FAP_FACE && verb !== "scope") { const problem = callProblem(verb, args); if (problem) return problem; }
+    const valid = contract === FAP_FACE || (stream ? validArgs(STREAM_SCHEMAS.events, args) : this.parse(contract, verb, args));
     if (verb !== "scope" && !valid) return refuse("bad_request", "Invalid or unexpected argument.");
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
     if (this.setting.level === "off") return refuse("tools_off", "Agent tools are off.");
@@ -856,23 +856,24 @@ export class AgentToolHub {
   }
   /** One call of the face (fap-face.ts), counted as one call of the run however many of Ovis's own it takes. */
   private async face(run: Run, auth: () => unknown, deny: () => Refusal, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
+    const problem = callProblem(verb, args);
+    if (problem) return problem;
     const port = this.facePort(run, (v, a) => this.dispatch(run, auth, deny, FAP_CONTRACT, v, a, signal, began));
     if (verb === "events") {
-      if (!validArgs(FAP_STREAM_SCHEMAS.events, args)) return fail("invalid_arguments", "Invalid or unexpected argument.");
       port.stream = inner => !this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id) ? deny() : this.stream(run, auth, inner);
-      return faceEvents(args, port);
+      return faceEvents(args as Record<string, unknown>, port);
     }
-    if (!fapCallName(verb) || !validArgs(FAP_CALL_SCHEMAS[verb], args)) return fail("invalid_arguments", "Unknown call, or an invalid or unexpected argument.", "Check the call's parameters.");
-    return faceCall(verb, args, port);
+    return faceCall(verb as FapCallName, args as Record<string, unknown>, port);
   }
   /** A person's device calling the face: the same calls as its fap/1 ones (`device`), with no thread names or files of its own. */
   private async deviceFace(input: Record<string, unknown>, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
-    const { verb } = input, args = input.args ?? {};
+    const { verb } = input, args = givenArgs(input.args ?? {});
     const exec = (v: string, a: unknown) => this.device({ contract: FAP_CONTRACT, verb: v, args: a }, who, signal);
     if (verb === "scope") return faceAnswer(await exec("scope", {}));
     if (verb === "events") return fail("unsupported", "Events reach a device on its WebSocket (fap-events).");
-    if (!fapCallName(verb) || !validArgs(FAP_CALL_SCHEMAS[verb], args)) return fail("invalid_arguments", "Unknown call, or an invalid or unexpected argument.", "Check the call's parameters.");
-    return faceCall(verb, args, {
+    const problem = callProblem(verb, args);
+    if (problem) return problem;
+    return faceCall(verb as FapCallName, args as Record<string, unknown>, {
       exec: async (v, a) => await exec(v, a) as Record<string, unknown>,
       resolve: thread => thread, child: () => null, named: () => null, files: () => null, epoch: () => this.events.epoch,
       rename: () => fail("unsupported", "A device names no thread."),

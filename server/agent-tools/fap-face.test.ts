@@ -75,7 +75,11 @@ describe("the calls", () => {
       next_action: "Address a thread you created (thread_list).", details: { ovis_code: "not_owner" } } });
     expect(await face("thread_close", { thread: "t9" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "unknown_session" } } });
     expect(await face("thread_send", { thread: "t5" })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
-    expect(await face("thread_send", { thread: "t5", message: "x", nope: 1 })).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
+    expect(await face("thread_send", { thread: "t5", message: "x", nope: 1 })).toMatchObject({ kind: "error", error: { code: "invalid_arguments",
+      details: { unknown: ["nope"], accepted: expect.arrayContaining(["thread", "message", "delivery", "idempotency_key"]) } } });
+    // a call Ovis does not offer is unsupported and named, and a parameter given as null counts as left out (spec: Schema)
+    expect(await face("thread_retract", { thread: "t5", turn_id: "c5.q1" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { op: "thread_retract" } } });
+    expect(await face("thread_send", { thread: "t6", message: "x", delivery: null })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_owner" } } });
     expect(await face("thread_send", { thread: "t5", message: "x".repeat(32_769) })).toMatchObject({ kind: "error", error: { code: "message_too_large" } });
     expect(await face("thread_send", { thread: "t5", message: "x", expected_turn_id: "c5.1" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
     expect(await face("thread_send", { thread: "t5", message: "x", delivery: "steer" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "unsupported" } } });
@@ -96,7 +100,9 @@ describe("the calls", () => {
     expect(await face("thread_rename", { thread: "pinger", name: "ponger" })).toEqual({ kind: "ok", thread, name: "ponger" });
     expect(await face("thread_rename", { thread: "t5", name: "ponger" })).toMatchObject({ kind: "error", error: { code: "name_conflict" } });
     expect(await face("thread_rename", { thread: "t6", name: "mine" })).toMatchObject({ kind: "error", error: { code: "scope_denied" } });
-    expect(await face("thread_close", { thread: "ponger" })).toMatchObject({ kind: "ok", thread, closed: true, reason: "closed" });
+    // a running turn ends only with force (spec: Thread setup, Closing)
+    expect(await face("thread_close", { thread: "ponger" })).toMatchObject({ kind: "ok", thread, closed: false, reason: "turn_running" });
+    expect(await face("thread_close", { thread: "ponger", force: true })).toMatchObject({ kind: "ok", thread, closed: true, reason: "closed" });
     expect(existsSync(join(dir, "fap", thread))).toBe(false);
   });
   it("names only a thread the run may still drive, never with a session's address, and finds it again under the same key", async () => {
@@ -218,12 +224,13 @@ describe("events until idle", () => {
     expect(lines.map(line => line.kind)).toEqual(["turn_ended", "idle"]);
     expect(lines.at(-1)).toMatchObject({ ovis: { state: { state: "idle" } } });
   });
-  it("needs a thread to end at its idle, and counts from_seq in the hub's epoch", async () => {
+  it("needs a thread to end at its idle, and starts at from_seq itself, in the hub's epoch", async () => {
     expect(await faceEvents({ until_idle: true }, port([], false))).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
     let asked: unknown;
     const p = { ...port([], false), stream: (args: Record<string, unknown>) => { asked = args; return { contract: "fap/1", kind: "refusal", error: { code: "rate_limited", message: "Too many open event streams." } }; } };
     expect(await faceEvents({ thread: "t5", from_seq: 7 }, p)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "rate_limited" } } });
-    expect(asked).toEqual({ session: "t5", after: { epoch: "e1", seq: 7 } });
+    // the event numbered from_seq is told too (spec: Receipts and watching, the cursor): Ovis's after is the one before it
+    expect(asked).toEqual({ session: "t5", after: { epoch: "e1", seq: 6 } });
   });
 });
 
@@ -265,6 +272,17 @@ describe("an agent that speaks FAP itself", () => {
     expect(read).toMatchObject({ kind: "ok", turn: { turn_id: turn, status: "success", cost_usd: 0.004, ovis: { end_from: "fap", turn_end: "strong", fidelity: "exact" } } });
     expect(JSON.parse(read.turn.response)).toMatchObject({ task: "first", model: "model-x", preset: "auto", reasoning: "low" });
     expect(JSON.parse(readFileSync(made.prompt.result_path, "utf8"))).toMatchObject({ turn_id: turn, status: "success" });
+    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
+  });
+  it("refuses as the spec names it: a long prompt, an unknown turn, a changed spec file, a turn-scoped level", async () => {
+    expect(await call("thread_create", { harness: "wire-test", cwd: home, prompt: "\u00e9".repeat(16_385) })).toMatchObject({ kind: "error", error: { code: "message_too_large" } });
+    const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "first" });
+    const thread = made.thread.thread as string;
+    expect(await call("thread_read", { thread, wait_ms: 3000 })).toMatchObject({ turn: { status: "success" } });
+    expect(await call("thread_interrupt", { thread, turn_id: `${made.prompt.turn_id}9` })).toMatchObject({ kind: "error", error: { code: "not_found", details: { reason: "no_turn" } } });
+    expect(await call("thread_set_reasoning", { thread, level: "low", scope: "turn" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { reason: "turn_scope_unsupported" } } });
+    writeFileSync(join(home, "drivers", "wire-test.json"), JSON.stringify({ fap: 1, id: "wire-test", label: "Changed", wire: "fap", command: [process.execPath, join(import.meta.dir, "fap-agent.fake.ts")] }));
+    expect(await call("thread_send", { thread, message: "again" })).toMatchObject({ kind: "error", error: { code: "driver_changed", details: { reason: "driver_changed" } } });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
   });
   it("queues sends behind a running turn, steers it meanwhile, and runs the queued ones in order once it ends", async () => {
@@ -337,7 +355,8 @@ describe("an agent that speaks FAP itself", () => {
     for (let n = 1; n <= 8; n++) expect(await call("thread_send", { thread, message: `queued ${n}`, delivery: "follow_up" })).toMatchObject({ kind: "ok", delivery: "follow_up" });
     expect(await call("thread_send", { thread, message: "one too many", delivery: "follow_up" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "queue_full" } } });
     const watched = stream({ thread, until_idle: true });
-    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
+    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: false, reason: "turn_running" });
+    expect(await call("thread_close", { thread, force: true })).toMatchObject({ kind: "ok", closed: true });
     expect((await watched).at(-1)).toEqual({ kind: "idle", thread });
     expect(await call("thread_send", { thread, message: "after close" })).toMatchObject({ kind: "error", error: { code: "not_found" } });
   });
@@ -355,7 +374,7 @@ it("lists an attached agent with what its spec says, and the spec files that fai
     structured: harness => harness === "codex" ? { mode: "native", strict: true } : { mode: "prompted", strict: false },
   };
   const listed = await faceCall("harnesses", {}, port);
-  expect(listed).toMatchObject({ kind: "ok", device: "local", rejected: [{ file: "/d/bad.json" }], harnesses: [
+  expect(listed).toMatchObject({ kind: "ok", device: "local", rejected: [{ path: "/d/bad.json", file: "/d/bad.json" }], harnesses: [
     { id: "claude", origin: "builtin", available: true, capabilities: { steer: false, presets: ["read-only"] } },
     { id: "wire-test", label: "Wire fixture", origin: "external", available: true, capabilities: { steer: true, resume: true, usage: "tokens", presets: ["full-access", "auto", "accept-edits", "read-only"] } },
     { id: "codex", capabilities: { structured_output: "native", strict_schema: true } },
