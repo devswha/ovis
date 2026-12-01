@@ -10,13 +10,14 @@
  * new context, another launch's tab). The browser starts when an agent first comes, and stops when no tab or
  * connection was there for IDLE_MS, when the setting is turned off, or with the server.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CDP_NOOP, CdpDoor, type AgentGrant, type CdpBack, type CdpCommand, type CdpPage, type CdpSend, type CdpSession } from "../../shared/browser-cdp-door.ts";
 import { decide, shownAddress, type BrowserPolicy } from "../../shared/browser-policy.ts";
 import type { BrowserInput } from "../../shared/browser-input.ts";
 import { CdpError, ChromePipe, type CdpMessage } from "./chrome.ts";
 import { cdpInput, SELECTED_TEXT, TabHolds } from "./control.ts";
+import { Chooser, type ChunkRefusal } from "./upload.ts";
 import { PolicyProxy, type ProxyRules } from "./proxy.ts";
 import { LiveViewer, MAX_VIEWERS, type LiveEndReason, type LiveLimits, type LiveSource } from "./live.ts";
 
@@ -107,17 +108,24 @@ class Running {
   readonly pictures = new Map<string, Promise<string>>();
   /** a holder's input to each tab, one after the other in the order it came */
   readonly inputs = new Map<string, Promise<unknown>>();
+  /** the file chooser each held tab's page opened last */
+  readonly choosers = new Map<string, Chooser>();
   /** tabs a picture is being taken of now */
   readonly picturing = new Set<string>();
-  /** the server's own sessions (pictures, live pictures): id -> what hears their events */
+  /** the server's own sessions (pictures, live pictures, a holder's input): id -> what hears their events */
   readonly own = new Map<string, (message: CdpMessage) => void>();
   /** the tabs someone watches live */
   readonly casts = new Map<string, TabCast>();
   idleSince: number;
 
-  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, readonly holds: TabHolds, now: number) {
+  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, readonly holds: TabHolds, readonly dir: string, now: number) {
     this.idleSince = now;
     pipe.listen((message) => this.receive(message));
+  }
+
+  /** the files a person gave a tab's file choosers, kept while the tab lives */
+  uploads(targetId: string): string {
+    return join(this.dir, "uploads", targetId);
   }
 
   pagesOf(grant: string): TargetInfo[] {
@@ -180,6 +188,8 @@ class Running {
         this.owners.delete(targetId);
         this.casts.get(targetId)?.end();
         this.holds.drop(targetId);
+        this.choosers.delete(targetId);
+        rmSync(this.uploads(targetId), { recursive: true, force: true });
         if (owner !== undefined) for (const client of this.clients) if (client.grant.grant === owner) client.destroyed(targetId);
         return;
       }
@@ -188,6 +198,7 @@ class Running {
         const client = this.sessions.get(sessionId);
         this.sessions.delete(sessionId);
         this.tabOf.delete(sessionId);
+        this.own.delete(sessionId);
         client?.detached(sessionId, params);
         return;
       }
@@ -450,6 +461,7 @@ export class ServerBrowser {
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
   private readonly heldListeners = new Set<(tab: string, holder: object | null) => void>();
+  private readonly chooserListeners = new Set<(tab: string, holder: object, chooser: Chooser) => void>();
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -605,15 +617,67 @@ export class ServerBrowser {
     return done;
   }
 
+  /** a page opened a file chooser while a person held its tab: their device is to send the files under its ticket */
+  onChooser(listener: (tab: string, holder: object, chooser: Chooser) => void): () => void {
+    this.chooserListeners.add(listener);
+    return () => this.chooserListeners.delete(listener);
+  }
+
+  /** a chunk of a file for the tab's open file chooser, which keeps the tab held while it comes */
+  async upload(targetId: string, ticket: string, chunk: { index: number; name: string; offset: number; bytes: Uint8Array }): Promise<ChunkRefusal | "no_chooser" | null> {
+    const running = await this.running?.catch(() => null);
+    const chooser = running?.choosers.get(targetId);
+    const holder = running?.holds.holder(targetId);
+    if (!running || chooser?.ticket !== ticket || holder == null) return "no_chooser";
+    running.holds.touch(targetId, holder);
+    return chooser.write(chunk.index, chunk.name, chunk.offset, chunk.bytes);
+  }
+
+  /** gives the page the files sent under the ticket, each at the size named: "incomplete" while one is short */
+  async choose(targetId: string, ticket: string, sizes: readonly number[]): Promise<"no_chooser" | "incomplete" | null> {
+    const running = await this.running?.catch(() => null);
+    const chooser = running?.choosers.get(targetId);
+    if (!running || chooser?.ticket !== ticket || running.holds.holder(targetId) === null) return "no_chooser";
+    const files = chooser.paths(sizes);
+    if (files === null) return "incomplete";
+    await running.pipe.send("DOM.setFileInputFiles", { files, backendNodeId: chooser.backendNodeId }, await this.ownSession(running, targetId));
+    chooser.delivered = true;
+    running.choosers.delete(targetId);
+    return null;
+  }
+
   /** the server's own session on an agent's tab, made once while the tab lives, and anew after the browser ended it */
   private ownSession(running: Running, targetId: string): Promise<string> {
     let session = running.pictures.get(targetId);
     if (session === undefined) {
       session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
       running.pictures.set(targetId, session);
-      session.catch(() => running.pictures.delete(targetId));
+      session.then((sessionId) => running.own.set(sessionId, (message) => this.ownEvent(running, targetId, message)), () => running.pictures.delete(targetId));
     }
     return session;
+  }
+
+  private ownEvent(running: Running, targetId: string, message: CdpMessage): void {
+    const holder = running.holds.holder(targetId);
+    if (message.method !== "Page.fileChooserOpened" || holder === null) return;
+    const params = message.params as { backendNodeId: number; mode: string };
+    const before = running.choosers.get(targetId);
+    if (before !== undefined && !before.delivered) before.remove();
+    const chooser = new Chooser(params.backendNodeId, params.mode === "selectMultiple", running.uploads(targetId));
+    running.choosers.set(targetId, chooser);
+    for (const listener of this.chooserListeners) listener(targetId, holder, chooser);
+  }
+
+  /** while a person holds a tab its page's file choosers come to them, not to a dialog nobody sees on the PC */
+  private async intercept(running: Running, targetId: string, held: boolean): Promise<void> {
+    if (!held) {
+      const chooser = running.choosers.get(targetId);
+      if (chooser !== undefined && !chooser.delivered) chooser.remove();
+      running.choosers.delete(targetId);
+    }
+    const sessionId = await this.ownSession(running, targetId);
+    if (held) await running.pipe.send("Page.enable", {}, sessionId);
+    await running.pipe.send("Page.setInterceptFileChooserDialog", { enabled: held }, sessionId);
   }
 
   private async takePicture(running: Running, session: Promise<string>): Promise<Blob | null> {
@@ -668,8 +732,12 @@ export class ServerBrowser {
       proxy.stop();
       throw refused(error instanceof Error ? error.message : String(error));
     }
-    const holds = new TabHolds((tab, holder) => { for (const listener of this.heldListeners) listener(tab, holder); });
-    const running = new Running(pipe, proxy, policy, holds, this.now());
+    rmSync(join(this.options.dir, "uploads"), { recursive: true, force: true });
+    const holds = new TabHolds((tab, holder) => {
+      for (const listener of this.heldListeners) listener(tab, holder);
+      if (running.targets.has(tab)) void this.intercept(running, tab, holder !== null).catch((error: unknown) => console.warn(`The server's browser could not ${holder === null ? "stop taking" : "take"} a tab's file choosers: ${error instanceof Error ? error.message : String(error)}`));
+    });
+    const running: Running = new Running(pipe, proxy, policy, holds, this.options.dir, this.now());
     void pipe.exited.then(() => {
       proxy.stop();
       this.ended(running);

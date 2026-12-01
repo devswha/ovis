@@ -15,6 +15,9 @@ export function createBrowserControl({ browser, clients, mayType }: { browser: S
   browser?.onHeld((tab, holder) => {
     for (const client of clients) if (!client.data.relay) send(client, { type: "browser-control", tab, holder: holder === null ? null : holder === client ? "you" : "other" });
   });
+  browser?.onChooser((tab, holder, chooser) => {
+    if (clients.has(holder as Client)) send(holder as Client, { type: "browser-file-chooser", tab, ticket: chooser.ticket, multiple: chooser.multiple });
+  });
   const allowed = (client: Client, tab: unknown): tab is string => {
     if (browser !== null && typeof tab === "string" && TAB.test(tab) && mayType(client) && client.data.open !== true && client.data.recheckMs === undefined) return true;
     send(client, { type: "error", code: "browser_refused", message: "This connection cannot take the agents' browser tabs" });

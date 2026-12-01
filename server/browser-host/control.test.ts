@@ -9,6 +9,8 @@ import { type Client, connectionData } from "../core/connections.ts";
 import { CONTROL_IDLE_MS, TabHolds } from "./control.ts";
 import { createBrowserControl } from "./frames.ts";
 import { ServerBrowser } from "./host.ts";
+import { handleServerBrowserRequest } from "./routes.ts";
+import { Chooser, MAX_UPLOAD_BYTES } from "./upload.ts";
 
 /**
  * A person taking an agent's tab of a server's own browser in a real headless Chrome of this PC, the agent connected
@@ -19,6 +21,7 @@ const program = chromeProgram(process.platform, process.env["PATH"] ?? "");
 const key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
 // the field fills the top half of the page, so a press at a quarter of the picture's height lands in it
 const PAGE = `<!doctype html><title>Form</title><form onsubmit="document.title = this.field.value; return false"><input name="field" style="position:fixed;left:0;top:0;width:100vw;height:50vh"></form>`;
+const UPLOAD = `<!doctype html><title>Upload</title><input type="file" multiple style="position:fixed;left:0;top:0;width:100vw;height:100vh">`;
 let root: string;
 let site: ReturnType<typeof Bun.serve>;
 let host: ServerBrowser;
@@ -29,7 +32,7 @@ beforeAll(async () => {
   mkdirSync(join(root, "tokens"), { mode: 0o700 });
   writeFileSync(join(root, "tokens", `${key}.token`), token, { mode: 0o600 });
   writeFileSync(join(root, "tokens", `${key}.pane`), "pa", { mode: 0o600 });
-  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => new Response(new URL(request.url).pathname === "/upload" ? UPLOAD : PAGE, { headers: { "content-type": "text/html" } }) });
   host = new ServerBrowser({ dir: join(root, "browser"), tokensDir: join(root, "tokens"), program, enabled: () => true, rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
   await host.start();
 });
@@ -116,6 +119,44 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
     }
   }, 60_000);
 
+  it("gives the file chooser a page opened while held the files the holder's device sends, in chunks under its ticket", async () => {
+    const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
+    const person = {};
+    try {
+      const page = await agent.contexts()[0]!.newPage();
+      await page.goto(`http://127.0.0.1:${site.port}/upload`);
+      const tab = (await host.tabs()).find((each) => each.address.endsWith("/upload"))!.id;
+      expect(await host.take(tab, person)).toBe(true);
+      const opened = new Promise<{ holder: object; ticket: string; multiple: boolean }>((heard) => {
+        const off = host.onChooser((_, holder, chooser) => { off(); heard({ holder, ticket: chooser.ticket, multiple: chooser.multiple }); });
+      });
+      const click = { kind: "mouse", x: 0.5, y: 0.5, button: "left", clicks: 1, modifiers: 0 } as const;
+      await host.input(tab, person, { ...click, type: "pressed" });
+      await host.input(tab, person, { ...click, type: "released" });
+      const { holder, ticket, multiple } = await opened;
+      expect(holder).toBe(person);
+      expect(multiple).toBe(true);
+      const files = `/api/browser/tabs/${tab}/files`;
+      const put = (offset: number, body: string, name = "../notes.txt", given = ticket) =>
+        handleServerBrowserRequest(new Request(`http://pc${files}/0?ticket=${given}&name=${encodeURIComponent(name)}&offset=${offset}`, { method: "PUT", body }), `${files}/0`, host);
+      const choose = (sizes: number[]) => handleServerBrowserRequest(new Request(`http://pc${files}?ticket=${ticket}`, { method: "POST", body: JSON.stringify({ sizes }) }), files, host);
+      expect((await put(0, "hello ", "notes.txt", "not-the-ticket")).status).toBe(409);
+      expect((await put(0, "hello ")).status).toBe(204);
+      expect((await put(0, "again")).status).toBe(409);
+      expect((await put(6, "world")).status).toBe(204);
+      expect((await choose([5])).status).toBe(409);
+      expect((await choose([11])).status).toBe(204);
+      await host.give(tab, person);
+      expect(await page.evaluate(async () => {
+        const file = document.querySelector("input")!.files![0]!;
+        return [file.name, await file.text()];
+      })).toEqual(["notes.txt", "hello world"]);
+    } finally {
+      await host.leave(person);
+      await agent.close();
+    }
+  }, 60_000);
+
   it("gives the tab back when its holder's connection ends", async () => {
     const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
     try {
@@ -131,6 +172,21 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
       await agent.close();
     }
   }, 60_000);
+});
+
+describe("a file chooser's files", () => {
+  it("takes one file where the page asked for one, and at most 200 MB in all", () => {
+    const folder = mkdtempSync(join(tmpdir(), "ovis-browser-chooser-"));
+    try {
+      const chooser = new Chooser(1, false, folder);
+      expect(chooser.write(0, "a.txt", 0, new Uint8Array(1))).toBeNull();
+      expect(chooser.write(1, "b.txt", 0, new Uint8Array(1))).toBe("too_many");
+      expect(chooser.write(0, "a.txt", 1, new Uint8Array(MAX_UPLOAD_BYTES))).toBe("too_large");
+      expect(chooser.paths([1])).toHaveLength(1);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("holding a tab", () => {

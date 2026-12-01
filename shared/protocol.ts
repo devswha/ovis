@@ -1599,6 +1599,9 @@ export type ServerMessage =
   | { type: "browser-control"; tab: string; holder: "you" | "other" | null }
   /** feature "browser-control": the tab's selected text, the answer to the holder's `copy` */
   | { type: "browser-copied"; tab: string; text: string }
+  /** feature "browser-control": the tab's page opened a file chooser while this connection held it. The device picks
+   * files and sends them under `ticket` (server/browser-host/routes.ts), at most 200 MB in all */
+  | { type: "browser-file-chooser"; tab: string; ticket: string; multiple: boolean }
   /** `pane_id` names the pane an error is about, when it is about one (`attach_held`) */
   | { type: "error"; code: string; message: string; pane_id?: string };
 
