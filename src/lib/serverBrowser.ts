@@ -2,7 +2,7 @@
  * The browser a PC's server runs for its agents (server/browser-host/host.ts) as the right panel shows it: the agents'
  * tabs of the selected PC, read again every few seconds while the page is in sight, and a still picture of each.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { machinePath } from "../../shared/machines.ts";
 import { apiFetch } from "./api-request-id.ts";
 import { useHostsBrowser } from "./desktopBrowser.ts";
@@ -12,6 +12,8 @@ import type { ChromeDownloadState } from "../../shared/protocol.ts";
 const SERVER_BROWSER_CHROME = "/api/browser/chrome";
 /** how often a download of Chrome for Testing in progress is read again */
 export const CHROME_DOWNLOAD_POLL_MS = 1000;
+import { getTransport, serverResourceUrl } from "./transport.ts";
+import type { WebSocketLike } from "./transport.ts";
 
 /** how often the tabs and each card's picture are read again while they show */
 export const SERVER_BROWSER_POLL_MS = 4000;
@@ -39,29 +41,89 @@ export function serverBrowserTabs(value: unknown): ServerBrowserTab[] | null {
   });
 }
 
-/** the agents' tabs of `candidate`'s own browser while it runs one with its setting on; null otherwise or while not asked */
-export function useServerBrowserTabs(candidate: string | null, sessions?: MachineSessionRegistry): ServerBrowserTab[] | null {
+/** a file an agent's tab downloaded, kept on that PC (server/browser-host/host.ts ServerBrowserResult) */
+export interface ServerBrowserResult {
+  id: string;
+  name: string;
+  /** ms since the epoch */
+  at: number;
+  bytes: number | null;
+  done: boolean;
+  agent: string | null;
+}
+
+/** the server's answer as this page reads it; null when it is no list of results */
+export function serverBrowserResults(value: unknown): ServerBrowserResult[] | null {
+  const results = typeof value === "object" && value !== null ? (value as { results?: unknown }).results : undefined;
+  if (!Array.isArray(results)) return null;
+  return results.flatMap((row) => {
+    const result = typeof row === "object" && row !== null ? row as Record<string, unknown> : {};
+    const id = text(result["id"]), at = result["at"], bytes = result["bytes"];
+    if (id === null || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || typeof at !== "number") return [];
+    return [{ id, name: text(result["name"]) ?? "download", at, bytes: typeof bytes === "number" && bytes >= 0 ? bytes : null, done: result["done"] === true, agent: text(result["agent"]) }];
+  });
+}
+
+export interface ServerBrowserState {
+  tabs: ServerBrowserTab[];
+  results: ServerBrowserResult[];
+}
+
+/** the agents' tabs of `candidate`'s own browser and what they downloaded, while it runs one with its setting on; null otherwise or while not asked */
+export function useServerBrowserTabs(candidate: string | null, sessions?: MachineSessionRegistry): ServerBrowserState | null {
   // asked only of a PC that says it runs one, once it has said so
   const hosts = useHostsBrowser(candidate, sessions);
   const machineId = hosts ? candidate : null;
-  const [tabs, setTabs] = useState<ServerBrowserTab[] | null>(null);
+  const [state, setState] = useState<ServerBrowserState | null>(null);
   useEffect(() => {
-    setTabs(null);
+    setState(null);
     if (machineId === null) return;
     let alive = true;
     const read = () => {
       if (document.visibilityState === "hidden") return;
-      // a read that did not reach the PC keeps the tabs shown; only the PC's answer (none, or a list) changes them
-      void apiFetch(machinePath(machineId, "browser/tabs"), { cache: "no-store" })
-        .then(async (answer) => answer.ok ? serverBrowserTabs(await answer.json()) : null)
-        .then((next) => { if (alive) setTabs(next); }, () => {});
+      const get = <T,>(path: string, parse: (value: unknown) => T | null) => apiFetch(machinePath(machineId, path), { cache: "no-store" })
+        .then(async (answer) => answer.ok ? parse(await answer.json()) : null);
+      // a read that did not reach the PC keeps what is shown; only the PC's answer (none, or a list) changes it
+      void Promise.all([get("browser/tabs", serverBrowserTabs), get("browser/results", serverBrowserResults)])
+        .then(([tabs, results]) => { if (alive) setState(tabs === null ? null : { tabs, results: results ?? [] }); }, () => {});
     };
     read();
     const timer = setInterval(read, SERVER_BROWSER_POLL_MS);
     document.addEventListener("visibilitychange", read);
     return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", read); };
   }, [machineId]);
-  return tabs;
+  return state;
+}
+
+/** fetches a download from the PC to this device as a file, only when asked (through the relay that means its bytes) */
+export async function downloadServerBrowserResult(machineId: string, result: ServerBrowserResult): Promise<boolean> {
+  try {
+    const url = await serverResourceUrl(machinePath(machineId, `browser/results/${result.id}`));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = result.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    if (url.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The right panel's view of the selected PC's own browser: its tabs (`useServerBrowserTabs`, while `machineId` is
+ * given), and the one of them shown large, while that PC still lists it.
+ */
+export function useServerBrowserPanel(machineId: string | null, sessions?: MachineSessionRegistry) {
+  const state = useServerBrowserTabs(machineId, sessions);
+  const tabs = state?.tabs ?? null;
+  const [shown, setShown] = useState<{ machineId: string; id: string } | null>(null);
+  const live = machineId !== null && shown?.machineId === machineId ? tabs?.find((tab) => tab.id === shown.id) ?? null : null;
+  const open = useCallback((id: string) => { if (machineId !== null) setShown({ machineId, id }); }, [machineId]);
+  const close = useCallback(() => setShown(null), []);
+  return { tabs, results: state?.results ?? [], live, open, close };
 }
 
 /** a still picture of one of those tabs as a data URL, kept nowhere; null when the server has none */
@@ -101,4 +163,81 @@ export async function chromeDownload(start = false): Promise<ChromeDownloadState
   } catch (error) {
     return { state: "failed", error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+export type LiveEnd = "closed" | "time" | "busy" | "none" | "large" | "lost";
+
+export interface LiveView {
+  /** the newest picture of the tab (an object URL), null before the first */
+  picture: string | null;
+  paused: "slow" | "idle" | null;
+  ended: LiveEnd | null;
+}
+
+/**
+ * The tab as it changes (server/browser-host/live.ts), while the page is in sight: its socket closes when the page is
+ * hidden, so no picture is drawn for nobody, and opens again when it shows. `drawn` says the shown picture was drawn
+ * (an ack, where the PC asked for them); `resume` goes on after a pause for a viewer that said nothing for a while.
+ */
+export function useServerBrowserLive(machineId: string, tab: string): LiveView & { drawn: () => void; resume: () => void } {
+  const [view, setView] = useState<LiveView>({ picture: null, paused: null, ended: null });
+  const [shown, setShown] = useState(() => document.visibilityState !== "hidden");
+  const socket = useRef<WebSocketLike | null>(null);
+  const acks = useRef(false);
+  useEffect(() => {
+    const seen = () => setShown(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
+  useEffect(() => {
+    if (!shown) return;
+    setView({ picture: null, paused: null, ended: null });
+    const url = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}${machinePath(machineId, "browser/live")}?tab=${encodeURIComponent(tab)}`;
+    const opened = getTransport().openSocket(url);
+    opened.binaryType = "arraybuffer";
+    socket.current = opened;
+    let picture: string | null = null;
+    let ended = false;
+    opened.onmessage = (event) => {
+      // a socket this view already left (hidden, another tab) tells it nothing more
+      if (socket.current !== opened) return;
+      if (typeof event.data !== "string") {
+        const next = URL.createObjectURL(new Blob([event.data as ArrayBuffer], { type: "image/jpeg" }));
+        if (picture !== null) URL.revokeObjectURL(picture);
+        picture = next;
+        // a picture ends a slow pause, never one for a viewer that said nothing for a while: that waits for Keep watching
+        setView((before) => ({ ...before, picture: next, paused: before.paused === "idle" ? "idle" : null }));
+        return;
+      }
+      let told: { type?: unknown; ack?: unknown; reason?: unknown };
+      try {
+        told = JSON.parse(event.data) as typeof told;
+      } catch {
+        return;
+      }
+      if (told.type === "hello") acks.current = told.ack === true;
+      if (told.type === "paused" && (told.reason === "slow" || told.reason === "idle")) setView((before) => ({ ...before, paused: told.reason as "slow" | "idle" }));
+      if (told.type === "ended") {
+        ended = true;
+        const reason = told.reason;
+        setView((before) => ({ ...before, ended: reason === "closed" || reason === "time" || reason === "busy" || reason === "none" || reason === "large" ? reason : "lost" }));
+      }
+    };
+    opened.onclose = () => { if (socket.current === opened && !ended) setView((before) => ({ ...before, ended: "lost" })); };
+    return () => {
+      ended = true;
+      socket.current = null;
+      opened.close();
+      if (picture !== null) URL.revokeObjectURL(picture);
+    };
+  }, [machineId, tab, shown]);
+  const say = useCallback((type: "ack" | "resume") => {
+    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type }));
+  }, []);
+  const drawn = useCallback(() => { if (acks.current) say("ack"); }, [say]);
+  const resume = useCallback(() => {
+    setView((before) => ({ ...before, paused: null }));
+    say("resume");
+  }, [say]);
+  return { ...view, drawn, resume };
 }

@@ -11,18 +11,25 @@
  * connection was there for IDLE_MS, when the setting is turned off, or with the server.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { CDP_NOOP, CdpDoor, type AgentGrant, type CdpBack, type CdpCommand, type CdpPage, type CdpSend, type CdpSession } from "../../shared/browser-cdp-door.ts";
 import { decide, shownAddress, type BrowserPolicy } from "../../shared/browser-policy.ts";
+import type { BrowserInput } from "../../shared/browser-input.ts";
 import { CdpError, ChromePipe, type CdpMessage } from "./chrome.ts";
+import { cdpInput, SELECTED_TEXT, TabHolds } from "./control.ts";
+import { Chooser, type ChunkRefusal } from "./upload.ts";
 import { PolicyProxy, type ProxyRules } from "./proxy.ts";
+import { LiveViewer, MAX_VIEWERS, type LiveEndReason, type LiveLimits, type LiveSource } from "./live.ts";
 
 export const MAX_AGENT_TABS = 8;
 export const MAX_TABS = 24;
 export const IDLE_MS = 10 * 60_000;
 export const MEMORY_CAP = 4 * 1024 ** 3;
+/** a download larger than this is cancelled, and at most MAX_DOWNLOADS are kept, the oldest going first */
+export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
+export const MAX_DOWNLOADS = 50;
 const SWEEP_MS = 30_000;
 
 /** page-level Target methods a tab's session may take: its own frames and workers, never another launch's tab */
@@ -39,6 +46,8 @@ interface TargetInfo {
 
 /** the widest picture of a tab the right panel is sent (shared/browser-tabs.ts) */
 export const PICTURE_WIDTH = 480;
+/** the narrowest a live picture gets to fit the relay's size */
+const SMALLEST_WIDTH = 480;
 const PICTURE_WAIT_MS = 3000;
 
 /** an agent's tab as the right panel lists it: no query or fragment of its address, which may carry a token */
@@ -47,6 +56,19 @@ export interface ServerBrowserTab {
   title: string;
   address: string;
   /** the pane whose agent opened it now, and the agent its token was issued for */
+  owner: string | null;
+  agent: string | null;
+}
+
+/** a file an agent's tab downloaded, kept on this PC in the browser's folder (the right panel's Results) */
+export interface ServerBrowserResult {
+  id: string;
+  name: string;
+  /** ms since the epoch */
+  at: number;
+  bytes: number | null;
+  done: boolean;
+  /** the pane whose agent's tab downloaded it, and the agent its token was issued for */
   owner: string | null;
   agent: string | null;
 }
@@ -63,6 +85,9 @@ export interface ServerBrowserOptions {
   rules: ProxyRules;
   /** the summed memory of the browser's processes, null where it cannot be read */
   memory?(pid: number): number | null | Promise<number | null>;
+  /** the largest download kept (MAX_DOWNLOAD_BYTES), and how many are (MAX_DOWNLOADS) */
+  maxDownloadBytes?: number;
+  maxDownloads?: number;
   now?(): number;
 }
 
@@ -133,17 +158,99 @@ class Running {
   readonly clients = new Set<Client>();
   /** every session a client made or its pages' own (frames, workers): id -> client */
   readonly sessions = new Map<string, Client>();
-  /** the server's own session on each tab it takes pictures of, kept while the tab lives */
+  /** each of those sessions: id -> the tab it is on, whose holder its commands wait for */
+  readonly tabOf = new Map<string, string>();
+  /** the server's own session on each tab, for its pictures and a holder's input, kept while the tab lives */
   readonly pictures = new Map<string, Promise<string>>();
+  /** a holder's input to each tab, one after the other in the order it came */
+  readonly inputs = new Map<string, Promise<unknown>>();
+  /** the file chooser each held tab's page opened last */
+  readonly choosers = new Map<string, Chooser>();
   /** tabs a picture is being taken of now */
   readonly picturing = new Set<string>();
   /** tabs of a launch whose token was taken back, closing: still its own until gone, but shown to no new connection */
   readonly closing = new Set<string>();
+  /** the server's own sessions (pictures, live pictures, a holder's input): id -> what hears their events */
+  readonly own = new Map<string, (message: CdpMessage) => void>();
+  /** the tabs someone watches live */
+  readonly casts = new Map<string, TabCast>();
+  /** the downloads of this run, newest last, each with the launch whose tab began it */
+  readonly downloads = new Map<string, ServerBrowserResult & { grant: string }>();
+  /** a download a launch's page told of on its own session (a frame of the page, say): its tab, before the browser tells it */
+  private readonly begun = new Map<string, string>();
+  /** downloads of a launch's tab refused as they began: its agent hears how they end */
+  private readonly refused = new Map<string, string>();
   idleSince: number;
 
-  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, now: number) {
-    this.idleSince = now;
+  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, readonly holds: TabHolds, readonly dir: string, private clock: () => number, readonly downloadDir: string, private owner: (grant: string) => string | null, private maxDownloadBytes: number, private maxDownloads: number) {
+    this.idleSince = clock();
     pipe.listen((message) => this.receive(message));
+  }
+
+  /** the files a person gave a tab's file choosers, kept while the tab lives */
+  uploads(targetId: string): string {
+    return join(this.dir, "uploads", targetId);
+  }
+
+
+  /**
+   * A download of an agent's tab is kept in the browser's folder, under its id (`allowAndName`), told to that launch's
+   * connections as the browser tells it, and copied, once done, where a connection of the launch asked downloads to go
+   * (its Playwright reads them there). One of no agent's tab, of an address refused where it began or past
+   * MAX_DOWNLOAD_BYTES is cancelled; past MAX_DOWNLOADS the oldest finished one goes, and while every kept one still
+   * downloads a new one is cancelled, so none ever goes on unbounded.
+   */
+  private download(method: string, params: Record<string, unknown>): void {
+    const guid = params["guid"] as string;
+    const tell = (grant: string | undefined) => { for (const client of this.clients) if (client.grant.grant === grant) client.tell({ method, params }); };
+    const cancel = () => { void this.pipe.send("Browser.cancelDownload", { guid }).catch(() => {}); };
+    // one refused as it began is still its agent's to hear: began, then cancelled
+    const refused = this.refused.get(guid);
+    if (refused !== undefined) {
+      tell(refused);
+      if (params["state"] === "canceled" || params["state"] === "completed") this.refused.delete(guid);
+      return;
+    }
+    if (method === "Browser.downloadWillBegin") {
+      const tab = this.owners.has(params["frameId"] as string) ? params["frameId"] as string : this.begun.get(guid);
+      this.begun.delete(guid);
+      const grant = tab === undefined ? undefined : this.owners.get(tab);
+      const page = tab === undefined ? undefined : this.targets.get(tab)?.url;
+      // a data: or blob: address is decided by the page it began on
+      const origin = page === undefined ? null : (() => { try { return new URL(page).origin; } catch { return null; } })();
+      const refuse = () => {
+        if (grant !== undefined) {
+          this.refused.set(guid, grant);
+          tell(grant);
+        }
+        cancel();
+      };
+      if (grant === undefined || !decide(String(params["url"]), this.policy(), origin).allowed) return refuse();
+      if (this.downloads.size >= this.maxDownloads) {
+        const oldest = [...this.downloads.values()].find((kept) => kept.done);
+        if (oldest === undefined) return refuse();
+        this.forget(oldest.id);
+      }
+      const name = [...String(params["suggestedFilename"] || "download").replace(/[\\/\u0000-\u001f]/g, "_")].slice(0, 200).join("");
+      this.downloads.set(guid, { id: guid, name, at: this.clock(), bytes: null, done: false, owner: this.owner(grant), agent: /^([a-z0-9-]+)-[0-9a-f]{32}$/.exec(grant)?.[1] ?? null, grant });
+    } else {
+      const kept = this.downloads.get(guid);
+      if (kept === undefined) return;
+      const total = Number(params["totalBytes"]) || 0, received = Number(params["receivedBytes"]) || 0;
+      if (params["state"] === "inProgress" && Math.max(total, received) > this.maxDownloadBytes) return cancel();
+      if (params["state"] === "completed") {
+        Object.assign(kept, { done: true, bytes: received });
+        for (const client of this.clients) if (client.grant.grant === kept.grant) client.received(join(this.downloadDir, guid), guid);
+      }
+    }
+    tell(this.downloads.get(guid)?.grant);
+    // a cancelled one is told to its agent first, then gone
+    if (params["state"] === "canceled") this.forget(guid);
+  }
+
+  private forget(guid: string): void {
+    this.downloads.delete(guid);
+    rmSync(join(this.downloadDir, guid), { force: true });
   }
 
   pagesOf(grant: string): TargetInfo[] {
@@ -164,9 +271,23 @@ class Running {
     const params = message.params ?? {};
     if (message.sessionId !== undefined) {
       const client = this.sessions.get(message.sessionId);
-      if (message.method === "Target.attachedToTarget" && client && typeof params["sessionId"] === "string") this.sessions.set(params["sessionId"], client);
-      if (message.method === "Target.detachedFromTarget" && typeof params["sessionId"] === "string") this.sessions.delete(params["sessionId"]);
-      client?.tell(message);
+      if (message.method === "Target.attachedToTarget" && client && typeof params["sessionId"] === "string") {
+        this.sessions.set(params["sessionId"], client);
+        client.child(params["sessionId"], message.sessionId);
+        const tab = this.tabOf.get(message.sessionId);
+        if (tab !== undefined) this.tabOf.set(params["sessionId"], tab);
+      }
+      // a page's own word of a download names its session, so the tab whose frame began it is known whichever frame it was
+      if (message.method === "Page.downloadWillBegin" && client) {
+        const tab = client.tabOf(message.sessionId);
+        if (tab !== null && typeof params["guid"] === "string") this.begun.set(params["guid"], tab);
+      }
+      if (message.method === "Target.detachedFromTarget" && typeof params["sessionId"] === "string") {
+        this.sessions.delete(params["sessionId"]);
+        this.tabOf.delete(params["sessionId"]);
+      }
+      if (client) client.tell(message);
+      else this.own.get(message.sessionId)?.(message);
       return;
     }
     switch (message.method) {
@@ -177,6 +298,8 @@ class Running {
         const owner = this.owners.get(info.targetId);
         if (owner !== undefined) {
           for (const client of this.clients) if (client.grant.grant === owner) client.changed(info);
+          // a watched tab on a page refused now is watched no more
+          if (info.url !== "about:blank" && !decide(info.url, this.policy()).allowed) this.casts.get(info.targetId)?.end("none");
           return;
         }
         // a popup of a launch's tab is that launch's, within its limits
@@ -192,19 +315,151 @@ class Running {
         const owner = this.owners.get(targetId);
         this.targets.delete(targetId);
         this.pictures.delete(targetId);
+        this.inputs.delete(targetId);
         this.owners.delete(targetId);
         this.closing.delete(targetId);
+        this.casts.get(targetId)?.end();
+        this.holds.drop(targetId);
+        this.choosers.delete(targetId);
+        rmSync(this.uploads(targetId), { recursive: true, force: true });
         if (owner !== undefined) for (const client of this.clients) if (client.grant.grant === owner) client.destroyed(targetId);
         return;
       }
+      case "Browser.downloadWillBegin":
+      case "Browser.downloadProgress":
+        this.download(message.method, params);
+        return;
       case "Target.detachedFromTarget": {
         const sessionId = params["sessionId"] as string;
         const client = this.sessions.get(sessionId);
         this.sessions.delete(sessionId);
+        this.tabOf.delete(sessionId);
+        this.own.delete(sessionId);
         client?.detached(sessionId, params);
         return;
       }
     }
+  }
+}
+
+/**
+ * One tab watched live (server/browser-host/live.ts): the browser draws its pictures (`Page.startScreencast`) while at
+ * least one viewer watches, at the smallest size and quality any viewer takes, and is told to draw the next
+ * (`Page.screencastFrameAck`) only once a viewer can take one.
+ */
+class TabCast implements LiveSource {
+  private readonly viewers = new Set<LiveViewer>();
+  private session: Promise<string> | null = null;
+  private starts: Promise<void> = Promise.resolve();
+  private started: { quality: number; width: number } | null = null;
+  private held: number | null = null;
+  private last: Uint8Array | null = null;
+  private quality = 0;
+  private width = 0;
+
+  constructor(private running: Running, private targetId: string) {}
+
+  add(viewer: LiveViewer): LiveSource | "busy" {
+    if (this.viewers.size >= MAX_VIEWERS) return "busy";
+    this.viewers.add(viewer);
+    viewer.controlled = this.running.holds.holder(this.targetId) !== null;
+    const { quality, maxWidth } = this.limits();
+    if (this.session === null || quality < this.quality || maxWidth < this.width) this.restart(quality, maxWidth);
+    return this;
+  }
+
+  leave(viewer: LiveViewer): void {
+    if (!this.viewers.delete(viewer)) return;
+    if (this.viewers.size > 0) {
+      // the viewers left may take larger pictures than the one that went
+      const { quality, maxWidth } = this.limits(true);
+      if (quality > this.quality || maxWidth > this.width) this.restart(quality, maxWidth);
+      return;
+    }
+    this.running.casts.delete(this.targetId);
+    void this.stop();
+  }
+
+  latest(): Uint8Array | null {
+    return this.last;
+  }
+
+  ready(): void {
+    if (this.held === null || this.session === null) return;
+    const frame = this.held;
+    this.held = null;
+    void this.session.then((sessionId) => this.running.pipe.send("Page.screencastFrameAck", { sessionId: frame }, sessionId)).catch(() => {});
+  }
+
+  smaller(): boolean {
+    // the quality first, then the width: a page full of text is over the relay's size at 960 px even at the lowest quality
+    if (this.quality > 20) this.restart(this.quality - 10, this.width);
+    else if (this.width > SMALLEST_WIDTH) this.restart(this.quality, Math.max(SMALLEST_WIDTH, this.width - 160));
+    else return false;
+    return true;
+  }
+
+  /** a person took the tab or gave it back */
+  controlled(held: boolean): void {
+    for (const viewer of this.viewers) viewer.controlled = held;
+  }
+
+  /** the tab went away, or its page is refused now: every viewer is told */
+  end(reason: LiveEndReason = "closed"): void {
+    for (const viewer of [...this.viewers]) viewer.end(reason);
+  }
+
+  /** the smallest any viewer takes; a quality lowered for a picture too large is kept unless `anew` */
+  private limits(anew = false): Pick<LiveLimits, "quality" | "maxWidth"> {
+    const all = [...this.viewers].map((viewer) => viewer.limits);
+    return { quality: Math.min(...all.map((each) => each.quality), anew ? Infinity : this.quality || Infinity), maxWidth: Math.min(...all.map((each) => each.maxWidth), anew ? Infinity : this.width || Infinity) };
+  }
+
+  /** the browser draws at these limits from now; one start after another, each with the limits asked for last */
+  private restart(quality: number, maxWidth: number): void {
+    this.quality = quality;
+    this.width = maxWidth;
+    this.held = null;
+    this.session ??= this.running.pipe.send("Target.attachToTarget", { targetId: this.targetId, flatten: true }).then((answer) => {
+      const sessionId = answer["sessionId"] as string;
+      this.running.own.set(sessionId, (message) => this.heard(message));
+      return sessionId;
+    });
+    const session = this.session;
+    this.starts = this.starts.then(async () => {
+      if (this.session !== session || (this.started?.quality === this.quality && this.started.width === this.width)) return;
+      const sessionId = await session;
+      const asked = { quality: this.quality, width: this.width };
+      await this.running.pipe.send("Page.stopScreencast", {}, sessionId).catch(() => {});
+      await this.running.pipe.send("Page.startScreencast", { format: "jpeg", quality: asked.quality, maxWidth: asked.width, maxHeight: asked.width, everyNthFrame: 1 }, sessionId);
+      this.started = asked;
+    }).catch(() => this.end());
+  }
+
+  private heard(message: CdpMessage): void {
+    if (message.method !== "Page.screencastFrame") return;
+    const params = message.params as { data: string; sessionId: number };
+    const picture = Buffer.from(params.data, "base64");
+    // held before any viewer takes it: a viewer without acks tells the browser to go on as it sends
+    this.held = params.sessionId;
+    this.last = picture;
+    const taken = [...this.viewers].map((viewer) => viewer.offer(picture)).some(Boolean);
+    // a viewer that can take the next one: the browser draws it now; else once one has taken this. One no viewer took
+    // (too large) is not acked while the browser starts anew at a smaller size; at the smallest it is, so the viewers
+    // see the pictures that are still too large and end the watch
+    const smallest = this.quality <= 20 && this.width <= SMALLEST_WIDTH;
+    if (taken ? [...this.viewers].some((viewer) => viewer.waiting) : smallest) this.ready();
+  }
+
+  private async stop(): Promise<void> {
+    const session = this.session;
+    this.session = null;
+    this.started = null;
+    const sessionId = session === null ? null : await session.catch(() => null);
+    if (sessionId === null) return;
+    this.running.own.delete(sessionId);
+    await this.running.pipe.send("Page.stopScreencast", {}, sessionId).catch(() => {});
+    await this.running.pipe.send("Target.detachFromTarget", { sessionId }).catch(() => {});
   }
 }
 
@@ -214,6 +469,10 @@ class Client implements CdpSession {
   private autoAttach = false;
   /** this connection's sessions on its tabs: id -> target */
   private pageSessions = new Map<string, string>();
+  /** where this connection asked downloads to go (Playwright's own folder), so it finds them there */
+  private downloadPath: string | null = null;
+  /** the sessions of frames and workers under this connection's pages: id -> tab */
+  private childTabs = new Map<string, string>();
 
   constructor(private running: () => Promise<Running>, readonly grant: AgentGrant, private send: CdpSend) {}
 
@@ -223,9 +482,30 @@ class Client implements CdpSession {
       for (const [sessionId, client] of [...running.sessions]) {
         if (client !== this) continue;
         running.sessions.delete(sessionId);
+        running.tabOf.delete(sessionId);
         if (this.pageSessions.has(sessionId)) void running.pipe.send("Target.detachFromTarget", { sessionId }).catch(() => {});
       }
     }, () => {});
+  }
+
+  /** the tab a session of this connection is on, a frame's or worker's session by the page that has it */
+  tabOf(sessionId: string): string | null {
+    return this.pageSessions.get(sessionId) ?? this.childTabs.get(sessionId) ?? null;
+  }
+
+  /** a session the page's own debugger made under `parent` (a frame, a worker): on the tab its parent is on */
+  child(sessionId: string, parent: string): void {
+    const tab = this.tabOf(parent);
+    if (tab !== null) this.childTabs.set(sessionId, tab);
+  }
+
+  /** a download of this launch is done: a copy where this connection asked downloads to go */
+  received(file: string, guid: string): void {
+    if (this.downloadPath === null) return;
+    try {
+      mkdirSync(this.downloadPath, { recursive: true });
+      copyFileSync(file, join(this.downloadPath, guid));
+    } catch {}
   }
 
   tell(message: CdpMessage): void {
@@ -262,6 +542,7 @@ class Client implements CdpSession {
     const info = this.own(running, targetId);
     const { sessionId } = await running.pipe.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
     running.sessions.set(sessionId, this);
+    running.tabOf.set(sessionId, targetId);
     this.pageSessions.set(sessionId, targetId);
     this.send({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { ...info, attached: true }, waitingForDebugger: false } });
     return sessionId;
@@ -312,7 +593,13 @@ class Client implements CdpSession {
       }
       case "Target.closeTarget":
         this.own(running, params["targetId"]);
+        // nor is a tab a person holds closed under them
+        await running.holds.free(params["targetId"] as string);
         return running.pipe.send("Target.closeTarget", { targetId: params["targetId"] });
+      case "Browser.setDownloadBehavior":
+        // the browser's own behaviour stays Ovis's; where this connection wants its downloads is remembered
+        this.downloadPath = (params["behavior"] === "allow" || params["behavior"] === "allowAndName") && typeof params["downloadPath"] === "string" ? params["downloadPath"] : null;
+        return {};
       case "Browser.getWindowForTarget":
         this.own(running, params["targetId"]);
         return running.pipe.send("Browser.getWindowForTarget", { targetId: params["targetId"] });
@@ -330,6 +617,15 @@ class Client implements CdpSession {
     if (method === "Target.setDiscoverTargets" || method === "Page.setDownloadBehavior") return {};
     if (method.startsWith("Browser.") || (method.startsWith("Target.") && !PAGE_TARGET.has(method))) throw refused(`${method} is not offered on a tab of the Ovis browser.`);
     if ((method === "Target.attachToTarget" || method === "Target.getTargetInfo") && params["targetId"] !== undefined) this.own(running, params["targetId"]);
+    // a person holds the tab: the command waits until they give it back (failing it would leave a client such as
+    // Playwright believing the page gone); the client's own timeouts still apply. Only letting a frame or worker the
+    // page made run goes at once: the client attached it paused, and held back it would freeze the person's page too
+    const tab = running.tabOf.get(sessionId);
+    if (tab !== undefined && method !== "Runtime.runIfWaitingForDebugger") {
+      await running.holds.free(tab);
+      // what the person sent before giving it back lands first
+      await running.inputs.get(tab);
+    }
     if (method === "Page.navigate" && params["url"] !== "about:blank" && !decide(String(params["url"]), running.policy()).allowed) {
       return { frameId: "", errorText: "net::ERR_BLOCKED_BY_CLIENT" };
     }
@@ -341,8 +637,12 @@ export class ServerBrowser {
   readonly door: CdpDoor;
   private running: Promise<Running> | null = null;
   private closing: Promise<void> = Promise.resolve();
+  /** the browser once it has started, while it runs */
+  private current: Running | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
+  private readonly heldListeners = new Set<(tab: string, holder: object | null) => void>();
+  private readonly chooserListeners = new Set<(tab: string, holder: object, chooser: Chooser) => void>();
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -382,9 +682,11 @@ export class ServerBrowser {
   close(): Promise<void> {
     const running = this.running;
     this.running = null;
+    this.ended(this.current);
     if (running === null) return this.closing;
     // the next start waits for it: the profile is this one's until its process ended
     this.closing = running.then((each) => {
+      for (const tab of [...each.owners.keys()]) each.holds.drop(tab);
       each.pipe.close();
       each.proxy.stop();
       return each.pipe.exited;
@@ -400,14 +702,33 @@ export class ServerBrowser {
       const info = running.targets.get(targetId);
       if (info === undefined) return [];
       const decision = decide(info.url, running.policy());
-      let owner: string | null = null;
-      try {
-        owner = readFileSync(join(this.options.tokensDir, `${grant}.pane`), "utf8").trim() || null;
-      } catch {}
+      const owner = this.paneOf(grant);
       // before a page names itself the browser titles it by its whole address, query included, which may carry a token
       const title = info.title === info.url || info.title === info.url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "") ? "" : info.title;
       return [{ id: targetId, title, address: decision.allowed ? shownAddress(decision) : "", owner, agent: /^([a-z0-9-]+)-[0-9a-f]{32}$/.exec(grant)?.[1] ?? null }];
     });
+  }
+
+  /** the pane a launch's token is beside now */
+  private paneOf(grant: string): string | null {
+    try {
+      return readFileSync(join(this.options.tokensDir, `${grant}.pane`), "utf8").trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** what the agents' tabs downloaded while the browser runs, newest first */
+  async results(): Promise<ServerBrowserResult[]> {
+    const running = await this.running?.catch(() => null);
+    return running ? [...running.downloads.values()].reverse().map(({ grant: _grant, ...result }) => result) : [];
+  }
+
+  /** where a finished download is, and its name; null for none */
+  async resultFile(id: string): Promise<{ path: string; name: string } | null> {
+    const running = await this.running?.catch(() => null);
+    const kept = running?.downloads.get(id);
+    return running && kept?.done ? { path: join(running.downloadDir, id), name: kept.name } : null;
   }
 
   /** a small JPEG of an agent's tab as it is now, at most PICTURE_WIDTH wide; null for no such tab or no picture */
@@ -417,12 +738,7 @@ export class ServerBrowser {
     // a tab the list shows no address of (its page refused) is not pictured either; one picture of a tab at a time
     if (!running || !running.owners.has(targetId) || info === undefined || running.picturing.has(targetId)) return null;
     if (info.url !== "about:blank" && !decide(info.url, running.policy()).allowed) return null;
-    let session = running.pictures.get(targetId);
-    if (session === undefined) {
-      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
-      running.pictures.set(targetId, session);
-      session.catch(() => running.pictures.delete(targetId));
-    }
+    const session = this.ownSession(running, targetId);
     // a tab held by a dialog answers no picture: it is given up after PICTURE_WAIT_MS, never held as long as the request
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), PICTURE_WAIT_MS); });
@@ -439,6 +755,139 @@ export class ServerBrowser {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * A viewer of an agent's tab as it changes (server/browser-host/live.ts), within `limits`: it finds no tab when the
+   * browser does not run, the tab is no agent's or its page is refused, and `busy` past MAX_VIEWERS.
+   */
+  viewer(tab: string, limits: LiveLimits): LiveViewer {
+    return new LiveViewer(tab, limits, (viewer) => {
+      const running = this.current;
+      const info = running?.targets.get(tab);
+      if (!running || !running.owners.has(tab) || info === undefined) return "none";
+      if (info.url !== "about:blank" && !decide(info.url, running.policy()).allowed) return "none";
+      let cast = running.casts.get(tab);
+      if (cast === undefined) {
+        cast = new TabCast(running, tab);
+        running.casts.set(tab, cast);
+      }
+      return cast.add(viewer);
+    });
+  }
+
+  /** someone took an agent's tab (its holder), or it was given back (null) */
+  onHeld(listener: (tab: string, holder: object | null) => void): () => void {
+    this.heldListeners.add(listener);
+    return () => this.heldListeners.delete(listener);
+  }
+
+  /** `holder` takes an agent's tab from its agent: false while another holds it, null for no such tab */
+  async take(targetId: string, holder: object): Promise<boolean | null> {
+    const running = await this.running?.catch(() => null);
+    if (!running || !running.owners.has(targetId)) return null;
+    return running.holds.take(targetId, holder);
+  }
+
+  async give(targetId: string, holder: object): Promise<void> {
+    (await this.running?.catch(() => null))?.holds.give(targetId, holder);
+  }
+
+  /** the holder's connection ended: every tab it held goes back to its agent */
+  async leave(holder: object): Promise<void> {
+    (await this.running?.catch(() => null))?.holds.leave(holder);
+  }
+
+  /**
+   * The holder's input in the tab, after its input before: false when it does not hold the tab. A copy answers the
+   * tab's selected text.
+   */
+  async input(targetId: string, holder: object, input: BrowserInput): Promise<false | { copied?: string }> {
+    const running = await this.running?.catch(() => null);
+    if (!running || !running.holds.touch(targetId, holder)) return false;
+    const session = this.ownSession(running, targetId);
+    const send = async (): Promise<{ copied?: string }> => {
+      const sessionId = await session;
+      if (input.kind === "copy") {
+        const { result } = await running.pipe.send("Runtime.evaluate", { expression: SELECTED_TEXT, returnByValue: true }, sessionId) as { result: { value?: unknown } };
+        return { copied: typeof result.value === "string" ? result.value : "" };
+      }
+      const { cssVisualViewport: view } = await running.pipe.send("Page.getLayoutMetrics", {}, sessionId) as { cssVisualViewport: { clientWidth: number; clientHeight: number } };
+      const call = cdpInput(input, { width: view.clientWidth, height: view.clientHeight });
+      await running.pipe.send(call.method, call.params, sessionId);
+      return {};
+    };
+    const run = () => send().catch((error: unknown) => {
+      // a session the browser ended (its renderer gone) is made anew for the next input
+      if (running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      throw error;
+    });
+    const done = (running.inputs.get(targetId) ?? Promise.resolve()).then(run);
+    running.inputs.set(targetId, done.catch(() => {}));
+    return done;
+  }
+
+  /** a page opened a file chooser while a person held its tab: their device is to send the files under its ticket */
+  onChooser(listener: (tab: string, holder: object, chooser: Chooser) => void): () => void {
+    this.chooserListeners.add(listener);
+    return () => this.chooserListeners.delete(listener);
+  }
+
+  /** a chunk of a file for the tab's open file chooser, which keeps the tab held while it comes */
+  async upload(targetId: string, ticket: string, chunk: { index: number; name: string; offset: number; bytes: Uint8Array }): Promise<ChunkRefusal | "no_chooser" | null> {
+    const running = await this.running?.catch(() => null);
+    const chooser = running?.choosers.get(targetId);
+    const holder = running?.holds.holder(targetId);
+    if (!running || chooser?.ticket !== ticket || holder == null) return "no_chooser";
+    running.holds.touch(targetId, holder);
+    return chooser.write(chunk.index, chunk.name, chunk.offset, chunk.bytes);
+  }
+
+  /** gives the page the files sent under the ticket, each at the size named: "incomplete" while one is short */
+  async choose(targetId: string, ticket: string, sizes: readonly number[]): Promise<"no_chooser" | "incomplete" | null> {
+    const running = await this.running?.catch(() => null);
+    const chooser = running?.choosers.get(targetId);
+    if (!running || chooser?.ticket !== ticket || running.holds.holder(targetId) === null) return "no_chooser";
+    const files = chooser.paths(sizes);
+    if (files === null) return "incomplete";
+    await running.pipe.send("DOM.setFileInputFiles", { files, backendNodeId: chooser.backendNodeId }, await this.ownSession(running, targetId));
+    chooser.delivered = true;
+    running.choosers.delete(targetId);
+    return null;
+  }
+
+  /** the server's own session on an agent's tab, made once while the tab lives, and anew after the browser ended it */
+  private ownSession(running: Running, targetId: string): Promise<string> {
+    let session = running.pictures.get(targetId);
+    if (session === undefined) {
+      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
+      running.pictures.set(targetId, session);
+      session.then((sessionId) => running.own.set(sessionId, (message) => this.ownEvent(running, targetId, message)), () => running.pictures.delete(targetId));
+    }
+    return session;
+  }
+
+  private ownEvent(running: Running, targetId: string, message: CdpMessage): void {
+    const holder = running.holds.holder(targetId);
+    if (message.method !== "Page.fileChooserOpened" || holder === null) return;
+    const params = message.params as { backendNodeId: number; mode: string };
+    const before = running.choosers.get(targetId);
+    if (before !== undefined && !before.delivered) before.remove();
+    const chooser = new Chooser(params.backendNodeId, params.mode === "selectMultiple", running.uploads(targetId));
+    running.choosers.set(targetId, chooser);
+    for (const listener of this.chooserListeners) listener(targetId, holder, chooser);
+  }
+
+  /** while a person holds a tab its page's file choosers come to them, not to a dialog nobody sees on the PC */
+  private async intercept(running: Running, targetId: string, held: boolean): Promise<void> {
+    if (!held) {
+      const chooser = running.choosers.get(targetId);
+      if (chooser !== undefined && !chooser.delivered) chooser.remove();
+      running.choosers.delete(targetId);
+    }
+    const sessionId = await this.ownSession(running, targetId);
+    if (held) await running.pipe.send("Page.enable", {}, sessionId);
+    await running.pipe.send("Page.setInterceptFileChooserDialog", { enabled: held }, sessionId);
   }
 
   private async takePicture(running: Running, session: Promise<string>): Promise<Blob | null> {
@@ -496,14 +945,33 @@ export class ServerBrowser {
       proxy.stop();
       throw refused(error instanceof Error ? error.message : String(error));
     }
-    const running = new Running(pipe, proxy, policy, this.now());
+    const downloads = join(this.options.dir, "downloads");
+    // what a run before kept is no one's now: its list went with it
+    rmSync(downloads, { recursive: true, force: true });
+    mkdirSync(downloads, { recursive: true, mode: 0o700 });
+    rmSync(join(this.options.dir, "uploads"), { recursive: true, force: true });
+    const holds = new TabHolds((tab, holder) => {
+      for (const listener of this.heldListeners) listener(tab, holder);
+      running.casts.get(tab)?.controlled(holder !== null);
+      if (running.targets.has(tab)) void this.intercept(running, tab, holder !== null).catch((error: unknown) => console.warn(`The server's browser could not ${holder === null ? "stop taking" : "take"} a tab's file choosers: ${error instanceof Error ? error.message : String(error)}`));
+    });
+    const running: Running = new Running(pipe, proxy, policy, holds, this.options.dir, this.now, downloads, (grant) => this.paneOf(grant), this.options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES, this.options.maxDownloads ?? MAX_DOWNLOADS);
     void pipe.exited.then(() => {
       proxy.stop();
+      this.ended(running);
       if (this.running !== null) void this.running.then((current) => { if (current === running) this.running = null; }, () => {});
     });
     await pipe.send("Target.setDiscoverTargets", { discover: true });
-    await pipe.send("Browser.setDownloadBehavior", { behavior: "deny" });
+    await pipe.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: downloads, eventsEnabled: true });
+    this.current = running;
     return running;
+  }
+
+  /** the browser stopped: whoever watched one of its tabs is told */
+  private ended(running: Running | null): void {
+    if (running === null) return;
+    if (this.current === running) this.current = null;
+    for (const cast of [...running.casts.values()]) cast.end();
   }
 
   /**

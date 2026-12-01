@@ -21,6 +21,8 @@ import { createSocket } from "./socket.ts";
 import { createStatusHub } from "./status.ts";
 import { ATTACH_HELD_RETRY_MS, ATTACH_HOLD_MS, ATTACH_RELOOKUP_FOR_MS, ATTACH_RETRY_FOR_MS } from "./terminal-process.ts";
 import { createTerminalRegistry } from "./terminals.ts";
+import { createBrowserControl } from "./browser-control.ts";
+import type { ServerBrowser } from "../browser-host/host.ts";
 
 type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Parameters<typeof createSubmitText>[0]["options"]
   & Parameters<typeof createPendingDelivery>[0]["options"] & Parameters<typeof createStatusHub>[0]["options"] & {
@@ -33,8 +35,10 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Par
     attachRelookupForMs?: number;
     attachHoldMs?: number;
     accountOpensAll?: boolean;
+    /** the browser the server runs of its own for its agents (server/browser-host/host.ts), if it does */
+    serverBrowser?: ServerBrowser | null;
     /** what this PC's own browser offers its devices (server/browser-host, socket.ts), null where it runs none */
-    serverBrowser?: () => ServerBrowserFeature | null;
+    serverBrowserFeature?: () => ServerBrowserFeature | null;
   };
 
 export function createCore({ options, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS }: {
@@ -89,6 +93,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
   });
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
     dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
+  const browserControl = createBrowserControl(options.serverBrowser ?? null, clients);
   const { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
@@ -96,7 +101,7 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     chatLeft: options.chatLeft,
     herdrFailure: options.herdrFailure,
     accountEnabled: options.accountOpensAll,
-    serverBrowser: options.serverBrowser,
+    serverBrowser: options.serverBrowserFeature,
     clients, present, stopped: () => stopped, admit, setRole: (client, mode) => { setRole(client, mode); if (mode === "observe") releaseFit(client); }, watchable: () => capabilities().attach === "pty-cli", terminalHistory: () => capabilities().attach !== "pty-cli", terminalModes: () => capabilities().attach === "hc", watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime: currentHerdrLifetime, browserSnapshot, countVisit, drainOutput,
     notices: { replay: (deviceId) => devices.noticeReplay(deviceId), seen: (deviceId, seq) => devices.noticeSeen(deviceId, seq), block: (record, onApplied) => devices.applyBlock(record, "session", onApplied), open: id => devices.openNotices().find(n => n.id === id), mayAnswer: (caller, id) => devices.mayAnswerNotice(caller, id), decide: (id, replay) => devices.decideNotice(id, replay), itsMe: (deviceId, id, provedKey) => devices.itsMe(deviceId, id, provedKey) },
     // each frame type by name, with the handler of the module that owns it: anything else on a frame object never
@@ -116,6 +121,8 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
       insert: inputFrames.insert,
       submit: pendingFrames.submit,
       "pending-action": pendingFrames["pending-action"],
+      "browser-control": browserControl.frames["browser-control"],
+      "browser-input": browserControl.frames["browser-input"],
     },
   });
   // a journal entry goes at once to each connected row it concerns (P10); one not connected hears it at its next connect
@@ -129,7 +136,8 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     ...socketHandlers,
     open: (ws) => socketHandlers.open(ws),
     message: (ws, message) => socketHandlers.message(ws, message),
-    close: (ws, code, reason) => socketHandlers.close(ws, code, reason),
+    // however a connection ends (closed, revoked, stalled), its socket closes: the tabs it held go back to their agents
+    close: (ws, code, reason) => { socketHandlers.close(ws, code, reason); browserControl.leave(ws); },
     drain: (ws) => socketHandlers.drain(ws),
   };
   let outputTimer: ReturnType<typeof setInterval> | undefined;

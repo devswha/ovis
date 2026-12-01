@@ -152,6 +152,8 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     if (accountEnabled) features.push(ACCOUNT_OPENS_ALL_CAPABILITY);
     const browser = serverBrowser();
     if (browser !== null) features.push(browser);
+    // a tab is there to take only once the PC has a browser to run
+    if (browser === "server-browser") features.push("browser-control");
     return features;
   };
   const sendFeatures = (client: Client, features: ServerFeature[]): void => {
@@ -177,6 +179,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     async open(client) {
       if (!admit(client)) return;
       if (client.data.relay) { client.data.relay.bind(relayClient(client)); return; }
+      if (client.data.browserLive) { client.data.browserLive.open(client); return; }
       clients.add(client);
       sendFeatures(client, featuresOf(client));
       // what this device has not seen, before anything else on its stream (T57)
@@ -196,6 +199,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
 
     async message(client, raw) {
       if (stopped() || connectionOf(client).closing) return;
+      if (client.data.browserLive) { client.data.browserLive.message(raw); return; }
       const presence = presenceOf(raw);
       if (presence === true) {
         present.add(client);
@@ -278,6 +282,8 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         const operation = client.data.relay ? "remote" : "local";
         websocketDiagnostics.failed(operation, "closed", { operation, close_code: code });
       }
+      // a live watch of a browser tab leaves the tab (server/browser-host/live.ts); a revoked one is closed here too
+      client.data.browserLive?.close();
       end(client, "closed");
       chatLeft?.();
     },

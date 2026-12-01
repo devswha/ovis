@@ -12,7 +12,7 @@ import { agentName } from "../lib/runtimeMove.ts";
 import { useSettings } from "../lib/settings.ts";
 import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL } from "../../shared/browser-tools.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
-import { serverBrowserPicture, type ServerBrowserTab } from "../lib/serverBrowser.ts";
+import { downloadServerBrowserResult, serverBrowserPicture, type ServerBrowserResult, type ServerBrowserTab } from "../lib/serverBrowser.ts";
 import type { AgentStatus } from "../../shared/protocol.ts";
 
 /** how often a card's picture is taken again while the panel shows it */
@@ -32,6 +32,8 @@ export interface ServerBrowserTabs {
   /** the PC's name, shown beside the heading when it is not this one */
   name: string | null;
   tabs: ServerBrowserTab[];
+  /** what its agents' tabs downloaded, kept on that PC */
+  results?: ServerBrowserResult[];
 }
 
 /** a card's tab, wherever it runs */
@@ -53,12 +55,12 @@ interface CardTab {
  * drive, as small cards: the desktop app's own, or those of the browser the selected PC's server runs. Like the Claude
  * and Codex apps' artifact rail, it lists outputs beside the conversation rather than inside it.
  */
-export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen }: { browser: DesktopBrowser | null; server?: ServerBrowserTabs | null; pane: BrowserSidePanelPane | null; agentOf: (paneId: string) => string | null; onOpen: (tab: number) => void }) {
+export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen, onOpenServer }: { browser: DesktopBrowser | null; server?: ServerBrowserTabs | null; pane: BrowserSidePanelPane | null; agentOf: (paneId: string) => string | null; onOpen: (tab: number) => void; onOpenServer?: (tab: string) => void }) {
   const t = useT();
   const locale = useLocale();
   const artifacts = usePaneArtifacts(pane?.agent === "claude" ? pane.id : null, pane?.status, false);
   const cards: CardTab[] = server !== null
-    ? server.tabs.map((tab) => ({ key: tab.id, title: tab.title, address: tab.address, loading: false, held: false, agent: tab.agent, picture: () => serverBrowserPicture(server.machineId, tab.id) }))
+    ? server.tabs.map((tab) => ({ key: tab.id, title: tab.title, address: tab.address, loading: false, held: false, agent: tab.agent, picture: () => serverBrowserPicture(server.machineId, tab.id), ...(onOpenServer ? { open: () => onOpenServer(tab.id) } : {}) }))
     : (browser?.tabs ?? []).filter((tab) => tab.profile === "agent").map((tab) => ({
       key: String(tab.id), title: tab.title, address: tab.address, loading: tab.loading, held: tab.held, agent: tab.owner === null ? null : agentOf(tab.owner),
       picture: () => browserTabThumbnail(tab.id), close: () => closeBrowserTab(tab.id), open: () => onOpen(tab.id),
@@ -67,7 +69,8 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
   const kept = browser?.results ?? [];
-  const results = artifacts.length + kept.length;
+  const fromServer = server?.results ?? [];
+  const results = artifacts.length + kept.length + fromServer.length;
   const now = Date.now();
   const when = (at: string | null) => formatChatTimestamp(at, now, locale, t);
   return (
@@ -78,6 +81,7 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
           ? <p className="browser-side-empty">{t("Files the browser downloads, screenshots and published pages show here.")}</p>
           : <ul className="browser-side-results">
             {kept.map((result) => <ResultRow key={result.id} result={result} time={when(new Date(result.at).toISOString())} />)}
+            {server !== null && fromServer.map((result) => <ServerResultRow key={result.id} machineId={server.machineId} result={result} time={when(new Date(result.at).toISOString())} />)}
             {artifacts.map((artifact) => {
               const time = when(artifact.at);
               return <li key={artifact.url}>
@@ -118,6 +122,21 @@ function ResultRow({ result, time }: { result: DesktopBrowserResult; time: Retur
       <span className="browser-side-result-tile"><Icon aria-hidden="true" /></span>
       <span className="browser-side-result-name">{result.name}</span>
     </button>
+  </li>;
+}
+
+/** a file an agent's tab of a PC's own browser downloaded: kept on that PC, fetched to this device when pressed */
+function ServerResultRow({ machineId, result, time }: { machineId: string; result: ServerBrowserResult; time: ReturnType<typeof formatChatTimestamp> }) {
+  const t = useT();
+  const [failed, setFailed] = useState(false);
+  const meta = [failed ? t("Could not save it") : result.done ? t("Download") : t("Downloading…"), result.bytes === null ? null : formatBytes(result.bytes), time?.label].filter(Boolean).join(" · ");
+  return <li>
+    <button type="button" className="browser-side-result" disabled={!result.done} aria-label={`${result.name}, ${meta}`} title={`${t("Save to this device")}: ${result.name} · ${meta}`}
+      onClick={() => void downloadServerBrowserResult(machineId, result).then((saved) => setFailed(!saved))}>
+      <span className="browser-side-result-tile"><Download aria-hidden="true" /></span>
+      <span className="browser-side-result-name">{result.name}</span>
+    </button>
+    {failed && <span className="visually-hidden" role="alert">{t("Could not save it")}</span>}
   </li>;
 }
 

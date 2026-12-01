@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { chromeProgram } from "./chrome.ts";
 import { IDLE_MS, MAX_AGENT_TABS, PICTURE_WIDTH, ServerBrowser } from "./host.ts";
+import { DIRECT, RELAY } from "./live.ts";
 
 /** a JPEG's width, from its frame header */
 function jpegWidth(bytes: Uint8Array): number {
@@ -28,6 +29,9 @@ const OWN = process.platform === "darwin"
   : "127.0.0.2";
 const keyA = `claude-${"a".repeat(32)}`, keyB = `codex-${"b".repeat(32)}`;
 const tokens = { a: "A".repeat(43), b: "B".repeat(43) };
+/** the largest download the test's browser keeps, and how many */
+const LARGEST = 64 * 1024;
+const KEPT = 3;
 const PAGE = `<!doctype html><title>Form</title><input aria-label="Search"><button onclick="document.title = 'clicked'">Press me</button>`;
 let root: string;
 let site: ReturnType<typeof Bun.serve>;
@@ -61,11 +65,21 @@ beforeAll(async () => {
   mkdirSync(join(root, "tokens"), { mode: 0o700 });
   writeToken(keyA, tokens.a, "pa");
   writeToken(keyB, tokens.b, "pb");
-  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/report.txt") return new Response("the agent's report\n", { headers: { "content-type": "text/plain", "content-disposition": "attachment; filename=report.txt" } });
+    // a download whose bytes stop after the first: it stays downloading
+    if (path === "/slow.bin") return new Response(new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array(1024)), pull: () => new Promise(() => {}) }), { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=slow.bin" } });
+    if (path === "/framed") return new Response(`<!doctype html><title>Framed</title><iframe src="/inner"></iframe>`, { headers: { "content-type": "text/html" } });
+    if (path === "/inner") return new Response(`<!doctype html><a id="get" href="/report.txt">report</a>`, { headers: { "content-type": "text/html" } });
+    // a file past the largest download the test's browser keeps
+    if (path === "/huge.bin") return new Response(new Uint8Array(LARGEST * 2), { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=huge.bin" } });
+    return new Response(PAGE, { headers: { "content-type": "text/html" } });
+  } });
   // this PC's "own address" in the test, serving the same page
   own = Bun.serve({ port: 0, hostname: OWN, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
   host = new ServerBrowser({
-    dir: join(root, "browser"), tokensDir: join(root, "tokens"), program: () => program, enabled: () => enabled, now: () => clock,
+    dir: join(root, "browser"), tokensDir: join(root, "tokens"), program: () => program, enabled: () => enabled, now: () => clock, maxDownloadBytes: LARGEST, maxDownloads: KEPT,
     rules: { policy: () => ({ blocked: ["b.localhost"], ovis: [] }), ownAddresses: () => [OWN] },
   });
   await host.start();
@@ -160,6 +174,137 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
       expect(performance.now() - asked).toBeLessThan(5000);
       await dialog.dismiss();
       await alerted;
+    } finally {
+      await a.close();
+    }
+  }, 60_000);
+
+  it("draws a watched tab's pictures one taken at a time, for at most four viewers, and tells them when the tab goes", async () => {
+    const a = await connect(tokens.a);
+    try {
+      const page = await a.contexts()[0]!.newPage();
+      await page.goto(`http://a.localhost:${site.port}/live`);
+      // a page that keeps changing, so the browser keeps drawing
+      await page.evaluate(() => { let n = 0; setInterval(() => { document.title = String(n++); document.body.style.background = n % 2 ? "#fff" : "#eee"; }, 50); });
+      const id = (await host.tabs()).find((tab) => tab.address === `http://a.localhost:${site.port}/live`)!.id;
+      const watchers = [0, 1, 2, 3, 4].map(() => {
+        const got: (string | Uint8Array)[] = [];
+        let heard: () => void = () => {};
+        const viewer = host.viewer(id, DIRECT);
+        viewer.open({ send: (message) => { got.push(message); heard(); }, close: () => {}, getBufferedAmount: () => 0 });
+        const until = (told: () => boolean) => told() ? Promise.resolve() : new Promise<void>((done, failed) => {
+          const timer = setTimeout(() => failed(new Error(`not told: ${JSON.stringify(got.map((each) => typeof each === "string" ? each : each.length))}`)), 10_000);
+          heard = () => { if (told()) { clearTimeout(timer); done(); } };
+        });
+        const next = (count: number) => until(() => got.length >= count);
+        return { viewer, got, next, until };
+      });
+      const hello = JSON.stringify({ type: "hello", ack: true });
+      expect(watchers[4]!.got).toEqual([hello, JSON.stringify({ type: "ended", reason: "busy" })]);
+      const [first] = watchers;
+      await first!.next(2);
+      const shot = first!.got[1] as Uint8Array;
+      expect([shot[0], shot[1]]).toEqual([0xff, 0xd8]);
+      // nothing more until it is taken
+      await watchers[1]!.next(2);
+      expect(first!.got).toHaveLength(2);
+      first!.viewer.message(JSON.stringify({ type: "ack" }));
+      await first!.next(3);
+      expect(first!.got[2]).toBeInstanceOf(Uint8Array);
+      await page.close();
+      for (const each of watchers.slice(0, 4)) await each.until(() => each.got.at(-1) === JSON.stringify({ type: "ended", reason: "closed" }));
+    } finally {
+      await a.close();
+    }
+  }, 60_000);
+
+  it("gives a viewer of a page that does not change its last picture, and ends a relay watch of one too large at the smallest", async () => {
+    const a = await connect(tokens.a);
+    const watcher = (limits: typeof DIRECT) => {
+      const got: (string | Uint8Array)[] = [];
+      let heard = () => {};
+      const viewer = host.viewer(listedId, limits);
+      const until = (told: () => boolean) => told() ? Promise.resolve() : new Promise<void>((done, failed) => {
+        const timer = setTimeout(() => failed(new Error(`not told: ${JSON.stringify(got.map((each) => typeof each === "string" ? each : each.length))}`)), 20_000);
+        heard = () => { if (told()) { clearTimeout(timer); done(); } };
+      });
+      viewer.open({ send: (message) => { got.push(message); heard(); }, close: () => {}, getBufferedAmount: () => 0 });
+      return { viewer, got, until };
+    };
+    let listedId = "";
+    try {
+      const page = await a.contexts()[0]!.newPage();
+      await page.goto(`http://a.localhost:${site.port}/still`);
+      listedId = (await host.tabs()).find((tab) => tab.address === `http://a.localhost:${site.port}/still`)!.id;
+      const first = watcher(DIRECT);
+      await first.until(() => first.got.some((each) => typeof each !== "string"));
+      const second = watcher(DIRECT);
+      await second.until(() => second.got.some((each) => typeof each !== "string"));
+      first.viewer.close();
+      second.viewer.close();
+      // noise no JPEG makes small, against a size this test makes smaller than the relay's: past it even at the smallest
+      await page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1280; canvas.height = 800;
+        document.body.replaceChildren(canvas);
+        const draw = () => {
+          const context = canvas.getContext("2d")!, image = context.createImageData(1280, 800);
+          for (let at = 0; at < image.data.length; at++) image.data[at] = Math.random() * 256;
+          context.putImageData(image, 0, 0);
+          requestAnimationFrame(draw);
+        };
+        draw();
+      });
+      const relayed = watcher({ ...RELAY, maxFrameBytes: 4096 });
+      // the still page's last picture may come first; the noise never does, and the watch ends saying why
+      await relayed.until(() => relayed.got.includes(JSON.stringify({ type: "ended", reason: "large" })));
+      expect(relayed.got.filter((each) => typeof each !== "string" && each.length > 4096)).toEqual([]);
+    } finally {
+      await a.close();
+    }
+  }, 90_000);
+
+  it("keeps what an agent's tab downloads on this PC for the right panel, and cancels one past the largest", async () => {
+    const a = await connect(tokens.a);
+    try {
+      const page = await a.contexts()[0]!.newPage();
+      await page.goto(`http://a.localhost:${site.port}/form`);
+      const click = (href: string) => page.evaluate((target) => { const link = document.createElement("a"); link.href = target; document.body.append(link); link.click(); }, href);
+      // the agent's own tool hears the download too, as Playwright waits for it; this PC took it in before telling it
+      const report = page.waitForEvent("download");
+      await click(`http://a.localhost:${site.port}/report.txt`);
+      expect(await (await report).failure()).toBeNull();
+      const [result] = await host.results();
+      expect(result).toMatchObject({ name: "report.txt", done: true, bytes: 19, owner: "pa", agent: "claude" });
+      const file = await host.resultFile(result!.id);
+      expect(await Bun.file(file!.path).text()).toBe("the agent's report\n");
+      // past the largest: cancelled, and gone from the list
+      const huge = page.waitForEvent("download");
+      await click(`http://a.localhost:${site.port}/huge.bin`);
+      expect(await (await huge).failure()).toBeString();
+      expect((await host.results()).map((each) => each.name)).toEqual(["report.txt"]);
+      // the agent's own Playwright finds the file where it asked downloads to go
+      const again = page.waitForEvent("download");
+      await click(`http://a.localhost:${site.port}/report.txt`);
+      expect(await Bun.file(await (await again).path()).text()).toBe("the agent's report\n");
+      // one a frame of the page began, and a data: one the page made: kept as the page's
+      await page.goto(`http://a.localhost:${site.port}/framed`);
+      const framed = page.waitForEvent("download");
+      await page.frames().find((frame) => frame.url().endsWith("/inner"))!.click("#get");
+      expect(await (await framed).failure()).toBeNull();
+      const made = page.waitForEvent("download");
+      await page.evaluate(() => { const link = document.createElement("a"); link.href = "data:text/plain,made%20here"; link.download = "made.txt"; document.body.append(link); link.click(); });
+      expect(await (await made).failure()).toBeNull();
+      expect((await host.results()).map((each) => each.name)).toEqual(["made.txt", "report.txt", "report.txt"]);
+      // full of finished ones, the oldest goes; full of ones still downloading, a new one is cancelled, never let run past the limits
+      const begin = async (href: string) => { const begun = page.waitForEvent("download"); await click(href); return begun; };
+      await begin(`http://a.localhost:${site.port}/slow.bin`);
+      expect((await host.results()).map((each) => each.name)).toEqual(["slow.bin", "made.txt", "report.txt"]);
+      await begin(`http://a.localhost:${site.port}/slow.bin?2`);
+      await begin(`http://a.localhost:${site.port}/slow.bin?3`);
+      const fourth = await begin(`http://a.localhost:${site.port}/slow.bin?4`);
+      expect(await fourth.failure()).toBeString();
+      expect((await host.results()).map((each) => each.name)).toEqual(["slow.bin", "slow.bin", "slow.bin"]);
     } finally {
       await a.close();
     }
