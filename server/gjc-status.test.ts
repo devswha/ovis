@@ -276,6 +276,14 @@ describe("a GJC pane's status in place of herdr's provider-child status", () => 
     state.discovered.set("gjc", { path: FILE, startedAt: Date.parse("2026-10-02T00:00:20.000Z") });
     await gjc.refresh(herdr().panes);
     expect(gjc.backgroundOf("gjc")).toBe(0);
+    expect(gjc.detachedOf("gjc")).toEqual([]);
+  });
+
+  it("lists the open background jobs the count is read from, as running tasks", async () => {
+    const { gjc } = setup(lines(message("user"), taskStarted("0-A"), message("assistant", "stop", "2026-10-02T00:00:30.000Z")));
+    await gjc.refresh(herdr().panes);
+    expect(gjc.backgroundOf("gjc")).toBe(1);
+    expect(gjc.detachedOf("gjc")).toMatchObject([{ id: "0-A", category: "subagent", status: "running", ended_at: null }]);
   });
 
   it("reads READY not DONE for a turn that ended in an error or an abort, and DONE once a retry answers", async () => {

@@ -260,6 +260,15 @@ export class OmoStatus {
     return tracked === undefined ? [] : omoJobTasks(tracked.turn.jobs, tracked.startedAt);
   }
 
+  /** The pane's open detached work (a GJC session's background jobs) the background count is read from, as running tasks. */
+  detachedOf(paneId: string): OmoTask[] {
+    const tracked = this.panes.get(paneId);
+    return (tracked?.turn.detached ?? []).filter((cell) => tracked!.startedAt === null || cell.at >= tracked!.startedAt).map((cell) => ({
+      id: cell.id, title: cell.id, category: /^bg_\d+$/.test(cell.id) ? "bash" : "subagent", model: null, status: "running",
+      started_at: new Date(cell.at).toISOString(), ended_at: null, turns: null, tool_calls: null, tokens: null, detail_kind: null,
+    }));
+  }
+
   pathOf(paneId: string): string | null {
     return this.panes.get(paneId)?.path ?? null;
   }

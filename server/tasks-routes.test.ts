@@ -106,3 +106,23 @@ describe("handleTasksRequest with an agy session", () => {
     expect(body.runs).toEqual([]);
   });
 });
+
+describe("handleTasksRequest with a GJC session", () => {
+  it("lists the pane's open background jobs and subagents, and asks no other tracker", async () => {
+    const never = () => { throw new Error("asked"); };
+    const tasks = [{ id: "bg_3", title: "bg_3", category: "bash", model: null, status: "running" as const, started_at: "2026-12-01T00:00:00.000Z", ended_at: null, turns: null, tool_calls: null, tokens: null, detail_kind: null }];
+    const response = await handleTasksRequest(
+      new Request("http://localhost/api/pane/omo-tasks?pane_id=w1:p3"),
+      new URL("http://localhost/api/pane/omo-tasks?pane_id=w1:p3"),
+      "/api/pane/omo-tasks",
+      {
+        omo: { sessionOf: never },
+        claudeAgents: { sessionOf: never, ensure: never },
+        opencodeAgents: { sessionOf: never, ensure: never, tasksOf: never, beginRead: never },
+        gjc: { runs: (paneId) => paneId === "w1:p3", detachedOf: () => tasks },
+      },
+    );
+    expect(response?.status).toBe(200);
+    expect(await response!.json()).toMatchObject({ tasks: [{ id: "bg_3", category: "bash", status: "running" }], runs: [] });
+  });
+});
