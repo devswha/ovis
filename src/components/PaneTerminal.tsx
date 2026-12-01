@@ -855,14 +855,17 @@ export function PaneTerminal({
       return;
     }
     const owner = paneStorageId(machineId, pane);
+    // the tap's target must still hold once the clipboard answers, the line then open or not, as for a paste in the line
+    const target = inputTarget(false);
     const reading = read.call(navigator.clipboard);
     openLineForOneUse();
     void reading.then((text) => {
       const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
       if (paneRef.current !== pane || secretActiveRef.current || clean === "") return;
+      if (target === null || inputTarget(inputLineRef.current) !== target) return;
       writeTerminalDraft(owner, (readTerminalDraft(owner) + clean).slice(0, TERMINAL_LINE_LIMIT));
     }, () => setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")));
-  }, [commitComposing, lineSwitch, machineId, openLineForOneUse, pasteIntoLine, t]);
+  }, [commitComposing, inputTarget, lineSwitch, machineId, openLineForOneUse, pasteIntoLine, t]);
   // the key bar's History and text keys: text put into the input line, opened for it when typing goes
   // straight to the terminal, after what the line already holds; nothing is sent
   const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
