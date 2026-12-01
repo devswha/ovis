@@ -276,7 +276,8 @@ export function telemetrySettingsSnapshot(settings: Settings): TelemetrySettings
     terminalWheelSpeed: settings.terminalWheelSpeed,
     paneClipboard: settings.paneClipboard,
     releasePaneAway: settings.releasePaneAway,
-    chatFontSize: settings.chatFontSize,
+    // 9 and 10px are reported as 11, the receiver's floor, for the same reason
+    chatFontSize: settings.chatFontSize === null ? null : Math.max(11, settings.chatFontSize),
     uiFontSize: settings.uiFontSize,
     chatWidth: settings.chatWidth,
     enterSends: enterSendsOn(settings, coarsePointer()),
