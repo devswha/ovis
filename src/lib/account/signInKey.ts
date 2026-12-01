@@ -37,7 +37,9 @@ export async function signInKey(store: AccountStore, service: AccountService, ex
     numbered = true;
     return done;
   });
-  if (numbered) globalThis.window?.dispatchEvent?.(new Event(SIGN_IN_KEY_REGISTERED_EVENT));
+  // told with the window's own Event where it has one (a page another document made), else the global one
+  const target = globalThis.window as (Window & { Event?: typeof Event }) | undefined;
+  if (numbered && target?.dispatchEvent) target.dispatchEvent(new (target.Event ?? Event)(SIGN_IN_KEY_REGISTERED_EVENT));
   return done;
 }
 
