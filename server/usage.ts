@@ -748,6 +748,8 @@ async function antigravityUsesApiKey(ctx: UsageContext): Promise<boolean> {
 
 /** The `/usage` run in flight for a context: a report queued behind another waits on it instead of starting its own. */
 const antigravityRuns = new WeakMap<UsageContext, Promise<string | null>>();
+/** The contexts whose `/usage` has given numbers: only there is a run with no answer a failure rather than nothing to show. */
+const antigravityAnswered = new WeakSet<UsageContext>();
 
 const antigravity: UsageProvider = {
   id: "antigravity",
@@ -766,14 +768,20 @@ const antigravity: UsageProvider = {
       run.then(() => antigravityRuns.delete(ctx), () => antigravityRuns.delete(ctx));
     }
     const parsed = parseJson(await run);
-    // no answer (a CLI that is gone, timed out or failed) or not JSON is a failed read, which keeps the last numbers
-    if (parsed === null || typeof parsed !== "object") throw new UsageFailed("bad_response", "agy --print /usage gave no JSON answer");
+    // no JSON answer (a CLI that is gone, timed out, signed out with an error exit, or failed): where it gave numbers
+    // before, a failed read, which keeps them; elsewhere nothing to show
+    if (parsed === null || typeof parsed !== "object") {
+      if (antigravityAnswered.has(ctx)) throw new UsageFailed("bad_response", "agy --print /usage gave no JSON answer");
+      return null;
+    }
     const cli = record(parsed);
     // a mode switched to a Gemini API key meanwhile: these numbers are no longer its
     if (await antigravityUsesApiKey(ctx)) return null;
     // signed out, or a CLI with no /usage: nothing to show
     const windows = cli["status"] === "SUCCESS" ? antigravityWindows(record(record(cli["command"])["data"])["groups"]) : [];
-    return windows.length > 0 ? { plan: null, windows } : null;
+    if (windows.length === 0) return null;
+    antigravityAnswered.add(ctx);
+    return { plan: null, windows };
   },
 };
 

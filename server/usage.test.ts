@@ -886,6 +886,13 @@ describe("providers", () => {
     expect(commandCalls).toEqual([]);
   });
 
+  it.each([null, "not json"])("shows nothing for Antigravity when its CLI never answered here (gone with its folder left, or signed out with an error exit): %s", async (output) => {
+    agyData();
+    if (output !== null) commands.set(AGY_USAGE.join(" "), output);
+    expect((await new UsageService(context(), only("antigravity")).report()).providers).toEqual([]);
+    expect(commandCalls).toEqual([AGY_USAGE]);
+  });
+
   it.each([null, "not json"])("keeps the last Antigravity numbers, marked failed, when its CLI gives no usable answer: %s", async (output) => {
     agyData();
     commands.set(AGY_USAGE.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.75 }]));
