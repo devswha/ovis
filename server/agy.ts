@@ -378,14 +378,17 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   const tasks: AgyTaskState = { tasks: new Map() };
   type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
   let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; images: { media_type: string; ref: string }[]; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
+  // a tool-free answer is final only while Agy has done nothing after it: a later step, an empty one, or a wake not yet answered
+  const unmark = (turn: ConversationTurn | undefined): void => {
+    if (turn?.role !== "assistant") return;
+    for (const part of turn.parts) if (part.kind === "text" && part.phase === "final_answer") delete part.phase;
+  };
   const appendAssistant = (parts: ConversationPart[], ts: string | null, fromPlanner: boolean): void => {
     if (!parts.length) return;
     const previous = turns.at(-1);
     const opens = woken && fromPlanner;
     if (previous?.role === "assistant" && !opens) {
-      for (const part of previous.parts) {
-        if (part.kind === "text" && part.phase === "final_answer") delete part.phase;
-      }
+      unmark(previous);
       previous.parts.push(...parts);
       if (!woken && (!idle || fromPlanner)) previous.end_ts = ts ?? undefined;
     } else {
@@ -465,7 +468,8 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       if (content) trimOutput(part, content, path && step ? outputRef(path, step) : `agy:${hash(line)}`);
       parts.push(part);
     } else {
-      if (content) parts.push({ kind: "text", text: content, ...(completed ? { phase: "final_answer" as const } : {}) });
+      // the answer's own time dates the finish, so one without it proves none
+      if (content) parts.push({ kind: "text", text: content, ...(completed && ts !== null ? { phase: "final_answer" as const } : {}) });
       for (const call of Array.isArray(value.tool_calls) ? value.tool_calls : []) {
         const tool = record(call), input = record(tool.args);
         if (typeof tool.name !== "string") { malformedCall = true; continue; }
@@ -478,7 +482,10 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
         callParts.push(part);
       }
     }
-    if (!parts.length) continue;
+    if (!parts.length) {
+      if (value.type === "PLANNER_RESPONSE" && !woken) unmark(turns.at(-1));
+      continue;
+    }
     if (value.type === "PLANNER_RESPONSE") {
       idle = completed;
       if (callParts.length > 0 && !malformedCall) {
@@ -488,6 +495,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     appendAssistant(parts, ts, value.type === "PLANNER_RESPONSE");
   }
   flushBatch();
+  if (woken) unmark(turns.at(-1));
   return turns;
 }
 

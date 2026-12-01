@@ -397,7 +397,7 @@ it("pairs consecutive GENERIC results onto matching planner tool calls without e
 });
 
 it("marks only a turn's settled tool-free planner reply as final_answer", () => {
-  const step = (step_index: number, type: string, created_at: string, content = "", extra: Record<string, unknown> = {}) =>
+  const step = (step_index: number, type: string, created_at: string | undefined, content = "", extra: Record<string, unknown> = {}) =>
     JSON.stringify({ step_index, type, status: "DONE", created_at, content, ...extra });
   const textPhases = (turn: ReturnType<typeof parseAgyTranscript>[number] | undefined) =>
     turn?.parts.filter((part): part is Extract<typeof part, { kind: "text" }> => part.kind === "text").map((part) => [part.text, part.phase]);
@@ -433,6 +433,28 @@ it("marks only a turn's settled tool-free planner reply as final_answer", () => 
   ].join("\n"));
   expect(textPhases(woken[1])).toEqual([["Started; waiting.", "final_answer"]]);
   expect(textPhases(woken[2])).toEqual([["Reading log.", undefined]]);
+
+  // Agy works on after an empty step (its status says working), and after a wake it has not answered yet
+  const emptied = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "check it"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Draft."),
+    step(2, "PLANNER_RESPONSE", "2026-11-22T10:00:03Z", ""),
+  ].join("\n"));
+  expect(textPhases(emptied[1])).toEqual([["Draft.", undefined]]);
+  const waking = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "set a timer"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Timer set."),
+    step(2, "SYSTEM_MESSAGE", "2026-11-22T10:01:00Z", "<SYSTEM_MESSAGE>\n[Message] sender=session/task-1 content=Timer expired\n</SYSTEM_MESSAGE>"),
+  ].join("\n"));
+  expect(waking.map((turn) => turn.role)).toEqual(["user", "assistant"]);
+  expect(textPhases(waking[1])).toEqual([["Timer set.", undefined]]);
+
+  // a finish is dated by its answer's own time, so an answer without one proves none
+  const undated = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "check status"),
+    step(1, "PLANNER_RESPONSE", undefined, "Clean working tree."),
+  ].join("\n"));
+  expect(textPhases(undated[1])).toEqual([["Clean working tree.", undefined]]);
 });
 
 it("extracts model and effort from USER_SETTINGS_CHANGE and PLANNER_RESPONSE, ignores spoofed user prose, and reverts on DB rewind", async () => {
