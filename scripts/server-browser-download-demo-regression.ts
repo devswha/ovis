@@ -1,5 +1,5 @@
 /**
- * Settings → Chat on a PC whose server would run its agents' browser but has no Chrome or Edge
+ * Settings → Browser on a PC whose server would run its agents' browser but has no Chrome or Edge
  * (server/browser-host/download.ts), in the demo: the row offering Chrome for Testing, its progress once pressed, and
  * the built-in browser's own rows once the PC lists its browser. The server's answers are stood in by the page.
  * UI_EVIDENCE_DIR keeps captures (before: a PC without a browser shows no row).
@@ -37,7 +37,7 @@ async function settings({ newContext, baseUrl, evidence }: DemoBrowserSession, p
   await page.goto(baseUrl);
   await page.locator(".conn-live").waitFor();
   await page.keyboard.press("ControlOrMeta+Shift+Comma");
-  await openSettingsPage(page, "채팅", "설정으로 돌아가기");
+  await openSettingsPage(page, "브라우저", "설정으로 돌아가기");
   const shot = async (name: string) => { if (evidence !== null) await page.screenshot({ path: join(evidence, `server-browser-download-${name}-${width}-light.png`) }); };
   const row = page.locator(".settings-dialog").getByText(ROW, { exact: false });
   if (!offer) {
