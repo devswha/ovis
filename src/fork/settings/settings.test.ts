@@ -24,7 +24,7 @@ describe("fork settings compatibility", () => {
     expect(loadSettings().keyBarItems).not.toContainEqual({ type: "modifier", modifier: "super" });
     expect(loadSettings()).toMatchObject({ phoneTabs: "row",
       squareCorners: false, moreViewToggle: false, agentsView: "default", friendBadge: false, foldSubAgents: false, hideBrand: false,
-      piModelPicker: false, chatMotion: false, piLiveVoice: false,
+      chatMotion: false, piLiveVoice: false,
       computerView: false, pullRequests: false, readAloud: false });
   });
 
@@ -33,7 +33,7 @@ describe("fork settings compatibility", () => {
     records.set("ovis:settings", raw);
     expect(loadSettings()).toMatchObject({ phoneTabs: "header",
       squareCorners: true, moreViewToggle: true, agentsView: "friends", friendBadge: true, foldSubAgents: true, hideBrand: true,
-      piModelPicker: true, chatMotion: true, piLiveVoice: true,
+      chatMotion: true, piLiveVoice: true,
       computerView: true, pullRequests: true, readAloud: true });
     expect(loadSettings().keyBarItems).toContainEqual({ type: "modifier", modifier: "super" });
     expect(records.get("ovis:settings")).toBe(raw);
@@ -69,13 +69,13 @@ describe("fork settings compatibility", () => {
     expect(loadSettings().navigation).toBe("rail");
   });
 
-  it("carries a saved Composer extras choice over to Pi model picker", () => {
-    records.set("ovis:settings", JSON.stringify({ language: "en", composerExtras: false }));
-    expect(loadSettings().piModelPicker).toBe(false);
-    records.set("ovis:settings", JSON.stringify({ language: "en", composerExtras: true }));
-    expect(loadSettings().piModelPicker).toBe(true);
-    records.set("ovis:settings", JSON.stringify({ language: "en", composerExtras: true, piModelPicker: false }));
-    expect(loadSettings().piModelPicker).toBe(false);
+  it("ignores a saved Pi model picker or Composer extras choice and keeps the rest", () => {
+    records.set("ovis:settings", JSON.stringify({ language: "en", contextCircle: false, chatMotion: true, piModelPicker: true, composerExtras: true }));
+    records.set("ovis:fork-settings", JSON.stringify({ piModelPicker: true, composerExtras: false, readAloud: true }));
+    const settings = loadSettings();
+    expect(settings).toMatchObject({ contextCircle: false, chatMotion: true, readAloud: true });
+    expect(Object.hasOwn(settings, "piModelPicker")).toBe(false);
+    expect(Object.hasOwn(settings, "composerExtras")).toBe(false);
   });
 
   it("turns the Agent friends switch into the Default | Friends | Pixel office choice, and keeps that choice", () => {

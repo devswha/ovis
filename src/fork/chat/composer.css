@@ -1,19 +1,2 @@
 [data-fork-pi-live-voice="true"] .composer-voice { --composer-action-fill: var(--primary); }
-[data-fork-pi-model-picker="true"] .composer-pill-menu {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  overflow: hidden;
-  cursor: pointer;
-}
-[data-fork-pi-model-picker="true"] .composer-pill-menu:disabled { cursor: default; opacity: 0.6; }
-[data-fork-pi-model-picker="true"] .composer-pill-chevron { width: 14px; height: 14px; flex: none; margin-inline-start: calc(var(--space-1) * -1); color: var(--text-dim); }
 @media (hover: hover) { [data-fork-pi-live-voice="true"] .composer-voice:hover { --composer-action-fill: var(--primary-hover); } }

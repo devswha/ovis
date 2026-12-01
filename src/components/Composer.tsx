@@ -79,7 +79,6 @@ import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, m
 import { Artifacts } from "./Artifacts.tsx";
 import { OmpBtw } from "./OmpBtw.tsx";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
-import { useForkComposer } from "../fork/chat/ComposerPill.tsx";
 import { MicButton, VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
 import { useT } from "../lib/i18n.ts";
@@ -116,8 +115,6 @@ export interface ComposerProps {
   onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
-  /** types a command into the agent's own line and enters it, outside the chat (the model pill's switch) */
-  onCommand?: (text: string) => boolean;
   onUploadImage: (file: File) => Promise<string>;
 }
 
@@ -198,7 +195,6 @@ export function Composer({
   onSend,
   onClaim,
   onAbort,
-  onCommand,
   onUploadImage,
 }: ComposerProps) {
   const t = useT();
@@ -1384,11 +1380,9 @@ export function Composer({
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
   const hint = composerStatusHint({ uploading, connected, text, noRoom: roomless !== undefined });
   const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
-  const piModel = useForkComposer({ metadata, agent, role, connected, sending, isWorking, agentStatus, onCommand, onRefused: setNote, nativeModel: paneModel.state !== null });
-  const shownModel = piModel?.modelId ?? paneModel.shown.model;
-  const shownEffort = piModel?.effort ?? paneModel.shown.effort;
+  const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
-  const model = piModel?.label ?? (!shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []));
+  const model = !shownModel ? null : listedModel ? { text: listedModel.label, named: listedModel.label !== shownModel } : reportedModelName(shownModel, paneModel.state?.models ?? []);
   // a pane whose agent names nothing yet still shows the pill where there is something to say of its model (a read that failed, or why it is picked in its terminal)
   const modelShown = Boolean(shownModel || shownEffort || paneModel.trouble);
   const usageDetail = usageWindows.map((window) => {
@@ -1411,7 +1405,7 @@ export function Composer({
   const noteLine = note === null ? null : typeof note === "string" ? note : "failure" in note
     ? [failedReason === null ? t("{name} could not be attached", { name: note.attachment.file.name }) : t("{name} could not be attached: {reason}", { name: note.attachment.file.name, reason: failedReason }), note.attachment.leftOut].filter((part) => part !== null).join(" ")
     : note.note;
-  useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, piModel !== null, metadata?.permission_mode,
+  useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, metadata?.permission_mode,
     settings.contextCircle, metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
@@ -1779,7 +1773,7 @@ export function Composer({
                 (.is-bare): the mark, a level if it has one, and the ring stand in the row as they are */}
             <span className={`composer-pill${shownModel ? "" : " is-bare"}`}>
               {agent && <AgentMark agent={agent} size={14} />}
-              {piModel !== null ? piModel.renderSwitch(modelInner) : modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
+              {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
               {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
                   icon on a phone, where the row has no room for them; every other mode draws nothing */}
               {metadata?.permission_mode === "plan" && (mobile

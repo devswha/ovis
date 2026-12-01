@@ -868,8 +868,9 @@ export interface ConversationMetadata {
    */
   context?: PaneContext;
   /**
-   * The models the pane may switch to, as pi's ovis-model extension records them: `id` is
-   * "provider/id", `levels` the thinking levels that model takes. Absent without the extension.
+   * Pi's current and scoped models, as its ovis-model extension records them: `id` is
+   * "provider/id", `levels` the thinking levels that model takes. The history fold carries it
+   * across reads to size `context` for a provider no catalog names. Absent without the extension.
    */
   models?: { id: string; name: string; window: number; levels: string[]; current: boolean }[];
   /**
