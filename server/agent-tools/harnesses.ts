@@ -64,8 +64,10 @@ export function personOnlyLaunch(kind: string, command: HarnessCommand | null, s
   const programs = new Set([command?.argv[0], command && harnessVersionExecutable(kind, command), terminal && onPath(terminal), spec && Bun.which(spec)]
     .map(path => resolved(path ?? null)).filter(path => path !== null));
   if (programs.size === 0) return null;
-  const binaries = (id: string) => [acpWire(id)?.command.binary, terminalWire(id)?.launch.binary].filter(binary => binary !== undefined);
-  return AGENT_DESCRIPTIONS.find(d => d.person_only && binaries(d.id).some(binary => programs.has(onPath(binary) ?? "")))?.person_only ?? null;
+  const files = (id: string) => [acpWire(id)?.command.binary, terminalWire(id)?.launch.binary].map(binary => binary === undefined ? null : onPath(binary)).filter(path => path !== null);
+  // a file other agents' programs are too (a version manager's shim, a multi-call binary) names none of them
+  const shared = new Set(AGENT_DESCRIPTIONS.filter(d => !d.person_only).flatMap(d => files(d.id)));
+  return AGENT_DESCRIPTIONS.find(d => d.person_only && files(d.id).some(path => programs.has(path) && !shared.has(path)))?.person_only ?? null;
 }
 
 /** Report the harness version, not the adapter version. */

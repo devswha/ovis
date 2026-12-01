@@ -9,6 +9,8 @@ import { FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, harnessToolSetting, type Harne
 import { AcpChildren } from "../acp/children.ts";
 import { lineCall } from "../line-call.ts";
 import { PreferenceStore } from "../preferences.ts";
+import type { Terminal } from "../herdr-core/hc-api.generated.ts";
+import type { FapCore } from "./drivers/core.ts";
 import { AgentToolHub } from "./hub.ts";
 
 let dir: string, hub: AgentToolHub, token: string;
@@ -108,6 +110,33 @@ it("no agent reaches Antigravity under another name: a harness or FAP spec whose
     const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
     expect(listed.harnesses.find((h: Record<string, any>) => h.id === "relay")).toMatchObject({ available: false, ovis: { person_only: { see: expect.stringContaining("discuss.ai.google.dev") } } });
   } finally { process.env.PATH = path; }
+});
+it("an agent's Antigravity child from before takes no more tasks, settings or queued messages, and is still read and closed", async () => {
+  const run = hub.runs.verify(token)!.id;
+  hub.close();
+  writeFileSync(join(dir, "children.json"), JSON.stringify([{ id: "c5", terminal: "t5", harness: "agy", parent: "t1", starter: run, run: "r5", created: Date.now(), held: false, drive: "terminal", turns: [],
+    queue: [{ id: "c5.q1", task: "later", key: null, at: Date.now(), started: null, run }] }]));
+  const sent: string[] = [];
+  const core: FapCore = {
+    run: async () => { throw new Error("not in this test"); },
+    get: async address => (address === "t5" ? { address, labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null } : null) as Terminal | null,
+    send: async (_terminal, text) => { sent.push(text); return { turn: 0, status: "working", started: true }; },
+    interrupt: async () => ({ key: "esc", outcome: "stopped" }), kill: async () => {}, events: () => () => {},
+  };
+  setting = { level: "start", depth: 1, harnesses: ["agy"] };
+  hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), core });
+  hub.listen();
+  const refused = { error: { code: "person_only", message: expect.stringContaining("Gemini API key") } };
+  expect(await fap("send", { session: "t5", task: "more" })).toMatchObject(refused);
+  expect(await fap("model", { session: "t5", model: "gemini-3-pro" })).toMatchObject(refused);
+  // the queued message is looked at in its sender's queue; an interrupt, in the same queue, then waits behind it
+  hub.settingsChanged();
+  await fap("interrupt", { session: "t5" });
+  const [kept] = JSON.parse(readFileSync(join(dir, "children.json"), "utf8"));
+  expect(kept.queue).toEqual([expect.objectContaining({ id: "c5.q1", started: null, refused: expect.stringContaining("Gemini API key") })]);
+  expect(sent).toEqual([]);
+  expect(await fap("read", { session: "t5", what: "state" })).toMatchObject({ kind: "state" });
+  expect(await fap("close", { session: "t5" })).toMatchObject({ kind: "closed" });
 });
 it("a view policy refuses open and owner reads, and interrupt and close still need a child", async () => {
   setting = { level: "view", depth: 1, harnesses: ["gjc"] };
