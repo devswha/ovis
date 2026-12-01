@@ -43,6 +43,9 @@ Messages say only what the person needs now, not everything the app knows:
   `lib/api.ts`, by the 502 code). Nothing new is drawn. None of the reference apps (the Codex and
   Claude apps, Paseo, T3 Code) relays a second PC's bridge, so there is no app precedent to follow;
   this applies the known-cause rule above.
+- A PC that herdr-core says stops programs at logout follows `hc machine ls`: one warning mark
+  beside its existing name. For a lone PC, use the desktop status bar or the phone drawer's top
+  bar, where that PC is already named. The tooltip gives the fix; no row or control is added.
 - One situation, one message, one place.
 - A registered device signing in is one account event, not one question per PC. Use the existing
   device notice row: the sign-in first, its name, system, place, time and method below. **That was
