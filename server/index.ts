@@ -577,9 +577,11 @@ export function createServer(
     },
   });
   let serverBrowserOn = false;
+  // set once the server stops: a download that ends after that opens nothing
+  let browserStopped = false;
   const followBrowserSetting = (): void => {
     const on = preferences.get().settings.builtInBrowser === true && browserProgram() !== null;
-    if (serverBrowser === null || on === serverBrowserOn) return;
+    if (serverBrowser === null || browserStopped || on === serverBrowserOn) return;
     serverBrowserOn = on;
     if (on) serverBrowser.start().catch((error: unknown) => console.error(`The server's browser endpoint did not open: ${error instanceof Error ? error.message : String(error)}`));
     // turned off: the endpoint closes, and every launch's token with it
@@ -1109,6 +1111,7 @@ export function createServer(
       agentDetector.close();
       stopFollowingBrowserSetting();
       // its agents keep running in the core: their tokens and the endpoint's port serve again once the server is back
+      browserStopped = true;
       void serverBrowser?.stop(true);
       server.stop(true);
       ipv6?.stop(true);

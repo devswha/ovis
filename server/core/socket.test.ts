@@ -332,3 +332,20 @@ it("tells every connected device its features again once this PC's browser chang
   const browserFeatures = sent.filter((frame) => frame.type === "features").map((frame) => frame.features!.filter((feature) => feature.startsWith("server-browser")));
   expect(browserFeatures).toEqual([["server-browser-download"], ["server-browser"]]);
 });
+
+it("lists this PC's browser in a new connection's snapshot as it is once read, not as it was when the connection opened", async () => {
+  let browser: "server-browser" | "server-browser-download" = "server-browser-download";
+  const read = Promise.withResolvers<SessionSnapshot>();
+  const handler = createSocket({
+    clients: new Set(), present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+    end() {}, holdPending() {}, attachments: new Map(), serverBrowser: () => browser,
+    clientSnapshot: () => read.promise, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+  });
+  const sent: { type: string; features?: string[] }[] = [];
+  const opened = handler.open({ data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { sent.push(JSON.parse(raw)); return 1; }, close: () => {} });
+  browser = "server-browser";
+  read.resolve({} as SessionSnapshot);
+  await opened;
+  const listed = sent.filter((frame) => frame.type === "features" || frame.type === "snapshot").map((frame) => [frame.type, frame.features!.filter((feature) => feature.startsWith("server-browser"))]);
+  expect(listed).toEqual([["features", ["server-browser-download"]], ["snapshot", ["server-browser"]]]);
+});

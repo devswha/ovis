@@ -194,7 +194,8 @@ function ChromeDownloadRow() {
   const busy = status.state === "downloading" || status.state === "installing";
   useEffect(() => {
     let alive = true;
-    void chromeDownload().then((next) => { if (alive) setStatus(next); });
+    // a press made meanwhile has the newer word
+    void chromeDownload().then((next) => { if (alive) setStatus((current) => current.state === "idle" ? next : current); });
     return () => { alive = false; };
   }, []);
   useEffect(() => {

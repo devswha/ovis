@@ -337,6 +337,7 @@ class Client implements CdpSession {
 export class ServerBrowser {
   readonly door: CdpDoor;
   private running: Promise<Running> | null = null;
+  private closing: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
 
@@ -378,11 +379,14 @@ export class ServerBrowser {
   close(): Promise<void> {
     const running = this.running;
     this.running = null;
-    return running?.then((each) => {
+    if (running === null) return this.closing;
+    // the next start waits for it: the profile is this one's until its process ended
+    this.closing = running.then((each) => {
       each.pipe.close();
       each.proxy.stop();
       return each.pipe.exited;
-    }, () => {}) ?? Promise.resolve();
+    }, () => {});
+    return this.closing;
   }
 
   /** the agents' tabs while the browser runs; none when it does not, which this never starts */
@@ -469,6 +473,7 @@ export class ServerBrowser {
   }
 
   private async launch(): Promise<Running> {
+    await this.closing;
     const program = this.options.program();
     if (program === null) throw refused("This PC has no Chrome or Edge for the Ovis browser: download Chrome for Testing in Ovis's Settings, under Chat.");
     const profile = join(this.options.dir, "profile");
@@ -515,7 +520,8 @@ export class ServerBrowser {
       if (existsSync(join(this.options.tokensDir, `${grant}.token`))) continue;
       // no longer that launch's from now on: a connection made while it closes does not see it
       running.owners.delete(targetId);
-      await running.pipe.send("Target.closeTarget", { targetId }).catch(() => {});
+      // a tab that did not close stays the launch's, for the next sweep to close and the limits to count
+      await running.pipe.send("Target.closeTarget", { targetId }).catch(() => { if (running.targets.has(targetId)) running.owners.set(targetId, grant); });
     }
     const now = this.now();
     if (running.owners.size > 0 || running.clients.size > 0) running.idleSince = now;

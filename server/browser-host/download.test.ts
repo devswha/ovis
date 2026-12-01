@@ -94,14 +94,27 @@ describe("Chrome for Testing for a PC without Chrome or Edge", () => {
     expect(existsSync(home) ? readdirSync(home) : []).toEqual([]);
   });
 
-  it("keeps the build it had when a later download fails, and replaces it when one passes", async () => {
-    const download = new ChromeDownload(dir, "linux64", tools({ listed: list(URL.replaceAll(VERSION, "157.0.1.2"), "157.0.1.2") }));
-    const old = await download.start();
-    const failed = new ChromeDownload(dir, "linux64", tools({ headers: { "content-length": "3", "x-goog-hash": "md5=AAAAAAAAAAAAAAAAAAAAAA==" } }));
-    await expect(failed.start()).rejects.toThrow();
-    expect(failed.installed()).toBe(old);
+  it("keeps the build it has, which may be running, instead of downloading another over it", async () => {
     const program = await new ChromeDownload(dir, "linux64", tools()).start();
-    expect(existsSync(old)).toBe(false);
-    expect(new ChromeDownload(dir, "linux64", tools()).installed()).toBe(program);
+    const again = tools();
+    expect(await new ChromeDownload(dir, "linux64", again).start()).toBe(program);
+    expect(again.asked).toEqual([]);
+    expect(existsSync(program)).toBe(true);
+  });
+
+  it("fails a download that stops sending, so it can be started again", async () => {
+    const stalling: ChromeDownloadTools = {
+      ...tools(),
+      fetch: async (url, init) => url === CFT_LIST ? Response.json(list()) : new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(ARCHIVE.slice(0, 4));
+          init.signal?.addEventListener("abort", () => controller.error(init.signal!.reason));
+        },
+      }), { headers: { "content-length": String(ARCHIVE.byteLength), "x-goog-hash": `md5=${md5(ARCHIVE)}` } }),
+    };
+    const download = new ChromeDownload(dir, "linux64", stalling, 50);
+    await expect(download.start()).rejects.toThrow(/nothing came/);
+    expect(download.state.state).toBe("failed");
+    expect(await new ChromeDownload(dir, "linux64", tools()).start()).toBe(join(dir, "chrome-for-testing", VERSION, cftProgram("linux64")));
   });
 });
