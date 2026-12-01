@@ -14,6 +14,8 @@ const LINE_PX = 16;
  * only while a button is down (a drag): a click carries its own place, and hover alone changes nothing worth the cost.
  */
 const POINTER_MS = 100;
+/** a finger that moves this far scrolls the page rather than tapping it */
+const SWIPE_PX = 8;
 
 const modifiers = (event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
   (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
@@ -32,17 +34,26 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
   const move = useRef<{ x: number; y: number; modifiers: number } | null>(null);
   const turn = useRef<{ x: number; y: number; dx: number; dy: number; modifiers: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** a button is down on the tab: its release is owed, wherever the pointer goes */
+  const down = useRef(false);
+  const finger = useRef<{ x: number; y: number; startX: number; startY: number; swiping: boolean } | null>(null);
   const send = useRef(onInput);
   send.current = onInput;
 
-  // where on the picture a point is, as fractions of it: drawn whole (object-fit: contain), centred across, from the top
-  const at = (clientX: number, clientY: number): { x: number; y: number } | null => {
+  // where on the picture a point is, as fractions of it: drawn whole (object-fit: contain), centred across, from the top.
+  // Outside it, none; or, for a release owed, its nearest edge. `scale`: the page's pixels per pixel of this screen
+  const geometry = () => {
     const image = picture.current;
     if (!image || image.naturalWidth === 0) return null;
     const box = image.getBoundingClientRect();
     const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
-    const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
-    const x = (clientX - box.left - (box.width - width) / 2) / width, y = (clientY - box.top) / height;
+    return { box, scale, width: image.naturalWidth * scale, height: image.naturalHeight * scale };
+  };
+  const at = (clientX: number, clientY: number, edge = false): { x: number; y: number } | null => {
+    const drawn = geometry();
+    if (!drawn) return null;
+    const x = (clientX - drawn.box.left - (drawn.box.width - drawn.width) / 2) / drawn.width, y = (clientY - drawn.box.top) / drawn.height;
+    if (edge) return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
   };
 
@@ -93,22 +104,50 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
     event.preventDefault();
     field.current?.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
+    // a finger taps only once it lifts without moving: one that moves scrolls the page, as a phone's finger does
+    if (event.pointerType === "touch") {
+      finger.current = { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, swiping: false };
+      return;
+    }
+    press.current = pressAt(event);
+  };
+  const pressAt = (event: PointerEvent<HTMLDivElement>): typeof press.current => {
     const point = at(event.clientX, event.clientY);
-    if (!point) return;
+    if (!point) return press.current;
     const button = BUTTONS[event.button] ?? "left";
     const before = press.current;
     const again = before !== null && before.button === button && event.timeStamp - before.at < CLICK_MS && Math.hypot(event.clientX - before.x, event.clientY - before.y) < CLICK_PX;
-    press.current = { at: event.timeStamp, x: event.clientX, y: event.clientY, clicks: again ? Math.min(3, before.clicks + 1) : 1, button };
-    onInput({ kind: "mouse", type: "pressed", ...point, button, clicks: press.current.clicks, modifiers: modifiers(event) });
+    const next = { at: event.timeStamp, x: event.clientX, y: event.clientY, clicks: again ? Math.min(3, before.clicks + 1) : 1, button };
+    down.current = true;
+    onInput({ kind: "mouse", type: "pressed", ...point, button, clicks: next.clicks, modifiers: modifiers(event) });
+    return next;
   };
   const released = (event: PointerEvent<HTMLDivElement>) => {
+    const touch = finger.current;
+    finger.current = null;
+    if (touch !== null && !touch.swiping && event.type === "pointerup") press.current = pressAt(event);
     flush();
-    const point = at(event.clientX, event.clientY);
     const held = press.current;
-    if (point && held) onInput({ kind: "mouse", type: "released", ...point, button: held.button, clicks: held.clicks, modifiers: modifiers(event) });
+    if (!down.current || held === null) return;
+    down.current = false;
+    onInput({ kind: "mouse", type: "released", ...at(event.clientX, event.clientY, true)!, button: held.button, clicks: held.clicks, modifiers: modifiers(event) });
   };
   const moved = (event: PointerEvent<HTMLDivElement>) => {
-    const point = event.buttons === 0 ? null : at(event.clientX, event.clientY);
+    const touch = finger.current;
+    if (touch !== null) {
+      touch.swiping ||= Math.hypot(event.clientX - touch.startX, event.clientY - touch.startY) > SWIPE_PX;
+      const point = at(event.clientX, event.clientY, true), drawn = geometry();
+      if (touch.swiping && point && drawn) {
+        const before = turn.current;
+        // the page goes the way the finger drags it: a finger moving up scrolls down
+        turn.current = { ...point, dx: (before?.dx ?? 0) + (touch.x - event.clientX) / drawn.scale, dy: (before?.dy ?? 0) + (touch.y - event.clientY) / drawn.scale, modifiers: 0 };
+        soon();
+      }
+      touch.x = event.clientX;
+      touch.y = event.clientY;
+      return;
+    }
+    const point = !down.current ? null : at(event.clientX, event.clientY, true);
     if (!point) return;
     move.current = { ...point, modifiers: modifiers(event) };
     soon();
@@ -136,7 +175,7 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
   };
 
   return (
-    <div ref={layer} className="browser-panel-input" onPointerDown={pressed} onPointerUp={released} onPointerMove={moved} onContextMenu={(event) => event.preventDefault()}>
+    <div ref={layer} className="browser-panel-input" onPointerDown={pressed} onPointerUp={released} onPointerCancel={released} onPointerMove={moved} onContextMenu={(event) => event.preventDefault()}>
       <textarea ref={field} className="browser-panel-keys" aria-label={t("You have control · the agent waits")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false}
         onKeyDown={key("down")} onKeyUp={key("up")}
         onCompositionUpdate={(event) => onInput({ kind: "compose", text: event.data, start: event.data.length, end: event.data.length })}

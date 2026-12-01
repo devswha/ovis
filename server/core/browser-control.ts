@@ -26,8 +26,9 @@ export function createBrowserControl(browser: ServerBrowser | null, clients: Set
   };
   const frames: Pick<FrameHandlers, "browser-control" | "browser-input"> = {
     "browser-control": async (client, message) => {
+      // giving back only ever lets go of what this connection holds: also one that went to observe mode since
+      if (message.action === "give" && browser !== null && typeof message.tab === "string") return browser.give(message.tab, client);
       if (!allowed(client, message.tab)) return;
-      if (message.action === "give") return browser!.give(message.tab, client);
       const taken = await browser!.take(message.tab, client);
       if (taken === null) send(client, { type: "error", code: "browser_tab_gone", message: "That tab is no longer open" });
       else if (!taken) send(client, { type: "error", code: "browser_busy", message: "Someone else has taken control of that tab" });

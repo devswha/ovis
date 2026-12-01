@@ -430,6 +430,8 @@ class Client implements CdpSession {
       }
       case "Target.closeTarget":
         this.own(running, params["targetId"]);
+        // nor is a tab a person holds closed under them
+        await running.holds.free(params["targetId"] as string);
         return running.pipe.send("Target.closeTarget", { targetId: params["targetId"] });
       case "Browser.getWindowForTarget":
         this.own(running, params["targetId"]);
@@ -452,7 +454,11 @@ class Client implements CdpSession {
     // Playwright believing the page gone); the client's own timeouts still apply. Only letting a frame or worker the
     // page made run goes at once: the client attached it paused, and held back it would freeze the person's page too
     const tab = running.tabOf.get(sessionId);
-    if (tab !== undefined && method !== "Runtime.runIfWaitingForDebugger") await running.holds.free(tab);
+    if (tab !== undefined && method !== "Runtime.runIfWaitingForDebugger") {
+      await running.holds.free(tab);
+      // what the person sent before giving it back lands first
+      await running.inputs.get(tab);
+    }
     if (method === "Page.navigate" && params["url"] !== "about:blank" && !decide(String(params["url"]), running.policy()).allowed) {
       return { frameId: "", errorText: "net::ERR_BLOCKED_BY_CLIENT" };
     }

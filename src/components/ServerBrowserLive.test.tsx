@@ -170,6 +170,43 @@ test("takes the tab with Take control, sends a press at its place on the picture
   expect(pc.sent.at(-1)).toEqual({ give: "T1" });
 });
 
+test("lets go where the pointer left the picture, and scrolls the page for a finger that swipes while a tap still clicks", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await sockets[0]!.tell(jpeg());
+  const picture = page.one<HTMLImageElement>(".browser-panel-live");
+  Object.defineProperties(picture, { naturalWidth: { value: 1280 }, naturalHeight: { value: 800 } });
+  picture.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 600, right: 640, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+  await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+  const layer = page.one(".browser-panel-input");
+  layer.setPointerCapture = () => {};
+  const pointer = (type: string, clientX: number, clientY: number, pointerType = "mouse") =>
+    layer.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, clientX, clientY, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType }) as unknown as Event);
+  await act(async () => {
+    pointer("pointerdown", 320, 100);
+    // let go below the drawn page (400 tall): the press is let go of at its bottom edge
+    pointer("pointerup", 320, 500);
+  });
+  expect(pc.sent.slice(-2)).toEqual([
+    { kind: "mouse", type: "pressed", x: 0.5, y: 0.25, button: "left", clicks: 1, modifiers: 0 },
+    { kind: "mouse", type: "released", x: 0.5, y: 1, button: "left", clicks: 1, modifiers: 0 },
+  ]);
+  const before = pc.sent.length;
+  await act(async () => {
+    pointer("pointerdown", 320, 300, "touch");
+    pointer("pointermove", 320, 250, "touch");
+    pointer("pointerup", 320, 250, "touch");
+  });
+  // a finger drawn 50 px up on a page drawn at half its size: the page scrolls 100 px down, and nothing is pressed
+  expect(pc.sent.slice(before)).toEqual([{ kind: "wheel", x: 0.5, y: 0.625, dx: 0, dy: 100, modifiers: 0 }]);
+  const tapped = pc.sent.length;
+  await act(async () => {
+    pointer("pointerdown", 160, 100, "touch");
+    pointer("pointerup", 160, 100, "touch");
+  });
+  expect(pc.sent.slice(tapped).map((input) => (input as { type: string }).type)).toEqual(["pressed", "released"]);
+});
+
 test("sends the files a page's chooser asks for in chunks under its ticket, and refuses more than 200 MB before sending any", async () => {
   const pc = pcSocket();
   const asked: string[] = [];

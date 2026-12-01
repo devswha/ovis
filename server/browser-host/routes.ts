@@ -12,13 +12,15 @@ import type { ServerBrowser } from "./host.ts";
 import { UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
 
 export const SERVER_BROWSER_TABS = "/api/browser/tabs";
+/** a held tab's file chooser's files: chunks (`/<n>`, PUT) and the files given (POST) */
+export const SERVER_BROWSER_FILES = /^\/api\/browser\/tabs\/([A-Za-z0-9_-]{1,64})\/files(?:\/(\d{1,2}))?$/;
 
 const json = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
 const refused = (code: string, message: string, status: number) => json({ error: { code, message } }, status);
 
 export async function handleServerBrowserRequest(request: Request, pathname: string, browser: ServerBrowser | null): Promise<Response> {
   if (browser === null || !browser.enabled) return refused("no_server_browser", "This PC runs no browser of its own", 404);
-  const files = /^\/api\/browser\/tabs\/([A-Za-z0-9_-]{1,64})\/files(?:\/(\d{1,2}))?$/.exec(pathname);
+  const files = SERVER_BROWSER_FILES.exec(pathname);
   if (files !== null) return handleFiles(request, browser, files[1]!, files[2]);
   if (request.method !== "GET") return refused("method_not_allowed", "Use GET", 405);
   if (pathname === SERVER_BROWSER_TABS) return json({ tabs: await browser.tabs() });

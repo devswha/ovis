@@ -68,7 +68,12 @@ describe("the /ws frames of taking a tab of the PC's own browser", () => {
     expect(person.frames.at(-1)).toMatchObject({ code: "invalid_browser_input" });
     await control.frames["browser-input"](person.client, copy);
     expect(person.frames.at(-1)).toEqual({ type: "browser-copied", tab: "T1", text: "picked" });
-    control.leave(person.client);
+    // gone to observe mode since, it may still let go of what it holds
+    createConnections({ clients: new Set([person.client]), present: new Set(), pending: { close() {} } as unknown as PendingInputs<Client, never>, devices: {} as DeviceStore, detachClaimed() {}, dropClaims() {} }).setRole(person.client, "observe");
+    await control.frames["browser-control"](person.client, { ...take, action: "give" });
     expect(other.frames.at(-1)).toEqual({ type: "browser-control", tab: "T1", holder: null });
+    await control.frames["browser-control"](other.client, take);
+    control.leave(other.client);
+    expect(person.frames.at(-1)).toEqual({ type: "browser-control", tab: "T1", holder: null });
   });
 });

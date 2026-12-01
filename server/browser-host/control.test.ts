@@ -65,6 +65,25 @@ const KOREAN: BrowserInput[] = [
   { kind: "compose", text: "ㄱ", start: 1, end: 1 }, { kind: "compose", text: "그", start: 1, end: 1 }, { kind: "compose", text: "글", start: 1, end: 1 }, { kind: "insert", text: "글" },
 ];
 
+/** an agent's own CDP client on the endpoint, without Playwright's extra round trips: each command as it is sent */
+async function rawAgent() {
+  const socket = new WebSocket(`ws://127.0.0.1:${host.door.address}/devtools/browser/${token}`);
+  await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
+  const answers = new Map<number, (result: Record<string, unknown>) => void>();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown> };
+    if (message.id !== undefined) answers.get(message.id)?.(message.result ?? {});
+  };
+  let next = 0;
+  return {
+    send: (method: string, params: Record<string, unknown> = {}, sessionId?: string) => new Promise<Record<string, unknown>>((answered) => {
+      answers.set(++next, answered);
+      socket.send(JSON.stringify({ id: next, method, params, ...(sessionId ? { sessionId } : {}) }));
+    }),
+    close: () => socket.close(),
+  };
+}
+
 describe.skipIf(program === null)("a person taking an agent's tab of a server's own browser", () => {
   it("holds the agent's commands while the person drives the tab, and the agent goes on once it is given back", async () => {
     const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
@@ -119,7 +138,7 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
       const choose = (sizes: number[]) => handleServerBrowserRequest(new Request(`http://pc${files}?ticket=${ticket}`, { method: "POST", body: JSON.stringify({ sizes }) }), files, host);
       expect((await put(0, "hello ", "notes.txt", "not-the-ticket")).status).toBe(409);
       expect((await put(0, "hello ")).status).toBe(204);
-      expect((await put(0, "again")).status).toBe(409);
+      expect((await put(3, "again")).status).toBe(409);
       expect((await put(6, "world")).status).toBe(204);
       expect((await choose([5])).status).toBe(409);
       expect((await choose([11])).status).toBe(204);
@@ -157,6 +176,29 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
     }
   }, 60_000);
 
+  it("lands everything the person sent before the agent's waiting command goes on", async () => {
+    const agent = await rawAgent();
+    const person = {};
+    try {
+      const tab = (await agent.send("Target.createTarget", { url: `http://127.0.0.1:${site.port}/queued` }))["targetId"] as string;
+      const session = (await agent.send("Target.attachToTarget", { targetId: tab, flatten: true }))["sessionId"] as string;
+      await agent.send("Runtime.evaluate", { expression: "new Promise((loaded) => document.readyState === 'complete' ? loaded() : addEventListener('load', () => loaded()))", awaitPromise: true }, session);
+      expect(await host.take(tab, person)).toBe(true);
+      const click = { kind: "mouse", x: 0.5, y: 0.25, button: "left", clicks: 1, modifiers: 0 } as const;
+      await host.input(tab, person, { ...click, type: "pressed" });
+      await host.input(tab, person, { ...click, type: "released" });
+      // the agent's read waits for the tab; the person's typing is sent and the tab given back at once, as a device does
+      const read = agent.send("Runtime.evaluate", { expression: "document.querySelector('input').value", returnByValue: true }, session);
+      const typed = ["one ", "two ", "three"].map((text) => host.input(tab, person, { kind: "insert", text }));
+      await host.give(tab, person);
+      expect(((await read)["result"] as { value: unknown }).value).toBe("one two three");
+      await Promise.all(typed);
+    } finally {
+      await host.leave(person);
+      agent.close();
+    }
+  }, 60_000);
+
   it("gives the tab back when its holder's connection ends", async () => {
     const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
     try {
@@ -183,6 +225,10 @@ describe("a file chooser's files", () => {
       expect(chooser.write(1, "b.txt", 0, new Uint8Array(1))).toBe("too_many");
       expect(chooser.write(0, "a.txt", 1, new Uint8Array(MAX_UPLOAD_BYTES))).toBe("too_large");
       expect(chooser.paths([1])).toHaveLength(1);
+      // a device trying again sends from the start: what came before is dropped, not refused
+      expect(chooser.write(0, "b.txt", 0, new Uint8Array(2))).toBeNull();
+      expect(chooser.paths([1])).toBeNull();
+      expect(chooser.paths([2])).toHaveLength(1);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }

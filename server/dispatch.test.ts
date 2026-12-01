@@ -414,6 +414,20 @@ it.each(["paired owner", "watching device", "open LAN visitor", "portal visitor"
   } finally { app.stop(); proof.mockRestore(); role.mockRestore(); await portal.shutdown(); rmSync(stateDir, { recursive: true, force: true }); }
 });
 
+// the files a person holding a tab of another PC's browser sends go through this PC's bridge, with that PC's bridge token
+it.each(["PUT /api/browser/tabs/T1/files/0", "POST /api/browser/tabs/T1/files"])("lets the bridge token send a held tab's files: %s", async (asked) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-server-browser-files-"));
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "shared-token", bridgeToken: "bridge-token", tailscaleOwner: null, machines: false, sidecar: false });
+  try {
+    const [method, path] = asked.split(" ") as [string, string];
+    const ctx: ServerContext = { ...app.context, requestIP: () => ({ address: "127.0.0.1" }), timeout() {}, upgrade() { throw new Error("Unexpected WebSocket upgrade"); } };
+    const response = await handleRequest(new Request(`http://127.0.0.1:${app.port}${path}?ticket=t&name=a&offset=0`, { method, body: "x", headers: { host: `127.0.0.1:${app.port}`, authorization: "Bearer bridge-token" } }), ctx);
+    // past the access check, a PC whose browser is off answers that it runs none
+    expect(response?.status).toBe(404);
+    expect((await response!.json() as { error?: { code?: string } }).error?.code).toBe("no_server_browser");
+  } finally { app.stop(); rmSync(stateDir, { recursive: true, force: true }); }
+});
+
 // a watch of another PC's browser carried for a phone on the relay: that PC holds it to the relay's limits too
 it.each([["relay", true], ["socket", false]] as const)("asks the other PC for the relay's limits only for a viewer on the relay: %s", async (kind, relayed) => {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-dispatch-live-proxy-"));

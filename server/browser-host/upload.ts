@@ -35,6 +35,8 @@ export class Chooser {
   /** the `index`-th file's next chunk, which must start where what came of it ends */
   write(index: number, name: string, offset: number, bytes: Uint8Array): ChunkRefusal | null {
     if (index >= MAX_FILES || index > this.files.length || (!this.multiple && index > 0)) return "too_many";
+    // a device trying again after a failure sends the files from their start
+    if (index === 0 && offset === 0 && this.files.length > 0) this.restart();
     if (this.total + bytes.length > MAX_UPLOAD_BYTES) return "too_large";
     if (index === this.files.length) {
       if (offset !== 0) return "out_of_order";
@@ -57,6 +59,13 @@ export class Chooser {
 
   remove(): void {
     rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  private restart(): void {
+    rmSync(this.dir, { recursive: true, force: true });
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.files.length = 0;
+    this.total = 0;
   }
 
   private path(index: number): string {
