@@ -7,10 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-
-export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
-/** a chunk the device sends, small enough for the relay and the server's own body limit */
-export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+import { MAX_UPLOAD_BYTES } from "../../shared/browser-input.ts";
 const MAX_FILES = 32;
 
 /** a file's name as the page sees it: no folder, no control character, never empty */

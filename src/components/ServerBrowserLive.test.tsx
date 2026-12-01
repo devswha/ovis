@@ -1,8 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { getTransport, setTransport, type Transport, type WebSocketLike } from "../lib/transport.ts";
 import { SettingsProvider } from "../lib/settings.ts";
+import { MachineSessionsProvider } from "../lib/machineSessionContext.tsx";
+import type { MachineSessionRegistry } from "../lib/machineSession.ts";
+import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
+import type { ServerMessage } from "../../shared/protocol.ts";
 import { ServerBrowserLive } from "./ServerBrowserLive.tsx";
 
 let page: Page;
@@ -105,5 +109,99 @@ test("hears nothing more from a watch it left: a late word of the closed one cha
     expect(page.container.querySelector('[role="status"]')).toBeNull();
   } finally {
     if (visibility) Object.defineProperty(page.window.document, "visibilityState", visibility);
+  }
+});
+
+/** the PC's /ws socket as taking its browser's tab speaks to it: what it was sent, and a way to speak for the PC */
+function pcSocket() {
+  const handlers = new Set<(message: ServerMessage) => void>();
+  const sent: unknown[] = [];
+  const socket = {
+    controlsBrowser: () => true,
+    on: (handler: (message: ServerMessage) => void) => { handlers.add(handler); return () => handlers.delete(handler); },
+    browserControl: (tab: string, action: string) => sent.push({ [action]: tab }),
+    browserInput: (_tab: string, input: unknown) => sent.push(input),
+  };
+  const tell = (message: ServerMessage) => act(async () => { for (const handler of handlers) handler(message); });
+  return { socket, sent, tell };
+}
+
+async function renderControlled(pc: ReturnType<typeof pcSocket>) {
+  const sessions = { peek: (id: string) => id === "p620" ? { socket: pc.socket } : undefined, retainMachines: () => {}, closeAll: () => {} } as unknown as MachineSessionRegistry;
+  await page.render(createElement(MachineSessionsProvider, { machineIds: [], sessions, children: createElement(SettingsProvider, { children: createElement(ServerBrowserLive, { machineId: "p620", pcName: "P620", tab, onClose: () => {} }) }) }));
+}
+
+const holderButton = () => [...page.container.querySelectorAll<HTMLButtonElement>(".browser-panel-holder .btn")].at(-1)!;
+
+test("takes the tab with Take control, sends a press at its place on the picture and Korean composed here, and gives it back with Stop", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await sockets[0]!.tell(jpeg());
+  // a 1280 by 800 page drawn whole in a 640 by 600 panel: 640 by 400, from the top
+  const picture = page.one<HTMLImageElement>(".browser-panel-live");
+  Object.defineProperties(picture, { naturalWidth: { value: 1280 }, naturalHeight: { value: 800 } });
+  picture.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 600, right: 640, bottom: 600, x: 0, y: 0, toJSON: () => ({}) });
+  expect(holderButton().textContent).toBe("Take control");
+  await act(async () => { holderButton().click(); });
+  expect(pc.sent).toEqual([{ take: "T1" }]);
+  await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+  expect(page.one(".browser-panel-holder").textContent).toContain("You have control · the agent waits");
+
+  const layer = page.one(".browser-panel-input");
+  layer.setPointerCapture = () => {};
+  const keys = page.one<HTMLTextAreaElement>(".browser-panel-keys");
+  await act(async () => {
+    for (const type of ["pointerdown", "pointerup"]) layer.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, clientX: 320, clientY: 100, button: 0, pointerId: 1 }) as unknown as Event);
+    // happy-dom's composition events keep no `data` of their own, which a browser's input method always gives
+    const composed = (type: string, data: string) => Object.defineProperty(new page.window.CompositionEvent(type, { bubbles: true }), "data", { value: data }) as unknown as Event;
+    keys.dispatchEvent(composed("compositionupdate", "하"));
+    keys.dispatchEvent(composed("compositionend", "한"));
+    for (const type of ["keydown", "keyup"]) keys.dispatchEvent(new page.window.KeyboardEvent(type, { bubbles: true, key: "Enter", code: "Enter" }) as unknown as Event);
+  });
+  const press = { x: 0.5, y: 0.25, button: "left", clicks: 1, modifiers: 0 };
+  expect(pc.sent.slice(1)).toEqual([
+    { kind: "mouse", type: "pressed", ...press }, { kind: "mouse", type: "released", ...press },
+    { kind: "compose", text: "하", start: 1, end: 1 }, { kind: "insert", text: "한" },
+    { kind: "key", type: "down", key: "Enter", code: "Enter", text: "", modifiers: 0 }, { kind: "key", type: "up", key: "Enter", code: "Enter", text: "", modifiers: 0 },
+  ]);
+  await act(async () => { holderButton().click(); });
+  expect(pc.sent.at(-1)).toEqual({ give: "T1" });
+});
+
+test("sends the files a page's chooser asks for in chunks under its ticket, and refuses more than 200 MB before sending any", async () => {
+  const pc = pcSocket();
+  const asked: string[] = [];
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    const body = init?.body;
+    asked.push(`${init?.method} ${String(input)} ${typeof body === "string" ? body : (body as Blob).size}`);
+    return new Response(null, { status: 204 });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  try {
+    await renderControlled(pc);
+    await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+    await pc.tell({ type: "browser-file-chooser", tab: "T1", ticket: "K", multiple: true });
+    expect(page.container.textContent).toContain("The page asks for files.");
+    const picker = page.one<HTMLInputElement>('input[type="file"]');
+    const pick = async (files: File[]) => {
+      Object.defineProperty(picker, "files", { configurable: true, value: files });
+      await act(async () => { picker.dispatchEvent(new page.window.Event("change", { bubbles: true }) as unknown as Event); });
+    };
+    const huge = new page.window.File(["x"], "huge.bin") as unknown as File;
+    Object.defineProperty(huge, "size", { value: MAX_UPLOAD_BYTES + 1 });
+    await pick([huge]);
+    expect(asked).toEqual([]);
+    expect(page.one('[role="alert"]').textContent).toBe("At most 200 MB of files can be sent.");
+
+    await pick([new page.window.File([new Uint8Array(UPLOAD_CHUNK_BYTES + 1)], "big.bin") as unknown as File, new page.window.File([], "empty.txt") as unknown as File]);
+    const files = "/api/machines/p620/browser/tabs/T1/files";
+    expect(asked).toEqual([
+      `PUT ${files}/0?ticket=K&name=big.bin&offset=0 ${UPLOAD_CHUNK_BYTES}`,
+      `PUT ${files}/0?ticket=K&name=big.bin&offset=${UPLOAD_CHUNK_BYTES} 1`,
+      `PUT ${files}/1?ticket=K&name=empty.txt&offset=0 0`,
+      `POST ${files}?ticket=K ${JSON.stringify({ sizes: [UPLOAD_CHUNK_BYTES + 1, 0] })}`,
+    ]);
+    expect(page.container.textContent).not.toContain("The page asks for files.");
+  } finally {
+    fetch.mockRestore();
   }
 });

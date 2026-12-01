@@ -10,7 +10,8 @@ import { CONTROL_IDLE_MS, TabHolds } from "./control.ts";
 import { createBrowserControl } from "./frames.ts";
 import { ServerBrowser } from "./host.ts";
 import { handleServerBrowserRequest } from "./routes.ts";
-import { Chooser, MAX_UPLOAD_BYTES } from "./upload.ts";
+import { Chooser } from "./upload.ts";
+import { MAX_UPLOAD_BYTES } from "../../shared/browser-input.ts";
 
 /**
  * A person taking an agent's tab of a server's own browser in a real headless Chrome of this PC, the agent connected

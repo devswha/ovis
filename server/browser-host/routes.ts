@@ -9,7 +9,7 @@
  */
 import { jsonResponse } from "../http.ts";
 import type { ServerBrowser } from "./host.ts";
-import { UPLOAD_CHUNK_BYTES } from "./upload.ts";
+import { UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
 
 export const SERVER_BROWSER_TABS = "/api/browser/tabs";
 

@@ -20,6 +20,10 @@ export type BrowserInput =
   | { kind: "copy" };
 
 export const MAX_INSERT_BYTES = 1024 * 1024;
+/** the files a person gives one file chooser of a held tab's page, in all (server/browser-host/upload.ts) */
+export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+/** a chunk of such a file the device sends, small enough for the relay and the server's own body limit */
+export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_KEY = 64;
 const MAX_WHEEL = 10_000;
 
