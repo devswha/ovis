@@ -14,9 +14,11 @@ try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", 
 // build is not that revision (server/app-revision.ts trusts no dirty one)
 let dirty = true;
 try { dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=normal"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim() !== ""; } catch { /* non-Git build: unverified */ }
-// the version the updater says runs (server/updater.ts versionAt): a beta tag's, where package.json still names the release before it
+// a beta tag's version, where package.json still names the release before it; build.json carries it to the server
+// (server/updater.ts builtVersion), so the page and Settings say the same
 let tags: string[] = [];
 try { tags = execFileSync("git", ["tag", "--points-at", "HEAD"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).split("\n"); } catch { /* non-Git build: package.json's */ }
+const version = taggedVersion(tags) ?? (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
 
 // agentSvgMarks.ts carries LobeHub Icons paths (MIT): their notice ships with every built client
 const thirdPartyNotices: Plugin = {
@@ -29,7 +31,7 @@ const thirdPartyNotices: Plugin = {
 const buildRevision: Plugin = {
   name: "build-revision",
   generateBundle() {
-    if (revision !== null) this.emitFile({ type: "asset", fileName: "build.json", source: `${JSON.stringify({ revision, dirty })}\n` });
+    if (revision !== null) this.emitFile({ type: "asset", fileName: "build.json", source: `${JSON.stringify({ revision, dirty, version })}\n` });
   },
 };
 
@@ -39,7 +41,7 @@ export default defineConfig(async ({ mode }) => ({
     ...(mode === "shell" ? [(await import("./scripts/shell-build.ts")).shellBuild()] : [])],
   define: {
     __APP_REVISION__: JSON.stringify(revision),
-    __APP_VERSION__: JSON.stringify(taggedVersion(tags) ?? (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version),
+    __APP_VERSION__: JSON.stringify(version),
     // test hooks (src/lib/crashProbe.ts): on only in the browser lane's demo build (scripts/demo-build.ts)
     __HERDR_TEST_HOOKS__: JSON.stringify(process.env["HERDR_TEST_HOOKS"] === "1"),
   },

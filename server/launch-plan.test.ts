@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { launchPlan, probeHost } from "./launch-plan.ts";
 import { dropOtherReleases, handOver } from "./launcher-updates.ts";
 import { MARKER } from "./profile-marker.ts";
@@ -29,51 +28,6 @@ describe("launchPlan", () => {
     expect(plan.env).toEqual({ OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1", OVIS_LAUNCHER: "1", OVIS_STATE_DIR: state, OVIS_SOURCE_ROOT: root, HERDR_SOCKET: join(scratch, "herdr.sock") });
     expect(plan.release).toEqual({ directory: root, revision: "" });
     expect(plan.source).toEqual({ directory: root, revision: "" });
-  });
-
-  it("runs and updates the checkout when started from an installed release's own folder", async () => {
-    const git = (cwd: string, ...args: string[]) => {
-      const run = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } });
-      if (run.status !== 0) throw new Error(run.stderr);
-      return run.stdout.trim();
-    };
-    const root = join(scratch, "checkout");
-    const state = join(scratch, "state");
-    mkdirSync(root);
-    git(root, "init", "-q", "-b", "main");
-    git(root, "commit", "-q", "--allow-empty", "-m", "one");
-    // as server/updater.ts installs one: a clone of the checkout in the checkout's state dir
-    const install = (checkout: string) => {
-      const release = join(updateStateDir(checkout, 7400, state), "release-AbC123");
-      mkdirSync(release, { recursive: true });
-      git(release, "clone", "--quiet", "--no-checkout", "--no-hardlinks", checkout, ".");
-      git(release, "checkout", "--quiet", "--detach", git(checkout, "rev-parse", "HEAD"));
-      return release;
-    };
-    const release = install(root);
-    const revision = git(root, "rev-parse", "HEAD");
-    writeFileSync(join(updateStateDir(root, 7400, state), "current.json"), JSON.stringify({ directory: release, revision, source_revision: revision }));
-    const env = { OVIS_STATE_DIR: state, PORT: "7400", HERDR_SOCKET: join(scratch, "herdr.sock") };
-    const plan = await launchPlan({ ...env, OVIS_SOURCE_ROOT: release }, "linux");
-    if (typeof plan === "string") throw new Error(plan);
-    expect(plan.env.OVIS_SOURCE_ROOT).toBe(root);
-    expect(plan.state_dir).toBe(updateStateDir(root, 7400, state));
-    expect(plan.release).toEqual({ directory: release, revision });
-    expect(plan.source).toEqual({ directory: root, revision });
-
-    // one whose checkout is gone, or whose state dir is named after another port, is run as it is
-    const gone = join(scratch, "gone");
-    mkdirSync(gone);
-    git(gone, "init", "-q");
-    git(gone, "commit", "-q", "--allow-empty", "-m", "one");
-    const orphan = install(gone);
-    rmSync(join(gone, ".git"), { recursive: true });
-    const alone = await launchPlan({ ...env, OVIS_SOURCE_ROOT: orphan }, "linux");
-    if (typeof alone === "string") throw new Error(alone);
-    expect(alone.env.OVIS_SOURCE_ROOT).toBe(orphan);
-    const elsewhere = await launchPlan({ ...env, PORT: "7401", OVIS_SOURCE_ROOT: release }, "linux");
-    if (typeof elsewhere === "string") throw new Error(elsewhere);
-    expect(elsewhere.env.OVIS_SOURCE_ROOT).toBe(release);
   });
 
   it("refuses, for a launcher that took over with a release, a plan naming the checkout instead, and falls back to that release only", async () => {

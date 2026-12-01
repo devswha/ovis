@@ -696,7 +696,13 @@ describe("managed source updates with real Git repositories and builds", () => {
     await release("released", "v0.2.0");
     await release("beta nine", "beta/v0.2.1-beta.9");
     await release("rc", "v0.2.1-rc.1");
-    const newest = await release("beta ten", "beta/v0.2.1-beta.10");
+    // a build that stamps its version as vite.config.ts does: the tag's at HEAD, in dist/build.json
+    writeFileSync(join(upstream, "build-fixture.ts"), `import { taggedVersion } from ${JSON.stringify(join(import.meta.dir, "..", "shared", "update.ts"))};
+      const tags = Bun.spawnSync(["git", "tag", "--points-at", "HEAD"]).stdout.toString().split("\\n");
+      await Bun.write("dist/build.json", JSON.stringify({ version: taggedVersion(tags) }));`);
+    await git(upstream, "commit", "-qam", "beta ten");
+    await git(upstream, "tag", "beta/v0.2.1-beta.10");
+    const newest = await git(upstream, "rev-parse", "HEAD");
     await beta.request("check");
     expect(beta.status.channel).toBe("stable");
     expect(beta.status.latest_version).toBe("0.2.0");
@@ -706,7 +712,7 @@ describe("managed source updates with real Git repositories and builds", () => {
     expect(beta.status.error).toBeNull();
     expect(beta.status.channel).toBe("beta");
     expect(beta.status.current_revision).toBe(newest);
-    // a beta tag is main's commit as it is, its package.json the release before it's: the tag names the version that runs
+    // a beta tag is main's commit as it is, its package.json the release before it's: the build names the version that runs
     expect(beta.status.current_version).toBe("0.2.1-beta.10");
     const resumed = new Updater({ ...beta.options, publish() {} });
     await resumed.initialize();

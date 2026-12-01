@@ -283,24 +283,6 @@ export function updateStateDir(root: string, port: number, stateDir = defaultSta
     createHash("sha256").update(`${resolve(root)}:${port}`).digest("hex").slice(0, 16));
 }
 
-/**
- * The source checkout a release the updater installed (`<state>/updates/<16 hex>/release-*`) was built from, when
- * `directory` is one: a start run from the release that runs (a launcher pointed at it) would otherwise take the
- * release for the checkout, whose updater refuses to update (RELEASE_FOLDER_REASON). The release is the updater's
- * clone of the checkout, so its first reflog entry names it (`clone: from <checkout>`); it counts only when the
- * state dir holding the release is the one named after that checkout and `port`.
- */
-export function releaseSource(directory: string, port: number): string | null {
-  const release = resolve(directory);
-  const updates = dirname(release);
-  if (!basename(release).startsWith("release-")) return null;
-  let first: string;
-  try { first = readFileSync(join(release, ".git", "logs", "HEAD"), "utf8").split("\n", 1)[0]!; } catch { return null; }
-  const source = /\tclone: from (.+)$/.exec(first)?.[1];
-  if (source === undefined || !isAbsolute(source) || !existsSync(join(source, ".git"))) return null;
-  return updateStateDir(source, port, dirname(dirname(updates))) === updates ? resolve(source) : null;
-}
-
 /** A supervisor exits with this after an install: "start the supervisor of the release now active"
  * (EX_TEMPFAIL, never a crash code). */
 export const HANDOVER_EXIT = 75;

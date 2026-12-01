@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { CHECKOUT_CHANGED_REASON, latestTag, noInstalledNotes, readUpdateChannel, taggedVersion, tagVersion, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
+import { CHECKOUT_CHANGED_REASON, latestTag, noInstalledNotes, readUpdateChannel, tagVersion, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
 import { compareVersions, releaseNotes, releaseSummaries, SUMMARIES_FILE } from "./release-notes.ts";
 import { releaseVersion } from "./pc-update.ts";
 import { releaseIn } from "./update-state.ts";
@@ -63,7 +63,8 @@ export function isReleaseFolder(directory: string): boolean {
   const parent = dirname(resolved);
   return basename(resolved).startsWith("release-") && /^[0-9a-f]{16}$/.test(basename(parent)) && basename(dirname(parent)) === "updates";
 }
-/** A beta's notes are its release's: the changelog names no beta builds. */
+/** A beta's notes are its release's: the changelog names no beta builds. Notes start after a package.json version,
+ * the last release a build has, never after a beta's: the release that beta comes before is not out yet. */
 const releaseBase = (version: string) => version.replace(/-beta\.\d+$/, "");
 
 export const UPDATE_CHANNEL_FILE = "update-channel";
@@ -80,6 +81,18 @@ function packageVersion(directory: string): string | null {
     const version = (JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as { version?: unknown }).version;
     return typeof version === "string" ? version : null;
   } catch { return null; }
+}
+
+/**
+ * The version a build of `directory` says it is (dist/build.json, vite.config.ts: a beta tag's where package.json still
+ * names the release before it), else its package.json's: the version of the page it serves, which Settings shows.
+ */
+function builtVersion(directory: string): string | null {
+  try {
+    const version = releaseVersion((JSON.parse(readFileSync(join(directory, "dist", "build.json"), "utf8")) as { version?: unknown }).version);
+    if (version !== null) return version;
+  } catch { }
+  return packageVersion(directory);
 }
 
 /**
@@ -266,19 +279,13 @@ export class Updater {
           if (directory !== null && await runCommand(directory, ["git", "rev-parse", "HEAD"]) === saved.revision) this.release = { ...saved, directory };
         } catch { }
       }
-      const version = await this.versionAt(this.release.directory);
+      const version = builtVersion(this.release.directory);
       this.installed = this.brought(this.release, version);
       this.patch({ current_revision: this.release.revision, current_version: version, blocked_reason: reason });
     } catch {
       this.patch({ managed: false, blocked_reason: "Updates require a Git checkout on the main branch." });
     }
     return this.release;
-  }
-
-  /** The version `directory` runs: its commit's own release tag's (taggedVersion), else its package.json's. */
-  private async versionAt(directory: string): Promise<string | null> {
-    const tags = await runCommand(directory, ["git", "tag", "--points-at", "HEAD"], this.controller.signal).catch(() => "");
-    return taggedVersion(tags.split("\n")) ?? packageVersion(directory);
   }
 
   private brought(release: Release, version: string | null): InstalledNotes {
@@ -311,7 +318,7 @@ export class Updater {
       const changelog = read("CHANGELOG.md");
       let summaries = "";
       try { summaries = read(SUMMARIES_FILE); } catch { }
-      notes = releaseNotes(changelog, releaseBase(previous), releaseBase(version), undefined, releaseSummaries(summaries));
+      notes = releaseNotes(changelog, previous, releaseBase(version), undefined, releaseSummaries(summaries));
     } catch { }
     return { revision: release.revision, version, previous_version: previous, installed_at, ...notes };
   }
@@ -388,8 +395,7 @@ export class Updater {
     try {
       const changelog = await this.git("show", `${revision}:CHANGELOG.md`);
       const summaries = await this.git("show", `${revision}:${SUMMARIES_FILE}`).catch(() => "");
-      const current = this.status.current_version;
-      return { revision, ...releaseNotes(changelog, current && releaseBase(current), version, undefined, releaseSummaries(summaries)) };
+      return { revision, ...releaseNotes(changelog, packageVersion(this.release!.directory), version, undefined, releaseSummaries(summaries)) };
     } catch { return { ...noUpdateNotes(), revision }; }
   }
 
@@ -525,7 +531,7 @@ export class Updater {
         this.installing = null;
         const previous = this.release;
         const next: Release = { directory: stage, revision, source_revision: this.sourceRevision,
-          previous_version: previous ? this.status.current_version : null, installed_at: new Date().toISOString() };
+          previous_version: previous ? packageVersion(previous.directory) : null, installed_at: new Date().toISOString() };
         this.patch({ phase: "restarting", step: "restart" });
         await this.options.activate(next, () => {
           const file = join(this.options.stateDir, "current.json");
@@ -535,7 +541,7 @@ export class Updater {
         this.release = next;
         stage = null;
         this.notes = noUpdateNotes();
-        const version = await this.versionAt(next.directory);
+        const version = builtVersion(next.directory);
         this.installed = this.brought(next, version);
         this.patch({ current_revision: revision, current_version: version, available: false });
         this.failedRevision = null;
