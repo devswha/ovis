@@ -180,6 +180,16 @@ describe("the key bar editor", () => {
     expect(saved()).toEqual([...without(DEFAULT_KEY_BAR_ITEMS, PASTE), DIRECT]);
     await press(chip("Paste"));
     expect(saved().at(-1)).toEqual(PASTE);
+    const ATTACH: KeyBarItem = { type: "control", control: "attach" };
+    await press(barKey("attach"));
+    await press(tool("Remove Attach files"));
+    expect(saved()).not.toContainEqual(ATTACH);
+    await press(chip("Attach files"));
+    expect(saved().at(-1)).toEqual(ATTACH);
+    await press(barKey("direct"));
+    await press(tool("Move Input line left"));
+    // the bar then ends History, Input line, Paste, Attach files: the switch steps before History
+    expect(saved().slice(-4)).toEqual([DIRECT, { type: "panel", panel: "history" }, PASTE, ATTACH]);
     expect(barKey("paste").getAttribute("aria-label")).toBe("Paste into the input line");
   });
 

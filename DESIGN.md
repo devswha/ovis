@@ -6144,7 +6144,9 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   takes them off and adds them. Lean and Basic hold Paste and Attach files but not the switch, in
   either input mode: it is a key a person adds in Edit key bar, and without it Settings → Terminal
   → Terminal input mode switches between Direct typing and Input line (typing straight into the
-  terminal keeps Korean and Japanese composition). Paste, with typing going
+  terminal keeps Korean and Japanese composition). A line that a bar without the switch opens (its
+  Paste, History or a text key) is for that one use: once it is sent or put in, typing goes straight
+  to the terminal again, so no tap leaves a bar with no way back. Paste, with typing going
   straight in, reads the clipboard in the tap and opens the input line with it (Lean's below); a
   bar that holds the switch says to tap it instead (**Tap Input line to paste.**). Pinned at
   the right end, **Show keyboard** / **Hide keyboard** (#1046), which moves the soft keyboard without changing the input mode. Its glyph

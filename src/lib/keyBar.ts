@@ -132,11 +132,10 @@ export const DEFAULT_KEY_BAR_ITEMS: KeyBarItem[] = KEY_BAR_LEAN_ITEMS;
 /**
  * A bar stored before the History key existed that is exactly one of the two fixed layouts gets the
  * key, so it stays that layout. Read only from a record that has not been saved since (settings.ts):
- * a bar the person took History out of stays without it.
+ * a bar the person took History out of stays without it. The bar's own keys are kept, names they were given included.
  */
 export function withHistoryKey(items: readonly KeyBarItem[]): KeyBarItem[] {
-  if (sameItems(items, FULL_KEYS_BEFORE_HISTORY)) return [...FULL_KEYS_BEFORE_CONTROLS];
-  if (sameItems(items, LEAN_KEYS_BEFORE_HISTORY)) return [...LEAN_KEYS_BEFORE_CONTROLS];
+  if (sameItems(items, FULL_KEYS_BEFORE_HISTORY) || sameItems(items, LEAN_KEYS_BEFORE_HISTORY)) return [...items, HISTORY_KEY];
   return [...items];
 }
 
@@ -146,12 +145,14 @@ export function withHistoryKey(items: readonly KeyBarItem[]): KeyBarItem[] {
  * only while the input line was on, is no key of theirs), and any other bar's all three at its start,
  * the switch always. Such a bar gets them where they were drawn, and Lean and Basic stay those layouts. Read only from a record not saved since (settings.ts): one the person
  * took them out of stays without them. A bar that holds any of the three is this build's, and stays as it is.
+ * The bar's own keys are kept, names they were given included, and the three take only the room a full bar has
+ * left: none of the person's keys is pushed off for them.
  */
 export function withControls(items: readonly KeyBarItem[]): KeyBarItem[] {
   if (items.some((item) => item.type === "control")) return [...items];
-  if (sameItems(items, LEAN_KEYS_BEFORE_CONTROLS)) return [...KEY_BAR_LEAN_ITEMS];
-  if (sameItems(items, FULL_KEYS_BEFORE_CONTROLS)) return [...KEY_BAR_FULL_ITEMS];
-  return [DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!, ...items].slice(0, KEY_BAR_ITEMS_MAX);
+  if (sameItems(items, LEAN_KEYS_BEFORE_CONTROLS)) return [...items, PASTE_KEY!, ATTACH_KEY!];
+  if (sameItems(items, FULL_KEYS_BEFORE_CONTROLS)) return [PASTE_KEY!, ATTACH_KEY!, ...items];
+  return [...[DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!].slice(0, Math.max(0, KEY_BAR_ITEMS_MAX - items.length)), ...items];
 }
 
 /** Settings' key bar layouts: two fixed ones, and Custom for whatever the editor holds */

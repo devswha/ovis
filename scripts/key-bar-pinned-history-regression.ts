@@ -151,6 +151,12 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await settled(page);
     assert.deepEqual((await framesOf(page)).slice(beforeRecall), [], "a recalled line is put in the input line, never sent");
     console.log("PASS History lists a line typed and sent, and puts it back into the input line unsent");
+    // Lean holds no Input line switch: the line History opened is for that one use, and typing goes straight to the
+    // terminal again once it is sent
+    await page.getByRole("button", { name: "Send to the terminal", exact: true }).tap();
+    await field.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).terminalInputMode), "direct", "the line a bar without the switch opened goes once it is sent");
+    console.log("PASS a line Lean's History opened goes away once it is sent, back to Direct typing");
 
     await page.locator(".key-bar").getByRole("button", { name: "History", exact: true }).tap();
     await panel.getByRole("button", { name: "Clear history", exact: true }).tap();

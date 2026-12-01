@@ -230,9 +230,13 @@ describe("key bar layouts", () => {
     // a bar that holds them already is left as it is
     expect(withControls(KEY_BAR_LEAN_ITEMS)).toEqual(KEY_BAR_LEAN_ITEMS);
     expect(withControls([...custom, ...controls])).toEqual([...custom, ...controls]);
-    // never past the bar's limit
+    // the three take only the room a full bar has left: none of the person's keys goes for them
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_ITEMS_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
-    expect(withControls(full)).toEqual([...controls, ...full.slice(0, KEY_BAR_ITEMS_MAX - 3)]);
+    expect(withControls(full)).toEqual(full);
+    expect(withControls(full.slice(2))).toEqual([...controls.slice(0, 2), ...full.slice(2)]);
+    // a fixed layout stored with a name on one of its keys keeps the name
+    const named = withoutControls(KEY_BAR_FULL_ITEMS).filter((item) => item.type !== "panel").map((item) => item.type === "key" && item.key === "Escape" ? { ...item, label: "Cancel" } : item);
+    expect(withControls(withHistoryKey(named))).toEqual([...controls.slice(1), ...named, { type: "panel", panel: "history" }]);
   });
 
   it("keeps a custom bar aside when a fixed layout replaces it, and brings it back with Custom", () => {
