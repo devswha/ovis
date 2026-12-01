@@ -7,6 +7,15 @@
  * Register and fixed terms follow ../i18n.ko.ts; a key another feature also uses goes there.
  */
 export const DEVICES_KO: Record<string, string> = {
+  "Sign-in removed. Check this device's pairings on your PCs.": "로그인을 종료했습니다. 각 PC에서 이 기기의 페어링을 확인하세요.",
+  "My devices": "내 기기",
+  "Device {number}": "기기 {number}",
+  "Last used {date}": "마지막 사용 {date}",
+  "Last use unknown": "마지막 사용 기록 없음",
+  "No registered devices.": "등록된 기기가 없습니다.",
+  "This signs the device out. Pairings outside the account stay.": "이 기기에서 로그아웃합니다. 계정 밖에서 직접 연결한 PC는 그대로입니다.",
+  "To remove an older device, sign in again with two-step verification.": "먼저 등록한 기기를 제거하려면 2단계 인증으로 다시 로그인하세요.",
+  "Use a Google sign-in that confirms two-step verification to remove an older device.": "먼저 등록한 기기를 제거하려면 2단계 인증을 확인할 수 있는 Google 로그인이 필요합니다.",
   "Online": "온라인",
   "Sign in to this PC's account.": "이 PC의 계정으로 로그인하세요.",
   "This PC is in your account.": "이 PC는 내 계정에 있습니다.",
@@ -306,7 +315,7 @@ export const DEVICES_KO: Record<string, string> = {
   "Ask to turn strict mode off": "엄격 모드 끄기 요청",
   "Phone QR code": "폰 연결 QR",
   "Sign in on this PC's own screen, or in the Ovis app.": "이 PC 화면이나 Ovis 앱에서 로그인하세요.",
-  "{name} could not be removed. Try again.": "{name} PC를 제거하지 못했습니다. 다시 시도하세요.",
+  "{name} could not be removed. Try again.": "{name} 제거에 실패했습니다. 다시 시도하세요.",
   "Devices": "기기",
   "Remove this device?": "이 기기를 뺄까요?",
   "Every PC of the account removes this device. QR pairings outside the account stay.": "계정의 모든 PC에서 이 기기가 빠집니다. 계정 밖에서 QR로 페어링한 PC는 남습니다.",

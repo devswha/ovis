@@ -7,6 +7,15 @@
  * Register and fixed terms follow ../i18n.ja.ts; a key another feature also uses goes there.
  */
 export const DEVICES_JA: Record<string, string> = {
+  "Sign-in removed. Check this device's pairings on your PCs.": "サインアウトしました。各 PC でこのデバイスのペアリングを確認してください。",
+  "My devices": "自分のデバイス",
+  "Device {number}": "デバイス {number}",
+  "Last used {date}": "最終使用日 {date}",
+  "Last use unknown": "使用履歴なし",
+  "No registered devices.": "登録済みのデバイスはありません。",
+  "This signs the device out. Pairings outside the account stay.": "このデバイスからサインアウトします。アカウント外のペアリングは残ります。",
+  "To remove an older device, sign in again with two-step verification.": "先に登録したデバイスを削除するには、2 段階認証で再度サインインしてください。",
+  "Use a Google sign-in that confirms two-step verification to remove an older device.": "先に登録したデバイスを削除するには、2 段階認証を確認できる Google ログインが必要です。",
   "Online": "オンライン",
   "Sign in to this PC's account.": "この PC のアカウントにサインインしてください。",
   "This PC is in your account.": "この PC はあなたのアカウントに接続されています。",
