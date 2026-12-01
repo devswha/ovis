@@ -1,7 +1,9 @@
 import { isRecord, type FapCallName } from "../../shared/harness-tool.ts";
 import type { SessionRef, SessionState } from "../../shared/harness-contract.generated.ts";
+import { personOnly } from "../../shared/agent-descriptions.ts";
 import { LineStream } from "./connections.ts";
 import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
+import { schemaProblem, strictProblem } from "./json-schema.ts";
 
 /**
  * The FAP calls as the Sisyphus Labs FAP spec names them (docs/fap.md), each answered by Ovis's own fap/1 calls through
@@ -12,7 +14,9 @@ type Json = Record<string, unknown>;
 /** The caller's own child at a session, as a thread view names it. */
 export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string;
   /** the turn ids of its messages still queued, oldest first */
-  readonly queued?: readonly string[] }
+  readonly queued?: readonly string[];
+  /** the thread holds a json_schema */
+  readonly structured?: boolean }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json): Promise<Json>;
@@ -32,6 +36,8 @@ export interface FacePort {
   settled?(session: string, turn: string): Promise<void>;
   /** the wire a new child of this harness would open on here (`wire` names one), or null */
   wire?(harness: string, wire: unknown): string | null;
+  /** how a harness would answer a json_schema on the wire a create names (FAP structured_output), or null where it cannot open */
+  structured?(harness: string, wire: unknown): { mode: "native" | "prompted"; strict: boolean } | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
   /** the turn id a queued turn id of the caller's own child was sent as; null while it waits, or for any other id */
@@ -58,6 +64,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 function threadView(session: string, ref: Partial<SessionRef> | null, state: SessionState | null, child: FaceChild | null, last?: Json): Json {
   const harness = child?.harness ?? ref?.harness ?? "";
+  const barred = personOnly(harness);
   return {
     thread: session, name: child?.name ?? session, harness,
     status: !state ? "idle" : state.state === "gone" ? "archived" : WORKING.has(state.state) ? "running" : "idle",
@@ -66,7 +73,7 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
     // the spec's read-only declines every ask; Ovis's ordinary mode asks a person, so the mode itself is told here
-    ovis: { session: child?.ref ?? ref, state, mode: child?.preset ?? ref?.mode ?? child?.ref.mode ?? "ordinary" },
+    ovis: { session: child?.ref ?? ref, state, mode: child?.preset ?? ref?.mode ?? child?.ref.mode ?? "ordinary", ...(barred && { person_only: barred }) },
   };
 }
 
@@ -80,6 +87,8 @@ export function turnView(result: Json, files: Json | null): Json {
     ...(message && { response: message.text }),
     ...(result.error !== null && result.error !== undefined && { error: typeof result.error === "string" ? result.error : JSON.stringify(result.error) }),
     ...(typeof cost === "number" && { cost_usd: cost }),
+    ...("structured_output" in result && { structured_output: result.structured_output }),
+    ...(typeof result.structured_error === "string" && { structured_error: result.structured_error }),
     ovis: { stop_reason: result.stop_reason, end_from: result.end_from, answer_from: result.answer_from, turn_end: result.turn_end, fidelity: result.fidelity,
       usage, model: result.model ?? null, response: message },
   };
@@ -141,11 +150,13 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const rows = (Array.isArray(r.harnesses) ? r.harnesses : []).filter(isRecord).map(h => {
         const caps = isRecord(h.capabilities) ? h.capabilities : {};
         const fap = isRecord(h.fap) ? h.fap : null;
-        return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
+        // what a json_schema meets on the wire a create with no wire opens on
+        const structured = port.structured?.(String(h.kind), undefined) ?? { mode: "prompted", strict: false };
+        return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined && !isRecord(h.person_only), binary: null, version: h.version ?? null, route: "local",
           capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : Array.isArray(h.presets) ? h.presets : ["read-only"], reasoning: fap ? LEVELS : [],
-            models: fap ? "free" : "listed", placement: "local",
+            models: fap ? "free" : "listed", placement: "local", structured_output: structured.mode, ...(structured.strict && { strict_schema: true }),
             live_reconfigure: caps.model_switch === "session" },
-          ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
+          ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps, ...(isRecord(h.person_only) && { person_only: h.person_only }) } };
       });
       return ok({ device: "local", harnesses: rows, rejected: Array.isArray(r.rejected) ? r.rejected : [] });
     }
@@ -168,10 +179,17 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
       const forkFrom = typeof params.fork_from === "string" ? port.resolve(params.fork_from) : null;
       if (isFailure(forkFrom)) return forkFrom;
+      // a schema Ovis cannot hold, or one an agent that enforces it strictly cannot take, is refused as it is: never rewritten
+      if (params.json_schema !== undefined) {
+        const strict = port.structured?.(String(params.harness), params.wire)?.strict === true;
+        const problem = schemaProblem(params.json_schema) ?? (strict ? strictProblem(params.json_schema) : null);
+        if (problem) return fail("invalid_arguments", `json_schema at ${problem.path} needs ${problem.needs}.`, "Change the schema as the details say, then create the thread again.", { path: problem.path, needs: problem.needs });
+      }
       const r = await port.exec("open", {
         harness: params.harness,
         ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && !settings && { task: params.prompt }),
         ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }), ...(forkFrom !== null && { fork_from: forkFrom }),
+        ...(params.json_schema !== undefined && { json_schema: params.json_schema }),
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
           : preset === "full-access" ? { mode: "write" } : ownMode && { permission_preset: preset },
@@ -232,7 +250,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const refusedWhy = typeof params.turn === "string" ? port.refusedQueued?.(session, params.turn) ?? null : null;
       if (refusedWhy !== null) {
-        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
+        const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...(child?.structured && { structured_error: "The message was never sent." }), ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
         return ok({ address: session, thread: threadView(session, null, null, child, turn), items: [], truncated: false, turn });
       }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });

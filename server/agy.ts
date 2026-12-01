@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { ConversationPart, ConversationTurn } from "../shared/protocol.ts";
+import { readAgyTask, type AgyTaskState } from "./agy-task-ledger.ts";
 import { imageType, MAX_IMAGE_BYTES } from "./codex-images.ts";
 import { ConversationReadPending } from "./conversation-shared.ts";
 import { readSqliteSnapshot, type SnapshotCache } from "./sqlite-snapshot.ts";
@@ -374,13 +375,21 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   const steps = path ? new Map(indexes.get(path)?.visible.map((step) => [step.index, step])) : undefined;
   let idle = false;
   let woken = false;
+  const tasks: AgyTaskState = { tasks: new Map() };
   type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
   let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; images: { media_type: string; ref: string }[]; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
+  // a tool-free answer is final only while Agy has done nothing after it: a later step, an empty one, or a wake not yet answered.
+  // A marked answer is pushed alone and every later append unmarks it first, so only a turn's last part can carry the mark.
+  const unmark = (turn: ConversationTurn | undefined): void => {
+    const last = turn?.role === "assistant" ? turn.parts.at(-1) : undefined;
+    if (last?.kind === "text" && last.phase === "final_answer") delete last.phase;
+  };
   const appendAssistant = (parts: ConversationPart[], ts: string | null, fromPlanner: boolean): void => {
     if (!parts.length) return;
     const previous = turns.at(-1);
     const opens = woken && fromPlanner;
     if (previous?.role === "assistant" && !opens) {
+      unmark(previous);
       previous.parts.push(...parts);
       if (!woken && (!idle || fromPlanner)) previous.end_ts = ts ?? undefined;
     } else {
@@ -417,9 +426,10 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     const value = entry(line);
-    if (value.status !== "DONE") continue;
     const content = typeof value.content === "string" ? value.content : "";
     const ts = typeof value.created_at === "string" ? value.created_at : null;
+    const card = readAgyTask(tasks, value);
+    if (value.status !== "DONE") continue;
     if (value.type === "GENERIC" && pendingBatch !== null) {
       pendingBatch.generics.push({ stepIndex: value.step_index as number, content, images: agyMediaImages(value, line, value.step_index as number), line, ts, step: steps?.get(value.step_index as number) });
       continue;
@@ -434,6 +444,12 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       continue;
     }
     if (value.type === "SYSTEM_MESSAGE") {
+      if (card !== null) {
+        const prev = turns.at(-1);
+        const existing = prev?.role === "user" && prev.parts.length === 1 && prev.parts[0]?.kind === "task_result" ? prev.parts[0] : null;
+        if (existing !== null) existing.tasks.push(card);
+        else turns.push({ role: "user", ts, parts: [{ kind: "task_result", tasks: [card] }] });
+      }
       // A background task, timer or subagent notification after a tool-free answer resumes the planner in a new turn.
       if (idle) { woken = true; idle = false; }
       continue;
@@ -442,6 +458,8 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     const parts: ConversationPart[] = [];
     const callParts: ToolPart[] = [];
     let malformedCall = false;
+    const completed = value.type === "PLANNER_RESPONSE"
+      && (!Array.isArray(value.tool_calls) || value.tool_calls.length === 0) && content.trim().length > 0;
     if (value.type === "GENERIC") {
       const images = agyMediaImages(value, line, value.step_index as number);
       if (!content && images.length === 0) continue;
@@ -451,7 +469,8 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       if (content) trimOutput(part, content, path && step ? outputRef(path, step) : `agy:${hash(line)}`);
       parts.push(part);
     } else {
-      if (content) parts.push({ kind: "text", text: content });
+      // the answer's own time dates the finish, so one without it proves none
+      if (content) parts.push({ kind: "text", text: content, ...(completed && ts !== null ? { phase: "final_answer" as const } : {}) });
       for (const call of Array.isArray(value.tool_calls) ? value.tool_calls : []) {
         const tool = record(call), input = record(tool.args);
         if (typeof tool.name !== "string") { malformedCall = true; continue; }
@@ -464,9 +483,12 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
         callParts.push(part);
       }
     }
-    if (!parts.length) continue;
+    if (!parts.length) {
+      if (value.type === "PLANNER_RESPONSE" && !woken) unmark(turns.at(-1));
+      continue;
+    }
     if (value.type === "PLANNER_RESPONSE") {
-      idle = (!Array.isArray(value.tool_calls) || value.tool_calls.length === 0) && content.trim().length > 0;
+      idle = completed;
       if (callParts.length > 0 && !malformedCall) {
         pendingBatch = { plannerIndex: value.step_index as number, calls: callParts, generics: [] };
       }
@@ -474,6 +496,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     appendAssistant(parts, ts, value.type === "PLANNER_RESPONSE");
   }
   flushBatch();
+  if (woken) unmark(turns.at(-1));
   return turns;
 }
 

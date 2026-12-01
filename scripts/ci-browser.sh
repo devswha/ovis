@@ -98,6 +98,7 @@ run_script scripts/external-link-tab-regression.ts
 run_script scripts/key-bar-customization-demo-regression.ts
 run_script scripts/key-bar-hold-repeat-regression.ts
 run_script scripts/key-bar-pinned-history-regression.ts
+run_script scripts/key-bar-input-paths-regression.ts
 run_script scripts/settings-pages-demo-regression.ts
 run_script scripts/settings-palette-search-demo-regression.ts
 run_script scripts/settings-rows-demo-regression.ts
@@ -199,6 +200,7 @@ run_script scripts/chat-tool-paths-demo-regression.ts
 run_script scripts/chat-list-markers-demo-regression.ts
 run_script scripts/chat-request-details-demo-regression.ts
 run_script scripts/chat-svg-figures-demo-regression.ts
+run_script scripts/chat-mermaid-remount-demo-regression.ts
 run_script scripts/chat-math-demo-regression.ts
 run_script scripts/terminal-paste-insert-demo-regression.ts
 run_script scripts/composer-fit-demo-regression.ts

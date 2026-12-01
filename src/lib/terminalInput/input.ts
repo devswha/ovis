@@ -93,7 +93,7 @@ export class TerminalInput {
   private _keyDownSeen = false;
   private _keyPressHandled = false;
   private _unprocessedDeadKey = false;
-  private _digitAwaitsKeyPress = false;
+  private _keyAwaitsKeyPress = false;
   private _textKey: { readonly text: string; readonly key: string; readonly event: KeyboardEvent } | undefined;
   /** The character keypress sent since this key went down: its insertion is already in the PTY. */
   private _keyPressText: string | undefined;
@@ -159,6 +159,10 @@ export class TerminalInput {
   }
 
   public finishComposition(): void { this._composition.finishReplacement(); }
+  public commitComposition(): void { this._composition.commitNow(); }
+  public flushCommits(): void { this._composition.flushCommits(); }
+  public unsentComposition(): string { return this._composition.unsentComposition(); }
+  public markCompositionSent(): void { this._composition.markCompositionSent(); }
 
   public setTextAreaViewportBounds(bounds: TextAreaViewportBounds | undefined): void {
     this._composition.setInputViewport(bounds);
@@ -192,7 +196,7 @@ export class TerminalInput {
   public reset(): void {
     this._composition.reset();
     this._textKey = undefined;
-    this._digitAwaitsKeyPress = false;
+    this._keyAwaitsKeyPress = false;
     this._keyDownSeen = false;
     this._unprocessedDeadKey = false;
   }
@@ -245,7 +249,7 @@ export class TerminalInput {
     }, { signal });
     textarea.addEventListener("blur", () => {
       this._sendTextKey();
-      this._digitAwaitsKeyPress = false;
+      this._keyAwaitsKeyPress = false;
       this._composition.finishReplacement();
       textarea.value = "";
       if (this.host.modes().sendFocus) this.triggerData(C0.ESC + "[O");
@@ -255,7 +259,7 @@ export class TerminalInput {
     textarea.addEventListener("keyup", (ev) => this._keyUp(ev), capture);
     textarea.addEventListener("keydown", (ev) => this._keyDown(ev), capture);
     textarea.addEventListener("keypress", (ev) => this._keyPress(ev), capture);
-    textarea.addEventListener("compositionstart", () => this._composition.compositionstart(), { signal });
+    textarea.addEventListener("compositionstart", () => this._composition.compositionstart(true), { signal });
     textarea.addEventListener("compositionupdate", (ev) => this._composition.compositionupdate(ev), { signal });
     textarea.addEventListener("compositionend", () => this._composition.compositionend(), { signal });
     textarea.addEventListener("beforeinput", (ev: InputEvent) => {
@@ -277,10 +281,12 @@ export class TerminalInput {
     textarea.addEventListener("paste", onPaste, { signal });
     element.addEventListener("paste", onPaste, { signal });
 
-    const rightClick = (ev: MouseEvent) => rightClickHandler(ev, textarea, screen,
-      () => this.host.selectionText?.() ?? "", (event) => {
+    const rightClick = (ev: MouseEvent) => {
+      rightClickHandler(ev, textarea, screen, () => this.host.selectionText?.() ?? "", (event) => {
         if (this.host.rightClickSelectsWord ?? this.platform.isMac) this.host.selectWordAt?.(event);
       });
+      this._composition.stageSelection();
+    };
     if (this.platform.isFirefox) {
       element.addEventListener("mousedown", (ev) => { if (ev.button === 2) rightClick(ev); }, { signal });
     } else {
@@ -299,8 +305,10 @@ export class TerminalInput {
   private _keyDown(event: KeyboardEvent): boolean | undefined {
     this._sendTextKey();
     this._keyDownHandled = false;
+    // the keypress of the key before (its keyup may come after this keydown) handled nothing of this one
+    this._keyPressHandled = false;
     this._keyDownSeen = true;
-    this._digitAwaitsKeyPress = false;
+    this._keyAwaitsKeyPress = false;
     this._keyPressText = undefined;
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(event) === false) {
@@ -359,11 +367,14 @@ export class TerminalInput {
       }
     }
 
-    // A Linux input method without in-app preedit picks a candidate with a digit key: the keydown
-    // names the digit, and the keypress and input that follow carry the candidate (xterm.js #6036).
-    // Send the digit from those events, as Space already is.
-    if (this.platform.isLinux && !this.host.screenReaderMode?.() && event.key && !event.ctrlKey && !event.altKey && !event.metaKey && /^[0-9]$/.test(event.key)) {
-      this._digitAwaitsKeyPress = true;
+    // An input method can put another character in for a key without composing it: the keydown names
+    // the key's own character, and the keypress and input that follow carry the input method's. A
+    // Chinese one's full-width punctuation does so (macOS Pinyin's second " keeps key " and keyCode
+    // 222, its keypress and insertion are ”; #5122), and a Linux one without in-app preedit picks a
+    // candidate with a digit key (xterm.js #6036). Send such a key from those events, as Space already is.
+    if (!this.host.screenReaderMode?.() && result.key === event.key && !event.ctrlKey && !event.altKey && !event.metaKey
+      && (/^[^a-z0-9]$/i.test(event.key) || this.platform.isLinux && /^[0-9]$/.test(event.key))) {
+      this._keyAwaitsKeyPress = true;
       return true;
     }
 
@@ -419,7 +430,7 @@ export class TerminalInput {
   private _keyUp(ev: KeyboardEvent): void {
     this._sendTextKey();
     this._keyDownSeen = false;
-    this._digitAwaitsKeyPress = false;
+    this._keyAwaitsKeyPress = false;
     this._composition.keyup(ev);
 
     if (this._customKeyEventHandler && this._customKeyEventHandler(ev) === false) {
@@ -490,6 +501,9 @@ export class TerminalInput {
 
     this.keyEvent.fire({ key, domEvent: ev });
     this.triggerData(key, true);
+    // A key held back from keydown leaves the textarea as its keydown would have: no insertion, so an
+    // input method that reads or replaces the field finds no text the pty already holds.
+    if (this._keyAwaitsKeyPress) this.cancel(ev, true);
 
     this._keyPressHandled = true;
     this._keyPressText = key;
@@ -526,7 +540,7 @@ export class TerminalInput {
     // Only support emoji IMEs when screen reader mode is disabled as the event must bubble up to
     // support reading out character input which can doubling up input characters
     // Based on these event traces: https://github.com/xtermjs/xterm.js/issues/3679
-    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._keyDownSeen || this._digitAwaitsKeyPress || this._composition.takeCommitInsert(ev)) && !this.host.screenReaderMode?.()) {
+    if (ev.data && ev.inputType === 'insertText' && (!ev.composed || !this._keyDownSeen || this._keyAwaitsKeyPress || this._composition.takeCommitInsert(ev)) && !this.host.screenReaderMode?.()) {
       if (this._keyPressHandled) {
         return false;
       }

@@ -303,6 +303,34 @@ it("starts a new assistant turn when a SYSTEM_MESSAGE wakes the planner after a 
   ]);
 });
 
+it("renders completed agy background commands and subagents as task_result cards", () => {
+  const sid = "8bdcc0e6-168b-4e00-9cd7-11e6fc25a662";
+  const sub = "11111111-1111-4111-8111-111111111111";
+  const step = (step_index: number, type: string, created_at: string, content = "", extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ step_index, type, status: "DONE", created_at, content, ...extra });
+  const turns = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-09T11:00:00Z", "Run checks"),
+    step(1, "PLANNER_RESPONSE", "2026-11-09T11:00:01Z", "", { tool_calls: [
+      { name: "run_command", args: { CommandLine: "bun test" } },
+      { name: "invoke_subagent", args: { Role: "Audit Docs", TypeName: "research", Model: "flash_lite" } },
+    ] }),
+    step(2, "GENERIC", "2026-11-09T11:00:02Z", `Tool is running as a background task with task id: ${sid}/task-2\nTask Description: bun test`, { status: "RUNNING" }),
+    step(3, "GENERIC", "2026-11-09T11:00:03Z", `Created the following subagent:\n{\n  "conversationId": "${sub}"\n}`),
+    step(4, "PLANNER_RESPONSE", "2026-11-09T11:00:04Z", "Waiting for both."),
+    step(5, "SYSTEM_MESSAGE", "2026-11-09T11:00:12Z", `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-09T11:00:12Z sender=${sid}/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id "${sid}/task-2" finished with result:\nCommand exited with code 0.\n\nCommand output:\nAll passed\n</SYSTEM_MESSAGE>`),
+    step(6, "SYSTEM_MESSAGE", "2026-11-09T11:00:18Z", `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-09T11:00:18Z sender=system priority=MESSAGE_PRIORITY_HIGH content=Subagent ${sub} has gone idle. This was the subagent's most recent response: Docs look clean.\n</SYSTEM_MESSAGE>`),
+    step(7, "PLANNER_RESPONSE", "2026-11-09T11:00:20Z", "Both finished cleanly."),
+  ].join("\n"));
+  const cardTurn = turns.find((turn) => turn.parts.some((part) => part.kind === "task_result"));
+  expect(cardTurn?.parts).toEqual([{
+    kind: "task_result",
+    tasks: [
+      { id: `${sid}/task-2`, title: "bun test", agent: "command", model: null, status: "completed", duration_ms: 10_000, turns: null, tool_calls: null, tokens: null, result: "Command exited with code 0.\n\nCommand output:\nAll passed" },
+      { id: sub, title: "Audit Docs", agent: "research", model: "flash_lite", status: "completed", duration_ms: 15_000, turns: null, tool_calls: null, tokens: null, result: "Docs look clean." },
+    ],
+  }]);
+});
+
 it("summarizes ask_question and Path-based file tool calls", () => {
   const turns = parseAgyTranscript(JSON.stringify({
     step_index: 1,
@@ -366,6 +394,67 @@ it("pairs consecutive GENERIC results onto matching planner tool calls without e
     ["run_command", "ls", ""],
     ["Tool output", "Step 3", "not step 2"],
   ]);
+});
+
+it("marks only a turn's settled tool-free planner reply as final_answer", () => {
+  const step = (step_index: number, type: string, created_at: string | undefined, content = "", extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ step_index, type, status: "DONE", created_at, content, ...extra });
+  const textPhases = (turn: ReturnType<typeof parseAgyTranscript>[number] | undefined) =>
+    turn?.parts.filter((part): part is Extract<typeof part, { kind: "text" }> => part.kind === "text").map((part) => [part.text, part.phase]);
+
+  const completed = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "check status"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Checking.", { tool_calls: [{ name: "run_command", args: { CommandLine: "git status" } }] }),
+    step(2, "GENERIC", "2026-11-22T10:00:03Z", "clean"),
+    step(3, "PLANNER_RESPONSE", "2026-11-22T10:00:05Z", "   "),
+    step(4, "PLANNER_RESPONSE", "2026-11-22T10:00:06Z", "First draft."),
+    step(5, "PLANNER_RESPONSE", "2026-11-22T10:00:08Z", "Clean working tree."),
+  ].join("\n"));
+  expect(textPhases(completed[1])).toEqual([
+    ["Checking.", undefined],
+    ["   ", undefined],
+    ["First draft.", undefined],
+    ["Clean working tree.", "final_answer"],
+  ]);
+
+  const continuedByGeneric = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "run job"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Waiting."),
+    step(2, "SYSTEM_MESSAGE", "2026-11-22T10:00:05Z", "<SYSTEM_MESSAGE>note</SYSTEM_MESSAGE>"),
+    step(3, "GENERIC", "2026-11-22T10:00:06Z", "late tool output"),
+  ].join("\n"));
+  expect(textPhases(continuedByGeneric[1])).toEqual([["Waiting.", undefined]]);
+
+  const woken = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "run background job"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Started; waiting."),
+    step(2, "SYSTEM_MESSAGE", "2026-11-22T10:01:00Z", "<SYSTEM_MESSAGE>finished</SYSTEM_MESSAGE>"),
+    step(3, "PLANNER_RESPONSE", "2026-11-22T10:01:02Z", "Reading log.", { tool_calls: [{ name: "read_file", args: { Path: "/tmp/job.log" } }] }),
+  ].join("\n"));
+  expect(textPhases(woken[1])).toEqual([["Started; waiting.", "final_answer"]]);
+  expect(textPhases(woken[2])).toEqual([["Reading log.", undefined]]);
+
+  // Agy works on after an empty step (its status says working), and after a wake it has not answered yet
+  const emptied = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "check it"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Draft."),
+    step(2, "PLANNER_RESPONSE", "2026-11-22T10:00:03Z", ""),
+  ].join("\n"));
+  expect(textPhases(emptied[1])).toEqual([["Draft.", undefined]]);
+  const waking = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "set a timer"),
+    step(1, "PLANNER_RESPONSE", "2026-11-22T10:00:02Z", "Timer set."),
+    step(2, "SYSTEM_MESSAGE", "2026-11-22T10:01:00Z", "<SYSTEM_MESSAGE>\n[Message] sender=session/task-1 content=Timer expired\n</SYSTEM_MESSAGE>"),
+  ].join("\n"));
+  expect(waking.map((turn) => turn.role)).toEqual(["user", "assistant"]);
+  expect(textPhases(waking[1])).toEqual([["Timer set.", undefined]]);
+
+  // a finish is dated by its answer's own time, so an answer without one proves none
+  const undated = parseAgyTranscript([
+    step(0, "USER_INPUT", "2026-11-22T10:00:00Z", "check status"),
+    step(1, "PLANNER_RESPONSE", undefined, "Clean working tree."),
+  ].join("\n"));
+  expect(textPhases(undated[1])).toEqual([["Clean working tree.", undefined]]);
 });
 
 it("extracts model and effort from USER_SETTINGS_CHANGE and PLANNER_RESPONSE, ignores spoofed user prose, and reverts on DB rewind", async () => {

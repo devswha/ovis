@@ -1418,6 +1418,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Bordered `--radius-lg` surface with `--shadow-pop`; rows use `--control-h`, `--radius-md`, icon,
   ellipsized main label and optional hint.
 - Hover or `aria-selected` uses `--bg-hover`. Headings are dim uppercase micro labels.
+- Layout: a row menu's bottom sheet (`<=640px`) - a head of any length over the actions and a
+  Cancel that must stay in reach -> `scroll-body-shell`
+  (<https://github.com/changeroa/StyleGallery/blob/main/patterns/viewport-shell/scroll-body-shell.md>);
+  scroll owner: `.row-sheet-items` for the actions, and `.row-sheet-head` for a head past three
+  tenths of the screen; the grip and Cancel scroll with neither; anti-patterns: a head that grows
+  until the actions have no room, a box that scrolls inside the head, a Cancel that scrolls away
+  with the actions.
 - The sidebar's row menu (`.row-menu`) is a `.menu` drawn through a portal at fixed coordinates,
   under its `⋯` with right edges aligned, above it when the screen ends first, and over the drawer.
   Both the button and right-click offer the same native workspace actions: Rename workspace,
@@ -1428,9 +1435,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   a grip, the row's name and place, 48px rows and a Cancel button; Tab stays among them. A row
   whose agent waits says what it waits for on a line of its own under the place
   (`.row-sheet-alert`, `--status-blocked`, `--fs-sm`, wrapped and whole): a one-line row has no
-  room for it, and the sheet is where a thumb reads it without opening the pane. The words are
-  the agent's own, of any length: past a fifth of the screen they scroll in their own box, so the
-  name, the actions and Cancel stay in reach. The popover a
+  room for it, and the sheet is where a thumb reads it without opening the pane. The head's
+  words are not the app's (a name, a path, the agent's reason, a plugin's tokens) and can be of
+  any length: past three tenths of the screen, of what a keyboard leaves of it (`--app-height`),
+  the head (`.row-sheet-head`) scrolls as one box from the name down, over a `--space-3` gap
+  that stays, so the actions and Cancel stay in reach on the shortest phone (#3439). Nothing in
+  the head scrolls by itself: a box that scrolls inside one that scrolls leaves a thumb two
+  things to move. While the head scrolls, a keyboard reaches the rest of its words: it is a
+  region named by the sheet's title (`role="region"`) and a stop of Tab, before the first
+  action, with the rows' focus ring, and its own keys scroll it. The sheet still opens with the
+  focus on its first action, and a head that fits is no stop at all. The popover a
   wider screen opens says it too, under its header (`.row-menu-alert`, `--fs-meta`, wrapped and
   whole): a touch screen too wide for the sheet has no tooltip either. There it is the menu's
   description (`aria-describedby`): a screen reader inside a menu reads the items alone. The
@@ -1828,7 +1842,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   carries no rule's operands. Another Ovis server reading this PC with its bridge token gets the
   snapshots whole and applies its own rows. The values are text, never markup; a blank
   or missing token draws nothing; the row's tooltip, and a phone's ⋯ sheet under its place
-  (`.row-sheet-detail`, wrapped, scrolling past a third of the screen so the actions stay in
+  (`.row-sheet-detail`, wrapped, scrolling with the sheet's head so the actions stay in
   reach, and following the row while open), say each whole. A PC that is away draws none, as it draws no
   state. A plugin's line for the agent (`display_agent`) leads the place, as before, where it says
   more than the mark and the title; it changes live like the tokens.
@@ -1888,6 +1902,18 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   It changes only the Agents list; herdr's order and the workspace rows stay as they are.
   A raw counter rollback clears synthetic recency even on older bridges without an epoch.
   This ordering correction never changes finish identities or read records.
+- **Waiting first** on One line rows folds the families that rest (idle or finished) under a
+  **+N resting** line, after the ones that wait or work, with the selected agent in sight through
+  it. While the pointer, the keyboard focus or a touch that just ended is in the list, the rows
+  keep the order and the side of the line they were drawn on, so no row moves under a hand; what
+  the reader does (the filter, the fold, a selection, a pin) draws them anew at once. One change
+  does not wait for the hand to leave: an agent that starts to wait for the reader shows through
+  the closed line in the place it holds, as the selected one does, and moves up with the rest
+  when the hold ends (#3439). The line counts the rows under it that do not wait, and is not
+  drawn when none is left; a keyboard focus it held then goes to the row that took its place
+  (else to the Agents head), since no blur tells of a control that is gone and the list would
+  stay held after the focus had left it. It is the rule the helpers' fold keeps (below): a row
+  that needs the reader is never folded out of sight.
 - Screen readers can browse the named status badges and the transcript without their DOM changes
   speaking. Following T3 Code, separate polite regions announce completed replies in the open chat
   and transitions to input needed or done in other panes, with the agent and workspace named.
@@ -2090,9 +2116,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   needs a successful fresh read for the displayed finish and a loaded timeline, not just cached
   turns or a loading/error placeholder. Any agent's DONE can precede its transcript flush.
   The newest real assistant turn must end in native `final_answer` evidence: Claude `end_turn`,
-  Codex `final_answer`, Pi/OMP/OmO/GJC `stopReason: stop`, OpenCode `finish: stop`, or Grok
-  `turn_completed`. Devin, Hermes and Agy adapters do not currently supply that proof, so their
-  chats keep the dot; Terminal can acknowledge actual output. Only informational/local-command
+  Codex `final_answer`, Pi/OMP/OmO/GJC `stopReason: stop`, OpenCode `finish: stop`, Grok
+  `turn_completed`, or Agy's dated tool-free planner reply with no step, empty step or unanswered
+  wake after it (the step its status ends the turn on). Devin and Hermes adapters do not currently
+  supply that proof, so their chats keep the dot; Terminal can acknowledge actual output. Only informational/local-command
   notices are skipped after an answer, not real user messages or runtime wakes.
   A completed answer is bound to a finish within its PC/pane/epoch. A later finish must have
   a different completed-answer identity with a later native completion timestamp, not just
@@ -4388,7 +4415,25 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   focus, no hover or pressed state, no pointer cursor and no chevron; the ring inside it is the
   one thing a keyboard reaches on desktop (`tabindex="0"`; while its focus is visible its number
   stands in a tooltip above it, `--bg-elevated` on `--border-strong`, which no box around it
-  clips); mobile keeps the ring inert and out of the tab order. The `title` of the model is the id as received, and the level's is its
+  clips). A touch screen has no hover and no such focus to read the number by, so where the
+  composer is `mobile` (a coarse pointer, or a window `640px` wide or less) the ring is a `button`
+  named by its number (its hidden text alone, by `aria-labelledby`: the drawn tooltip is not read
+  into the name a second time; `ContextRing`, `ComposerContextRing.tsx`, #5020). A press shows the
+  same tooltip; a second press, a press outside it, Escape, typing in the message box or the focus
+  arriving on another control takes it away. A press outside does nothing else: the click it ends
+  in goes no further, so Send or a key of the phone's key row under it does not act. The press on
+  the ring leaves the focus where it is, so a phone's keyboard stays up. Escape goes no further, nor
+  do its repeats while the key is held (in the message box each would also stop the agent's turn),
+  unless a dialog came up over the app, which keeps its own Escape. The button is drawn no larger than the ring: its
+  hit area is `--touch-target` tall under a finger and `--pointer-target` under a mouse, and as wide
+  as nothing else answers, from the model before it to Send's own area after it. This tooltip is the
+  card's to place, not the ring's: it stands over the ring's row from the card's end, on one line
+  where the card has the room and wrapped where it has not (a large Interface font size: between
+  its words, into centered lines of a like length, the dot ending a line and never starting one),
+  so it never leaves a `320px` screen and no box of the row clips it. Under the pointer, pressed or open the ring takes `--text-strong`; a
+  ring with little left keeps `--status-blocked`. The Codex and Claude Code status lines print this
+  percentage in words; the composer's row keeps the ring alone, so here the number is one press
+  away, as it is one focus away on a desktop. The `title` of the model is the id as received, and the level's is its
   sentence; behind a name the id is also repeated as `.visually-hidden` text, since a touch
   cannot reach a title. A pane that names no model draws no pill: the mark and the ring stand
   alone, with a dim `Model —` and the level between them if the pane records only a level.
@@ -4549,7 +4594,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The title names the account and reset times. A limit another tool recorded is underlined dotted, as
   its chip's bar is, and its title names that tool and when, whatever the state of this PC's own
   sign-in of the account; a stale record is left out like a failed limit. This is not active-account detection. Mobile and
-  remote panes omit it. The context ring only shows: its number is in the tooltip, and a press does nothing.
+  remote panes omit it. The context ring draws no number: it is in the tooltip, which a keyboard's
+  focus shows on a desktop, where a press does nothing, and a press shows on a touch screen (above).
 - Working Send on a supporting bridge adds a pending message above the input card, before the
   prompt dock. `PendingMessages` uses the chat's column and user-bubble surface (`--bubble-bg`,
   `--bubble-edge`): plain
@@ -5320,24 +5366,47 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   but keeps the native select and OS picker rather than a custom popup. The decorative arrow
   passes clicks through; forced-colors mode restores the native indicator.
 - Terminal keeps Key bar as a compact description and Edit key bar button. That button opens
-  a detail screen in the same dialog with its own scroll body and a Back to settings control.
-  Back or Escape returns to the Terminal page's scroll position and focuses Edit key bar;
-  closing the dialog resets it for the next open. The detail lists the terminal keys
-  in their display order. Every key can be
-  removed or moved with up/down buttons; those controls keep `--touch-target` hit areas on phones.
-  A leading Lucide grip gives pointer and touch users a shorter path: press to drag, with an
-  insertion line before or after the target row and a raised fill on the source. Only the grip
-  owns the gesture; swiping the row still scrolls. Holding it at the detail body's edge scrolls
-  that body. Release saves once; Escape or pointer cancellation leaves the order untouched.
-  Like [T3 Code's Arrange threads](https://github.com/pingdotgg/t3code/blob/main/docs/user/thread-sidebar.md#pin-and-reorder-threads),
-  the handle supplements Move up/down rather than replacing the no-drag path. This uses the
-  sidebar's existing hit-testing and edge scrolling, with an insertion line instead of animated
-  gaps. The up/down controls remain the keyboard and screen-reader path; the grip is decorative
-  to assistive technology. No transition is added.
-  Add key offers the supported key catalog, and Ctrl/Alt/Shift toggles add or remove held-modifier
-  buttons. Custom combination chooses one key or printable character plus modifiers, with its cap
+  a detail screen in the same dialog with a Back to settings control. Back or Escape returns to
+  the Terminal page's scroll position and focuses Edit key bar; closing the dialog resets it for
+  the next open. The detail (`KeyBarEditor`) is a palette over a phone. The palette scrolls; the
+  phone's lower end stays at the bottom at a phone's own width (`390px`, the whole sheet on a
+  phone): a strip of terminal, then the real `KeyBar` with this device's layout, so what is
+  arranged is what the terminal draws: on a touch screen with its Input line switch, Paste and
+  keyboard control (and the mic where dictation is on), on a desktop the keys alone. Its keys type
+  nothing there: a press picks a key.
+  The palette has three groups: **Basic keys**, **Function keys** (the three panel keys by name,
+  then the rest of the key catalog) and **My keys** (the person's own, each with a delete button,
+  then **New key**, which opens the form for a text key or a combination in place). A palette key
+  that is on the bar is filled (`--accent-tint`, `aria-pressed`); a tap puts it at the bar's end
+  or takes it off.
+  A key is picked up by holding it (`HOLD_MS`, with a short buzz where the device has one) or,
+  with a mouse, by dragging; a swipe still scrolls the palette and the bar's row. The bar in the
+  phone is a phone's bar under a mouse too: while its row runs past its end, a sideways mouse drag
+  over its keys scrolls it as a swipe does (the release picks no key), a wheel turns it sideways,
+  and a key is lifted by holding still or by pulling it up out of the row. The lifted key
+  follows the pointer as a raised copy, and the bar's keys step aside to show where it lands (a
+  `--dur-base` transform, none under reduced motion); held at an end of the row, the row scrolls.
+  A key passes a neighbour when the middle of its cap passes the middle of that neighbour's place,
+  so a key held and let go where it was stays there, and the slot saved is the slot shown.
+  Dropped on the bar it is added or moved there. A bar key let go off the bar is taken off, and
+  while one is up the terminal strip says so (**Drop here to take it off the bar**, in
+  `--danger-tint` once the pointer has left the bar). Release saves once; Escape or a cancelled
+  touch leaves the bar as it was, and while a key is up the keyboard edits nothing. The mic, the keyboard control, the Input line switch, Paste and
+  Attach are not keys of the bar: they cannot be lifted, and a press says why in the status line.
+  No drag is required. The palette's taps add and remove; a picked key gets **Move left**, **Move
+  right** and **Remove** beside its cap and place (`^C · 3/12`); with a keyboard the bar is one
+  tab stop, where the arrow keys choose a key, Shift with an arrow moves it and Delete takes it
+  off. **Undo** steps back through the visit's own changes (20 at most). A tab still open draws
+  the bar another tab arranged (the settings provider takes the key bar's storage changes up
+  without saving them), an edit here is made on the bar storage holds, and a change of the bar
+  from anywhere else ends what Undo can take back. **Restore defaults** returns the Basic row,
+  keeping the bar that was there as the Custom one.
+  None of the coding-agent apps this file compares against has a key bar to arrange, so the
+  gesture is the phone's own: a home screen's hold, drag and drop into the dock, under a palette
+  of what can be added, as a system's customize-toolbar sheet lays it out.
+  New key's combination chooses one key or printable character plus modifiers, with its cap
   previewed before Add. Saved combinations send exactly those modifiers; ordinary keys inherit the
-  held modifiers. Restore defaults returns the original row. The keyboard mode control stays first.
+  held modifiers. The keyboard mode control stays first.
 - A font family is a text field saved when it is left, on Enter or when the dialog closes, not
   per keystroke.
 - PCs & devices follows WhatsApp's **Linked devices**: the account on top, then one list of
@@ -5989,15 +6058,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   terminal key and register exact combinations. Removing a held modifier clears it immediately.
   A deliberately empty row retains only the Input line switch, Paste and the keyboard control on a
   touch screen.
-- The editor's **Panel keys** add two keys that open a panel over the bar, beside the key, instead
+- Three of the editor's **Function keys** open a panel over the bar, beside the key, instead
   of typing (`KeyPanel`, fixed in `document.body` so the scrolling row cannot clip it): **Arrow
   pad** (`Move`), thumb-sized arrows round Enter, with Backspace and Clear line (Ctrl+U) above
   the sides and ^C below on the left, and **Quick replies** (`TextQuote`), Chat's saved replies sent as
   a terminal line. A press outside the panel or its key, or Escape, closes it. **Then another key**
-  in Custom combination chains up to four keys into one key that sends them in order (Ctrl+B,
-  then T), for a multiplexer's prefix.
+  in New key's Custom combination chains up to four keys into one key that sends them in order
+  (Ctrl+B, then T), for a multiplexer's prefix.
 - A third panel key, **History** (`History`), is in both fixed layouts (a bar stored before it
-  that is exactly Lean or All keys gets it once, `withHistoryKey`; one saved without it stays so).
+  that is exactly Lean or Basic gets it once, `withHistoryKey`; one saved without it stays so).
   It lists what was sent to this PC's terminals from this device, newest first (`sentHistory.ts`):
   input-line sends (a quick reply and a text key's line too) and lines typed straight into the
   terminal and ended with Enter, followed as they are typed and let go when an arrow, Tab, Escape
@@ -6015,11 +6084,26 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   line, no control characters, typed in, with **Press Enter after it** sending it as a line), and
   an optional **Key name** (16 characters) for a text key, a combination or a sequence, drawn on
   its cap (`.key-label`, ending in an ellipsis past `9rem`) while its accessible name says what it
-  sends.
+  sends. A key of the person's own stays in **My keys** when it leaves the bar (`keyBarOwnKeys`,
+  this device only, under its own key `ovis:key-bar-own`, which a build from before it never
+  writes) until its delete button removes it, from the bar and from a custom bar set aside too.
+  My keys hold 64; past that New key makes none and says so, and a key of the person's own that
+  they have no room to keep stays on the bar (Remove and Restore defaults say why) rather than
+  push an older one out. Restore defaults keeps the keys of the custom bar it replaces as well,
+  so none is left held nowhere. A key made while the bar is full is kept in My keys. The status
+  line speaks of the bar as storage holds it, and stops once a change from elsewhere made room.
+  On a touch screen a Custom bar adds **Bar style** under My keys: two keys, each with the bar in
+  small beside its name, **Lean** (the rounded row floating over the keyboard) and **Basic** (the
+  bar across the screen). The choice is `keyBarCustomStyle` (this device only, `ovis:key-bar-
+  custom-style`, Basic until chosen) and `keyBarFloats` reads it for the terminal, the editor and
+  the Terminal page's preview alike. A bar edited out of Lean or Basic starts in that layout's
+  style, so an edit never changes how the bar looks. A floating Custom bar keeps Paste beside its
+  Input line switch at the row's start (Lean, which has no switch there, keeps Paste at its end),
+  so Paste's note shows where the tap was.
 - Settings → Terminal → **Key bar layout** offers three cards, each with its keys drawn as tiny
-  caps: **Lean**, **All keys** (the default row
+  caps: **Lean**, **Basic** (the default row
   above, still the default) and **Custom** (whatever the editor holds; any edit there makes the bar
-  Custom). Choosing Lean or All keys keeps a custom bar aside (`keyBarCustomItems`) and Custom
+  Custom). Choosing Lean or Basic keeps a custom bar aside (`keyBarCustomItems`) and Custom
   brings it back; with none kept, Custom opens the editor.
 - **Lean** draws the bar as one rounded row floating over the keyboard (`.key-bar.is-floating`:
   `--radius-pill`, `--bg-elevated`, `--shadow-pop`, `--space-2` from the screen's sides), its
@@ -6047,7 +6131,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   recording pill above it is never clipped by the scroller.
 - On a touch screen the row starts with controls that are not keys: the **Input line** switch
   (`TextCursorInput`, the input line's own glyph, `aria-pressed` while the input line is on) and **Paste** (below). Lean and
-  All keys show the switch only while the input line is on, to put it away: typing straight into
+  Basic show the switch only while the input line is on, to put it away: typing straight into
   the terminal keeps Korean and Japanese composition, and Settings → Terminal input mode and Chat
   keep the line reachable. Their Paste, with typing going straight in, reads the clipboard in the
   tap and opens the input line with it (Lean's below). A Custom bar keeps the switch. Pinned at

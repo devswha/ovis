@@ -18,11 +18,12 @@ import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
 import { paneConversation } from "../conversation.ts";
-import { harnessPresets, type HarnessCommand } from "./harnesses.ts";
+import { harnessPresets, personOnlyLaunch, resolveHarness, type HarnessCommand } from "./harnesses.ts";
 import { PANE_RUN, PEER_RUN, RunStore, type Run } from "./runs.ts";
 import { cardShows, crossPcCards, type Card, type CardAsk, type CrossPcCards } from "./cards.ts";
 import { RemoteDriver } from "./drivers/remote.ts";
-import { terminalWire } from "../../shared/agent-descriptions.ts";
+import { personOnly, terminalWire } from "../../shared/agent-descriptions.ts";
+import { schemaPrompt, schemaProblem, strictProblem, structuredOutcome } from "./json-schema.ts";
 import { pcServerId } from "../../shared/machines.ts";
 import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
 import { validArgs } from "./guards.ts";
@@ -32,7 +33,7 @@ import { provePane, socketPeer, stillIn, type PaneReader } from "./pane-proof.ts
 import { OVIS_AGENT_LAUNCH_LABEL } from "./launch.ts";
 import { AcpDriver } from "./drivers/acp.ts";
 import { NativeFapDriver } from "./drivers/fap.ts";
-import { loadFapSpecs } from "./fap-specs.ts";
+import { loadFapSpecs, nativeSpec } from "./fap-specs.ts";
 import { hcFapCore, type FapCore } from "./drivers/core.ts";
 import { ModelChangeFailed, type ModelControl, type Refusal, type SessionDriver } from "./drivers/driver.ts";
 import { paneModelControl } from "../pane-model.ts";
@@ -261,6 +262,14 @@ export class AgentToolHub {
     }
     return drivers.find(driver => driver.opens(kind)) ?? refuse("start_failed", "This harness has no supported ACP adapter.");
   }
+  /**
+   * An agent's call to drive what only a person may prompt, refused with the reason: an agent whose description says so,
+   * or a launch here whose program is that agent's under another name (personOnlyLaunch).
+   */
+  private personOnlyRefusal(kind: string): Refusal | null {
+    const why = personOnlyLaunch(kind, (this.options.resolve ?? resolveHarness)(kind), nativeSpec(kind, this.options.specsDir)?.command[0]);
+    return why && refuse("person_only", `${why.reason} See ${why.see}`);
+  }
   /** A lead agent now (FAP design 11.0): a depth-0 run of this PC while the person has Lead agents on. */
   private isLead(run: { depth: number; started_by?: string | null; harness?: string }): boolean {
     const setting = this.setting;
@@ -445,6 +454,9 @@ export class AgentToolHub {
     const session = String(args.session ?? "");
     if (verb === "open") {
       const localSpec = !call.legacy && (args.on === undefined || args.on === "local") && (args.wire === undefined || args.wire === "fap");
+      // whatever the grant says, on this PC or another: an agent only a person may prompt is never an agent's child
+      const barred = this.personOnlyRefusal(String(args.harness));
+      if (barred) return barred;
       if (run.depth < this.setting.depth && !this.granted(String(args.harness), localSpec && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
@@ -460,6 +472,13 @@ export class AgentToolHub {
       // (nor read-only for an agent that runs every action without asking: it has no mode that asks)
       if (!isRefusal(driver) && driver.wire !== "fap" && driver.wire !== "terminal" && args.permission_preset !== undefined
         && (args.permission_preset !== "read-only" || UNASKED_HARNESSES.includes(String(args.harness)))) return refuse("unsupported", "This wire holds no permission preset: name wire terminal.");
+      // a schema is checked before anything starts: one Ovis cannot hold, or one an agent that enforces it strictly cannot take
+      // another PC's run opens here with its own PC's card, which shows no schema
+      if (args.json_schema !== undefined && run.harness === PEER_RUN) return refuse("unsupported", "A json_schema is for children on the caller's own PC.");
+      if (!isRefusal(driver) && args.json_schema !== undefined) {
+        const problem = schemaProblem(args.json_schema) ?? (this.structuredOn(String(args.harness), driver).strict ? strictProblem(args.json_schema) : null);
+        if (problem) return refuse("bad_request", `json_schema at ${problem.path} needs ${problem.needs}.`);
+      }
       if (!isRefusal(driver) && driver.wire === "acp" && args.place !== undefined && !(isRecord(args.place) && args.place.in === "parent")) {
         return refuse("unsupported", "An ACP child shows under its parent's tab; it cannot be placed elsewhere.");
       }
@@ -475,7 +494,7 @@ export class AgentToolHub {
       const waiting = await this.wait(run, row, turnId, Math.min(Number(args.wait_s), remaining), signal);
       if (!allowed()) return deny();
       if (!("state" in waiting) || !isRecord(waiting.state)) return waiting;
-      const result = waiting.state.state === "done" ? await this.driverOf(row).result(row, turnId) : null;
+      const result = waiting.state.state === "done" ? await this.resultOf(row, turnId) : null;
       if (!allowed()) return deny();
       const payload = result && "kind" in result && result.kind === "result" ? (({ contract: _contract, kind: _kind, session: _session, ...body }) => body)(result as Record<string, unknown>) : null;
       return { ...started, state: waiting.state, ...(payload && { result: payload }) };
@@ -488,6 +507,9 @@ export class AgentToolHub {
     // a claim waits in the current owner's queue: what that owner already asked runs first, and nothing it asks after
     if (verb === "claim") return this.serial(row.starter, async () => allowed() ? this.claim(run, row, String(args.secret)) : deny());
     if (row.starter !== run.id) return refuse("not_owner", "Not your child.");
+    // a child opened before its agent became a person's only takes no more tasks or settings; it can still be read and closed
+    const barred = verb === "send" || verb === "model" && (args.model !== undefined || args.effort !== undefined) ? this.personOnlyRefusal(row.harness) : null;
+    if (barred) return barred;
     // still this run's own child: checked again after every wait, since a restarted lead may claim it meanwhile
     const mine = () => !!allowed() && this.ledger.children.get(session) === row && row.starter === run.id;
     // a lane's reports stay readable after it ended, until its lead closes it (FAP design 11.9)
@@ -506,7 +528,7 @@ export class AgentToolHub {
         if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
         if (args.what === "state" || !("state" in waited)) return waited;
       }
-      const result = await driver.result(row, turn);
+      const result = await this.resultOf(row, turn);
       return mine() ? result : allowed() ? refuse("not_owner", "Not your child.") : deny();
     }
     if (verb === "model") return this.serial(run.id, async () => mine() ? this.model(row, args, mine) : allowed() ? refuse("not_owner", "Not your child.") : deny());
@@ -538,7 +560,7 @@ export class AgentToolHub {
         // unkeyed steer it declined, or one with no turn to steer, goes on as follow_up below. The steer is a send of the
         // FAP driver, under the same grant, takeover and lead checks
         if (args.delivery === "auto" && driver === this.fap && key === null) {
-          const steered = await this.fap.send(row, { ...args, delivery: "steer" }, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
+          const steered = await this.fap.send(row, this.withSchema(row, this.fap, { ...args, delivery: "steer" }), () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
           if (!isRefusal(steered) || steered.error.code !== "busy" && steered.error.code !== "unsupported") return steered;
         }
         // a key that already named a sent turn is a retry of it: the driver answers the first; one a queued message took
@@ -548,7 +570,7 @@ export class AgentToolHub {
         if (queued) { this.ledger.save(); return queued; }
         if (args.delivery === undefined && !retry && pending(row).length > 0) return refuse("busy", "Messages queued before this one go first.");
         const sent = await (driver === this.fap
-          ? this.fap.send(row, args, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true)) : driver.send(row, args));
+          ? this.fap.send(row, this.withSchema(row, driver, args), () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true)) : driver.send(row, this.withSchema(row, driver, args)));
         // a running turn, or a card a person answers first: the message waits behind it (FAP follow_up)
         if (!follows || !isRefusal(sent) || sent.error.code !== "busy" && sent.error.code !== "waiting_human") return sent;
         const held = enqueue(row, task, key, this.now(), run.id);
@@ -692,7 +714,7 @@ export class AgentToolHub {
     if (event.type !== "turn_ended" || !turn) return;
     // a watch that sees this end waits for the file, so the result_path it was given exists when it wakes the caller
     const key = `${event.session}\0${turn}`;
-    this.writing.set(key, this.driverOf(row).result(row, turn).then(result => {
+    this.writing.set(key, this.resultOf(row, turn).then(result => {
       if (!isRecord(result) || result.kind !== "result" || this.ledger.children.get(event.session) !== row) return;
       keep(() => this.files.result(event.session, turn, turnView(result, this.files.paths(event.session, turn))));
       // a turn that waited in the queue: its result is also where its queued receipt said it would be
@@ -746,12 +768,12 @@ export class AgentToolHub {
     const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true) && senderMay();
     if (!senderMay()) return this.refuseQueued(row, head, "The run that sent this message may no longer send to this thread.");
     const args = { task: head.task, ...(head.key !== null && { key: head.key }) };
-    const blocked = row.held ? refuse("taken_over", "A person took this session over before the queued message was sent.")
-      : this.revokedGrant(row) ?? (granted() ? null : refuse("not_granted", "The grant ended before the queued message was sent."));
+    const blocked = this.personOnlyRefusal(row.harness) ?? (row.held ? refuse("taken_over", "A person took this session over before the queued message was sent.")
+      : this.revokedGrant(row) ?? (granted() ? null : refuse("not_granted", "The grant ended before the queued message was sent.")));
     if (blocked) return this.refuseQueued(row, head, blocked.error.message);
     // marked before it goes: a restart that finds the mark cannot tell whether it reached the agent, and never sends it again
     head.sending = true; this.ledger.save();
-    const sent = await (driver === this.fap ? this.fap.send(row, args, granted) : driver.send(row, args));
+    const sent = await (driver === this.fap ? this.fap.send(row, this.withSchema(row, driver, args), granted) : driver.send(row, this.withSchema(row, driver, args)));
     // still running, or a card first: nothing went, and the next turn end or rest sends it
     if (isRefusal(sent) && (sent.error.code === "busy" || sent.error.code === "waiting_human")) { delete head.sending; this.ledger.save(); return false; }
     if (!isRefusal(sent) && isRecord(sent) && typeof sent.turn_id === "string") {
@@ -767,10 +789,36 @@ export class AgentToolHub {
   /** A queued message that will never be sent: it leaves the queue and its turn ends as refused, with its result file. */
   private refuseQueued(row: ToolChild, entry: QueuedSend, message: string): true {
     markRefused(row, entry, message); this.ledger.save();
-    try { this.files.result(row.terminal, entry.id, { turn_id: entry.id, status: "error", error: message, ...this.files.paths(row.terminal, entry.id), ovis: { stop_reason: "refused" } }); }
+    try { this.files.result(row.terminal, entry.id, { turn_id: entry.id, status: "error", error: message, ...(row.schema && { structured_error: "The message was never sent." }), ...this.files.paths(row.terminal, entry.id), ovis: { stop_reason: "refused" } }); }
     catch (error) { console.warn(`Agent tools: a FAP file could not be written (${error instanceof Error ? error.message : String(error)}).`); }
     this.events.emit({ session: row.terminal, type: "turn_ended", turn_id: entry.id, stop_reason: "refused" });
     return true;
+  }
+  /**
+   * How a harness answers a json_schema here (FAP structured_output): Codex on its own server holds its final message to
+   * the schema (native, strict); any other is asked for it in the prompt and its last JSON block is checked (prompted).
+   */
+  structuredOn(kind: string, driver: SessionDriver): { mode: "native" | "prompted"; strict: boolean } {
+    const native = driver === this.terminal && terminalWire(kind)?.launch.via === "codex-server" && this.options.servers?.codex !== undefined;
+    return native ? { mode: "native", strict: true } : { mode: "prompted", strict: false };
+  }
+  /** A send to a thread with a schema: a terminal child carries it itself (its server, or its typed prompt); any other has it asked for in the prompt. */
+  private withSchema(row: ToolChild, driver: SessionDriver, args: Record<string, unknown>): Record<string, unknown> {
+    return row.schema && driver !== this.terminal && typeof args.task === "string" ? { ...args, task: schemaPrompt(args.task, row.schema) } : args;
+  }
+  /** A turn's result, with its structured output (or why there is none) where its thread has a schema. */
+  private async resultOf(row: ToolChild, turn: unknown): Promise<object> {
+    const result = await this.driverOf(row).result(row, turn as string | undefined);
+    if (!row.schema || !isRecord(result) || result.kind !== "result") return result;
+    // worked out once, from the answer as the turn ended, and kept with the turn: a later read may see less of it
+    const entry = row.turns.find(t => `${row.id}.${t.n}` === result.turn_id);
+    let structured = entry?.structured;
+    if (!structured) {
+      const { outcome, keep } = structuredOutcome(row.schema, isRecord(result.final_message) ? result.final_message : null);
+      structured = outcome;
+      if (entry && keep) { entry.structured = outcome; this.ledger.save(); }
+    }
+    return { ...result, ...("output" in structured ? { structured_output: structured.output } : { structured_error: structured.error }) };
   }
   /** A child's name in the face: the one its owner gave it, else its harness and the end of its id. */
   private threadName(row: ToolChild): string { return row.name ?? `${row.harness}-${row.id.slice(-8)}`; }
@@ -781,7 +829,7 @@ export class AgentToolHub {
     return {
       exec: async (verb, args) => await exec(verb, args) as Record<string, unknown>,
       resolve: thread => this.ledger.children.has(thread) ? thread : mine().find(row => this.threadName(row) === thread)?.terminal ?? thread,
-      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
+      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.schema && { structured: true }), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
       sentAs: (session, turn) => { const row = own(session); return row ? sentAs(row, turn) : null; },
       refusedQueued: (session, turn) => { const row = own(session); return row ? queuedEntry(row, turn)?.refused ?? null : null; },
       named: name => this.ledger.children.has(name) ? name : mine().find(row => this.threadName(row) === name)?.terminal ?? null,
@@ -802,6 +850,7 @@ export class AgentToolHub {
       seq: () => this.events.seq,
       epoch: () => this.events.epoch,
       wire: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : driver.wire; },
+      structured: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : this.structuredOn(harness, driver); },
       childrenOf: harness => mine().filter(row => row.harness === harness && !row.remote && !row.held).map(row => row.terminal).reverse(),
     };
   }
@@ -838,7 +887,9 @@ export class AgentToolHub {
     const t = verb === "read" || session.includes("/") ? null : await (this.options.core ?? hcFapCore).get(session).catch(() => null);
     if (t?.labels[OWNER_LABEL] !== "user") return refuse("unknown_session", "Unknown session.");
     this.ledger.auditRefusal({ run: run.id, self: run.self, principal: run.harness === PANE_RUN ? "pane" : "agent" }, session, t.labels["ovis.agent"] ?? "terminal", verb === "close" ? "close" : verb === "interrupt" ? "interrupt" : "send");
-    return refuse("not_owner", "This terminal belongs to a person: an agent cannot type into it, stop its turn or close it.");
+    // on a person's own Antigravity, say why an agent may not reach it even through its own child
+    const why = personOnly(t.labels["ovis.agent"] ?? "");
+    return refuse("not_owner", `This terminal belongs to a person: an agent cannot type into it, stop its turn or close it.${why ? ` ${why.reason} See ${why.see}` : ""}`);
   }
   /**
    * The events stream (FAP design 1.9): this run's own children only, rechecked before every line, as facts with no text.
@@ -950,7 +1001,9 @@ export class AgentToolHub {
    * child it touches becomes the person's (G9). It opens nothing through FAP: Ovis's own New session does that.
    */
   async device(input: unknown, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
-    if (isRecord(input) && input.contract === FAP_FACE) return this.deviceFace(input, who, signal);
+    // another PC's agent calls as itself (`caller`) in fap/1 only (drivers/remote.ts): the face has no caller, so one sent
+    // with it would act as the person
+    if (isRecord(input) && input.contract === FAP_FACE) return input.caller === undefined ? this.deviceFace(input, who, signal) : refuse("bad_request", "Another PC's agent calls in fap/1.");
     if (!isRecord(input) || input.contract !== FAP_CONTRACT || typeof input.verb !== "string" || (input.args !== undefined && !isRecord(input.args))) return refuse("bad_request", "Send {contract: \"fap/1\", verb, args}.");
     const verb = input.verb, args = (input.args ?? {}) as Record<string, unknown>;
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
@@ -982,7 +1035,7 @@ export class AgentToolHub {
         const waited = await this.wait(run, row, args.turn, Number(args.wait_s ?? 0), signal);
         if (args.what === "state" || !("state" in waited)) return waited;
       }
-      return this.driverOf(row).result(row, args.turn);
+      return this.resultOf(row, args.turn);
     }
     // one pane's acts are one queue, whichever device sends them: two devices never reserve the same turn of a pane
     return this.serial(`pane:${session}`, async () => {
@@ -1055,6 +1108,8 @@ export class AgentToolHub {
     if (typeof args.key !== "string") return refuse("bad_request", "A start on another PC needs a key: a person answers its card, and the same key reads the outcome.");
     if (args.place !== undefined) return refuse("unsupported", "A session on another PC shows in that PC's Other terminals: leave place out.");
     if (args.mode !== undefined || args.env !== undefined) return refuse("unsupported", "A lead's write mode and variables are for children on this PC.");
+    // the card shows no schema, and that PC's answers are read there
+    if (args.json_schema !== undefined) return refuse("unsupported", "A json_schema is for children on this PC.");
     // the card shows no fork, and that PC holds no session of this one: a fork there would open an unforked child
     if (args.fork_from !== undefined) return refuse("unsupported", "A fork goes on in a session of this PC: fork without device.");
     // the card shows no preset, and that PC holds no mode this one pins: a start there is its ordinary mode or nothing
@@ -1098,7 +1153,7 @@ export class AgentToolHub {
     const turn = String(answered.sent.turn_id);
     const waited = row.remote ? await this.remote.forward(row, "read", { what: "result", turn, wait_s: secs }, signal) : await (async () => {
       const state = await this.wait(run, row, turn, secs, signal) as Record<string, unknown>;
-      return isRecord(state.state) && state.state.state === "done" ? await this.driverOf(row).result(row, turn) as Record<string, unknown> : state;
+      return isRecord(state.state) && state.state.state === "done" ? await this.resultOf(row, turn) as Record<string, unknown> : state;
     })();
     if (!allowed()) return deny();
     const { contract: _contract, kind: _kind, session: _session, ...body } = waited;
@@ -1134,7 +1189,7 @@ export class AgentToolHub {
     const regranted = () => this.closed || this.setting.level !== "start" || !this.setting.harnesses.includes(ask.harness) || !run || run.depth >= this.setting.depth || !this.runs.run(ask.run)
       || (card.grant !== undefined && card.state.state === "approved" && card.state.by.startsWith("always:") && !this.cards.granted(card.grant))
       ? refuse("not_granted", "The grant changed after the card was answered.") : null;
-    const changed = regranted();
+    const changed = this.personOnlyRefusal(ask.harness) ?? regranted();
     if (changed || !run) return changed ?? refuse("not_granted", "The run that asked has ended.");
     if (!pc || pc.state !== "connected") return refuse("unavailable", "That PC is not connected now.");
     if (ask.machine.server_id !== null && pcServerId(pc) !== ask.machine.server_id) return refuse("not_granted", "That PC is no longer the one the card named.");
@@ -1281,6 +1336,8 @@ export class AgentToolHub {
     }
     if (isRefusal(opened)) return opened;
     const row = opened;
+    // the thread's schema, kept with it: every send to it carries it
+    if (isRecord(args.json_schema)) { row.schema = args.json_schema; this.ledger.save(); }
     const receipt = receiptOf(this.ledger.audit(row, legacy ? "start" : "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
     if (!allowed() || !this.granted(kind, driver === this.fap && lead) || run.depth >= this.setting.depth || !leadHolds()) {
       key.cancel();
@@ -1298,7 +1355,7 @@ export class AgentToolHub {
     if (args.task && (!allowed() || !this.granted(kind, driver === this.fap && lead) || !leadHolds())) {
       return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: refuse("not_granted", "The grant changed while starting.").error, receipt, ...(claim && { claim }) });
     }
-    const accepted: Record<string, unknown> | null = args.task ? await (driver === this.fap ? this.fap.send(row, args, () => !regranted()) : driver.send(row, args)) as Record<string, unknown> : null;
+    const accepted: Record<string, unknown> | null = args.task ? await (driver === this.fap ? this.fap.send(row, this.withSchema(row, driver, args), () => !regranted()) : driver.send(row, this.withSchema(row, driver, args))) as Record<string, unknown> : null;
     if (accepted?.kind === "refusal") return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: accepted.error, receipt, ...(claim && { claim }) });
     const sent = accepted ? { accepted: true, turn_id: accepted.turn_id, key: accepted.key, duplicate: accepted.duplicate } : null;
     return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent, receipt, ...(claim && { claim }) });
