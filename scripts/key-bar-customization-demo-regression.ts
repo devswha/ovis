@@ -20,9 +20,9 @@ const SETTINGS_KEY = "ovis:settings";
 const withControls = (keys: readonly string[]): string[] => ["direct", "paste", ...keys, "keyboard"];
 const MIGRATED_ITEMS = ["Escape", "Tab", "BackTab", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "ctrl-c", "ctrl-d", "ctrl-z", "pipe", "tilde", "slash"];
 const MIGRATED_KEYS = withControls(MIGRATED_ITEMS);
-// Restore defaults brings Lean: the Input line switch first and Paste last
-const DEFAULT_KEY_BAR_KEYS = ["direct", "Control", "Escape", "Tab", "panel:arrows", "panel:replies", "panel:history", "paste", "keyboard"];
-const BASIC_KEY_BAR_KEYS = withControls(["Escape", "Tab", "ctrl-c", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "panel:history"]);
+// Restore defaults brings Lean, Paste last; Lean and Basic have no Input line switch while typing goes straight in
+const DEFAULT_KEY_BAR_KEYS = ["Control", "Escape", "Tab", "panel:arrows", "panel:replies", "panel:history", "paste", "keyboard"];
+const BASIC_KEY_BAR_KEYS = withControls(["Escape", "Tab", "ctrl-c", "Control", "Alt", "Shift", "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "panel:history"]).slice(1);
 
 interface InputFrame { type: "input" | "keys"; pane_id: string; text?: string; keys?: string[] }
 const framesOf = (page: Page): Promise<InputFrame[]> => page.evaluate(() => (window as unknown as { keyBarFrames: InputFrame[] }).keyBarFrames);

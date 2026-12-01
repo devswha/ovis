@@ -112,16 +112,18 @@ const FULL_KEYS_BEFORE_CONTROLS: KeyBarItem[] = [...FULL_KEYS_BEFORE_HISTORY, HI
 const LEAN_KEYS_BEFORE_CONTROLS: KeyBarItem[] = [...LEAN_KEYS_BEFORE_HISTORY, HISTORY_KEY];
 const [DIRECT_KEY, PASTE_KEY, ATTACH_KEY] = KEY_BAR_CONTROLS.map((control): KeyBarItem => ({ type: "control", control }));
 
-/** Basic: the Input line switch, Paste and Attach files, then the keys across the screen's width */
-export const KEY_BAR_FULL_ITEMS: KeyBarItem[] = [DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!, ...FULL_KEYS_BEFORE_CONTROLS];
+/**
+ * Basic: Paste and Attach files, then the keys across the screen's width. Neither fixed layout holds the Input line
+ * switch: the bar shows it at its start only while the input line is on, to put the line away (KeyBar.tsx).
+ */
+export const KEY_BAR_FULL_ITEMS: KeyBarItem[] = [PASTE_KEY!, ATTACH_KEY!, ...FULL_KEYS_BEFORE_CONTROLS];
 
 /**
- * Lean: one floating row on a phone, the Input line switch first. The arrows, Enter, Backspace and ^C
- * are one tap away on the Arrow pad, the saved replies on Quick replies, what was sent before on
- * History; Paste and Attach files follow, and the mic and the keyboard control stay pinned at the
- * right end while the rest scrolls.
+ * Lean: one floating row on a phone. The arrows, Enter, Backspace and ^C are one tap away on the
+ * Arrow pad, the saved replies on Quick replies, what was sent before on History; Paste and Attach
+ * files follow, and the mic and the keyboard control stay pinned at the right end while the rest scrolls.
  */
-export const KEY_BAR_LEAN_ITEMS: KeyBarItem[] = [DIRECT_KEY!, ...LEAN_KEYS_BEFORE_CONTROLS, PASTE_KEY!, ATTACH_KEY!];
+export const KEY_BAR_LEAN_ITEMS: KeyBarItem[] = [...LEAN_KEYS_BEFORE_CONTROLS, PASTE_KEY!, ATTACH_KEY!];
 
 /** the layout a device starts on, and the one Restore defaults brings back */
 export const DEFAULT_KEY_BAR_LAYOUT = "lean" satisfies KeyBarLayout;
@@ -140,17 +142,17 @@ export function withHistoryKey(items: readonly KeyBarItem[]): KeyBarItem[] {
 
 /**
  * A bar stored before the Input line switch, Paste and Attach files were keys of it, when the bar drew
- * them itself: Lean's switch at its start and Paste and Attach files at its end, any other bar's all
- * three at its start. Such a bar gets them where they were drawn, so it shows all it showed, and Lean
+ * them itself: Lean's Paste and Attach files at its end and Basic's at its start, each with the switch
+ * only while the input line was on (as they still are), and any other bar's all three at its start,
+ * the switch always. Such a bar gets them where they were drawn, so it shows all it showed, and Lean
  * and Basic stay those layouts. Read only from a record not saved since (settings.ts): one the person
- * took them out of stays without them.
+ * took them out of stays without them. A bar that holds any of the three is this build's, and stays as it is.
  */
 export function withControls(items: readonly KeyBarItem[]): KeyBarItem[] {
+  if (items.some((item) => item.type === "control")) return [...items];
   if (sameItems(items, LEAN_KEYS_BEFORE_CONTROLS)) return [...KEY_BAR_LEAN_ITEMS];
   if (sameItems(items, FULL_KEYS_BEFORE_CONTROLS)) return [...KEY_BAR_FULL_ITEMS];
-  const held = new Set(items.map(keyBarItemId));
-  const missing = [DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!].filter((item) => !held.has(keyBarItemId(item)));
-  return [...missing, ...items].slice(0, KEY_BAR_ITEMS_MAX);
+  return [DIRECT_KEY!, PASTE_KEY!, ATTACH_KEY!, ...items].slice(0, KEY_BAR_ITEMS_MAX);
 }
 
 /** Settings' key bar layouts: two fixed ones, and Custom for whatever the editor holds */

@@ -178,9 +178,11 @@ export function KeyBarEditor({ children }: { children?: ReactNode }) {
 
 
 
+  // the bar's own keys: the Input line switch a bar without it shows while the input line is on is none of them
   const barKeys = (): HTMLElement[] => {
     const row = phoneRef.current?.querySelector(".key-bar-row");
-    return row ? Array.from(row.querySelectorAll<HTMLElement>(":scope > .key")) : [];
+    const held = new Set(own().keyBarItems.map(barDataKey));
+    return row ? Array.from(row.querySelectorAll<HTMLElement>(":scope > .key")).filter((key) => held.has(key.dataset["key"] ?? "")) : [];
   };
 
   const pickedIndex = picked === null ? -1 : items.findIndex((item) => keyBarItemId(item) === picked);

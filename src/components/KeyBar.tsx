@@ -22,7 +22,10 @@ export interface KeyBarProps {
   modifiers: StickyModifiers;
   lockedModifiers?: StickyModifiers;
   onToggleModifier: (modifier: keyof StickyModifiers) => void;
-  /** the keys in their order; the Input line switch, Paste and Attach files among them show only where their handler is given */
+  /**
+   * the keys in their order; the Input line switch, Paste and Attach files among them show only where their handler is
+   * given. A bar without the switch shows it at its start while the input line is on, to put the line away
+   */
   items: readonly KeyBarItem[];
   directTyping?: boolean;
   onToggleDirect?: () => void;
@@ -543,6 +546,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
   // the note Paste and the Input line switch speak through follows the buttons the row starts with, where they usually are
   const leading = items.findIndex((item) => item.type !== "control");
   const noteAt = leading < 0 ? items.length : leading;
+  const switchHeld = items.some((item) => item.type === "control" && item.control === "direct");
   // pinned at the right end, outside the row that scrolls: always one thumb away, and the mic's
   // recording pill above it is never clipped by a scroller
   const pinned = (mic || onToggleKeyboard) && <div className="key-bar-pinned">
@@ -585,6 +589,7 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
           </>}
       </KeyPanel>}
       <div className="key-bar-row" ref={rowRef}>
+        {!switchHeld && directTyping === false && renderControl("direct")}
         {items.slice(0, noteAt).map(renderItem)}
         {note && <p id={noteId} className="key-bar-note" role="status">{note}</p>}
         {items.slice(noteAt).map(renderItem)}

@@ -11,6 +11,7 @@ const ESC: KeyBarItem = { type: "key", key: "Escape" };
 const F5: KeyBarItem = { type: "key", key: "F5" };
 const STATUS: KeyBarItem = { type: "text", text: "git status", enter: true };
 const PASTE: KeyBarItem = { type: "control", control: "paste" };
+const DIRECT: KeyBarItem = { type: "control", control: "direct" };
 /** Basic's keys without its touch screen buttons: Esc, Tab, ^C, Ctrl, Alt, Shift, Enter, the arrows and History */
 const KEYS = KEY_BAR_FULL_ITEMS.filter((item) => item.type !== "control");
 const without = (items: readonly KeyBarItem[], item: KeyBarItem): KeyBarItem[] => items.filter((held) => keyBarItemId(held) !== keyBarItemId(item));
@@ -153,6 +154,18 @@ describe("the key bar editor", () => {
     expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
   });
 
+  it("shows the Input line switch of a bar without it only while the input line is on, as none of the bar's keys", async () => {
+    await open({ saved: { terminalInputMode: "line" } });
+    const row = () => [...page.container.querySelectorAll<HTMLElement>(".key-bar-editor-phone .key-bar-row > .key")].map((key) => key.dataset["key"]);
+    expect(row()[0]).toBe("direct");
+    expect(chip("Input line").getAttribute("aria-pressed")).toBe("false");
+    await press(barKey("Escape"));
+    expect(status()).toBe(`Esc · 2/${DEFAULT_KEY_BAR_ITEMS.length}`);
+    await press(chip("Input line"));
+    expect(row().filter((key) => key === "direct")).toHaveLength(1);
+    expect(row().at(-1)).toBe("direct");
+  });
+
   it("moves the Input line switch, Paste and Attach files, takes them off and puts them back like any other key", async () => {
     await open();
     const at = DEFAULT_KEY_BAR_ITEMS.findIndex((item) => keyBarItemId(item) === keyBarItemId(PASTE));
@@ -164,16 +177,16 @@ describe("the key bar editor", () => {
     expect(saved()).toEqual(without(DEFAULT_KEY_BAR_ITEMS, PASTE));
     expect(page.container.querySelector(".key-bar-editor-phone [data-key='paste']")).toBeNull();
     await press(chip("Input line"));
-    expect(saved()).toEqual(without(without(DEFAULT_KEY_BAR_ITEMS, PASTE), { type: "control", control: "direct" }));
+    expect(saved()).toEqual([...without(DEFAULT_KEY_BAR_ITEMS, PASTE), DIRECT]);
     await press(chip("Paste"));
     expect(saved().at(-1)).toEqual(PASTE);
     expect(barKey("paste").getAttribute("aria-label")).toBe("Paste into the input line");
   });
 
-  it("draws the Input line switch, Paste and Attach files on a desktop too, where they can be arranged, but no keyboard key", async () => {
+  it("draws Paste and Attach files on a desktop too, where they can be arranged, but no keyboard key", async () => {
     await open({ touch: false });
     expect([...page.container.querySelectorAll<HTMLElement>(".key-bar-editor-phone .key-bar button")].map((button) => button.dataset["key"]))
-      .toEqual(["direct", "Control", "Escape", "Tab", "panel:arrows", "panel:replies", "panel:history", "paste", "attach"]);
+      .toEqual(["Control", "Escape", "Tab", "panel:arrows", "panel:replies", "panel:history", "paste", "attach"]);
   });
 
   it("types nothing and opens no panel when a key of the bar is pressed: the press picks the key", async () => {

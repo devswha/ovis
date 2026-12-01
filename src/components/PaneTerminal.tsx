@@ -52,7 +52,7 @@ import type { PaneControls, PaneView } from "../lib/actions.ts";
 import { usePaneLane } from "../lib/chatLane.ts";
 import { quickReplyButtons, secretFieldOn, useSettings } from "../lib/settings.ts";
 import { createDoubleTap } from "../lib/doubleTap.ts";
-import { KEY_BAR_SHOWN_QUERY, keyBarFloats, keyBarLayoutOf, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
+import { KEY_BAR_SHOWN_QUERY, keyBarFloats, type KeyBarItem, type KeyBarTextItem } from "../lib/keyBar.ts";
 import { readTerminalDraft, TERMINAL_LINE_LIMIT, writeTerminalDraft } from "../lib/terminalDraft.ts";
 import { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "../lib/sentHistory.ts";
 import { KeyBarMic } from "./KeyBarMic.tsx";
@@ -812,12 +812,12 @@ export function PaneTerminal({
     const sent = sendTerminalLine(reply);
     if (sent !== false) void sent.then((result) => { if (result !== true) setInputError(result); });
   }, [commitComposing, sendTerminalLine]);
-  // With typing going straight to the terminal, a Custom bar's Paste names its Input line switch
-  // (pasteIntoLine). Lean's, Basic's and that of a bar without the switch read the clipboard in the
+  // With typing going straight to the terminal, the Paste of a bar that holds the Input line switch names
+  // it (pasteIntoLine). Lean's, Basic's and that of any bar without the switch read the clipboard in the
   // tap and open the input line with the text in it: still never typed into the grid, and nothing sent
   // (a browser that cannot read the clipboard opens the line all the same, for the keyboard's own paste)
   const floatingBar = coarse && keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle);
-  const lineSwitch = keyBarLayoutOf(settings.keyBarItems) === "custom" && settings.keyBarItems.some((item) => item.type === "control" && item.control === "direct");
+  const lineSwitch = settings.keyBarItems.some((item) => item.type === "control" && item.control === "direct");
   // a password prompt that shows while the clipboard answers gets nothing either: the draft is kept in the clear
   const secretActiveRef = useRef(secretActive);
   secretActiveRef.current = secretActive;

@@ -83,7 +83,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await keyboard.waitFor();
     assert.equal(await bar.locator('.key-bar-pinned .key[data-key="keyboard"]').count(), 1, "the keyboard control is pinned");
     assert.equal(await row.locator('[data-key="keyboard"], .key-bar-mic').count(), 0, "neither the keyboard control nor the mic scrolls with the row");
-    assert.equal(await row.locator(':scope > .key').first().getAttribute("data-key"), "direct", "Lean starts with its Input line switch while typing goes straight to the terminal too");
+    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "Lean has no Input line switch while typing goes straight to the terminal");
     const sizes = await row.evaluate((node) => ({ content: node.scrollWidth, width: node.clientWidth }));
     assert.ok(sizes.content > sizes.width, `Lean at 360px overflows its row (${sizes.content} > ${sizes.width})`);
     assert.equal(await row.getAttribute("data-overflow-end"), "", "the row's far end fades while keys are hidden there");
@@ -163,14 +163,15 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await shell.close();
   }
 
-  // Basic: the Input line switch and Paste first, the keyboard control pinned
+  // Basic: no Input line switch while typing goes straight to the terminal, the keyboard control pinned
   const full = await newContext(phone);
   try {
     const page = await openPane(full, baseUrl, KEY_BAR_FULL_ITEMS);
     const bar = page.locator(".key-bar:not(.is-floating)");
     await bar.locator('.key-bar-pinned .key[data-key="keyboard"]').waitFor();
-    assert.deepEqual(await bar.locator(".key-bar-row > .key").evaluateAll((keys) => keys.slice(0, 2).map((key) => key.getAttribute("data-key"))), ["direct", "paste"], "Basic starts with its Input line switch and Paste while typing goes straight to the terminal");
-    console.log("PASS Basic starts with the Input line switch and Paste, and pins the keyboard control");
+    assert.equal(await bar.locator('[data-key="direct"]').count(), 0, "Basic has no Input line switch while typing goes straight to the terminal");
+    assert.equal(await bar.locator('.key-bar-row [data-key="paste"]').count(), 1, "Basic keeps Paste");
+    console.log("PASS Basic drops the Input line switch, keeps Paste, and pins the keyboard control");
     noPageErrors(page);
   } finally {
     await full.close();
