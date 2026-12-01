@@ -49,7 +49,12 @@ describe("fork settings compatibility", () => {
 
   it.each([{ extras: ["home-end"] }, { extras: [] }] as const)("preserves an extras-only fork key bar: %j", ({ extras }) => {
     records.set("ovis:settings", JSON.stringify({ contextCircle: true, keyBarExtras: extras }));
-    expect(loadSettings().keyBarItems).toEqual(migrateKeyBarItems(extras));
+    expect(loadSettings().keyBarItems).toEqual([
+      { type: "control", control: "direct" },
+      { type: "control", control: "paste" },
+      { type: "control", control: "attach" },
+      ...migrateKeyBarItems(extras),
+    ]);
   });
 
   it("carries the Inbox footer switch and the removed Footer over to Navigation's Rail", () => {
