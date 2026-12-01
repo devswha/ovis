@@ -483,7 +483,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, fresh = false, li
       {/* a mouse reads one copy glyph and the words "Plain text"; touch reads the two formats */}
       <CopyButton className="chat-meta-btn" text={answerText} label={t("Copy as markdown")} onResult={copied}><span className="chat-meta-fmt">MD</span></CopyButton>
       <CopyButton className="chat-meta-btn chat-meta-plain" getText={() => plainText(answerText)} label={t("Copy as plain text")} onResult={copied}><span className="chat-meta-fmt">TXT</span><span className="chat-meta-word">{t("Plain text")}</span></CopyButton>
-      {!live && <SpeakButton id={`${paneId}:${turn.ts ?? ""}:${answerText.length}`} text={answerText} />}
+      {!live && <SpeakButton paneId={paneId} turn={turn} />}
       {time}
     </div>}
     {copyError}

@@ -4,7 +4,8 @@ import type { Machine } from "../../../shared/machines.ts";
 import type { Translate } from "../../lib/i18n.ts";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider, type Settings } from "../../lib/settings.ts";
-import { forkSpeakRepliesItem, talkTo, useSpeakReplies } from "./speakReplies.tsx";
+import type { ConversationPart } from "../../../shared/protocol.ts";
+import { forkSpeakRepliesItem, replyToSpeak, talkTo, useSpeakReplies } from "./speakReplies.tsx";
 import { stopSpeech } from "./speech.ts";
 import { fakeBuffer, silentWav } from "./speech.fixture.ts";
 
@@ -26,6 +27,37 @@ describe("Speak replies menu item", () => {
     expect(changes[0]!({ speakingAgents: ["pc:b"] } as Settings)).toEqual({ speakingAgents: ["pc:b", "pc:a"] });
     forkSpeakRepliesItem("pc:a", settings(true, ["pc:a"]), update, t)[0]!.run();
     expect(changes[1]!({ speakingAgents: ["pc:a", "pc:b"] } as Settings)).toEqual({ speakingAgents: ["pc:b"] });
+  });
+});
+
+describe("the reply read aloud", () => {
+  const text = (words: string): ConversationPart => ({ kind: "text", text: words });
+  const failed = (words: string): ConversationPart => ({ kind: "text", text: words, failed: true });
+  const tool = (): ConversationPart => ({ kind: "tool", name: "bash", summary: "ls", input: "ls", output: "" });
+  const words = (...parts: ConversationPart[]) => replyToSpeak("p1", { role: "assistant", ts: "t1", parts })?.text;
+
+  it("is only the turn's final message, after its last work", () => {
+    expect(words(text("Checking the VPS."), tool(), text("Not there. Trying the other PCs."), tool(), text("Found it on omarchy."), text("It runs."))).toBe("Found it on omarchy.\n\nIt runs.");
+  });
+
+  it("is the whole answer of a turn that did no work", () => {
+    expect(words(text("One."), text("Two."))).toBe("One.\n\nTwo.");
+  });
+
+  it("is the last prose of a turn that ends on work", () => {
+    expect(words(text("First."), tool(), text("Last words."), tool())).toBe("Last words.");
+  });
+
+  it("leaves out a failed request before the final message", () => {
+    expect(words(text("Working."), tool(), failed("Error: 529 overloaded"), text("Done."))).toBe("Done.");
+  });
+
+  it("is nothing for a turn that is only a failed request", () => {
+    expect(replyToSpeak("p1", { role: "assistant", ts: "t1", parts: [failed("Error: 401 unauthorized")] })).toBeNull();
+  });
+
+  it("is nothing for a turn without prose", () => {
+    expect(replyToSpeak("p1", { role: "assistant", ts: "t1", parts: [tool()] })).toBeNull();
   });
 });
 
