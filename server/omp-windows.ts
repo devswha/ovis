@@ -4,8 +4,11 @@ import { setImmediate } from "node:timers/promises";
 import { windowsFileUsers } from "./windows-restart-manager.ts";
 import type { OmpRoute } from "./omp.ts";
 
-/** Recency bounds where RM looks; it never identifies a holder. Don't use a partial directory walk. */
-function candidates({ sessions, depth }: OmpRoute["layout"]): string[] | null {
+/**
+ * Recency bounds where RM looks for the pane's file (the newest 1024); it never identifies a holder. The
+ * rest are only checked to hold nothing of the pane's. Don't use a partial directory walk.
+ */
+function candidates({ sessions, depth }: OmpRoute["layout"]): { recent: string[]; rest: string[] } | null {
   const files: { path: string; mtime: number }[] = [];
   let entries = 0;
   function walk(path: string, levels: number): boolean {
@@ -24,7 +27,8 @@ function candidates({ sessions, depth }: OmpRoute["layout"]): string[] | null {
     } finally { dir.closeSync(); }
   }
   if (!walk(realpathSync(sessions), depth)) return null;
-  return files.sort((a, b) => b.mtime - a.mtime || (a.path < b.path ? -1 : 1)).slice(0, 1024).map(file => file.path);
+  const sorted = files.sort((a, b) => b.mtime - a.mtime || (a.path < b.path ? -1 : 1)).map(file => file.path);
+  return { recent: sorted.slice(0, 1024), rest: sorted.slice(1024) };
 }
 
 function fileId(path: string): string | null {
@@ -76,17 +80,22 @@ export async function windowsOmpHeld(route: OmpRoute, holders = windowsFileUsers
     return await scan(paths.slice(0, half)) && await scan(paths.slice(half));
   }
   try {
-    const paths = candidates(route.layout);
-    if (!paths || !await scan(paths.slice(0, 32))) return unknown;
+    const store = candidates(route.layout);
+    if (!store) return unknown;
+    const paths = store.recent;
+    if (!await scan(paths.slice(0, 32))) return unknown;
     if (!found.size && !await scan(paths.slice(32))) return unknown;
     const match = found.entries().next().value;
     if (!match) return unknown;
     const [name, { id, pids }] = match;
     const confirmed = owners([name], true);
     if (!confirmed || !pids.every(pid => confirmed.some(user => user.pid === pid)) || fileId(name) !== id) return unknown;
-    const others = paths.filter(path => path !== name);
-    // Even a single remaining file is a union query here: any pane holder, shared or not, is ambiguous.
-    if (others.length && owners(others)?.length !== 0) return unknown;
+    // Even a single remaining file is a union query here: any pane holder, shared or not, is ambiguous,
+    // also of a file older than the newest 1024 (asked in batches of that size).
+    const others = [...paths.filter(path => path !== name), ...store.rest];
+    for (let at = 0; at < others.length; at += 1024) {
+      if (owners(others.slice(at, at + 1024))?.length !== 0) return unknown;
+    }
     return { ...route, openFilesOf: pid => pids.includes(pid) ? [name] : [], heldIdentityOf: path => path === name ? id : undefined };
   } catch { return unknown; } // Missing directory, vanished file, or unavailable Restart Manager.
 }

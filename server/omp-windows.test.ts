@@ -52,6 +52,8 @@ describe("Windows omp ownership", () => {
     const recent = transcript("recent");
     expect(await bound(paths => paths.includes(recent) ? [owner] : [])).toBe(recent);
     expect(await bound(paths => paths.includes(old) ? [owner] : [])).toBeNull();
+    // a held file outside the newest 1024 still makes the pane's sessions ambiguous
+    expect(await bound(paths => paths.includes(recent) || paths.includes(old) ? [owner] : [])).toBeNull();
   });
 });
 
