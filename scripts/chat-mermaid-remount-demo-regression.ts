@@ -140,10 +140,16 @@ async function check(browser: Browser, origin: string, width: number, theme: "da
     assert.equal(remount.heightJump, 0, `${label}: the row keeps the height it came back with`);
     if (evidence !== null) await page.screenshot({ path: join(evidence, `chat-mermaid-remount-${theme}-${width}.png`) });
 
-    const before = await diagrams.first().evaluate((svg) => svg.outerHTML);
-    await page.evaluate((next) => { document.documentElement.dataset.theme = next; }, theme === "dark" ? "light" : "dark");
-    await page.waitForFunction((markup) => document.querySelector(".markdown-mermaid svg")?.outerHTML !== markup, before);
-    assert.equal(await diagrams.count(), DIAGRAMS.length, `${label}: a theme switch draws every diagram again`);
+    // Mermaid's own themes: the default one fills nodes #ECECFF, the dark one #1f2020
+    const fills = { dark: "#1f2020", light: "#ECECFF" };
+    const other = theme === "dark" ? "light" : "dark";
+    const drawnIn = (fill: string) => page.waitForFunction(({ selector, fill, count }) => {
+      const svgs = [...document.querySelectorAll(`${selector} .markdown-mermaid svg`)];
+      return svgs.length === count && svgs.every((svg) => svg.querySelector("style")?.textContent?.includes(fill));
+    }, { selector: `[data-layout-pane=${JSON.stringify(PANE)}].is-current`, fill, count: DIAGRAMS.length });
+    await drawnIn(fills[theme]);
+    await page.evaluate((next) => { document.documentElement.dataset.theme = next; }, other);
+    await drawnIn(fills[other]);
     assert.deepEqual(errors, []);
     console.log(`PASS ${label}: ${DIAGRAMS.length} diagrams on one theme observer, back in view drawn at once at the same height, redrawn on a theme switch`);
   } finally { await context.close(); }

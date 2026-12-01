@@ -74,10 +74,11 @@ function MermaidDiagram({ value }: { value: string }) {
   const t = useT();
   const dark = useDarkTheme();
   // a diagram drawn before is drawn at once, so the chat list mounting it again keeps its height
-  const [shown, setShown] = useState(() => ({ value, dark, svg: drawnMermaid(value, dark) }));
+  const [shown, setShown] = useState<{ value: string; dark: boolean; svg: string | null; failed?: true }>(() => ({ value, dark, svg: drawnMermaid(value, dark) }));
   const [zoomed, setZoomed] = useState(false);
   useEffect(() => {
-    if (shown.svg !== null && shown.value === value && shown.dark === dark) return;
+    // runs again when what is shown changes too: a render for another source that lands late is replaced
+    if (shown.value === value && shown.dark === dark && (shown.svg !== null || shown.failed)) return;
     const drawn = drawnMermaid(value, dark);
     if (drawn !== null) {
       setShown({ value, dark, svg: drawn });
@@ -87,11 +88,11 @@ function MermaidDiagram({ value }: { value: string }) {
     const timer = window.setTimeout(() => {
       loadMermaid().then((render) => render(value, dark)).then(
         (markup) => { if (live) setShown({ value, dark, svg: markup }); },
-        () => { if (live) setShown({ value, dark, svg: null }); },
+        () => { if (live) setShown({ value, dark, svg: null, failed: true }); },
       );
     }, 300);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [value, dark]);
+  }, [value, dark, shown]);
   const { svg } = shown;
   if (svg === null) return <CodeBlock language="mermaid" value={value} />;
   return (
