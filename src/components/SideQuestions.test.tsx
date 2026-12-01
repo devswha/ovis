@@ -12,6 +12,7 @@ import { composerDrafts } from "../lib/composerDraft.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
 import { ApiError } from "../lib/api.ts";
 import { MAX_EXCHANGES, sideQuestions } from "../lib/sideQuestions.ts";
+import { MAX_COMPOSER_CHARS } from "../lib/compose.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import type { SideQuestionAnswer } from "../../shared/protocol.ts";
 
@@ -169,6 +170,46 @@ it("answers with Copy, Add to message, Fold and Close; Add puts the answer in th
 
   await click("Close");
   expect(page.container.querySelector(".side-questions")).toBeNull();
+});
+
+it("quotes every line of a question asked over several lines", async () => {
+  const asked = deferred();
+  const added: string[] = [];
+  await page.render(<SideQuestions paneId={pane} onAddToMessage={(quoted) => added.push(quoted)} />);
+  await act(async () => { sideQuestions.ask(key(), "why?\nPlease explain", asked.ask, () => {}); });
+  await asked.answer({ answer: "Because.", via: "fork" });
+
+  await click("Add to message");
+  expect(added).toEqual(["> /btw why?\n> Please explain\n> Because."]);
+});
+
+it("lets a device that only watches read, copy and close an answer, never follow up or add it to the message", async () => {
+  const asked = deferred();
+  const added: string[] = [];
+  await page.render(<SideQuestions paneId={pane} readOnly onAddToMessage={(quoted) => added.push(quoted)} />);
+  await act(async () => { sideQuestions.ask(key(), "is it flaky?", asked.ask, () => {}); });
+  await asked.answer({ answer: "Yes.", via: "fork", thread: "t-1" });
+
+  expect(button("Add to message")?.disabled).toBe(true);
+  expect(page.container.querySelector<HTMLInputElement>(".side-question-reply-text")?.disabled).toBe(true);
+  expect(button("Copy")?.disabled).toBe(false);
+  await click("Close");
+  expect(added).toEqual([]);
+  expect(page.container.querySelector(".side-questions")).toBeNull();
+});
+
+it("leaves the box as it was, and says so, when the side conversation does not fit in it whole", async () => {
+  const asked = deferred();
+  const full = "x".repeat(MAX_COMPOSER_CHARS - 1);
+  composerDrafts.set(draftKey(), full, "replace");
+  await page.render(<Composer {...composer("claude", [])} agentStatus="idle" />);
+  await act(async () => { sideQuestions.ask(key(), "which port?", asked.ask, () => {}); });
+  await asked.answer({ answer: "5173.", via: "fork" });
+
+  await click("Add to message");
+
+  expect(composerDrafts.read(draftKey()).text).toBe(full);
+  expect(text()).toContain("The side conversation does not fit in the box");
 });
 
 it("folds the earlier question into a chip when a second one is asked", async () => {

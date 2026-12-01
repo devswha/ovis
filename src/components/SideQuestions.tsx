@@ -29,9 +29,10 @@ const failure = (t: T, code: string | null | undefined): string => {
  * The pane's side questions (`/btw`), pinned just above the message box as the Claude Code TUI pins its own /btw
  * answer above its prompt: the newest open as a small card, earlier ones folded into one-line chips that open again.
  * A card takes follow-ups in its side conversation until it is closed. Nothing here enters the conversation;
- * "Add to message" only puts the side conversation in the box, quoted, for the person to send.
+ * "Add to message" only puts the side conversation in the box, quoted, for the person to send. A device that only
+ * watches (`readOnly`) reads, copies and closes, and asks nothing.
  */
-export function SideQuestions({ paneId, onAddToMessage }: { paneId: string; onAddToMessage: (text: string) => void }) {
+export function SideQuestions({ paneId, readOnly = false, onAddToMessage }: { paneId: string; readOnly?: boolean; onAddToMessage: (text: string) => void }) {
   const machineId = useMachineId();
   const key = paneStorageId(machineId, paneId);
   const list = useSyncExternalStore(sideQuestions.subscribe, () => sideQuestions.read(key));
@@ -49,7 +50,7 @@ export function SideQuestions({ paneId, onAddToMessage }: { paneId: string; onAd
         </button>;
       })}
     </div>}
-    {open && <SideQuestionCard key={open.id} item={open} onFold={() => sideQuestions.fold(key, open.id)} onClose={() => sideQuestions.close(key, open.id)}
+    {open && <SideQuestionCard key={open.id} item={open} readOnly={readOnly} onFold={() => sideQuestions.fold(key, open.id)} onClose={() => sideQuestions.close(key, open.id)}
       onFollow={(question) => sideQuestions.follow(key, open.id, question)} onAdd={() => onAddToMessage(quotedSideAnswer(open.exchanges))} />}
   </div>;
 }
@@ -62,7 +63,7 @@ function Exchange({ exchange, t }: { exchange: SideExchange; t: T }) {
   </div>;
 }
 
-function SideQuestionCard({ item, onFold, onClose, onFollow, onAdd }: { item: SideQuestion; onFold: () => void; onClose: () => void; onFollow: (question: string) => void; onAdd: () => void }) {
+function SideQuestionCard({ item, readOnly, onFold, onClose, onFollow, onAdd }: { item: SideQuestion; readOnly: boolean; onFold: () => void; onClose: () => void; onFollow: (question: string) => void; onAdd: () => void }) {
   const t = useT();
   const mobile = useMediaQuery("(max-width: 640px), (pointer: coarse)");
   const [more, setMore] = useState(false);
@@ -84,11 +85,11 @@ function SideQuestionCard({ item, onFold, onClose, onFollow, onAdd }: { item: Si
   const send = (event: FormEvent): void => {
     event.preventDefault();
     const question = reply.trim();
-    if (!question || last.state === "asking") return;
+    if (readOnly || !question || last.state === "asking") return;
     onFollow(question);
     setReply("");
   };
-  const add = <button type="button" className="side-question-action" onClick={() => { setMenu(false); onAdd(); }}>{t("Add to message")}</button>;
+  const add = <button type="button" className="side-question-action" disabled={readOnly} onClick={() => { setMenu(false); onAdd(); }}>{t("Add to message")}</button>;
   return <section className="side-question" aria-label={t("Side question")} data-state={last.state}>
     <div className="side-question-head">
       <span className="side-question-label"><CornerDownRight aria-hidden="true" />{t("Side question")}</span>
@@ -115,8 +116,8 @@ function SideQuestionCard({ item, onFold, onClose, onFollow, onAdd }: { item: Si
     </>}
     {item.thread && item.exchanges.length < MAX_EXCHANGES && <form className="side-question-reply" onSubmit={send}>
       <input className="side-question-reply-text" value={reply} onChange={(event) => setReply(event.currentTarget.value)} placeholder={t("Ask a follow-up…")}
-        aria-label={t("Ask a follow-up…")} maxLength={4000} enterKeyHint="send" />
-      <button type="submit" className="side-question-action is-icon" aria-label={t("Send follow-up")} title={t("Send follow-up")} disabled={last.state === "asking" || !reply.trim()}>
+        aria-label={t("Ask a follow-up…")} maxLength={4000} enterKeyHint="send" disabled={readOnly} />
+      <button type="submit" className="side-question-action is-icon" aria-label={t("Send follow-up")} title={t("Send follow-up")} disabled={readOnly || last.state === "asking" || !reply.trim()}>
         <ArrowUp aria-hidden="true" />
       </button>
     </form>}

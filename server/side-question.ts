@@ -36,10 +36,11 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, sep } from "node:path";
+import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import type { ConversationTurn, HerdrPane, SideQuestionAnswer } from "../shared/protocol.ts";
 import { parseAgyTranscript } from "./agy.ts";
-import { captureAgentCommand, type VersionRun } from "./agent-catalog-detect.ts";
+import { captureAgentCommand, type AgentDetector, type VersionRun } from "./agent-catalog-detect.ts";
 import type { AgyStore } from "./agy-store.ts";
 import type { NativeTranscript } from "./conversation.ts";
 import { badRequest, errorResponse, jsonResponse, readJsonObject, setRequestRoute } from "./http.ts";
@@ -314,6 +315,16 @@ const defaultLocate: Locate = async (binary) => {
   return executable === null ? null : { executable };
 };
 
+/** As the agents list finds a CLI: this server's PATH, the login shell's, then the installer's folder; for a question and the start's cleanup alike. */
+export function catalogLocate(detector: AgentDetector): Locate {
+  return async (binary) => {
+    const platform = catalogPlatform(process.platform);
+    const dirs = platform === null ? [] : AGENT_CATALOG.find((entry) => entry.detect.binaries.includes(binary))?.detect.install_dirs?.[platform] ?? [];
+    const executable = await detector.executable(binary, dirs, platform);
+    return executable === null ? null : { executable, path: detector.commandPath(executable).split(delimiter).filter(isAbsolute).join(delimiter) };
+  };
+}
+
 /** One run of `binary`; null when it could not start (a pane whose folder was removed since). */
 async function run(binary: string, ask: Ask, options: { cwd: string; env?: Record<string, string> | undefined; signal?: AbortSignal; timeoutMs?: number }, locate: Locate, runner: CommandRunner): Promise<VersionRun | null> {
   const found = await locate(binary);
@@ -378,8 +389,9 @@ export async function discard(left: Leftover, locate: Locate = defaultLocate, ru
   try {
     switch (left.kind) {
       case "claude":
-        rmSync(left.proof.path, { force: true });
+        // the proof goes last: a folder that would not go is tried again at the next start
         rmSync(join(dirname(left.proof.path), left.id), { recursive: true, force: true });
+        rmSync(left.proof.path, { force: true });
         return true;
       case "codex": {
         const out = await run("codex", { args: ["delete", "--force", left.id] }, { ...quiet, env: left.home ? { CODEX_HOME: left.home } : undefined }, locate, runner);
@@ -544,6 +556,8 @@ async function askThread(paneId: string, thread: string, question: string, signa
   const entry = kept.get(thread);
   if (!entry || entry.pane !== paneId) throw gone();
   if (entry.running) throw busy();
+  // a request stopped before it got here is never heard by the listener below: nothing runs for it
+  if (signal.aborted) throw cancelled();
   const end = Date.now() + ANSWER_MS;
   const seconds = (): number => Math.floor((end - Date.now() - 5000) / 1000);
   const ask = entry.next(question, seconds());
@@ -633,9 +647,17 @@ export function agySideAnswer(transcript: string): string | null {
   }
 }
 
+/** `text` without a last line agy is still writing; a whole last record without its line break is kept. */
+function wholeRecords(text: string): string {
+  const cut = text.lastIndexOf("\n");
+  const last = text.slice(cut + 1);
+  if (!last.trim()) return text;
+  try { JSON.parse(last); return text; } catch { return text.slice(0, cut + 1); }
+}
+
 /** The end of an agy conversation in a few lines, the newest kept, for a new conversation asked about it. */
 export function agySummary(transcript: string): string {
-  const said = parseAgyTranscript(readTail(transcript, AGY_TRANSCRIPT_TAIL)).slice(-AGY_SUMMARY_TURNS).flatMap((turn) => {
+  const said = parseAgyTranscript(wholeRecords(readTail(transcript, AGY_TRANSCRIPT_TAIL))).slice(-AGY_SUMMARY_TURNS).flatMap((turn) => {
     const text = turn.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim();
     return text ? [`${turn.role === "user" ? "User" : "Assistant"}: ${text.length > 1500 ? `${text.slice(0, 1500)}…` : text}`] : [];
   });

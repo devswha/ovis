@@ -1132,11 +1132,13 @@ export function Composer({
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
     const next = current ? `${current}\n\n${quoted}` : quoted;
+    // never cut: a side conversation that does not fit whole leaves the box as it was
+    if (next.length > MAX_COMPOSER_CHARS) { setNote(t("The side conversation does not fit in the box")); return; }
     setTextAndCaret(next, next.length);
     // quoted lines go to an agent only: a shell would read `> quote` as a redirect
     composerDrafts.markAgentOnly(draftKey);
     textareaRef.current?.focus({ preventScroll: true });
-  }, [draftKey, setTextAndCaret]);
+  }, [draftKey, setTextAndCaret, t]);
   const sendRef = useRef(send);
   sendRef.current = send;
   const connectedRef = useRef(connected);
@@ -1514,7 +1516,7 @@ export function Composer({
         </div>
       )}
 
-      <SideQuestions paneId={paneId} onAddToMessage={addToMessage} />
+      <SideQuestions paneId={paneId} readOnly={viewOnly} onAddToMessage={addToMessage} />
 
       <div
         ref={surfaceRef}

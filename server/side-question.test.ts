@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 import type { HerdrPane } from "../shared/protocol.ts";
 import { captureAgentCommand } from "./agent-catalog-detect.ts";
 import type { NativeTranscript } from "./conversation.ts";
-import { forkCopy, handleSideQuestionRequest, omoAnswer, startSideQuestions, type CommandRunner, type SideQuestionSources } from "./side-question.ts";
+import { agySummary, forkCopy, handleSideQuestionRequest, omoAnswer, startSideQuestions, type CommandRunner, type SideQuestionSources } from "./side-question.ts";
 
 // the CLIs' real output for a forked side question (claude 2.1.330, codex 0.171.0, omo 5.1.90; home paths replaced)
 const FIXTURES = join(import.meta.dir, "fixtures", "side-question");
@@ -145,6 +145,27 @@ describe("POST /api/pane/side-question on a copy of the conversation", () => {
     expect(snapshot(config)).toEqual(before);
     expect(listed()).toEqual([]);
     expect((await follow(from, first.body["thread"])).body).toMatchObject({ error: { code: "side_question_gone" } });
+  });
+
+  it("runs nothing for a follow-up whose request was stopped before it was read", async () => {
+    const { runner, calls } = standIns();
+    const config = join(root, "claude");
+    mkdirSync(join(config, "projects", "-work"), { recursive: true });
+    const path = join(config, "projects", "-work", `${CLAUDE_SESSION}.jsonl`);
+    writeFileSync(path, `${JSON.stringify({ type: "user", cwd: root, sessionId: CLAUDE_SESSION, message: { role: "user", content: "fix the retry test" } })}\n`);
+    const from = sources({ source: "claude-transcript", path }, runner);
+    const first = await ask(from);
+    const stopped = new AbortController();
+    stopped.abort();
+
+    const request = new Request("http://localhost/api/pane/side-question", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pane_id: "w1:p1", question: "and which line?", thread: first.body["thread"] }), signal: stopped.signal });
+    const response = await handleSideQuestionRequest(request, "/api/pane/side-question", from);
+
+    expect(response?.status).toBeGreaterThanOrEqual(400);
+    expect(calls()).toHaveLength(1);
+    expect(await follow(from, first.body["thread"])).toMatchObject({ status: 200, body: { answer: CLAUDE_ANSWER } });
+    await close(from, first.body["thread"]);
   });
 
   it("asks Codex in a read-only fork of the thread, follows up with resume, and deletes the fork on close, its sessions as they were", async () => {
@@ -450,6 +471,18 @@ describe("POST /api/pane/side-question on agy", () => {
     expect((await pending).status).toBeGreaterThanOrEqual(400);
     expect(calls.at(-1)).toEqual(["conversations", "clean", "-y", FALLBACK]);
     expect(existsSync(join(agy, "brain", FALLBACK))).toBe(false);
+  });
+
+  it("sums up a transcript agy is still writing from its whole records, and keeps a whole last record without its line break", () => {
+    const { transcript } = agyStore();
+    const whole = agySummary(transcript.path);
+    expect(whole).toContain("OK");
+
+    appendFileSync(transcript.path, `{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INP`);
+    expect(agySummary(transcript.path)).toBe(whole);
+
+    writeFileSync(transcript.path, fixture("agy-1.5.21-transcript_full.jsonl").trimEnd());
+    expect(agySummary(transcript.path)).toBe(whole);
   });
 
   it("asks with a summary when herdr refuses to type into agy", async () => {

@@ -298,6 +298,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Changing the reasoning level…": "正在更改推理级别…",
   "A side question can't carry files or comments.": "旁支问题不能附带文件或评论。",
   "Write your question after /btw.": "请在 /btw 后写下问题。",
+  "The side conversation does not fit in the box": "旁支对话超出输入框上限，未插入",
   "This agent can't take side questions.": "此代理不支持旁支问题。",
   "There's no saved conversation to ask about yet.": "还没有可询问的已保存对话。",
   "Too many side questions at once. Try again in a moment.": "同时提出的旁支问题太多。请稍后再试。",

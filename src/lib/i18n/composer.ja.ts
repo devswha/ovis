@@ -298,6 +298,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "Changing the reasoning level…": "推論レベルを変更中…",
   "A side question can't carry files or comments.": "サイド質問にはファイルやコメントを付けられません。",
   "Write your question after /btw.": "/btw の後に質問を書いてください。",
+  "The side conversation does not fit in the box": "サイド会話が入力欄の上限を超えるため挿入しませんでした",
   "This agent can't take side questions.": "このエージェントはサイド質問に対応していません。",
   "There's no saved conversation to ask about yet.": "質問できる保存済みの会話がまだありません。",
   "Too many side questions at once. Try again in a moment.": "サイド質問が多すぎます。少し待ってからもう一度お試しください。",

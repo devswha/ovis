@@ -26,8 +26,7 @@ import { handleTasksRequest } from "./tasks-routes.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "./claude-artifacts.ts";
 import { handleBtwRequest } from "./omp-btw.ts";
-import { handleSideQuestionRequest } from "./side-question.ts";
-import { delimiter, isAbsolute } from "node:path";
+import { catalogLocate, handleSideQuestionRequest } from "./side-question.ts";
 import { personTypedInto } from "./agent-tools/launch.ts";
 import { AGENT_MODELS_PATH } from "../shared/agent-models.ts";
 import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
@@ -47,6 +46,7 @@ import { textEditAllowed } from "./file-edit.ts";
 import { handleFileRequest } from "./file-routes.ts";
 import { handleMachineFileRequest } from "./herdr-core/machine-files.ts";
 import { paneContext } from "./pane-context.ts";
+import { refusedFirstWrite } from "./core/composer.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
 import { agentPrompt, paneGet, ping } from "./herdr/client.ts";
 import { version } from "../package.json";
@@ -1120,18 +1120,17 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
         // a /btw waiting its turn is typed only into the agy conversation it was asked about
         const now = await paneTranscript(paneId, options.codexHome).catch(() => null);
         if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) throw new Error("the pane no longer runs that agy conversation");
-        personTypedInto(paneId);
-        await agentPrompt(paneId, text);
+        // held before the prompt goes, so a parent's queued send cannot slip in; a prompt that typed nothing hands it back
+        const handBack = personTypedInto(paneId);
+        let wrote = false;
+        await agentPrompt(paneId, text, undefined, () => (wrote = true)).catch((error: unknown) => {
+          if (!wrote || refusedFirstWrite(error)) handBack();
+          throw error;
+        });
       },
     },
     holdOpen: (seconds) => ctx.timeout(request, seconds),
-    // as the agents list finds a CLI: this server's PATH, the login shell's, then the installer's folder
-    locate: async (binary) => {
-      const platform = catalogPlatform(process.platform);
-      const dirs = platform === null ? [] : AGENT_CATALOG.find((entry) => entry.detect.binaries.includes(binary))?.detect.install_dirs?.[platform] ?? [];
-      const executable = await agentDetector.executable(binary, dirs, platform);
-      return executable === null ? null : { executable, path: agentDetector.commandPath(executable).split(delimiter).filter(isAbsolute).join(delimiter) };
-    },
+    locate: catalogLocate(agentDetector),
   });
   if (sideQuestionResponse) return sideQuestionResponse;
 

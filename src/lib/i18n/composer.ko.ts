@@ -298,6 +298,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Changing the reasoning level…": "추론 수준 바꾸는 중…",
   "A side question can't carry files or comments.": "곁가지 질문에는 파일이나 코멘트를 붙일 수 없습니다.",
   "Write your question after /btw.": "/btw 뒤에 질문을 쓰세요.",
+  "The side conversation does not fit in the box": "곁가지 대화가 입력창 한도를 넘어 넣지 않았습니다",
   "This agent can't take side questions.": "이 에이전트는 곁가지 질문을 지원하지 않습니다.",
   "There's no saved conversation to ask about yet.": "아직 물어볼 저장된 대화가 없습니다.",
   "Too many side questions at once. Try again in a moment.": "곁가지 질문이 한꺼번에 너무 많습니다. 잠시 뒤 다시 하세요.",

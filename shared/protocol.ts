@@ -935,8 +935,10 @@ export interface SideQuestionAnswer {
   answer: string;
   via: "fork" | "agent" | "summary";
   /**
-   * the side conversation kept for follow-ups until the card closes, 30 minutes pass without a question, or the
-   * server starts again; null where none is kept. A client from before this field reads none.
+   * the side conversation kept for follow-ups until the card closes, 30 minutes pass without a question, the server
+   * keeps more than eight (the one asked longest ago goes, its card open or not: its next follow-up is answered 410), or
+   * the server starts again; null where none is kept, the copy thrown away as soon as it answered. A client from before
+   * this field reads none.
    */
   thread?: string | null;
 }

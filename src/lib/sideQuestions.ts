@@ -129,6 +129,6 @@ export function sideQuestionOf(message: string): string | null {
 /** A side conversation's questions and answers as quoted lines, for the message box: the agent reads them as quoted text. */
 export function quotedSideAnswer(exchanges: readonly SideExchange[]): string {
   return exchanges.filter((exchange) => exchange.state === "answered")
-    .flatMap((exchange) => [`/btw ${exchange.question}`, ...(exchange.answer ?? "").split("\n")])
+    .flatMap((exchange) => [...`/btw ${exchange.question}`.split("\n"), ...(exchange.answer ?? "").split("\n")])
     .map((line) => line ? `> ${line}` : ">").join("\n");
 }
