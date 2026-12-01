@@ -348,12 +348,15 @@ export class FakeHcCore {
   }
 
   /**
-   * The core is stopped: every live terminal finishes with reason `server_stop`, each of its streams
-   * closing with that reason before the `finished` event goes out, and then every line ends.
+   * The core is stopped: every live terminal finishes with reason `server_stop`, and then every line
+   * ends. Before hc 0.1.23 each of its streams closes with that reason before the `finished` event
+   * goes out; from 0.1.23 on the event comes first, as when a program ends.
    */
   stop(): void {
+    const [major = 0, minor = 0, patch = 0] = this.version.split(".").map(Number);
+    const closeFirst = major === 0 && (minor < 1 || (minor === 1 && patch < 23));
     for (const held of this.terminals.values()) {
-      if (held.terminal.state === "live") this.finish(held, { exit_code: null, reason: "server_stop", signal: 1 }, true);
+      if (held.terminal.state === "live") this.finish(held, { exit_code: null, reason: "server_stop", signal: 1 }, closeFirst);
     }
     this.restart();
   }
@@ -828,7 +831,7 @@ export class FakeHcCore {
     announce(() => this.emit("size", held.terminal.address, { cols, rows }));
   }
 
-  /** A terminal ends: the `finished` event, then its streams' CLOSE; a stopping core (`closeFirst`) closes the streams first. */
+  /** A terminal ends: the `finished` event, then its streams' CLOSE; a core before 0.1.23 that stops (`closeFirst`) closes the streams first. */
   private finish(held: Held, end: { exit_code: number | null; reason: string; signal: number | null }, closeFirst = false): void {
     const payload = { exit_code: end.exit_code, finished_ms: Date.now(), reason: end.reason, signal: end.signal };
     Object.assign(held.terminal, payload, { state: "finished" });
