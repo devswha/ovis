@@ -13,7 +13,6 @@ const READ_MS = 1_000;
 /** pi confirms a model switch after it saved its settings */
 const CHANGE_MS = 5_000;
 const REPLY_MAX_BYTES = 256 * 1024;
-const MODELS_MAX = 500;
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,7 +49,7 @@ async function ask(socket: string, ms: number, init: RequestInit = {}): Promise<
 /** The extension's model state for process `pid`, or null when it is not one. */
 function modelState(body: unknown, pid: number): PiBridgeModelState | null {
   if (!isObject(body) || body["version"] !== PI_BRIDGE_MODEL_VERSION || body["pid"] !== pid || !Array.isArray(body["models"])) return null;
-  const models = body["models"].slice(0, MODELS_MAX).flatMap((model): PiBridgeModelState["models"] => {
+  const models = body["models"].flatMap((model): PiBridgeModelState["models"] => {
     if (!isObject(model)) return [];
     const id = text(model["id"]);
     if (id === null || !id.includes("/")) return [];
@@ -75,19 +74,27 @@ function paneState(state: PiBridgeModelState): PaneModelState | null {
 
 /**
  * The model controls of a plain pi terminal, whose bridge `target` finds again before every read and change: the pane's
- * foreground pi may have changed since. A read answers only while the pi that answered is still the pane's one pi.
+ * foreground pi may have changed since. The first read that answers binds the control to that pi process: a change is
+ * sent only to it, after its choices were read, and a pi that took its place reads as no control.
  */
 export function piModelControl(target: () => Promise<PiForegroundBridge | null>): ModelControl {
+  let bound: number | null = null;
+  const front = async (): Promise<PiForegroundBridge | null> => {
+    const pi = await target();
+    return pi !== null && (bound === null || pi.pid === bound) ? pi : null;
+  };
   return {
     read: async () => {
-      const pi = await target();
+      const pi = await front();
       if (pi === null) return null;
       const answer = await ask(pi.socket, READ_MS);
       const state = answer?.status === 200 ? modelState(answer.body, pi.pid) : null;
-      return state !== null && await pi.still() ? paneState(state) : null;
+      if (state === null || !await pi.still()) return null;
+      bound = pi.pid;
+      return paneState(state);
     },
     change: async (change: ModelChange) => {
-      const pi = await target();
+      const pi = bound === null ? null : await front();
       // asked again right before the write: the request carries the pid, which the extension checks as well
       if (pi === null || !await pi.still()) throw new ModelChangeFailed("pi is no longer the one program in this pane");
       const request: PiBridgeModelChange = { pid: pi.pid, ...change };
