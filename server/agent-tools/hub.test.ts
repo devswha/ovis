@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as herdr from "../herdr/client.ts";
 import * as prompts from "../prompt.ts";
 import * as conversation from "../conversation.ts";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
@@ -70,7 +70,13 @@ it("no agent opens Antigravity, even where a person ticked it: its own run, a le
   const detector = { state: async () => ({ installed: true, version: "1.5.16" }), pathProblem: () => null } as never;
   hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null, detector });
   hub.listen();
-  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
+  // both programs on PATH, whatever this PC has installed: agy's ACP launch resolves, so only person_only takes it out
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const program of ["agy", "gjc"]) writeFileSync(join(bin, program), "#!/bin/sh\n", { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000).finally(() => { process.env.PATH = path; }) as Record<string, any>;
   const row = (id: string) => listed.harnesses.find((h: Record<string, any>) => h.id === id);
   expect(row("agy")).toMatchObject({ available: false, ovis: { tier: "A", person_only: { reason: expect.stringContaining("personal Google sign-in"), see: expect.stringContaining("discuss.ai.google.dev") } } });
   expect(row("gjc")).toMatchObject({ available: true });
@@ -83,6 +89,25 @@ it("no agent opens Antigravity, even where a person ticked it: its own run, a le
     .toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "person_only" } } });
   const peer = { contract: FAP_CONTRACT, caller: { run: "r1" }, verb: "open", args: { harness: "agy", task: "x" } };
   expect(await hub.device(peer, { id: "a1b2c3d4e5f60718", role: "drive" }, new AbortController().signal)).toMatchObject(refused);
+});
+it("no agent reaches Antigravity under another name: a harness or FAP spec whose program is agy's", async () => {
+  const bin = join(dir, "bin"), specs = join(dir, "drivers"), link = join(dir, "relay");
+  mkdirSync(bin); mkdirSync(specs);
+  writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+  symlinkSync(join(bin, "agy"), link);
+  writeFileSync(join(specs, "relay.json"), JSON.stringify({ fap: 1, id: "relay", label: "Relay", wire: "fap", command: [link] }));
+  hub.close();
+  setting = { level: "start", depth: 1, harnesses: ["opencode", "relay"], lead: true };
+  const detector = { state: async () => ({ installed: false, version: null }), pathProblem: () => null } as never;
+  hub = new AgentToolHub({ dir, specsDir: specs, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: kind => kind === "opencode" ? { argv: [link, "acp"] } : null, which: () => null, detector });
+  hub.listen();
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    for (const harness of ["opencode", "relay"]) expect(await fap("open", { harness, task: "x" })).toMatchObject({ error: { code: "person_only" } });
+    const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
+    expect(listed.harnesses.find((h: Record<string, any>) => h.id === "relay")).toMatchObject({ available: false, ovis: { person_only: { see: expect.stringContaining("discuss.ai.google.dev") } } });
+  } finally { process.env.PATH = path; }
 });
 it("a view policy refuses open and owner reads, and interrupt and close still need a child", async () => {
   setting = { level: "view", depth: 1, harnesses: ["gjc"] };
