@@ -4,7 +4,7 @@ import { basename, isAbsolute, relative, sep } from "node:path";
 import { createConnection } from "node:net";
 import type { Socket } from "bun";
 import { AGENT_LABELS } from "../agents-routes.ts";
-import { LINE_BYTES } from "../herdr/client.ts";
+import { LINE_BYTES, PROMPT_HOLD_MS } from "../herdr/client.ts";
 import { makeLineReader } from "../herdr/line-reader.ts";
 import { cmdQuote, plainPosixShell, powershellNativeArgs, SHELL_AGENTS, shellCommandLine } from "../shell-agent.ts";
 import { descendantProcesses, type ProcessRow, windowsProcessTable } from "../windows-processes.ts";
@@ -14,6 +14,7 @@ import { type HcConnection, HcError } from "./connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "./layout-doc.ts";
 import { isCmdProcess, isHermesInstalledLauncher, paneSession } from "../agent-identity.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { agentInfoOf, agentOfStatus, agyPlanReview, type CoreHost, coreHost, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus, type HcTerminal, hcKeyName, HERDR_PROTOCOL, isRecord, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
 import { type CoreChange, coreModel, type SessionNote } from "./core-model.ts";
 import { EVENT_LINE_BYTES, openEventStream } from "./event-stream.ts";
@@ -38,7 +39,8 @@ import type { HerdrWorkspaceWorktree } from "../../shared/protocol.ts";
  * - `pane.send_keys` as those keys' bytes in the same way, or hc's `terminal.keys` for a key that
  *   only hc can encode for the program's keyboard mode;
  * - `agent.prompt` as hc's `terminal.send` (paste and Enter, refused while the program is blocked, but for
- *   agy's plan review, whose input box takes the reply: snapshot.ts `agyPlanReview`);
+ *   agy's plan review, whose input box takes the reply: snapshot.ts `agyPlanReview`), waiting while hc holds it
+ *   for a draft typed in the terminal, and `input_draft` once it held it past PROMPT_HOLD_MS;
  * - `events.subscribe` from hc's own event stream: status changes per pane, and terminal and layout
  *   changes as herdr's lifecycle events.
  *
@@ -1020,7 +1022,13 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
         }
         if (!pane.agent) throw new AdapterError("agent_not_found", `no agent in pane ${paneId}`);
         const force = agyPlanReview(current.status);
-        await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000);
+        try {
+          await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, PROMPT_HOLD_MS);
+        } catch (error) {
+          // hc holds a send that long only for a draft typed in the terminal; the timeout cancelled it there, so nothing is typed
+          if (error instanceof HcError && error.kind === "timeout") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
+          throw error;
+        }
       });
       return { type: "ok" };
     },

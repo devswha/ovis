@@ -275,6 +275,8 @@ export class HcConnection {
       }
       line.pending.delete(id);
       reject(new HcError("timeout", `hc ${method} timed out after ${timeoutMs}ms`));
+      // given up here, so given up at hc too: a send it still holds for a person's draft is never typed later
+      if (!line.dead) line.transport.write(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } })));
       // a slow answer (a send waiting for quiet) is no fault of the line; a line that said nothing since is wedged
       if (line.heardAt < sentAt) this.end(line, "timeout", "hc stopped answering");
     }, timeoutMs);
