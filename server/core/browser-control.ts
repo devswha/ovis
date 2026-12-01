@@ -1,17 +1,17 @@
 /**
- * The `/ws` frames of taking an agent's tab of the browser this PC runs for its agents (host.ts, control.ts). Only a
- * connection that may type takes, drives and gives back a tab: a device that only watches, one in observe mode, and
- * whoever the open LAN or Portal let in are refused, as they are for a terminal. Every connection hears who holds a
+ * The `/ws` frames of taking an agent's tab of the browser this PC runs for its agents (server/browser-host/host.ts,
+ * control.ts). A device that only watches (here, or through another PC's bridge, which watches for it), a connection in
+ * observe mode, and whoever the open LAN or Portal let in are refused, as they are for a terminal. Every connection hears who holds a
  * tab whenever that changes. A connection to another PC never reaches here: socket.ts relays its frames there.
  */
 import { parseBrowserInput } from "../../shared/browser-input.ts";
-import { type Client, send } from "../core/connections.ts";
-import type { FrameHandlers } from "../core/socket.ts";
-import type { ServerBrowser } from "./host.ts";
+import type { ServerBrowser } from "../browser-host/host.ts";
+import { type Client, connectionOf, send } from "./connections.ts";
+import type { FrameHandlers } from "./socket.ts";
 
 const TAB = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function createBrowserControl({ browser, clients, mayType }: { browser: ServerBrowser | null; clients: Set<Client>; mayType(client: Client): boolean }) {
+export function createBrowserControl(browser: ServerBrowser | null, clients: Set<Client>) {
   browser?.onHeld((tab, holder) => {
     for (const client of clients) if (!client.data.relay) send(client, { type: "browser-control", tab, holder: holder === null ? null : holder === client ? "you" : "other" });
   });
@@ -19,7 +19,8 @@ export function createBrowserControl({ browser, clients, mayType }: { browser: S
     if (clients.has(holder as Client)) send(holder as Client, { type: "browser-file-chooser", tab, ticket: chooser.ticket, multiple: chooser.multiple });
   });
   const allowed = (client: Client, tab: unknown): tab is string => {
-    if (browser !== null && typeof tab === "string" && TAB.test(tab) && mayType(client) && client.data.open !== true && client.data.recheckMs === undefined) return true;
+    if (browser !== null && typeof tab === "string" && TAB.test(tab) && client.data.readOnly !== true && connectionOf(client).mode === "interact" && !connectionOf(client).closing
+      && client.data.open !== true && client.data.recheckMs === undefined) return true;
     send(client, { type: "error", code: "browser_refused", message: "This connection cannot take the agents' browser tabs" });
     return false;
   };

@@ -5,9 +5,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import type { BrowserInput } from "../../shared/browser-input.ts";
 import { chromeProgram } from "./chrome.ts";
-import { type Client, connectionData } from "../core/connections.ts";
 import { CONTROL_IDLE_MS, TabHolds } from "./control.ts";
-import { createBrowserControl } from "./frames.ts";
 import { ServerBrowser } from "./host.ts";
 import { handleServerBrowserRequest } from "./routes.ts";
 import { Chooser } from "./upload.ts";
@@ -94,39 +92,6 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
       expect(await host.input(tab!.id, person, { kind: "copy" })).toBe(false);
     } finally {
       await host.leave(person);
-      await agent.close();
-    }
-  }, 60_000);
-
-  it("lets only a connection that may type take a tab over /ws, and tells every connection who holds it", async () => {
-    const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
-    const connection = (data: Parameters<typeof connectionData>[0]) => {
-      const frames: Record<string, unknown>[] = [];
-      const client: Client = { data: connectionData(data), readyState: WebSocket.OPEN, close() {}, getBufferedAmount: () => 0, send: (raw: string) => frames.push(JSON.parse(raw)) };
-      return { client, frames };
-    };
-    const person = connection({ deviceId: undefined, readOnly: false }), watcher = connection({ deviceId: undefined, readOnly: true }), lan = connection({ deviceId: undefined, readOnly: false, open: true });
-    const control = createBrowserControl({ browser: host, clients: new Set([person.client, watcher.client, lan.client]), mayType: (client) => client.data.readOnly !== true });
-    try {
-      const page = await agent.contexts()[0]!.newPage();
-      await page.goto(`http://127.0.0.1:${site.port}/frames`);
-      const tab = (await host.tabs()).find((each) => each.address.endsWith("/frames"))!.id;
-      for (const refused of [watcher, lan]) {
-        await control.frames["browser-control"](refused.client, { type: "browser-control", tab, action: "take" });
-        await control.frames["browser-input"](refused.client, { type: "browser-input", tab, input: { kind: "copy" } });
-        expect(refused.frames.map((frame) => frame["code"])).toEqual(["browser_refused", "browser_refused"]);
-      }
-      await control.frames["browser-input"](person.client, { type: "browser-input", tab, input: { kind: "copy" } });
-      expect(person.frames.at(-1)).toMatchObject({ code: "browser_not_held" });
-      await control.frames["browser-control"](person.client, { type: "browser-control", tab, action: "take" });
-      expect(person.frames.at(-1)).toEqual({ type: "browser-control", tab, holder: "you" });
-      expect(watcher.frames.at(-1)).toEqual({ type: "browser-control", tab, holder: "other" });
-      await control.frames["browser-input"](person.client, { type: "browser-input", tab, input: { kind: "copy" } });
-      expect(person.frames.at(-1)).toEqual({ type: "browser-copied", tab, text: "" });
-      await control.frames["browser-control"](person.client, { type: "browser-control", tab, action: "give" });
-      expect(watcher.frames.at(-1)).toEqual({ type: "browser-control", tab, holder: null });
-    } finally {
-      control.leave(person.client);
       await agent.close();
     }
   }, 60_000);

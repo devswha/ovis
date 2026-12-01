@@ -21,7 +21,7 @@ import { createSocket } from "./socket.ts";
 import { createStatusHub } from "./status.ts";
 import { ATTACH_HELD_RETRY_MS, ATTACH_HOLD_MS, ATTACH_RELOOKUP_FOR_MS, ATTACH_RETRY_FOR_MS } from "./terminal-process.ts";
 import { createTerminalRegistry } from "./terminals.ts";
-import { createBrowserControl } from "../browser-host/frames.ts";
+import { createBrowserControl } from "./browser-control.ts";
 import type { ServerBrowser } from "../browser-host/host.ts";
 
 type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Parameters<typeof createSubmitText>[0]["options"]
@@ -90,8 +90,8 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     if (child.client.status === "unknown") holdPendingPane(child.terminal, { code: "input_not_ready", message: "The ACP connection changed; review the pending message before sending" });
   });
   const { mayType, chatConnected, authorizeSocket, admit, setRole, watchPane, unwatchPane, killWatches, end } = createConnections({ clients, present, pending: { close: closeConnection }, devices, detachClaimed,
-    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); browserControl.leave(client); } });
-  const browserControl = createBrowserControl({ browser: options.serverBrowser ?? null, clients, mayType: (client) => mayType(client) });
+    dropClaims: (client) => { dropClaims(client); promptWatch.drop(client); } });
+  const browserControl = createBrowserControl(options.serverBrowser ?? null, clients);
   const { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector, waitTimer, hookTurn, contextChanged } = createStatusHub({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, usage, usageLogin,
     // the messages first: the old ID's terminal closing holds what it still leases
     paneMoved: (from, to) => { movePendingPane(from, to); paneMoved(from, to); } });
@@ -134,7 +134,8 @@ export function createCore({ options, devices, preferences, usage, usageLogin, b
     ...socketHandlers,
     open: (ws) => socketHandlers.open(ws),
     message: (ws, message) => socketHandlers.message(ws, message),
-    close: (ws, code, reason) => socketHandlers.close(ws, code, reason),
+    // however a connection ends (closed, revoked, stalled), its socket closes: the tabs it held go back to their agents
+    close: (ws, code, reason) => { socketHandlers.close(ws, code, reason); browserControl.leave(ws); },
     drain: (ws) => socketHandlers.drain(ws),
   };
   let outputTimer: ReturnType<typeof setInterval> | undefined;
