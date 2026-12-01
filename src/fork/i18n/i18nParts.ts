@@ -2,8 +2,6 @@ type Parts = Record<string, Record<string, string>>;
 
 // These labels still occur in upstream components; other fork labels belong to the base dictionary.
 const OWNERS: Record<string, string> = {
-  "Switch model": "composer",
-  "Switch the model once the agent is idle": "composer",
   "Start live voice": "composer",
   "Pull requests…": "sidebar",
 };

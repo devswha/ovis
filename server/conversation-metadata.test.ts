@@ -216,7 +216,13 @@ describe("context use", () => {
     expect(metadata.context).toEqual({ used: 97_000, window: 1_000_000 });
     expect(metadata.models?.map((entry) => [entry.id, entry.current])).toEqual([["bridge-test/big", true], ["bridge-test/small", false]]);
     // a switch puts the last request on the new model's window before anything is asked of it
-    expect(parseConversationMetadata(jsonl(recorded("small")), "pi-transcript", metadata).context).toEqual({ used: 97_000, window: 200_000 });
+    const switched = parseConversationMetadata(jsonl(recorded("small")), "pi-transcript", metadata);
+    expect(switched.context).toEqual({ used: 97_000, window: 200_000 });
+    // a later read holds only the change and an answer: the window still comes from the carried entry
+    const change = { type: "model_change", provider: "bridge-test", modelId: "small" };
+    const later = { type: "message", message: { role: "assistant", provider: "bridge-test", model: "small", usage: { totalTokens: 41_000 } } };
+    expect(parseConversationMetadata(jsonl(change, later), "pi-transcript", switched).context).toEqual({ used: 41_000, window: 200_000 });
+    expect(parseConversationMetadata(jsonl(later), "pi-transcript", switched).context).toEqual({ used: 41_000, window: 200_000 });
   });
 
   it("adds up a pi request itself when it states no total", () => {

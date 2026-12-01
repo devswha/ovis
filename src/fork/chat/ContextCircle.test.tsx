@@ -21,14 +21,14 @@ afterEach(async () => {
   saved.clear();
 });
 
-function Pill({ role = "interact", working = false }: { role?: string; working?: boolean }) {
+function Pill({ role = "interact" }: { role?: string }) {
   return <Composer paneId="pi-test" agent="pi" role={role === "observe" ? "observe" : "interact"}
-    connected agentStatus={working ? "working" : "idle"} autoFocus={false}
+    connected agentStatus="idle" autoFocus={false}
     metadata={{ model: "custom", provider: "openai-codex", reasoning_effort: "high", context: { used: 25000, window: 100000 }, models: [{ id: "provider/custom", name: "Provider model", window: 100000, levels: ["low", "high"], current: true }] }}
-    onCommand={() => true} onSend={() => true} onAbort={() => {}} onUploadImage={async () => ""} />;
+    onSend={() => true} onAbort={() => {}} onUploadImage={async () => ""} />;
 }
 
-async function draw(enabled: boolean, props: { role?: string; working?: boolean } = {}, contextCircle?: boolean) {
+async function draw(saved: Record<string, unknown>, props: { role?: string } = {}) {
   await page?.close();
   page = openPage("https://ovis.test/");
   Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 1 });
@@ -41,29 +41,21 @@ async function draw(enabled: boolean, props: { role?: string; working?: boolean 
       windows: [{ kind: "session", scope: null, used_percent: 20, resets_at: null, starts_at: null }],
     }] },
   });
-  page.window.localStorage.setItem("ovis:settings", JSON.stringify({ piModelPicker: enabled, language: "en", showUsage: true, contextCircle }));
+  page.window.localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", showUsage: true, ...saved }));
   await page.render(<SettingsProvider><Pill {...props} /></SettingsProvider>);
   return page.container.innerHTML;
 }
 
 it("shows upstream's context ring by default and honors a saved choice to hide it", async () => {
-  expect(await draw(false)).toContain('class="composer-context');
-  expect(await draw(false, {}, false)).not.toContain('class="composer-context');
+  expect(await draw({})).toContain('class="composer-context');
+  expect(await draw({ contextCircle: false })).not.toContain('class="composer-context');
 });
 
-it("keeps the display-only upstream pill when disabled or observing", async () => {
-  for (const markup of [await draw(false), await draw(true, { role: "observe" })]) {
+it("keeps upstream's pill on a pi pane whatever an old picker setting saved", async () => {
+  for (const markup of [await draw({}), await draw({ piModelPicker: true }), await draw({ composerExtras: true }), await draw({ piModelPicker: true }, { role: "observe" })]) {
     expect(markup).toContain('class="composer-model is-id"');
-    expect(markup).toContain('class="composer-usage"');
+    expect(markup).toMatch(/class="composer-pill"[^>]*>.*class="composer-context.*class="composer-usage"/);
     expect(markup).not.toContain("composer-pill-menu");
+    expect(markup).not.toContain("Provider model");
   }
-});
-
-it("enables the Pi picker only while idle and keeps usage inside the pill", async () => {
-  const idle = await draw(true);
-  expect(idle).toContain("Provider model");
-  expect(idle).toContain('aria-haspopup="menu"');
-  expect(idle).not.toMatch(/<button[^>]*composer-pill-menu[^>]*disabled/);
-  expect(idle).toMatch(/class="composer-pill"[^>]*>.*class="composer-usage"/);
-  expect(await draw(true, { working: true })).toMatch(/<button[^>]*composer-pill-menu[^>]*disabled/);
 });

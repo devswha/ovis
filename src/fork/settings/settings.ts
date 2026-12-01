@@ -28,7 +28,6 @@ export interface ForkSettings {
   friendBadge: boolean;
   foldSubAgents: boolean;
   hideBrand: boolean;
-  piModelPicker: boolean;
   contextCircle: boolean;
   chatMotion: boolean;
   piLiveVoice: boolean;
@@ -50,7 +49,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  piModelPicker: false, contextCircle: true, chatMotion: false, piLiveVoice: false,
+  contextCircle: true, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
 };
@@ -67,8 +66,6 @@ export function sanitizeForkSettings(record: Record<string, unknown>): ForkSetti
     if (key === "speechVoice" || key === "liveVoice" || key === "navigation" || key === "agentsView" || key === "speakingAgents") continue;
     settings[key] = typeof record[key] === "boolean" ? record[key] : FORK_DEFAULTS[key];
   }
-  // Composer extras was renamed Pi model picker once it held only the pi model menu
-  if (typeof record["piModelPicker"] !== "boolean" && typeof record["composerExtras"] === "boolean") settings.piModelPicker = record["composerExtras"];
   const speaking = record["speakingAgents"];
   settings.speakingAgents = Array.isArray(speaking) ? [...new Set(speaking.filter((key): key is string => typeof key === "string" && key.length > 0))] : [];
   settings.speechVoice = SPEECH_VOICES.find((voice) => voice === record["speechVoice"]) ?? FORK_DEFAULTS.speechVoice;
@@ -108,7 +105,7 @@ export function migrateForkSettings(raw: unknown): unknown {
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
   return { phoneTabs: "header", ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
-    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, piModelPicker: true, chatMotion: true,
+    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }
 
