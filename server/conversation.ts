@@ -60,7 +60,7 @@ import { primeTranscriptPath } from "./prime.ts";
 import { defaultDevinDbPath, DevinHistoryUnavailable, devinConversation, forgetDevinState } from "./devin.ts";
 import { forgetGrokState, GROK_IMAGE_REF, grokImage, grokProjection, grokToolOutput, parseGrokTranscript, GrokUnavailable } from "./grok.ts";
 import { resolveGrokStore } from "./grok-store.ts";
-import { AGY_CATALOG_BYTES, AgyUnavailable, agyCatalogOffThread, agyDatabasePath, agyToolOutput, forgetAgyState, parseAgyTranscript, withAgyHistory, type AgyProjection } from "./agy.ts";
+import { AGY_CATALOG_BYTES, AGY_MEDIA_REF, AgyUnavailable, agyCatalogOffThread, agyDatabasePath, agyImage, agyToolOutput, forgetAgyState, parseAgyTranscript, withAgyHistory, type AgyProjection } from "./agy.ts";
 import { agyFreshSession, resolveAgyStore, sameAgyStore, type AgyStore } from "./agy-store.ts";
 import { FileBusyError } from "./file-pool.ts";
 import { museSession, museToolOutput, MuseUnavailable, parseMuseTranscript } from "./muse.ts";
@@ -1676,7 +1676,7 @@ function reachesOwnCore(client: number): boolean {
  * Claude below it in the job (a launcher's child), or, in a tab running `hc attach <t>`, the Claude of the
  * terminal it shows (#3009). `viewed`: the terminal such a tab shows, which is followed no further.
  */
-async function claudeProcesses(paneId: string, known?: KnownProcesses, viewed = false): Promise<{ pid: number; name?: string; argv0?: string; argv?: string[] }[]> {
+export async function claudeProcesses(paneId: string, known?: KnownProcesses, viewed = false): Promise<{ pid: number; name?: string; argv0?: string; argv?: string[] }[]> {
   let info: KnownProcesses;
   if (known !== undefined) info = known;
   else {
@@ -2117,9 +2117,9 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
         const catalog = await agyCatalogOffThread(found.path);
         // Step zero alone can also be an existing conversation whose ledger is gone. Keep a
         // greeting already shown for this session or its unused process, but never infer one.
-        const firstTurn = pane.agent_status === "working" && catalog.size === 1 && catalog.has(0)
+        const firstTurn = pane.agent_status === "working" && catalog.indices.size === 1 && catalog.indices.has(0)
           && (agyHistoryId === `unwritten:${found.session}` || agyHistoryId === `unwritten:agy:${pane.pane_id}:${found.pid}:${found.started}`);
-        if ((catalog.size !== 0 && !firstTurn) || !sameAgyStore(found, await resolveAgyStore(pane))) throw new ConversationUnavailable("transcript_missing");
+        if ((catalog.indices.size !== 0 && !firstTurn) || !sameAgyStore(found, await resolveAgyStore(pane))) throw new ConversationUnavailable("transcript_missing");
         throw new ConversationNotStarted(found.session, "agy-transcript", found.path);
       }
       return { source: "agy-transcript", path: found.path, agy: found };
@@ -2781,9 +2781,8 @@ export async function agyTranscriptPage(path: string, page: ConversationPage = {
         ...read,
         metadata,
         activity: projection.activity,
-        version: model !== read.metadata.model || reasoning_effort !== read.metadata.reasoning_effort
-          ? answerVersion(read.version, `${model}\0${reasoning_effort}`)
-          : read.version,
+        // a stopped reply ends the turn in the database alone, the ledger unchanged: the version must still move
+        version: answerVersion(read.version, `${model}\0${reasoning_effort}\0${projection.activity}`),
       };
     }, authorized);
   }
@@ -2887,7 +2886,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
     const asset = await child.client.history.asset(ref);
     return typeof asset === "string" ? null : asset;
   }
-  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref)) return null;
+  if (!CLAUDE_IMAGE_REF.test(ref) && !CODEX_IMAGE_REF.test(ref) && !CODEX_TOOL_IMAGE_REF.test(ref) && !PI_IMAGE_REF.test(ref) && !PI_PROMPT_IMAGE_REF.test(ref) && !OPENCODE_IMAGE_REF.test(ref) && !GROK_IMAGE_REF.test(ref) && !COPILOT_IMAGE_REF.test(ref) && !AGY_MEDIA_REF.test(ref)) return null;
   const snapshot = await sessionSnapshot();
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined || typeof pane.cwd !== "string" || pane.cwd.length === 0) return null;
@@ -2907,6 +2906,7 @@ export async function conversationImage(paneId: string, ref: string, codexHome?:
   }
   if (resolved.source === "grok-transcript") return grokImage(resolved.path, ref);
   if (resolved.source === "copilot-transcript") return copilotImage(resolved.path, ref);
+  if (resolved.source === "agy-transcript") return agyImage(resolved.path, ref);
   // the store is held to the identity it had where the transcript was authorized (ompAuthorizedTranscript):
   // a path above it swapped since cannot move the read elsewhere
   if (resolved.source === "omp-transcript") return ompTranscriptImage(resolved.path, ref, resolved.ompBlobs ?? null);

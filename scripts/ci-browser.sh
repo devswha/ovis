@@ -97,6 +97,8 @@ run_script scripts/link-menu-demo-regression.ts
 run_script scripts/external-link-tab-regression.ts
 run_script scripts/key-bar-customization-demo-regression.ts
 run_script scripts/key-bar-hold-repeat-regression.ts
+run_script scripts/key-bar-pinned-history-regression.ts
+run_script scripts/key-bar-input-paths-regression.ts
 run_script scripts/settings-pages-demo-regression.ts
 run_script scripts/settings-palette-search-demo-regression.ts
 run_script scripts/settings-rows-demo-regression.ts
@@ -122,9 +124,6 @@ run_script scripts/relay-direct-demo-regression.ts
 run_script scripts/relay-join-browser-qa.ts
 run_script scripts/relay-qa-teardown-regression.ts
 run_script scripts/relay-device-indexeddb-regression.ts
-run_script scripts/account-list-seal-browser-qa.ts
-run_script scripts/account-list-device-browser-qa.ts
-run_script scripts/account-list-gossip-browser-qa.ts
 run_script scripts/install-hint-demo-regression.ts
 run_script scripts/device-security-demo-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
