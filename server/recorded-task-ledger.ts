@@ -108,7 +108,7 @@ function museRecord(state: RecordedTaskState, entry: Row): void {
       if (outcome(rec.control_status)) finish(state, id, rec.control_status, at);
       break;
     case "subagent.control.result_ready":
-      finish(state, id, rec.error_kind ? "failed" : rec.result_report_outcome === "reported" ? "completed" : null, at);
+      finish(state, id, rec.error_kind ? "failed" : rec.result_report_outcome === "reported" ? "completed" : "lost", at);
   }
 }
 

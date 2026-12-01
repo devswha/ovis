@@ -89,11 +89,12 @@ function readOn(tracked: Tracked, now: number): void {
       delete tracked.museLinks;
       Object.assign(tracked, { ino, offset: 0, told: null, running: 0, decoder: new StringDecoder("utf8"), partial: "", promptAt: null, tasks: new Map() });
     }
-    const end = Math.min(size, tracked.offset + READ_CHUNK);
+    // a list-only agent's large log is read a chunk per poll; a turn-holding agent's at once, as its hold depends on the whole read
+    const end = listOnlyAgent(agent) ? Math.min(size, tracked.offset + READ_CHUNK) : size;
     if (end < size) tracked.beforeReplay ??= transcriptRows(tracked, now);
-    const buffer = Buffer.alloc(end - tracked.offset);
+    const buffer = Buffer.alloc(Math.min(READ_CHUNK, Math.max(0, end - tracked.offset)));
     while (tracked.offset < end) {
-      const read = readSync(fd, buffer, 0, end - tracked.offset, tracked.offset);
+      const read = readSync(fd, buffer, 0, Math.min(buffer.length, end - tracked.offset), tracked.offset);
       if (read <= 0) break;
       tracked.offset += read;
       const lines = (tracked.partial + tracked.decoder.write(buffer.subarray(0, read))).split("\n");

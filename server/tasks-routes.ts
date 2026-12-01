@@ -48,7 +48,10 @@ export async function handleTasksRequest(request: Request, url: URL, pathname: s
         return jsonResponse({ tasks: [...running, ...tasks.filter((task) => task.status !== "running")], runs: omoRuns(session.cwd, session.sessionId), server_time });
       }
       if (claudeAgents.sessionOf(paneId)?.live !== true && opencodeAgents.sessionOf(paneId)?.live !== true) {
-        if (reported === "gjc" && gjc?.runs(paneId)) return jsonResponse({ tasks: gjc.detachedOf(paneId), runs: [], server_time });
+        // herdr named no agent in time (slow or failed): what the trackers hold answers, as a slow herdr's always has
+        if ((reported === "gjc" || reported === undefined) && gjc?.runs(paneId)) return jsonResponse({ tasks: gjc.detachedOf(paneId), runs: [], server_time });
+        const held = reported === undefined ? taskAgents?.tasksOf?.(paneId) ?? null : null;
+        if (held !== null) return jsonResponse({ tasks: held, runs: [], server_time });
         if (isTaskAgent(reported)) {
           const tasks = taskAgents?.tasksOf?.(paneId, reported) ?? (reported === "pi" ? taskAgents?.piTasksOf?.(paneId) : null);
           return jsonResponse({ tasks: tasks ?? [], runs: [], server_time });

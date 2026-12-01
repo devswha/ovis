@@ -131,6 +131,21 @@ describe("handleTasksRequest with a GJC session", () => {
     expect(await response!.json()).toMatchObject({ tasks: [{ id: "bg_3", category: "bash", status: "running" }], runs: [] });
   });
 
+  it("answers from the trackers when herdr fails or does not answer the pane lookup", async () => {
+    {
+      using _pane = spyOn(herdr, "paneGet").mockRejectedValue(new HerdrError("timeout", "herdr did not answer"));
+      expect(await (await ask({ omo: { sessionOf: () => null }, claudeAgents, opencodeAgents }))!.json()).toMatchObject({ tasks: [{ id: "bg_3" }] });
+      const url = new URL("http://localhost/api/pane/omo-tasks?pane_id=w1:p2");
+      const agy = await handleTasksRequest(new Request(url), url, url.pathname, {
+        omo: { sessionOf: () => null }, claudeAgents, opencodeAgents,
+        taskAgents: { track: async () => {}, tasksOf: (paneId: string) => paneId === "w1:p2" ? [task("agy-job", "bash")] : null },
+      });
+      expect(await agy!.json()).toMatchObject({ tasks: [{ id: "agy-job" }] });
+    }
+    using _silent = spyOn(herdr, "paneGet").mockImplementation(() => new Promise(() => {}));
+    expect(await (await ask({ omo: { sessionOf: () => null }, claudeAgents, opencodeAgents }))!.json()).toMatchObject({ tasks: [{ id: "bg_3" }] });
+  });
+
   it("serves Kimi, not a stale GJC binding, after a pane changes hands", async () => {
     using _pane = paneNow("w1:p3", "kimi");
     const taskAgents = { track: async () => {}, tasksOf: () => [task("kimi-process", "bash")] };
