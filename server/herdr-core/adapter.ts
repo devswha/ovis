@@ -10,7 +10,7 @@ import { cmdQuote, plainPosixShell, powershellNativeArgs, SHELL_AGENTS, shellCom
 import { descendantProcesses, type ProcessRow, windowsProcessTable } from "../windows-processes.ts";
 import { jobProcessesBelow } from "../foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
-import { type HcConnection, HcError } from "./connection.ts";
+import { type HcConnection, HcError, HcReplyError } from "./connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "./layout-doc.ts";
 import { isCmdProcess, isHermesInstalledLauncher, paneSession } from "../agent-identity.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
@@ -485,11 +485,11 @@ function herdrCode(error: HcError, missing: string): string {
 }
 
 /**
- * How long a prompt may wait in hc before hc is asked to drop it: past its pause for a person's typing (3 s,
- * input.rs `quiet`), hc 0.1.20+ holds a send only for a draft typed in the terminal and not sent, up to a
- * minute after their last key (its `draft_wait`).
+ * How long a prompt may wait in hc before hc is asked to drop it: past its wait for a program just started to
+ * settle (at most 5 s, input.rs `SETTLE_MAX`) and its pause for a person's typing (3 s, `quiet`), hc 0.1.20+
+ * holds a send only for a draft typed in the terminal and not sent, up to a minute after their last key (`draft_wait`).
  */
-export const DRAFT_HOLD_MS = 5_000;
+export const DRAFT_HOLD_MS = 10_000;
 
 /** How long git's facts for a pane's folder are kept: a snapshot is read on every change in the core. */
 const CHECKOUT_FACTS_MS = 5_000;
@@ -1037,7 +1037,7 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
         try {
           await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal);
         } catch (error) {
-          if (error instanceof HcError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
+          if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
           throw error;
         } finally {
           clearTimeout(asked);
