@@ -33,8 +33,7 @@ type CoreOptions = Parameters<typeof createTerminalRegistry>[0]["options"] & Par
     attachRelookupForMs?: number;
     attachHoldMs?: number;
     accountOpensAll?: boolean;
-    /** the server runs a browser of its own for its agents (server/browser-host/host.ts) */
-    /** what this PC's own browser offers its devices (socket.ts), null where it runs none */
+    /** what this PC's own browser offers its devices (server/browser-host, socket.ts), null where it runs none */
     serverBrowser?: () => ServerBrowserFeature | null;
   };
 
