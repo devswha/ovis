@@ -1,4 +1,5 @@
 import mermaid from "mermaid";
+import { keepMermaid } from "./mermaidCache.ts";
 
 let theme: "dark" | "default" | null = null;
 let serial = 0;
@@ -14,7 +15,9 @@ export async function renderMermaid(source: string, dark: boolean): Promise<stri
   try {
     const { svg } = await mermaid.render(id, source);
     // Mermaid caps the svg at its natural width inline; the stylesheet sizes it instead (inline and zoomed)
-    return svg.replace(/^(<svg[^>]*?)\sstyle="[^"]*"/, "$1");
+    const markup = svg.replace(/^(<svg[^>]*?)\sstyle="[^"]*"/, "$1");
+    keepMermaid(source, dark, markup, id);
+    return markup;
   } finally {
     // a failed render can leave its error graphic appended to <body>
     document.getElementById(`d${id}`)?.remove();
