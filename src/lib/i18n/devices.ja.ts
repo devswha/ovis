@@ -9,6 +9,7 @@
 export const DEVICES_JA: Record<string, string> = {
   "Sign-in removed. Check this device's pairings on your PCs.": "サインアウトしました。各 PC でこのデバイスのペアリングを確認してください。",
   "My devices": "自分のデバイス",
+  "{pcs} did not take this block and may still let that device in. Block it there, or use Sign out every device.": "{pcs} がこのブロックを受け付けなかったため、そのデバイスはまだ接続できる可能性があります。その PC でブロックするか、「すべてのデバイスからサインアウト」を使ってください。",
   "Device {number}": "デバイス {number}",
   "Last used {date}": "最終使用日 {date}",
   "Last use unknown": "使用履歴なし",

@@ -2498,6 +2498,7 @@ export class DeviceStore {
     const listed = this.joinedRows?.rowsByKey(key)[0];
     // Do not use access() alone: it can finish a timer. The signer must already be live.
     if (listed) return listed.state === "live" && listed.approval === undefined && this.canSpeak(listed.id);
+    // a device this PC paired by itself to drive; a row a member of the account added does not approve (docs/account.md)
     return this.devices.some(row => row.relay_public_key === key && row.role === "drive" && !row.held &&
       keepsPairingOnUnlist(row) && !this.stale(row) && this.canSpeak(row.id));
   }
@@ -2506,21 +2507,17 @@ export class DeviceStore {
     if (record.account !== this.account() || record.account !== snapshot.account || record.server_id !== snapshot.server_id) return "refused";
     const row = this.joinedRows?.rowsByKey(record.key)[0];
     if (!row || row.approval !== record.request) return "refused";
+    // the service closed this request ID when it took the allow: a refusal of an allow that an older device of the
+    // account could sign (a signer removed meanwhile, this PC's clock behind the signer's, a signer this PC does not let
+    // approve) asks again under a new ID, so another device gets a fresh card; a newer or unknown signer changes nothing
+    const refuse = (): "refused" => { this.joinedRows?.renewListedApproval?.(record.key, record.request); return "refused"; };
+    if (snapshot.removed.some(r => r.key === record.signer) && !snapshot.removed.some(r => r.key === record.key)) return refuse();
     const signer = snapshot.devices.find(row => row.key === record.signer && row.eligible);
     const target = snapshot.devices.find(row => row.key === record.key && row.eligible);
-    if (snapshot.removed.some(r => r.key === record.signer || r.key === record.key) ||
-      !signer || !target || signer.no >= target.no) return "refused";
-    const now = Date.now();
-    if (!allowIsFresh(record, now)) {
-      // The service already closed this ID while its signed reply was in transit.
-      if (Date.parse(record.issued_at) <= now) this.joinedRows?.renewListedApproval?.(record.key, record.request);
-      return "refused";
-    }
+    if (snapshot.removed.some(r => r.key === record.key) || !signer || !target || signer.no >= target.no) return "refused";
+    if (!allowIsFresh(record, Date.now())) return refuse();
     if (this.accountRowStale(row) || this.accountOrder?.late(signer.key) !== false ||
-      !this.admitsFromList(signer.key, record.account) || !this.admitsFromList(target.key, record.account) || !this.mayApproveListedKey(signer.key)) {
-      this.joinedRows?.renewListedApproval?.(record.key, record.request);
-      return "refused";
-    }
+      !this.admitsFromList(signer.key, record.account) || !this.admitsFromList(target.key, record.account) || !this.mayApproveListedKey(signer.key)) return refuse();
     return this.allowListed(target.key, record.request, signer.key) ? "applied" : "retry";
   }
 

@@ -9,6 +9,7 @@
 export const DEVICES_KO: Record<string, string> = {
   "Sign-in removed. Check this device's pairings on your PCs.": "로그인을 종료했습니다. 각 PC에서 이 기기의 페어링을 확인하세요.",
   "My devices": "내 기기",
+  "{pcs} did not take this block and may still let that device in. Block it there, or use Sign out every device.": "{pcs}에서 이 차단을 받지 않아 그 기기가 계속 들어올 수 있어요. 그 PC에서 막거나 '모든 기기에서 로그아웃'을 쓰세요.",
   "Device {number}": "기기 {number}",
   "Last used {date}": "마지막 사용 {date}",
   "Last use unknown": "마지막 사용 기록 없음",

@@ -9,6 +9,7 @@
 export const DEVICES_ZH: Record<string, string> = {
   "Sign-in removed. Check this device's pairings on your PCs.": "已退出登录。请在各台 PC 上检查此设备的配对。",
   "My devices": "我的设备",
+  "{pcs} did not take this block and may still let that device in. Block it there, or use Sign out every device.": "{pcs} 没有接受此阻止，该设备可能仍能连接。请在那台电脑上阻止，或使用“从所有设备退出登录”。",
   "Device {number}": "设备 {number}",
   "Last used {date}": "上次使用 {date}",
   "Last use unknown": "无使用记录",

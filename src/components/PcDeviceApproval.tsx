@@ -36,7 +36,8 @@ function useLocalApproval(enabled: boolean, poll: boolean) {
       void localState().then(next => {
         if (mine !== seq) return;
         setState(next);
-        if (poll && (next?.required || next?.requests.length)) timer = setTimeout(read, 5000);
+        // quickly while something waits; slowly otherwise, so a switch turned on in another window shows here too
+        if (poll) timer = setTimeout(read, next?.required || next?.requests.length ? 5000 : 60_000);
       }, () => {
         if (mine === seq) timer = setTimeout(read, 5000);
       });
@@ -87,9 +88,7 @@ export function AccountDeviceApproval({ own }: { own?: { serverId: string; reque
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let seq = 0;
-    let deferred = false;
     const read = async () => {
-      deferred = document.hidden;
       if (document.hidden) return;
       setFailed(false);
       const mine = ++seq;
@@ -99,15 +98,19 @@ export function AccountDeviceApproval({ own }: { own?: { serverId: string; reque
         if (mine === seq) setShown(session && rows ? { session, rows } : null);
       } catch { if (mine === seq) setShown(null); }
     };
-    const visible = () => { if (deferred && !document.hidden) void read(); };
+    // every return to sight reads again: a request another device settled meanwhile goes
+    const visible = () => { if (!document.hidden) void read(); };
     const reset = () => { seq++; setFailed(false); setShown(null); void read(); };
     const events = [ACCOUNT_RING_EVENT, "ovis-account-approval-waiting"];
     for (const event of events) window.addEventListener(event, read);
     window.addEventListener(ACCOUNT_SESSION_EVENT, reset);
     document.addEventListener("visibilitychange", visible);
+    // a request that comes while this page sits open without push: read again once a minute while it is in sight
+    const timer = setInterval(() => { if (!document.hidden) void read(); }, 60_000);
     void read();
     return () => {
       seq++;
+      clearInterval(timer);
       for (const event of events) window.removeEventListener(event, read);
       window.removeEventListener(ACCOUNT_SESSION_EVENT, reset);
       document.removeEventListener("visibilitychange", visible);

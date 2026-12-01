@@ -70,11 +70,14 @@ function SigninCard({ row, feed, close, fleet, onConfirm }: { row: DeviceSignin;
   const locale = useLocale();
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
   const [refusal, setRefusal] = useState<string | null>(null);
+  // the PCs that refused the block by their own admission order: the device may still use them
+  const [refusedBy, setRefusedBy] = useState<readonly string[]>([]);
   const block = async () => {
     setState("sending");
     try {
       const result = await blockSignin(row, feed.session, fleet);
-      if (result.delivery === "sent" || result.delivery === "done") { close(); return; }
+      setRefusedBy(result.refusedBy);
+      if (result.delivery === "sent" || result.delivery === "done") { if (result.refusedBy.length === 0) close(); else setState("idle"); return; }
       if (result.delivery === "refused") setRefusal(result.id);
     } catch (error) {
       console.warn("Ovis: could not block the new device", error instanceof Error ? error.name : error);
@@ -88,11 +91,13 @@ function SigninCard({ row, feed, close, fleet, onConfirm }: { row: DeviceSignin;
     <Smartphone aria-hidden="true" />
     <span className="device-notice-text"><strong>{t("A new device signed in")}</strong>
       <span className="settings-hint">{details.filter(Boolean).join(" · ")}</span>
-      {state === "failed" && <span role="alert">{refusal === null ? t("The block did not go through yet.") :
+      {refusedBy.length > 0 && <span role="alert">{t("{pcs} did not take this block and may still let that device in. Block it there, or use Sign out every device.", { pcs: refusedBy.join(", ") })}</span>}
+      {state === "failed" && refusedBy.length === 0 && <span role="alert">{refusal === null ? t("The block did not go through yet.") :
         t("The account service did not take this block, so a PC that was off may still let that device in. Block it from an older device, or use Sign out every device.")}</span>}
     </span>
     <div className="device-paired-actions">
-      {refusal !== null ? <button type="button" className="btn" onClick={() => void refusalShown(indexedAccountStore, feed.session.account, [refusal]).then(close)}>{t("OK")}</button> : <>
+      {refusedBy.length > 0 && state !== "sending" ? <button type="button" className="btn" onClick={close}>{t("OK")}</button>
+        : refusal !== null ? <button type="button" className="btn" onClick={() => void refusalShown(indexedAccountStore, feed.session.account, [refusal]).then(close)}>{t("OK")}</button> : <>
         <button type="button" className="btn" disabled={state === "sending"} onClick={() => {
           close();
           void onConfirm?.(feed.session, row.key).catch((error: unknown) => console.warn("Ovis: could not confirm the PC admission", error instanceof Error ? error.name : error));

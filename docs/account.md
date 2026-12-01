@@ -60,7 +60,8 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
    This targeted removal does not freeze the devices registered after the lost one.
 6. **A signer adds only keys it checked itself**, by comparing digits or from a QR code, never a key
    the account service handed it. Releasing a PC's hold on a key already on the account's list is
-   not an `add`. An older listed device already allowed to drive this PC can press **Allow** without comparing digits. Its signed
+   not an `add`. An older device already let in to drive this PC, through the account's list or paired on this PC
+   itself, can press **Allow** without comparing digits (a device a member of the account added does not). Its signed
    `allow` releases only that request for that key on that PC; it grants no membership elsewhere.
 7. **The account service can hide records, never forge them.** It stores the PC directory
    (`server_id`, a name, the PC's relay public key and the relay it is reached through; no account
