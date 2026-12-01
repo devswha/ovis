@@ -98,7 +98,7 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
 
   it("words each refusal pi gives, and never reports a refused change as applied", async () => {
     let error = "no_login";
-    const { socket } = bridge(() => Response.json({ version: 2, pid: 840, ok: false, error, message: "provider secret: sk-123" }));
+    const { socket } = bridge(() => Response.json({ version: 2, pid: 840, ok: false, error, message: "the provider config at /home/me/.pi/agent/auth.json" }));
     const control = piModelControl(target(socket));
 
     expect(await failure(control.change({ model: "anthropic/claude-sonnet" })))
