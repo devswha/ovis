@@ -14,7 +14,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CDP_NOOP, CdpDoor, type AgentGrant, type CdpBack, type CdpCommand, type CdpPage, type CdpSend, type CdpSession } from "../../shared/browser-cdp-door.ts";
 import { decide, shownAddress, type BrowserPolicy } from "../../shared/browser-policy.ts";
+import type { BrowserInput } from "../../shared/browser-input.ts";
 import { CdpError, ChromePipe, type CdpMessage } from "./chrome.ts";
+import { cdpInput, SELECTED_TEXT, TabHolds } from "./control.ts";
 import { PolicyProxy, type ProxyRules } from "./proxy.ts";
 import { LiveViewer, MAX_VIEWERS, type LiveEndReason, type LiveLimits, type LiveSource } from "./live.ts";
 
@@ -99,8 +101,12 @@ class Running {
   readonly clients = new Set<Client>();
   /** every session a client made or its pages' own (frames, workers): id -> client */
   readonly sessions = new Map<string, Client>();
-  /** the server's own session on each tab it takes pictures of, kept while the tab lives */
+  /** each of those sessions: id -> the tab it is on, whose holder its commands wait for */
+  readonly tabOf = new Map<string, string>();
+  /** the server's own session on each tab, for its pictures and a holder's input, kept while the tab lives */
   readonly pictures = new Map<string, Promise<string>>();
+  /** a holder's input to each tab, one after the other in the order it came */
+  readonly inputs = new Map<string, Promise<unknown>>();
   /** tabs a picture is being taken of now */
   readonly picturing = new Set<string>();
   /** the server's own sessions (pictures, live pictures): id -> what hears their events */
@@ -109,7 +115,7 @@ class Running {
   readonly casts = new Map<string, TabCast>();
   idleSince: number;
 
-  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, now: number) {
+  constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, readonly holds: TabHolds, now: number) {
     this.idleSince = now;
     pipe.listen((message) => this.receive(message));
   }
@@ -132,8 +138,15 @@ class Running {
     const params = message.params ?? {};
     if (message.sessionId !== undefined) {
       const client = this.sessions.get(message.sessionId);
-      if (message.method === "Target.attachedToTarget" && client && typeof params["sessionId"] === "string") this.sessions.set(params["sessionId"], client);
-      if (message.method === "Target.detachedFromTarget" && typeof params["sessionId"] === "string") this.sessions.delete(params["sessionId"]);
+      if (message.method === "Target.attachedToTarget" && client && typeof params["sessionId"] === "string") {
+        this.sessions.set(params["sessionId"], client);
+        const tab = this.tabOf.get(message.sessionId);
+        if (tab !== undefined) this.tabOf.set(params["sessionId"], tab);
+      }
+      if (message.method === "Target.detachedFromTarget" && typeof params["sessionId"] === "string") {
+        this.sessions.delete(params["sessionId"]);
+        this.tabOf.delete(params["sessionId"]);
+      }
       if (client) client.tell(message);
       else this.own.get(message.sessionId)?.(message);
       return;
@@ -163,8 +176,10 @@ class Running {
         const owner = this.owners.get(targetId);
         this.targets.delete(targetId);
         this.pictures.delete(targetId);
+        this.inputs.delete(targetId);
         this.owners.delete(targetId);
         this.casts.get(targetId)?.end();
+        this.holds.drop(targetId);
         if (owner !== undefined) for (const client of this.clients) if (client.grant.grant === owner) client.destroyed(targetId);
         return;
       }
@@ -172,6 +187,7 @@ class Running {
         const sessionId = params["sessionId"] as string;
         const client = this.sessions.get(sessionId);
         this.sessions.delete(sessionId);
+        this.tabOf.delete(sessionId);
         client?.detached(sessionId, params);
         return;
       }
@@ -309,6 +325,7 @@ class Client implements CdpSession {
       for (const [sessionId, client] of [...running.sessions]) {
         if (client !== this) continue;
         running.sessions.delete(sessionId);
+        running.tabOf.delete(sessionId);
         if (this.pageSessions.has(sessionId)) void running.pipe.send("Target.detachFromTarget", { sessionId }).catch(() => {});
       }
     }, () => {});
@@ -348,6 +365,7 @@ class Client implements CdpSession {
     const info = this.own(running, targetId);
     const { sessionId } = await running.pipe.send("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
     running.sessions.set(sessionId, this);
+    running.tabOf.set(sessionId, targetId);
     this.pageSessions.set(sessionId, targetId);
     this.send({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { ...info, attached: true }, waitingForDebugger: false } });
     return sessionId;
@@ -413,6 +431,10 @@ class Client implements CdpSession {
     if (method === "Target.setDiscoverTargets" || method === "Page.setDownloadBehavior") return {};
     if (method.startsWith("Browser.") || (method.startsWith("Target.") && !PAGE_TARGET.has(method))) throw refused(`${method} is not offered on a tab of the Ovis browser.`);
     if ((method === "Target.attachToTarget" || method === "Target.getTargetInfo") && params["targetId"] !== undefined) this.own(running, params["targetId"]);
+    // a person holds the tab: the command waits until they give it back (failing it would leave a client such as
+    // Playwright believing the page gone); the client's own timeouts still apply
+    const tab = running.tabOf.get(sessionId);
+    if (tab !== undefined) await running.holds.free(tab);
     if (method === "Page.navigate" && params["url"] !== "about:blank" && !decide(String(params["url"]), running.policy()).allowed) {
       return { frameId: "", errorText: "net::ERR_BLOCKED_BY_CLIENT" };
     }
@@ -427,6 +449,7 @@ export class ServerBrowser {
   private current: Running | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
+  private readonly heldListeners = new Set<(tab: string, holder: object | null) => void>();
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -467,6 +490,7 @@ export class ServerBrowser {
     this.running = null;
     this.ended(this.current);
     void running?.then((each) => {
+      for (const tab of [...each.owners.keys()]) each.holds.drop(tab);
       each.pipe.close();
       each.proxy.stop();
     }, () => {});
@@ -497,12 +521,7 @@ export class ServerBrowser {
     // a tab the list shows no address of (its page refused) is not pictured either; one picture of a tab at a time
     if (!running || !running.owners.has(targetId) || info === undefined || running.picturing.has(targetId)) return null;
     if (info.url !== "about:blank" && !decide(info.url, running.policy()).allowed) return null;
-    let session = running.pictures.get(targetId);
-    if (session === undefined) {
-      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
-      running.pictures.set(targetId, session);
-      session.catch(() => running.pictures.delete(targetId));
-    }
+    const session = this.ownSession(running, targetId);
     // a tab held by a dialog answers no picture: it is given up after PICTURE_WAIT_MS, never held as long as the request
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), PICTURE_WAIT_MS); });
@@ -538,6 +557,63 @@ export class ServerBrowser {
       }
       return cast.add(viewer);
     });
+  }
+
+  /** someone took an agent's tab (its holder), or it was given back (null) */
+  onHeld(listener: (tab: string, holder: object | null) => void): () => void {
+    this.heldListeners.add(listener);
+    return () => this.heldListeners.delete(listener);
+  }
+
+  /** `holder` takes an agent's tab from its agent: false while another holds it, null for no such tab */
+  async take(targetId: string, holder: object): Promise<boolean | null> {
+    const running = await this.running?.catch(() => null);
+    if (!running || !running.owners.has(targetId)) return null;
+    return running.holds.take(targetId, holder);
+  }
+
+  async give(targetId: string, holder: object): Promise<void> {
+    (await this.running?.catch(() => null))?.holds.give(targetId, holder);
+  }
+
+  /** the holder's connection ended: every tab it held goes back to its agent */
+  async leave(holder: object): Promise<void> {
+    (await this.running?.catch(() => null))?.holds.leave(holder);
+  }
+
+  /**
+   * The holder's input in the tab, after its input before: false when it does not hold the tab. A copy answers the
+   * tab's selected text.
+   */
+  async input(targetId: string, holder: object, input: BrowserInput): Promise<false | { copied?: string }> {
+    const running = await this.running?.catch(() => null);
+    if (!running || !running.holds.touch(targetId, holder)) return false;
+    const session = this.ownSession(running, targetId);
+    const run = async (): Promise<{ copied?: string }> => {
+      const sessionId = await session;
+      if (input.kind === "copy") {
+        const { result } = await running.pipe.send("Runtime.evaluate", { expression: SELECTED_TEXT, returnByValue: true }, sessionId) as { result: { value?: unknown } };
+        return { copied: typeof result.value === "string" ? result.value : "" };
+      }
+      const { cssVisualViewport: view } = await running.pipe.send("Page.getLayoutMetrics", {}, sessionId) as { cssVisualViewport: { clientWidth: number; clientHeight: number } };
+      const call = cdpInput(input, { width: view.clientWidth, height: view.clientHeight });
+      await running.pipe.send(call.method, call.params, sessionId);
+      return {};
+    };
+    const done = (running.inputs.get(targetId) ?? Promise.resolve()).then(run);
+    running.inputs.set(targetId, done.catch(() => {}));
+    return done;
+  }
+
+  /** the server's own session on an agent's tab, made once while the tab lives, and anew after the browser ended it */
+  private ownSession(running: Running, targetId: string): Promise<string> {
+    let session = running.pictures.get(targetId);
+    if (session === undefined) {
+      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
+      running.pictures.set(targetId, session);
+      session.catch(() => running.pictures.delete(targetId));
+    }
+    return session;
   }
 
   private async takePicture(running: Running, session: Promise<string>): Promise<Blob | null> {
@@ -592,7 +668,8 @@ export class ServerBrowser {
       proxy.stop();
       throw refused(error instanceof Error ? error.message : String(error));
     }
-    const running = new Running(pipe, proxy, policy, this.now());
+    const holds = new TabHolds((tab, holder) => { for (const listener of this.heldListeners) listener(tab, holder); });
+    const running = new Running(pipe, proxy, policy, holds, this.now());
     void pipe.exited.then(() => {
       proxy.stop();
       this.ended(running);

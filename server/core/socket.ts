@@ -162,7 +162,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
       if (terminalModes()) features.push("terminal-modes");
       if (client.data.machineEvents || client.data.localRoster) features.push("machine-events");
       if (accountEnabled) features.push(ACCOUNT_OPENS_ALL_CAPABILITY);
-      if (serverBrowser) features.push("server-browser");
+      if (serverBrowser) features.push("server-browser", "browser-control");
       // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
       // watch-only connection, which may list no folder, is not told where it is
       const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
