@@ -8,6 +8,12 @@ const BUTTONS = ["left", "middle", "right"] as const;
 const CLICK_MS = 500;
 const CLICK_PX = 4;
 const LINE_PX = 16;
+/**
+ * Moves and the wheel go at most this often: each is a message, which through the relay wakes its Durable Object
+ * several times (server/browser-host/live.ts), and a pointer reports far more often than a picture comes back. Moves go
+ * only while a button is down (a drag): a click carries its own place, and hover alone changes nothing worth the cost.
+ */
+const POINTER_MS = 100;
 
 const modifiers = (event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) =>
   (event.altKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.metaKey ? 4 : 0) | (event.shiftKey ? 8 : 0);
@@ -23,8 +29,9 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
   const layer = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const press = useRef<{ at: number; x: number; y: number; clicks: number; button: (typeof BUTTONS)[number] } | null>(null);
-  const move = useRef<{ x: number; y: number } | null>(null);
-  const frame = useRef<number | null>(null);
+  const move = useRef<{ x: number; y: number; modifiers: number } | null>(null);
+  const turn = useRef<{ x: number; y: number; dx: number; dy: number; modifiers: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const send = useRef(onInput);
   send.current = onInput;
 
@@ -47,8 +54,11 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
       const point = at(event.clientX, event.clientY);
+      if (!point) return;
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_PX : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? surface.clientHeight : 1;
-      if (point) send.current({ kind: "wheel", ...point, dx: event.deltaX * unit, dy: event.deltaY * unit, modifiers: modifiers(event) });
+      const before = turn.current;
+      turn.current = { ...point, dx: (before?.dx ?? 0) + event.deltaX * unit, dy: (before?.dy ?? 0) + event.deltaY * unit, modifiers: modifiers(event) };
+      soon();
     };
     // a phone's keyboard says nothing in its key events (229): its deletion comes only as this
     const erase = (event: InputEvent) => {
@@ -61,9 +71,23 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
     return () => {
       surface.removeEventListener("wheel", wheel);
       keys.removeEventListener("beforeinput", erase);
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (timer.current !== null) clearTimeout(timer.current);
     };
   }, []);
+
+  // what moved and turned since the last time goes now, then nothing for POINTER_MS
+  const flush = () => {
+    const point = move.current, wheel = turn.current;
+    move.current = turn.current = null;
+    if (point) send.current({ kind: "mouse", type: "moved", x: point.x, y: point.y, button: press.current?.button ?? "left", clicks: 0, modifiers: point.modifiers });
+    if (wheel) send.current({ kind: "wheel", x: wheel.x, y: wheel.y, dx: Math.max(-10_000, Math.min(10_000, wheel.dx)), dy: Math.max(-10_000, Math.min(10_000, wheel.dy)), modifiers: wheel.modifiers });
+  };
+  function soon(): void {
+    timer.current ??= setTimeout(() => {
+      timer.current = null;
+      flush();
+    }, POINTER_MS);
+  }
 
   const pressed = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -78,20 +102,16 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
     onInput({ kind: "mouse", type: "pressed", ...point, button, clicks: press.current.clicks, modifiers: modifiers(event) });
   };
   const released = (event: PointerEvent<HTMLDivElement>) => {
+    flush();
     const point = at(event.clientX, event.clientY);
     const held = press.current;
     if (point && held) onInput({ kind: "mouse", type: "released", ...point, button: held.button, clicks: held.clicks, modifiers: modifiers(event) });
   };
-  // a move a frame at most: a pointer reports far more often than a picture of the tab comes back
   const moved = (event: PointerEvent<HTMLDivElement>) => {
-    move.current = at(event.clientX, event.clientY);
-    const buttons = event.buttons;
-    const shift = modifiers(event);
-    frame.current ??= requestAnimationFrame(() => {
-      frame.current = null;
-      const point = move.current;
-      if (point) onInput({ kind: "mouse", type: "moved", ...point, button: buttons === 0 ? "none" : press.current?.button ?? "left", clicks: 0, modifiers: shift });
-    });
+    const point = event.buttons === 0 ? null : at(event.clientX, event.clientY);
+    if (!point) return;
+    move.current = { ...point, modifiers: modifiers(event) };
+    soon();
   };
 
   const key = (type: "down" | "up") => (event: KeyboardEvent<HTMLTextAreaElement>) => {

@@ -151,6 +151,8 @@ test("takes the tab with Take control, sends a press at its place on the picture
   layer.setPointerCapture = () => {};
   const keys = page.one<HTMLTextAreaElement>(".browser-panel-keys");
   await act(async () => {
+    // a pointer passing over the picture with no button down sends nothing
+    layer.dispatchEvent(new page.window.PointerEvent("pointermove", { bubbles: true, clientX: 10, clientY: 10, buttons: 0, pointerId: 1 }) as unknown as Event);
     for (const type of ["pointerdown", "pointerup"]) layer.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, clientX: 320, clientY: 100, button: 0, pointerId: 1 }) as unknown as Event);
     // happy-dom's composition events keep no `data` of their own, which a browser's input method always gives
     const composed = (type: string, data: string) => Object.defineProperty(new page.window.CompositionEvent(type, { bubbles: true }), "data", { value: data }) as unknown as Event;
