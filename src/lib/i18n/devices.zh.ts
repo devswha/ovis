@@ -3,7 +3,7 @@
  * components/DevicesPanel.tsx, components/ConnectPhoneDialog.tsx, components/RelaySignIn.tsx, components/PhonePanel.tsx, components/PortalPanel.tsx,
  * components/PortalAuth.tsx, components/PortalInvite.tsx, components/RelayPanel.tsx,
  * components/PushTestControls.tsx, components/AccessGate.tsx, components/LanExposureNotice.tsx,
- * components/InstallHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and shared/portal.ts (PORTAL_AUTH_PROBLEMS).
+ * components/InstallHint.tsx, components/DesktopAppHint.tsx, lib/install.ts, lib/installHint.ts, lib/portalAuth.ts, and shared/portal.ts (PORTAL_AUTH_PROBLEMS).
  * Register and fixed terms follow ../i18n.zh.ts; a key another feature also uses goes there.
  */
 export const DEVICES_ZH: Record<string, string> = {
@@ -172,6 +172,8 @@ export const DEVICES_ZH: Record<string, string> = {
   "Add to Home Screen for alerts: {glyph} Share → Add to Home Screen": "接收提醒：{glyph} 分享 → 添加到主屏幕",
   "Install the app for alerts.": "安装应用即可接收提醒。",
   "Install the app for alerts: Menu → Install app": "接收提醒：菜单 → 安装应用",
+  "A new desktop app is out. Sign in and it connects to your other PCs right away.": "新的桌面应用已推出。登录后即可直接连接你的其他 PC。",
+  "It runs its own herdr-core, so the herdr terminals on this Mac do not show in it.": "桌面应用使用自己的 herdr-core，因此这台 Mac 上的 herdr 终端不会在其中显示。",
   "Blocked: this PC's relay identity cannot be read. Reset it under More settings in PCs & devices to use the relay again.": "已阻止：无法读取此电脑的中继身份。在“电脑和设备”的“更多设置”中重置后即可再次使用中继。",
   "Relay connections stay on the relay.": "中继连接始终经由中继。",
   "The Ovis app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct connection: faster, and this PC listens for it on those addresses.": "通过同一 Wi-Fi 或 Tailscale 能连到这台电脑的手机 Ovis 应用会改为直接连接：更快，这台电脑会在这些地址上监听连接。",

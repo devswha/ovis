@@ -1,0 +1,45 @@
+import { useState } from "react";
+import { MonitorDown, X } from "lucide-react";
+
+import "./DevicePairedNotice.css";
+
+import { ExternalLink } from "../lib/externalLink.ts";
+import { useT } from "../lib/i18n.ts";
+import { inMacApp } from "../lib/nativeApp.ts";
+
+const KEY = "ovis:desktop-app-hint-dismissed";
+/** The home page offers the Apple silicon and the Intel build: the Mac app's web view cannot tell which this Mac needs. */
+const DOWNLOAD = "https://ovis.sh/";
+
+function readDismissed(): boolean {
+  try { return window.localStorage.getItem(KEY) === "1"; } catch { return false; }
+}
+
+/**
+ * One line in the older Mac app (app/mac, which has no updater of its own, so only the page it shows can say
+ * anything): the desktop app is out, and its account sign-in reaches the other PCs. Nobody is moved; the second
+ * line says why one might stay, since the desktop app runs its own herdr-core and this Mac's herdr terminals do
+ * not show there. Like InstallHint it never comes back once closed.
+ */
+export function DesktopAppHint() {
+  const t = useT();
+  const [dismissed, setDismissed] = useState(readDismissed);
+  if (dismissed || !inMacApp()) return null;
+  const dismiss = () => {
+    try { window.localStorage.setItem(KEY, "1"); } catch { }
+    setDismissed(true);
+  };
+  return (
+    <div className="update-notice is-paired" role="status" data-testid="desktop-app-hint">
+      <MonitorDown aria-hidden="true" />
+      <span className="device-notice-text">
+        <span>{t("A new desktop app is out. Sign in and it connects to your other PCs right away.")}</span>
+        <span className="settings-hint">{t("It runs its own herdr-core, so the herdr terminals on this Mac do not show in it.")}</span>
+      </span>
+      <div className="device-paired-actions">
+        <ExternalLink kind="link" className="btn" href={DOWNLOAD}>{t("Download")}</ExternalLink>
+        <button type="button" className="icon-button update-notice-dismiss" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={dismiss}><X /></button>
+      </div>
+    </div>
+  );
+}
