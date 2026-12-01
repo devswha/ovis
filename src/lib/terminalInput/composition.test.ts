@@ -383,12 +383,55 @@ it("moves the pty cursor into a pair an input method put the caret in, and types
   expect(app.sent).toEqual(["（）", "\x1bOD", "（）", "\x1bOD"]);
 });
 
-it("sends a caret moved forward over the closing symbol as a right arrow", () => {
+it("sends a caret moved forward over the closing symbol as a right arrow, and a longer move one arrow at a time", () => {
   const e = pairedEditor();
   e.pair();
   e.value("（）", 2);
   dispatch(e.textarea, "selectionchange");
-  expect(e.sent).toEqual(["（）", "\x1b[D", "\x1b[C"]);
+  e.value("（）", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["（）", "\x1b[D", "\x1b[C", "\x1b[D", "\x1b[D"]);
+});
+
+it("moves the pty cursor for a pair committed with the caret already between, before a composition that begins there", () => {
+  const e = pairedEditor();
+  dispatch(e.textarea, "keydown", { key: "(", keyCode: 229 });
+  dispatch(e.textarea, "beforeinput", { inputType: "insertText", data: "（）" });
+  e.value("（）", 1);
+  dispatch(e.textarea, "input", { inputType: "insertText", data: "（）" });
+  dispatch(e.textarea, "keyup", { key: "(", keyCode: 57 });
+  jest.runAllTimers();
+  // its selectionchange still queued when the next composition begins
+  e.compose("nihao", "你好");
+  expect(e.sent).toEqual(["（）", "\x1b[D", "你好"]);
+});
+
+it("sends no move for a caret a shortcut moves over composed text (Cmd+Left)", () => {
+  const e = pairedEditor();
+  e.compose("nihao", "你好");
+  if (!dispatch(e.textarea, "keydown", { key: "ArrowLeft", keyCode: 37, metaKey: true }).defaultPrevented) e.value("你好", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["你好"]);
+});
+
+it("Safari measures a key's still open 229 edit from the caret the input method moved", () => {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  const insert = (data: string, value: string, caret: number) => {
+    dispatch(textarea, "beforeinput", { inputType: "insertText", data });
+    textarea.value = value;
+    textarea.selectionStart = textarea.selectionEnd = caret;
+    dispatch(textarea, "input", { inputType: "insertText", data });
+  };
+  dispatch(textarea, "keydown", { keyCode: 229 });
+  insert("（）", "（）", 2);
+  textarea.selectionStart = textarea.selectionEnd = 1;
+  dispatch(textarea, "selectionchange");
+  insert("x", "（x）", 2);
+  dispatch(textarea, "keyup", { keyCode: 229 });
+  jest.runAllTimers();
+  expect(e.sent).toEqual(["（）", "\x1b[D", "x"]);
 });
 
 it("sends no move for a caret over text no edit put in the textarea", () => {
@@ -398,6 +441,14 @@ it("sends no move for a caret over text no edit put in the textarea", () => {
   dispatch(e.textarea, "selectionchange");
   e.value(" ", 0);
   dispatch(e.textarea, "selectionchange");
+  // a key typed after that space: only it reached the pty, so a move over the space too is no input method's
+  dispatch(e.textarea, "beforeinput", { inputType: "insertText", data: "x" });
+  e.value(" x", 2);
+  dispatch(e.textarea, "input", { inputType: "insertText", data: "x" });
+  e.value(" x", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["x"]);
+  e.sent.length = 0;
   e.value("");
   e.pair();
   e.textarea.value = "copied";
