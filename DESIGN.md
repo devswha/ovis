@@ -5376,8 +5376,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   phone): a strip of terminal, then the real `KeyBar` with this device's layout, so what is
   arranged is what the terminal draws: on a touch screen with its keyboard control (and the mic
   where dictation is on), on a desktop without them. The Input line switch, Paste and Attach files
-  the bar holds are drawn there on a desktop too, being keys of the bar to arrange; the switch a bar
-  without it shows while the input line is on is no key of it there. Its keys type nothing there:
+  the bar holds are drawn there on a desktop too, being keys of the bar to arrange. Its keys type nothing there:
   a press picks a key.
   The palette has three groups: **Basic keys**, **Function keys** (the three panel keys and the
   Input line switch, Paste and Attach files by name, then the rest of the key catalog) and **My keys** (the person's own, each with a delete button,
@@ -6074,8 +6073,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   The Input line switch, Paste and Attach files are keys of the bar the same way (`type: "control"`):
   a bar no tab of this build wrote (no `controls` mark in `ovis:key-bar`; an older tab's save drops
   the mark with the three, which it draws itself) gets them once where that build drew them,
-  `withControls`: Lean's Paste and Attach files last and Basic's first (both still show the switch
-  only while the input line is on), any other bar's all three first.
+  `withControls`: Lean's Paste and Attach files last and Basic's first (the switch they showed while
+  the input line was on is no key of theirs), any other bar's all three first.
   It lists what was sent to this PC's terminals from this device, newest first (`sentHistory.ts`):
   input-line sends (a quick reply and a text key's line too) and lines typed straight into the
   terminal and ended with Enter, followed as they are typed and let go when an arrow, Tab, Escape
@@ -6142,10 +6141,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the **Input line** switch (`TextCursorInput`, the input line's own glyph, `aria-pressed` while
   the input line is on), **Paste** (below) and **Attach files** (`Paperclip`, while typing goes
   straight in and its setting is on). Each shows wherever the bar holds it; the editor moves them,
-  takes them off and adds them. Lean and Basic hold Paste and Attach files but not the switch: a bar
-  without it shows it at its start only while the input line is on, to put the line away (typing
-  straight into the terminal keeps Korean and Japanese composition), and one that holds it shows it
-  always. Paste, with typing going
+  takes them off and adds them. Lean and Basic hold Paste and Attach files but not the switch, in
+  either input mode: it is a key a person adds in Edit key bar, and without it Settings → Terminal
+  → Terminal input mode switches between Direct typing and Input line (typing straight into the
+  terminal keeps Korean and Japanese composition). Paste, with typing going
   straight in, reads the clipboard in the tap and opens the input line with it (Lean's below); a
   bar that holds the switch says to tap it instead (**Tap Input line to paste.**). Pinned at
   the right end, **Show keyboard** / **Hide keyboard** (#1046), which moves the soft keyboard without changing the input mode. Its glyph

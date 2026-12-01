@@ -114,7 +114,7 @@ const [DIRECT_KEY, PASTE_KEY, ATTACH_KEY] = KEY_BAR_CONTROLS.map((control): KeyB
 
 /**
  * Basic: Paste and Attach files, then the keys across the screen's width. Neither fixed layout holds the Input line
- * switch: the bar shows it at its start only while the input line is on, to put the line away (KeyBar.tsx).
+ * switch: it is a key a person adds in Edit key bar, and Settings → Terminal input mode switches the line otherwise.
  */
 export const KEY_BAR_FULL_ITEMS: KeyBarItem[] = [PASTE_KEY!, ATTACH_KEY!, ...FULL_KEYS_BEFORE_CONTROLS];
 
@@ -142,10 +142,9 @@ export function withHistoryKey(items: readonly KeyBarItem[]): KeyBarItem[] {
 
 /**
  * A bar stored before the Input line switch, Paste and Attach files were keys of it, when the bar drew
- * them itself: Lean's Paste and Attach files at its end and Basic's at its start, each with the switch
- * only while the input line was on (as they still are), and any other bar's all three at its start,
- * the switch always. Such a bar gets them where they were drawn, so it shows all it showed, and Lean
- * and Basic stay those layouts. Read only from a record not saved since (settings.ts): one the person
+ * them itself: Lean's Paste and Attach files at its end and Basic's at its start (their switch, shown
+ * only while the input line was on, is no key of theirs), and any other bar's all three at its start,
+ * the switch always. Such a bar gets them where they were drawn, and Lean and Basic stay those layouts. Read only from a record not saved since (settings.ts): one the person
  * took them out of stays without them. A bar that holds any of the three is this build's, and stays as it is.
  */
 export function withControls(items: readonly KeyBarItem[]): KeyBarItem[] {

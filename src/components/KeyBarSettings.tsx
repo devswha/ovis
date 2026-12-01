@@ -81,9 +81,12 @@ export function KeyBarLayouts({ onEdit }: { onEdit: () => void }) {
 export function KeyBarLayoutPreview() {
   const { settings } = useSettings();
   const current = keyBarLayoutOf(settings.keyBarItems);
+  const items = current === "custom" ? settings.keyBarItems : KEY_BAR_LAYOUT_ITEMS[current];
+  // Attach files shows on the bar only while its setting is on (PaneTerminal.tsx)
+  const shown = settings.terminalAttachButton ? items : items.filter((item) => !(item.type === "control" && item.control === "attach"));
   return (
     <div className="key-bar-preview">
-      <LayoutPreview items={current === "custom" ? settings.keyBarItems : KEY_BAR_LAYOUT_ITEMS[current]} floating={keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle)} />
+      <LayoutPreview items={shown} floating={keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle)} />
     </div>
   );
 }

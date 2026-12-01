@@ -154,10 +154,10 @@ describe("the key bar editor", () => {
     expect(saved()).toEqual(DEFAULT_KEY_BAR_ITEMS);
   });
 
-  it("shows the Input line switch of a bar without it only while the input line is on, as none of the bar's keys", async () => {
+  it("shows no Input line switch a bar does not hold, the input line on or not, until it is added from the palette", async () => {
     await open({ saved: { terminalInputMode: "line" } });
     const row = () => [...page.container.querySelectorAll<HTMLElement>(".key-bar-editor-phone .key-bar-row > .key")].map((key) => key.dataset["key"]);
-    expect(row()[0]).toBe("direct");
+    expect(row()).not.toContain("direct");
     expect(chip("Input line").getAttribute("aria-pressed")).toBe("false");
     await press(barKey("Escape"));
     expect(status()).toBe(`Esc · 2/${DEFAULT_KEY_BAR_ITEMS.length}`);

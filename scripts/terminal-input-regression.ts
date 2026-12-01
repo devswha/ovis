@@ -854,12 +854,12 @@ async function checkKeyBarWhileLineComposes(browser: Browser, origin: string, pa
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(10_000);
-  // Basic's row, which carries Esc, ^C and Ctrl
+  // Basic's row, which carries Esc, ^C and Ctrl, with the Input line switch the person added
   await context.addInitScript(({ pane, items }) => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: "line" }));
     localStorage.setItem("ovis:key-bar", JSON.stringify({ items, custom: null, history: true, controls: true }));
     localStorage.setItem(`ovis:view:${pane}`, "terminal");
-  }, { pane, items: KEY_BAR_FULL_ITEMS });
+  }, { pane, items: [{ type: "control", control: "direct" }, ...KEY_BAR_FULL_ITEMS] });
   const frames: any[] = [];
   await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
     const server = socket.connectToServer();
