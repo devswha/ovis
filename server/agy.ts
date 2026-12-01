@@ -378,10 +378,11 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
   const tasks: AgyTaskState = { tasks: new Map() };
   type ToolPart = Extract<ConversationPart, { kind: "tool" }>;
   let pendingBatch: { plannerIndex: number; calls: ToolPart[]; generics: { stepIndex: number; content: string; images: { media_type: string; ref: string }[]; line: string; ts: string | null; step: Step | undefined }[] } | null = null;
-  // a tool-free answer is final only while Agy has done nothing after it: a later step, an empty one, or a wake not yet answered
+  // a tool-free answer is final only while Agy has done nothing after it: a later step, an empty one, or a wake not yet answered.
+  // A marked answer is pushed alone and every later append unmarks it first, so only a turn's last part can carry the mark.
   const unmark = (turn: ConversationTurn | undefined): void => {
-    if (turn?.role !== "assistant") return;
-    for (const part of turn.parts) if (part.kind === "text" && part.phase === "final_answer") delete part.phase;
+    const last = turn?.role === "assistant" ? turn.parts.at(-1) : undefined;
+    if (last?.kind === "text" && last.phase === "final_answer") delete last.phase;
   };
   const appendAssistant = (parts: ConversationPart[], ts: string | null, fromPlanner: boolean): void => {
     if (!parts.length) return;
