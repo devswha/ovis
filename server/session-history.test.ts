@@ -1200,8 +1200,8 @@ describe("listSessions", () => {
     writeFileSync(s2, [
       JSON.stringify({ type: "user", cwd: CWD, timestamp: "2026-10-02T09:00:00.000Z", message: { role: "user", content: "prompt 2" } }),
       big,
-      JSON.stringify({ type: "summary", summary: "Compaction Summary" }),
       JSON.stringify({ type: "ai-title", aiTitle: "Tail AI Title", sessionId: ID(2) }),
+      JSON.stringify({ type: "summary", summary: "Compaction Summary" }),
     ].join("\n") + "\n");
     utimesSync(s2, 1_790_000_200, 1_790_000_200);
 
@@ -1210,6 +1210,8 @@ describe("listSessions", () => {
       JSON.stringify({ type: "user", cwd: CWD, timestamp: "2026-10-03T09:00:00.000Z", message: { role: "user", content: "prompt 3" } }),
       big,
       JSON.stringify({ type: "summary", summary: "Tail Summary Only" }),
+      // another session's title, as lines a forked session copied: it names that session, not this one
+      JSON.stringify({ type: "custom-title", customTitle: "Forked Session Title", sessionId: ID(9) }),
     ].join("\n") + "\n");
     utimesSync(s3, 1_790_000_100, 1_790_000_100);
 
@@ -1221,6 +1223,14 @@ describe("listSessions", () => {
       JSON.stringify({ type: "custom-title", customTitle: "Other Cwd Title", sessionId: ID(4) }),
     ].join("\n") + "\n");
     utimesSync(other, 1_790_000_400, 1_790_000_400);
+    // one whose head is cut inside its first record holds no cwd there: the tail's cwd decides
+    const cut = join(project, `${ID(5)}.jsonl`);
+    writeFileSync(cut, [
+      JSON.stringify({ type: "user", cwd: "/other/project", timestamp: "2026-10-05T09:00:00.000Z", message: { role: "user", content: "y".repeat(HEAD_BYTES) } }),
+      JSON.stringify({ type: "user", cwd: "/other/project", message: { role: "user", content: "other" } }),
+      JSON.stringify({ type: "custom-title", customTitle: "Other Cwd Cut Title", sessionId: ID(5) }),
+    ].join("\n") + "\n");
+    utimesSync(cut, 1_790_000_500, 1_790_000_500);
 
     let headBytes = 0;
     let tailBytes = 0;
@@ -1247,9 +1257,10 @@ describe("listSessions", () => {
       [ID(2), "Tail AI Title", "prompt 2"],
       [ID(3), "Tail Summary Only", "prompt 3"],
     ]);
-    expect(headBytes).toBe(4 * HEAD_BYTES);
-    expect(tailCalls).toBe(3);
-    expect(tailBytes).toBe(3 * TAIL_BYTES);
+    expect(headBytes).toBe(5 * HEAD_BYTES);
+    expect(tailCalls).toBe(4);
+    // each tail read takes the byte before its window, which tells a whole first line from a cut one
+    expect(tailBytes).toBe(4 * (TAIL_BYTES + 1));
   });
 
   it.skipIf(!SYMLINKS)("refuses a Claude transcript swapped for an outside link before its tail read", () => {

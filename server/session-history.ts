@@ -1,7 +1,7 @@
 /**
- * Bounded by the #1147 rules: at most the first 64 KiB of non-Pi files is read (Claude also reads at
- * most the last 64 KiB when a transcript is larger, because Claude Code appends `customTitle`,
- * `aiTitle` and `summary` near EOF). Pi alone uses the
+ * Bounded by the #1147 rules: at most the first 64 KiB of non-Pi files is read (Claude also reads the
+ * last 64 KiB and the byte before them when a transcript is larger, because Claude Code appends
+ * `customTitle`, `aiTitle` and `summary` near EOF). Pi alone uses the
  * asynchronous bounded streaming reader in pi-session-metadata.ts (its work/deadline policy
  * is documented there), to find late names and prompts without retaining history. At most 65536 directory
  * entries are walked per listing (taken or passed over) and at most 16384 lstats time the entries
@@ -190,6 +190,15 @@ function defaultReadTail(fd: number, offset: number, max: number): Buffer {
   return buffer.subarray(0, total);
 }
 
+/** The whole lines of a file's last `maxBytes`, read with the byte before them, which tells a line starting there from a cut one. */
+function tailLines(fd: number, size: number, maxBytes: number, read = defaultReadTail): string[] {
+  const offset = Math.max(0, size - maxBytes);
+  const boundary = offset > 0 ? 1 : 0;
+  const buffer = read(fd, offset - boundary, size - offset + boundary);
+  const lines = buffer.toString("utf8", boundary).split("\n");
+  return boundary === 0 || buffer[0] === 0x0a ? lines : lines.slice(1);
+}
+
 /**
  * The checked file, opened: O_NONBLOCK, so a FIFO put where a file was is not waited on; O_NOFOLLOW,
  * so a link put there since the check is not followed; and the file opened must be the one checked
@@ -364,17 +373,16 @@ class Scan {
   }
 
   tailRecords(file: Found): Json[] {
-    if (file.size <= HEAD_BYTES) return [];
-    const start = Math.max(0, file.size - TAIL_BYTES);
-    const length = Math.min(TAIL_BYTES, file.size - start);
-    if (length <= 0) return [];
-    let tail: Buffer;
+    let lines: string[];
     try {
       const fd = openChecked(this.budget, file);
-      try { tail = this.tailReader(fd, start, length); } finally { closeSync(fd); }
+      try {
+        // the open file's own size: it may have grown or been cut since its stat
+        const size = Number(this.budget.fstatOf(fd).size);
+        lines = size > HEAD_BYTES ? tailLines(fd, size, TAIL_BYTES, this.tailReader) : [];
+      } finally { closeSync(fd); }
     } catch { return []; }
-    const lines = tail.toString("utf8").split("\n");
-    return (start > 0 ? lines.slice(1) : lines).flatMap((line) => {
+    return lines.flatMap((line) => {
       if (line.trim() === "") return [];
       try { return [record(JSON.parse(line))]; } catch { return []; }
     });
@@ -577,6 +585,8 @@ function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null
   let firstMessage: string | null = null;
   let startedAt: string | null = null;
   const absorbTitle = (value: Json) => {
+    // a title record of another session (lines a resumed or forked session copied) names that one, as Claude Code reads it
+    if (str(value.sessionId) !== null && value.sessionId !== id) return;
     customTitle = str(value.customTitle) ?? customTitle;
     aiTitle = str(value.aiTitle) ?? aiTitle;
     if (value.type === "summary") summary = str(value.summary) ?? summary;
@@ -594,7 +604,13 @@ function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null
   if (seenCwd !== null && !cwdMatches(scan.budget, seenCwd, cwds)) return null;
   // Claude Code appends customTitle, aiTitle, and summary near EOF, past HEAD_BYTES on longer sessions
   if (file.size > HEAD_BYTES) {
-    for (const value of scan.tailRecords(file)) absorbTitle(value);
+    const tail = scan.tailRecords(file);
+    // a head cut inside its first record holds no cwd: then the tail's decides, and with none the tail names nothing
+    if (seenCwd === null) {
+      for (const value of tail) seenCwd ??= str(value.cwd);
+      if (seenCwd !== null && !cwdMatches(scan.budget, seenCwd, cwds)) return null;
+    }
+    if (seenCwd !== null) for (const value of tail) absorbTitle(value);
   }
   const title = customTitle ?? aiTitle ?? summary;
   return row("claude", id, { title, firstMessage, startedAt, updatedAt: new Date(file.mtimeMs).toISOString() });
@@ -666,7 +682,7 @@ function codexSessions(cwds: readonly string[], codexHome: string, budget: Budge
   if (index !== null) {
     try {
       const fd = openChecked(labelsBudget, index);
-      try { names = codexIndexedNames(fd, index.size, HEAD_BYTES); } finally { closeSync(fd); }
+      try { names = codexIndexedNames(tailLines(fd, index.size, HEAD_BYTES)); } finally { closeSync(fd); }
     } catch { /* An unavailable index does not hide the rollout. */ }
   }
   const metadata = withDatabase(labelsBudget, codexHome, join(codexHome, "state_5.sqlite"), (db) =>
