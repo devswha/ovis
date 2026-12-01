@@ -115,8 +115,10 @@ it("a version manager's shim other agents share is not agy's, but a program aske
   const bin = join(dir, "bin"), specs = join(dir, "drivers"), shim = join(dir, "shim");
   mkdirSync(bin); mkdirSync(specs);
   writeFileSync(shim, "#!/bin/sh\n", { mode: 0o755 });
-  for (const program of ["agy", "gjc"]) symlinkSync(shim, join(bin, program));
+  for (const program of ["agy", "gjc", "AGY.EXE"]) symlinkSync(shim, join(bin, program));
   writeFileSync(join(specs, "relay.json"), JSON.stringify({ fap: 1, id: "relay", label: "Relay", wire: "fap", command: [join(bin, "agy")] }));
+  // a name is the same whatever its case, as Windows finds programs
+  writeFileSync(join(specs, "upper.json"), JSON.stringify({ fap: 1, id: "upper", label: "Upper", wire: "fap", command: [join(bin, "AGY.EXE")] }));
   hub.close();
   setting = { level: "start", depth: 1, harnesses: ["gjc", "relay"], lead: true };
   hub = new AgentToolHub({ dir, specsDir: specs, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: kind => kind === "gjc" ? { argv: [join(bin, "gjc"), "--mode", "acp"] } : null, which: () => null });
@@ -124,7 +126,7 @@ it("a version manager's shim other agents share is not agy's, but a program aske
   const path = process.env.PATH;
   process.env.PATH = bin;
   try {
-    expect(await fap("open", { harness: "relay", task: "x" })).toMatchObject({ error: { code: "person_only" } });
+    for (const harness of ["relay", "upper"]) expect(await fap("open", { harness, task: "x" })).toMatchObject({ error: { code: "person_only" } });
     expect(await fap("open", { harness: "gjc", wire: "terminal" })).not.toMatchObject({ error: { code: "person_only" } });
   } finally { process.env.PATH = path; }
 });
