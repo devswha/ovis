@@ -4351,12 +4351,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   `--card-glass` and `--glass-blur`.
   The input box is a card: `--bg-elevated`, hairline border, `--radius-2xl`, `--shadow-card`
   (the only other card on this surface is the prompt card docked over it, while an agent asks);
-  on a rounded-screen iPhone in portrait with a bottom safe-area inset and no soft keyboard
-  (`lib/deviceCorner.ts`, `lib/viewport.ts`), the composer sits `env(safe-area-inset-bottom) - --space-2`
-  above the bottom edge and the card's corners match the display's hardware curvature concentrically
-  (`--device-corner-radius` less that bottom inset, floored at `--radius-2xl`), following the Claude
-  and ChatGPT iOS apps and Apple's concentric bottom bar geometry, while keeping `--space-4` text
-  padding so the larger arc never clips text; above a soft keyboard it returns to `--radius-2xl`;
+  on a rounded-screen iPhone in portrait with a bottom safe-area inset (`lib/deviceCorner.ts`,
+  `lib/viewport.ts`) the card keeps one even gap from the screen's side, corner and bottom edge,
+  following Apple's concentric corners (the gap a bottom bar keeps from the display's rounded corner):
+  the composer's side gap is its bottom one (`--composer-edge-gap`, 18px over a 34px home
+  indicator; the held list and the prompt card keep that column) and, without a soft keyboard, the
+  card's corner is `--device-corner-radius` less that gap (44px on an iPhone 16 Pro, 37px on an
+  iPhone 15, floored at `--radius-2xl`). The card stays as tall, its text and image tiles keep
+  `--space-4` from its sides so the larger corner never clips them, and above a soft keyboard the
+  corner returns to `--radius-2xl`;
   focus turns its border `--accent` (no inner outline). Above it the notices (below), the
   completion popover and the background-task list; inside, the image strip is its own row at the top, then the auto-growing
   message box as a row of its own at the card's full width (each tile's X is a `--chip-h` circle

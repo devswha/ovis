@@ -1,12 +1,18 @@
+/* one bottom space: the composer's own, or most of the home indicator's when that is taller.
+   The indicator is a thin bar near the bottom edge: the box may sit 16px into its 34px inset
+   and still clear it, and the full inset left a band of nothing under the box. The held list and
+   the prompt card share it: on a rounded-screen iPhone it is their side gap too (below) */
+.composer,
+.composer-queue,
+.prompt-dock {
+  --composer-edge-gap: max(var(--space-4), calc(env(safe-area-inset-bottom, 0px) - var(--space-4)));
+}
+
 .composer {
-  --composer-pad-bottom: max(var(--space-4), calc(env(safe-area-inset-bottom, 0px) - var(--space-4)));
   position: relative;
   flex: none;
   width: 100%;
-  /* one bottom space: the composer's own, or most of the home indicator's when that is taller.
-     The indicator is a thin bar near the bottom edge: the box may sit 16px into its 34px inset
-     and still clear it, and the full inset left a band of nothing under the box */
-  padding: 0 var(--space-4) var(--composer-pad-bottom);
+  padding: 0 var(--space-4) var(--composer-edge-gap);
   background: var(--bg-panel);
 }
 
@@ -55,14 +61,21 @@
 
 /* the soft keyboard covers the home indicator: the box sits just above the keyboard */
 [data-keyboard] .composer {
-  --composer-pad-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
 }
 
-/* On a rounded-screen iPhone in portrait without a soft keyboard, leave a slightly taller bottom
-   inset (8px into the 34px home-indicator safe area instead of 16px) so the concentric card radius
-   stays balanced on a one-line composer (e.g. 36px on a 62px bezel instead of a pill-like 44px). */
-[data-device-corner]:not([data-keyboard]) .composer {
-  --composer-pad-bottom: max(var(--space-4), calc(env(safe-area-inset-bottom, 0px) - var(--space-2)));
+/* A rounded-screen iPhone in portrait (lib/deviceCorner.ts, lib/viewport.ts): the box sits as far
+   from the screen's sides as from its bottom edge (18px over a 34px home indicator), so with the
+   card's corner the screen's less that gap (below) the gap is even along the side, the corner and
+   the bottom. The held list and the prompt card keep the box's column. The side gap stays while the
+   keyboard is up, so focusing the box never reflows its text */
+:root[data-device-corner] .composer {
+  padding-inline: var(--composer-edge-gap);
+}
+
+:root[data-device-corner] .terminal-stack.is-chat .composer-queue,
+:root[data-device-corner] .prompt-dock {
+  width: min(calc(100% - 2 * var(--composer-edge-gap)), var(--chat-w));
 }
 
 .composer-greeting {
@@ -479,12 +492,12 @@ button.composer-context:not(.is-low):is(:active, [aria-expanded="true"]) {
   transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-/* On a rounded-screen iPhone in portrait without a soft keyboard (lib/viewport.ts, lib/deviceCorner.ts),
-   the input card sits inside the display's bottom corners: match the hardware curve concentrically
-   (display corner radius minus the bottom inset, floored at --radius-2xl). Above a soft keyboard the
-   flat edge returns the card to --radius-2xl. */
-[data-device-corner]:not([data-keyboard]) .composer-surface {
-  border-radius: max(var(--radius-2xl), calc(var(--device-corner-radius, 0px) - var(--composer-pad-bottom)));
+/* On a rounded-screen iPhone in portrait without a soft keyboard, the card sits in the screen's
+   bottom corners: its corner is the screen's less the gap around it, so both curves share a centre
+   (44px on an iPhone 16 Pro, 37px on an iPhone 15; never under --radius-2xl). Above a soft
+   keyboard the flat edge returns the card to --radius-2xl */
+:root[data-device-corner]:not([data-keyboard]) .composer-surface {
+  border-radius: max(var(--radius-2xl), calc(var(--device-corner-radius) - var(--composer-edge-gap)));
 }
 
 .composer-surface:focus-within {
@@ -1039,16 +1052,13 @@ button.composer-context:not(.is-low):is(:active, [aria-expanded="true"]) {
     padding-right: var(--space-1);
   }
 
-  /* Keep text and attachment tiles clear of the larger concentric arc on rounded-screen
-     iPhones (kept while the keyboard is up too so focusing the box never reflows its text).
-     The control row's corner glyphs already sit inside 44px touch targets with inner clearance. */
-  [data-device-corner] .composer-attachments {
+  /* the text and the image tiles keep clear of a rounded-screen iPhone's larger card corner (kept
+     while the keyboard is up too, so focusing the box never reflows its text); the card stays as
+     tall. The control row's glyphs sit well inside their touch targets and clear it already */
+  :root[data-device-corner] .composer-attachments,
+  :root[data-device-corner] .composer-text,
+  :root[data-device-corner] .composer-measure {
     padding-inline: var(--space-4);
-  }
-
-  [data-device-corner] .composer-text,
-  [data-device-corner] .composer-measure {
-    padding: var(--space-4) var(--space-4) 0;
   }
 
   .composer-status {
