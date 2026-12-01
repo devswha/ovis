@@ -63,22 +63,29 @@ it("fap/1 says unsupported, not unavailable, for a wire or place this child cann
   expect(await fap("open", { harness: "gjc", place: { in: "elsewhere" } })).toMatchObject({ error: { code: "bad_request" } });
   expect(await fap("open", { harness: "gjc", place: { in: "parent", workspace: "w1" } })).toMatchObject({ error: { code: "bad_request" } });
 });
-it("every agent caller where a person ticked Antigravity reaches its launch: its own run, a lead, a start elsewhere, another PC's agent", async () => {
+it("every agent caller where a person ticked Antigravity reaches its launch: its own run, a lead, the face, another PC's agent", async () => {
   hub.close();
   setting = { level: "start", depth: 1, harnesses: ["agy"], lead: true };
   const detector = { state: async () => ({ installed: true, version: "1.5.16" }), pathProblem: () => null } as never;
   // a launch that exits at once: each call gets past the grant and fails only at the start itself
-  hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: () => ({ argv: ["/bin/true"] }), which: () => null, detector });
+  const launched: string[] = [];
+  hub = new AgentToolHub({ dir, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: kind => { launched.push(kind); return { argv: ["/bin/true"] }; }, which: () => null, detector });
   hub.listen();
   const listed = await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "harnesses", args: {} }, 2000) as Record<string, any>;
   expect(listed.harnesses.find((h: Record<string, any>) => h.id === "agy")).toMatchObject({ available: true, ovis: { tier: "A" } });
-  expect(await fap("open", { harness: "agy", task: "x" })).toMatchObject({ error: { code: "unavailable" } });
-  expect(await call("start", { harness: "agy" })).toMatchObject({ error: { code: "unavailable" } });
-  expect(await fap("open", { harness: "agy", on: "desk", key: "k1" })).toMatchObject({ error: { code: "bad_request", message: expect.stringContaining("No such PC") } });
-  expect(await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "thread_create", args: { harness: "agy", prompt: "x" } }, 2000))
-    .toMatchObject({ kind: "error", error: { details: { ovis_code: "unavailable" } } });
-  const peer = { contract: FAP_CONTRACT, caller: { run: "r1" }, verb: "open", args: { harness: "agy", task: "x" } };
-  expect(await hub.device(peer, { id: "a1b2c3d4e5f60718", role: "drive" }, new AbortController().signal)).toMatchObject({ error: { code: "start_failed" } });
+  const reached = async (reply: Promise<unknown>) => {
+    const before = launched.length;
+    expect(await reply).toMatchObject({ error: { code: "start_failed" } });
+    expect(launched.slice(before)).toContain("agy");
+  };
+  await reached(fap("open", { harness: "agy", task: "x", cwd: dir }));
+  await reached(call("start", { harness: "agy", cwd: dir }));
+  const before = launched.length;
+  expect(await lineCall(hub.address, { id: 1, contract: FAP_FACE, token, verb: "thread_create", args: { harness: "agy", prompt: "x", cwd: dir } }, 2000))
+    .toMatchObject({ kind: "error", error: { details: { ovis_code: "start_failed" } } });
+  expect(launched.slice(before)).toContain("agy");
+  const peer = { contract: FAP_CONTRACT, caller: { run: "r1" }, verb: "open", args: { harness: "agy", task: "x", cwd: dir } };
+  await reached(hub.device(peer, { id: "a1b2c3d4e5f60718", role: "drive" }, new AbortController().signal));
 });
 it("a view policy refuses open and owner reads, and interrupt and close still need a child", async () => {
   setting = { level: "view", depth: 1, harnesses: ["gjc"] };
