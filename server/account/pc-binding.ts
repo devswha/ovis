@@ -9,7 +9,7 @@
  * the one-time migration (T50). Read only while OVIS_ACCOUNT_OPENS_ALL is on.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isIsoTime } from "../../shared/account-records.ts";
 import { writePrivateState } from "../private-state.ts";
@@ -191,9 +191,9 @@ const LOCK_WAIT_MS = 500;
 const wallNow = (): number => performance.timeOrigin + performance.now();
 
 /** A lock as one look at it found it: which file it is (its inode and change time, to the nanosecond) and how old. */
-function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
+function lockSeen(lock: string | number): { readonly id: string; readonly age: number } | null {
   try {
-    const stat = statSync(lock, { bigint: true });
+    const stat = typeof lock === "number" ? fstatSync(lock, { bigint: true }) : statSync(lock, { bigint: true });
     return { id: `${stat.ino}-${stat.ctimeNs}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
 }
@@ -225,12 +225,23 @@ function reclaimLock(lock: string, seen: string): boolean {
  * Whether the process that wrote `lock` (the pid it holds) is gone for certain: no process answers to that pid. A pid
  * that answers may be another process that reuses it, so such a lock, as one that names nobody, waits out its age.
  */
-function lockOwnerGone(lock: string): boolean {
+function lockOwnerGone(lock: number): boolean {
   let pid: number;
   try { pid = Number(bindingFs.readFileSync(lock, "utf8").trim()); } catch { return false; }
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
   try { process.kill(pid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+/** Hold the observed file open so a replacement cannot reuse its inode before reclaimLock checks it. */
+function reclaimStaleLock(lock: string): boolean {
+  let observed: number;
+  try { observed = openSync(lock, constants.O_RDONLY | constants.O_NONBLOCK); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+  try {
+    const seen = lockSeen(observed);
+    return seen !== null && (seen.age > LOCK_STALE_MS || lockOwnerGone(observed)) && reclaimLock(lock, seen.id);
+  } finally { closeSync(observed); }
 }
 
 /**
@@ -247,13 +258,10 @@ export function withFileLock<T>(path: string, work: () => T): T {
     try { fd = bindingFs.openSync(lock, "wx", 0o600); } catch (error) {
       // nothing is written without the lock: a folder that takes no lock file ends the write with an error
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error(`${path} cannot be locked (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
-      const seen = lockSeen(lock);
-      // gone meanwhile: taken at the next turn
-      if (seen === null) continue;
       // a lock left by a server that ended while it wrote (its process is gone, or it is that old) is taken over, that
       // very lock alone. One that cannot be deleted is waited for like any other, and no longer: the wait ends in an
       // error, never in a loop
-      if ((seen.age > LOCK_STALE_MS || lockOwnerGone(lock)) && reclaimLock(lock, seen.id)) continue;
+      if (reclaimStaleLock(lock)) continue;
       if (performance.now() >= deadline) throw new Error(`${path} is being written by another Ovis on this PC`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       continue;

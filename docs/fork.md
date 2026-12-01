@@ -58,6 +58,8 @@ The offline Bun cache was incomplete. The merged checkout now has dependencies f
 
 The first full fast run finished all 1,452 unit files while the review fixes were in progress, so its report recorded a source change. The failed files were rerun against the resulting checkout. The upstream failures still block a push and remote checks.
 
+The follow-up fast run reproduced the PC binding lock race when a deleted lock's inode and timestamp were reused. `server/account/pc-binding.ts` holds the observed lock open while checking its owner and reclaiming it. The existing regression still requires the replacement lock to survive. This fix is an upstream candidate.
+
 ## Pixel office
 
 Upstream candidate (A), behind Settings → Fork → Agents → **Agents section**, a Default | Friends |

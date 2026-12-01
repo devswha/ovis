@@ -432,7 +432,7 @@ test("a stale lock another server took over first is not removed again: only the
   // between this writer's look at the dead owner and its reclaim, another writer reclaims the lock and holds a new one
   const racing = spyOn(bindingFs, "readFileSync").mockImplementation(((...args: Parameters<typeof read>) => {
     const text = read(...args);
-    if (!replaced && String(args[0]) === lock) {
+    if (!replaced && text === String(ended.pid)) {
       replaced = true;
       rmSync(lock);
       writeFileSync(lock, alive);
