@@ -449,9 +449,10 @@ class Client implements CdpSession {
     if (method.startsWith("Browser.") || (method.startsWith("Target.") && !PAGE_TARGET.has(method))) throw refused(`${method} is not offered on a tab of the Ovis browser.`);
     if ((method === "Target.attachToTarget" || method === "Target.getTargetInfo") && params["targetId"] !== undefined) this.own(running, params["targetId"]);
     // a person holds the tab: the command waits until they give it back (failing it would leave a client such as
-    // Playwright believing the page gone); the client's own timeouts still apply
+    // Playwright believing the page gone); the client's own timeouts still apply. Only letting a frame or worker the
+    // page made run goes at once: the client attached it paused, and held back it would freeze the person's page too
     const tab = running.tabOf.get(sessionId);
-    if (tab !== undefined) await running.holds.free(tab);
+    if (tab !== undefined && method !== "Runtime.runIfWaitingForDebugger") await running.holds.free(tab);
     if (method === "Page.navigate" && params["url"] !== "about:blank" && !decide(String(params["url"]), running.policy()).allowed) {
       return { frameId: "", errorText: "net::ERR_BLOCKED_BY_CLIENT" };
     }
@@ -607,7 +608,7 @@ export class ServerBrowser {
     const running = await this.running?.catch(() => null);
     if (!running || !running.holds.touch(targetId, holder)) return false;
     const session = this.ownSession(running, targetId);
-    const run = async (): Promise<{ copied?: string }> => {
+    const send = async (): Promise<{ copied?: string }> => {
       const sessionId = await session;
       if (input.kind === "copy") {
         const { result } = await running.pipe.send("Runtime.evaluate", { expression: SELECTED_TEXT, returnByValue: true }, sessionId) as { result: { value?: unknown } };
@@ -618,6 +619,11 @@ export class ServerBrowser {
       await running.pipe.send(call.method, call.params, sessionId);
       return {};
     };
+    const run = () => send().catch((error: unknown) => {
+      // a session the browser ended (its renderer gone) is made anew for the next input
+      if (running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      throw error;
+    });
     const done = (running.inputs.get(targetId) ?? Promise.resolve()).then(run);
     running.inputs.set(targetId, done.catch(() => {}));
     return done;

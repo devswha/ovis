@@ -23,6 +23,9 @@ const key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
 // the field fills the top half of the page, so a press at a quarter of the picture's height lands in it
 const PAGE = `<!doctype html><title>Form</title><form onsubmit="document.title = this.field.value; return false"><input name="field" style="position:fixed;left:0;top:0;width:100vw;height:50vh"></form>`;
 const UPLOAD = `<!doctype html><title>Upload</title><input type="file" multiple style="position:fixed;left:0;top:0;width:100vw;height:100vh">`;
+/** the held page's button adds a frame of another site (its own renderer, which the agent's client attaches paused) */
+const parent = (port: number | undefined) => `<!doctype html><title>Parent</title><button style="position:fixed;inset:0" onclick="const frame = document.createElement('iframe'); frame.src = 'http://localhost:${port}/child'; document.body.append(frame)">Add</button>`;
+let frameScript: (() => void) | null = null;
 let root: string;
 let site: ReturnType<typeof Bun.serve>;
 let host: ServerBrowser;
@@ -33,7 +36,15 @@ beforeAll(async () => {
   mkdirSync(join(root, "tokens"), { mode: 0o700 });
   writeFileSync(join(root, "tokens", `${key}.token`), token, { mode: 0o600 });
   writeFileSync(join(root, "tokens", `${key}.pane`), "pa", { mode: 0o600 });
-  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => new Response(new URL(request.url).pathname === "/upload" ? UPLOAD : PAGE, { headers: { "content-type": "text/html" } }) });
+  site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/frame.js") {
+      frameScript?.();
+      return new Response("", { headers: { "content-type": "text/javascript" } });
+    }
+    const page = path === "/upload" ? UPLOAD : path === "/parent" ? parent(site.port) : path === "/child" ? `<script src="/frame.js"></script>` : PAGE;
+    return new Response(page, { headers: { "content-type": "text/html" } });
+  } });
   host = new ServerBrowser({ dir: join(root, "browser"), tokensDir: join(root, "tokens"), program, enabled: () => true, rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
   await host.start();
 });
@@ -153,6 +164,29 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
         return [file.name, await file.text()];
       })).toEqual(["notes.txt", "hello world"]);
     } finally {
+      await host.leave(person);
+      await agent.close();
+    }
+  }, 60_000);
+
+  it("lets a frame of another site the held page opens run, though its agent's other commands wait", async () => {
+    const agent = await chromium.connectOverCDP(`http://127.0.0.1:${host.door.address}/${token}`, { timeout: 30_000 });
+    const person = {};
+    try {
+      const page = await agent.contexts()[0]!.newPage();
+      await page.goto(`http://127.0.0.1:${site.port}/parent`);
+      const tab = (await host.tabs()).find((each) => each.address.endsWith("/parent"))!.id;
+      expect(await host.take(tab, person)).toBe(true);
+      const ran = new Promise<void>((done) => { frameScript = done; });
+      const click = { kind: "mouse", x: 0.5, y: 0.5, button: "left", clicks: 1, modifiers: 0 } as const;
+      await host.input(tab, person, { ...click, type: "pressed" });
+      await host.input(tab, person, { ...click, type: "released" });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stuck = new Promise<"stuck">((given) => { timer = setTimeout(() => given("stuck"), 10_000); });
+      expect(await Promise.race([ran.then(() => "ran" as const), stuck])).toBe("ran");
+      clearTimeout(timer);
+    } finally {
+      frameScript = null;
       await host.leave(person);
       await agent.close();
     }
