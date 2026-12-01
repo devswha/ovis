@@ -111,6 +111,23 @@ it("no agent reaches Antigravity under another name: a harness or FAP spec whose
     expect(listed.harnesses.find((h: Record<string, any>) => h.id === "relay")).toMatchObject({ available: false, ovis: { person_only: { see: expect.stringContaining("discuss.ai.google.dev") } } });
   } finally { process.env.PATH = path; }
 });
+it("a version manager's shim other agents share is not agy's, but a program asked for by agy's name through it is", async () => {
+  const bin = join(dir, "bin"), specs = join(dir, "drivers"), shim = join(dir, "shim");
+  mkdirSync(bin); mkdirSync(specs);
+  writeFileSync(shim, "#!/bin/sh\n", { mode: 0o755 });
+  for (const program of ["agy", "gjc"]) symlinkSync(shim, join(bin, program));
+  writeFileSync(join(specs, "relay.json"), JSON.stringify({ fap: 1, id: "relay", label: "Relay", wire: "fap", command: [join(bin, "agy")] }));
+  hub.close();
+  setting = { level: "start", depth: 1, harnesses: ["gjc", "relay"], lead: true };
+  hub = new AgentToolHub({ dir, specsDir: specs, setting: () => setting, acp: new AcpChildren(join(dir, "acp")), resolve: kind => kind === "gjc" ? { argv: [join(bin, "gjc"), "--mode", "acp"] } : null, which: () => null });
+  hub.listen();
+  const path = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    expect(await fap("open", { harness: "relay", task: "x" })).toMatchObject({ error: { code: "person_only" } });
+    expect(await fap("open", { harness: "gjc", wire: "terminal" })).not.toMatchObject({ error: { code: "person_only" } });
+  } finally { process.env.PATH = path; }
+});
 it("an agent's Antigravity child from before takes no more tasks, settings or queued messages, and is still read and closed", async () => {
   const run = hub.runs.verify(token)!.id;
   hub.close();
