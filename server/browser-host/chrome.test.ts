@@ -15,5 +15,7 @@ it.skipIf(process.platform === "win32")("ends a browser that runs but never answ
   chmodSync(program, 0o755);
   await expect(ChromePipe.start({ program, profile: join(root, "profile"), proxyPort: 9 }, 200)).rejects.toThrow(/did not answer/);
   const pid = Number(readFileSync(join(root, "pid"), "utf8"));
-  expect(() => process.kill(pid, 0)).toThrow();
+  // it runs no more: gone, or a zombie its parent has yet to reap (Bun tells the exit first), which holds no file
+  const state = (await Bun.$`ps -o stat= -p ${pid}`.nothrow().text()).trim();
+  expect(state === "" || state.startsWith("Z")).toBe(true);
 }, 10_000);
