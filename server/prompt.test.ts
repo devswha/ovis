@@ -5973,6 +5973,12 @@ ${rows.map((row, index) => `│${index === at ? "❯" : " "} ○ ${row}`).join("
     expect(answer("fictional compatibility note", screen, { question: "Which target?" } as TypedEditorAnswer["prompt"])).toBe(false);
     expect(answer("fictional compatibility note", screen.replace("external editor", "external edi tor"))).toBe(false);
     expect(answer("Type your answer", screen.replace("fictional compatibility note", "Type your answer"))).toBe(false);
+    // HookEditor draws one spacer row: a second blank row is the answer's trailing newline, which omp would submit
+    const lines = screen.split("\n");
+    const at = lines.findIndex((line) => line.includes("> fictional compatibility note"));
+    const newline = [...lines.slice(0, at + 1), lines[at + 1]!, ...lines.slice(at + 1)].join("\n");
+    expect(answer("fictional compatibility note", newline)).toBe(false);
+    expect(answer("fictional compatibility note\n", newline)).toBe(true);
   });
 
   test("advances only the active question in a current OMP multi-question dialog", async () => {

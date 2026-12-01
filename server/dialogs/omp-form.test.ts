@@ -162,6 +162,13 @@ describe("omp 19 Ask form", () => {
     expect(bound.prompt?.id).not.toBe(prompt.id);
     expect(parsedByPublicPrompt.get(bound.prompt!)?.ompCall).toBe(JSON.stringify(["/s.jsonl", "call-1"]));
     expect(answerKeys(bound.prompt!, { option_index: 1 }).flatMap((step) => step.keys ?? [step.text])).toEqual([KEY.down, KEY.enter]);
+    // A sibling question the form does not show proves another call: no key, even for the matching active question.
+    const sibling = structuredClone(questions);
+    sibling[2]!.question = "Which database should the report use?";
+    expect(ompFormPrompt(prompt, [{ ...open[0]!, args: { questions: sibling } }], "/s.jsonl").unverified).toBe(true);
+    // Two options drawn alike cannot be told apart by row.
+    const alike = [{ ...questions[0]!, options: [{ label: "Local socket — Keeps the session on this PC." }, { label: "Local socket", description: "Keeps the session on this PC." }] }, ...questions.slice(1)];
+    expect(ompFormPrompt(prompt, [{ ...open[0]!, args: { questions: alike } }], "/s.jsonl").unverified).toBe(true);
     // No open legacy call, or two competing open calls, authorizes no key.
     expect(ompFormPrompt(prompt, [], "/s.jsonl").unverified).toBe(true);
     expect(ompFormPrompt(prompt, [...open, { ...open[0]!, id: "call-2" }], "/s.jsonl").unverified).toBe(true);
@@ -177,8 +184,8 @@ describe("omp 19 Ask form", () => {
     const prompt = card("textarea-100");
     const questions = [
       { question: "Where should sessions persist?", options: [{ label: "SQLite" }, { label: "Redis" }] },
-      { question: "Targets", multi: true, options: [{ label: "Desktop" }] },
-      { question: "Region", options: [{ label: "United States" }] },
+      { question: "Q2 · Targets", multi: true, options: [{ label: "Desktop" }] },
+      { question: "Q3 · Region", options: [{ label: "United States" }] },
       { question: "Session lifetime (days)", options: [{ label: "30" }] },
       { question: "Notes", options: [] },
       { question: "Ship it today", options: [{ label: "Ship it today" }] },
@@ -190,6 +197,27 @@ describe("omp 19 Ask form", () => {
     const mismatched = structuredClone(questions);
     mismatched[4]!.question = "Details";
     expect(ompFormPrompt(prompt, [{ ...open[0]!, args: { questions: mismatched } }], "/s.jsonl").unverified).toBe(true);
+    // a question with options becomes a choice group, so a textarea under the same words belongs to another call
+    const withOptions = structuredClone(questions);
+    withOptions[4]!.options = [{ label: "Yes" }, { label: "No" }];
+    expect(ompFormPrompt(prompt, [{ ...open[0]!, args: { questions: withOptions } }], "/s.jsonl").unverified).toBe(true);
+    // and a question without options never becomes a dropdown
+    const dropdown = [...questions.slice(0, 2), { question: "Q3 · Region", options: [] }, ...questions.slice(3)];
+    expect(ompFormPrompt(card("dropdown-100"), [{ ...open[0]!, args: { questions: dropdown } }], "/s.jsonl").unverified).toBe(true);
+  });
+
+  it("submits a legacy form only when every field it lists carries the call's questions", () => {
+    const submit = card("submit-60");
+    const questions = [
+      { question: "Which route should carry the fictional session across a narrow terminal that wraps long lines?", options: [{ label: "Local" }, { label: "Remote" }] },
+      { question: "Targets", multi: true, options: [{ label: "Desktop" }, { label: "Phone" }] },
+      { question: "Region", options: [{ label: "Europe" }, { label: "United States" }] },
+      { question: "Project name", options: [] },
+    ];
+    const open = [{ id: "call-1", wait: true, args: { questions } }];
+    expect(ompFormPrompt(submit, open, "/s.jsonl").unverified).toBeUndefined();
+    const unrelated = questions.map((each, index) => ({ ...each, question: `Unrelated question ${index + 1}` }));
+    expect(ompFormPrompt(submit, [{ ...open[0]!, args: { questions: unrelated } }], "/s.jsonl").unverified).toBe(true);
   });
 
   it("restores legacy checkbox choices without treating em-dash display text as HTML semantics", () => {
@@ -201,12 +229,12 @@ describe("omp 19 Ask form", () => {
     const prompt = parseInteractivePrompt("omp", screen);
     if (!prompt) throw new Error("Expected the legacy checkbox form to parse");
     const questions = [
-      { question: "before", options: [{ label: "before" }] },
+      { question: "Where should sessions persist?", options: [{ label: "SQLite" }, { label: "Redis" }] },
       { question: "Which synthetic targets should be checked?", multi: true, options: [
         { label: "Desktop", description: "Wide terminal layout." }, { label: "Phone", description: "Narrow terminal layout." }, { label: "Tablet", description: "Medium terminal layout." },
       ] },
-      { question: "after 1", options: [{ label: "after 1" }] }, { question: "after 2", options: [{ label: "after 2" }] },
-      { question: "after 3", options: [{ label: "after 3" }] }, { question: "after 4", options: [{ label: "after 4" }] },
+      { question: "Q3 · Region", options: [{ label: "Europe" }, { label: "United States" }] }, { question: "Session lifetime (days)", options: [] },
+      { question: "Notes", options: [] }, { question: "Ship it today", options: [{ label: "Ship it today" }] },
     ];
     const bound = ompFormPrompt(prompt, [{ id: "call-1", wait: true, args: { questions } }], "/s.jsonl");
     expect(bound.prompt?.options).toEqual([

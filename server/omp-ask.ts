@@ -57,21 +57,24 @@ export function ompFormPrompt(prompt: InteractivePrompt, open: OmoAsks, session:
     const bound = bindFormChoiceGroup(parsed, args.html);
     return bound ? { prompt: publicPrompt({ ...bound, ompCall: call }) } : { prompt: null, unverified: true };
   }
+  // omp rebuilds legacy questions as one fieldset per question, legend first (tools/ask.ts legacyQuestionsHtml): every
+  // other field the form lists carries its question's words, and Submit is verified only when all of them do.
   const questions = askedQuestions("ask", args);
-  if (!questions) return { prompt, unverified: true };
+  const steps = parsed.nativeSteps;
+  const compact = (text: string): string => text.replace(/\s+/gu, " ").trim();
+  if (!questions || steps?.count !== questions.length + 1 || !parsed.steps
+    || questions.some((each, index) => index !== steps.index && compact(parsed.steps![index]?.label ?? "") !== compact(each.question))) {
+    return { prompt, unverified: true };
+  }
+  if (steps.index === questions.length) return { prompt: publicPrompt({ ...parsed, ompCall: call }) };
+  const asked = questions[steps.index];
+  if (!asked) return { prompt, unverified: true };
   if (parsed.ompFormChoices) {
-    const index = parsed.nativeSteps?.index;
-    const asked = index === undefined ? undefined : questions[index];
-    if (!asked || parsed.nativeSteps?.count !== questions.length + 1) return { prompt, unverified: true };
-    const bound = bindLegacyFormChoiceGroup(parsed, asked, index!);
+    const bound = bindLegacyFormChoiceGroup(parsed, asked, steps.index);
     return bound && bound !== parsed ? { prompt: publicPrompt({ ...bound, ompCall: call }) } : { prompt, unverified: true };
   }
-  if (parsed.nativeSteps?.count !== questions.length + 1) return { prompt, unverified: true };
-  const index = parsed.nativeSteps.index;
-  if (index === questions.length) return { prompt: publicPrompt({ ...parsed, ompCall: call }) };
-  const compact = (text: string): string => text.replace(/\s+/gu, " ").trim();
-  const asked = index === undefined || index < 0 ? undefined : questions[index];
-  if (!asked || compact(parsed.question) !== compact(asked.question)) return { prompt, unverified: true };
+  // a question without options becomes a textarea, never a dropdown
+  if (asked.options.length > 0 || parsed.customSteps === undefined || compact(parsed.question) !== compact(asked.question)) return { prompt, unverified: true };
   return { prompt: publicPrompt({ ...parsed, ompCall: call }) };
 }
 

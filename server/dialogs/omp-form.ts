@@ -249,7 +249,9 @@ export function bindLegacyFormChoiceGroup(parsed: ParsedPrompt, asked: AskedQues
   const compact = (text: string): string => text.replace(/\s+/gu, " ").trim();
   const display = asked.options.map((option) => `${option.label}${option.description === null ? "" : ` — ${option.description}`}`);
   const addsOther = asked.options.length > 1 && !asked.options.some((option) => /^\s*other\b/iu.test(option.label));
-  if (asked.multi !== shown.multi || compact(parsed.question) !== compact(asked.question)
+  // two options drawn alike (a label holding " — " beside a label and description) cannot be told apart by row
+  if (new Set(display.map(compact)).size !== display.length
+    || asked.multi !== shown.multi || compact(parsed.question) !== compact(asked.question)
     || shown.labels.length !== display.length || shown.labels.some((label, index) => compact(label) !== compact(display[index]!))
     || (shown.other !== null) !== addsOther) return null;
   const field = choiceCard({
