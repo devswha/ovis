@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 
-import { swing, useLoop } from "./loop.ts";
-import { WAVES } from "./palette.ts";
+import { pop, swing, useLoop } from "./loop.ts";
+import { BUBBLE } from "./palette.ts";
 
 /*
  * The office pets, ported from Pixel HQ's mods/company-agents/duck.js (MIT, see THIRD_PARTY_NOTICES.md): the same
@@ -110,11 +110,12 @@ const AVATAR = "-12.5 -25 275 275";
 
 const boxes = (list: readonly Box[]): ReactNode => list.map(([x, y, w, h, fill], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />);
 /**
- * What moves in a pet: duck.js's .loop("top"), moved between two offsets from where it is drawn, and .loop("opacity").
+ * What moves in a pet: duck.js's .loop("top"), moved between two offsets from where it is drawn, and .loop("opacity"),
+ * and a speech bubble's dot that pops in after `share` of each lap.
  * Each is a layer of its own over the still parts (Layers below), so the browser moves or fades it on the GPU and never
  * paints the pet again: a pet is hundreds of rectangles, which an animated group inside one svg repaints at every step.
  */
-interface Loop { loop: "move" | "blink" | "wave"; from: number; to: number; ms: number; at?: number; parts: Part[] }
+type Loop = { loop: "move" | "blink"; from: number; to: number; ms: number; parts: Part[] } | { loop: "pop"; share: number; ms: number; parts: Part[] };
 /** the still rectangles, or a layer that moves */
 type Part = ReactNode | Loop;
 const isLoop = (part: Part): part is Loop => typeof part === "object" && part !== null && "loop" in part;
@@ -148,20 +149,23 @@ function Layers({ parts, viewBox, units, still }: { parts: readonly Part[]; view
 /** a moving part's layer, its loop on the GPU (loop.ts); a still pet's holds where it is drawn */
 function LoopPart({ part, units, still, children }: { part: Loop; units: number; still: boolean; children: ReactNode }) {
   const at = (v: number): string | number => part.loop !== "move" ? v : `translateY(round(nearest, ${((v / units) * 100).toFixed(4)}%, 1px))`;
-  const ref = useLoop<HTMLSpanElement>(still ? null : { ...swing(part.loop === "move" ? "transform" : "opacity", at(part.from), at(part.to), part.ms), at: part.at });
+  const ref = useLoop<HTMLSpanElement>(still ? null : part.loop === "pop" ? pop(part.share, part.ms) : swing(part.loop === "move" ? "transform" : "opacity", at(part.from), at(part.to), part.ms));
   return <span ref={ref} className={`office-pet-part office-${part.loop}`}>{children}</span>;
 }
 
-/** Pixel HQ's alarm bars, moved beside the pet's head. Crisp edges need a full pixel even at intern scale. */
-function soundWaves({ width, height }: { width: number; height: number }): Loop[] {
-  const bar = Math.ceil(Math.max(10, WIDTH / width, HEIGHT / height));
-  const inner = -10 - bar, outer = inner - 2 * bar;
-  const pair = (x: number, h: number, color: string): ReactNode => boxes([[x, 45 - h / 2, bar, h, color], [250 - bar - x, 45 - h / 2, bar, h, color]]);
-  const ms = 800;
-  return [
-    { loop: "wave", from: 0.2, to: 1, ms, parts: [pair(inner, 36, WAVES.inner)] },
-    { loop: "wave", from: 0.2, to: 1, ms, at: ms / 2, parts: [pair(outer, 64, WAVES.outer)] },
-  ];
+/**
+ * A pixel speech bubble over the pet's head, its tail down to it, its three dots popping in one after another (none, one,
+ * two, three) over a 1.2 s lap; under reduced motion all three show. In cells of 1 screen pixel, 2 at a desk pet's full
+ * size, every edge a whole number of pixels from the frame's corner: crisp edges then keep every cell even, intern-sized too.
+ */
+function speechBubble({ width, height }: { width: number; height: number }): Part[] {
+  const unit = Math.max(WIDTH / width, HEIGHT / height), n = Math.max(1, Math.round(height / 24)), cell = n * unit;
+  const x0 = -ROOM + Math.round((125 + ROOM) / unit - 8 * n) * unit, y0 = -11 * cell;
+  const at = (color: string) => ([x, y, w, h]: readonly number[]): Box => [x0 + x! * cell, y0 + y! * cell, w! * cell, h! * cell, color];
+  const outline = [[1, 0, 14, 1], [0, 1, 1, 6], [15, 1, 1, 6], [1, 7, 5, 1], [10, 7, 5, 1], [6, 8, 1, 1], [9, 8, 1, 1], [7, 9, 2, 1]].map(at(BUBBLE.outline));
+  const face = [[1, 1, 14, 6], [6, 7, 4, 1], [7, 8, 2, 1]].map(at(BUBBLE.face));
+  return [<g className="office-bubble">{boxes([...face, ...outline])}</g>,
+    ...[3, 7, 11].map((x, i): Loop => ({ loop: "pop", share: (i + 1) / 4, ms: 1200, parts: [boxes([at(BUBBLE.dot)([x, 3, 2, 2])])] }))];
 }
 
 /**
@@ -241,7 +245,7 @@ export function Pet({ species, mood, height, avatar = false, pace = 1, speaking 
   const bob = cheer ? { from: 0, to: -18, ms: 300 } : typing ? { from: 0, to: 3, ms: fast(480) } : { from: 0, to: 7, ms: 1200 };
   const viewBox = avatar ? AVATAR : `${-ROOM} 0 ${WIDTH} ${HEIGHT}`;
   const size = avatar ? undefined : { width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height: height ?? HEIGHT };
-  const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...(avatar ? [] : props), ...(speaking && size ? soundWaves(size) : []))];
+  const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...(avatar ? [] : props), ...(speaking && size ? speechBubble(size) : []))];
   return <span className={`office-pet${avatar ? " is-avatar" : ""}`} data-species={species} data-mood={mood} style={size} aria-hidden="true">
     <Layers parts={parts} viewBox={viewBox} units={avatar ? 275 : HEIGHT} still={avatar && rest} />
   </span>;

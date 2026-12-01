@@ -71,8 +71,9 @@ export const CHAIR = {
 } as const;
 export const STEEL = { top: tone(22), light: tone(38), front: tone(-12), shade: tone(-28), mouse: tone(60), well: tone(-45) } as const;
 
-/** the sound waves at a pet's head while its reply is read aloud (Pet.tsx) */
-export const WAVES = { inner: mix(ACCENT, BRIGHT, 30), outer: ACCENT } as const;
+/** the speech bubble over a pet while its reply is read aloud (Pet.tsx): a bright face in a near-black outline, so it
+ * reads on a light wall and a dark one, the dots in the accent, darkened a little for a light accent on the bright face */
+export const BUBBLE = { face: mix(LIGHT, RAISED, 6), outline: deep(85), dot: mix(ACCENT, DARK, 15) } as const;
 
 /** shipped confetti, the nameplates and the board */
 export const CONFETTI = [NOTICE, BLOCKED, DONE, FUNCTION, META, ACCENT, TYPE] as const;

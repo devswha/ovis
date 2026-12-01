@@ -169,28 +169,30 @@ describe("an agent reading its reply aloud", () => {
     Object.assign(globalThis, { AudioContext: realContext });
   });
   const startReply = () => act(async () => { answer(); });
-  const waves = (pane: string) => all(`.fork-office-desk[data-pane="${pane}"] .fork-office-cubicle .office-wave`).length;
+  const bubbles = (pane: string) => all(`.fork-office-desk[data-pane="${pane}"] .fork-office-cubicle .office-bubble`).length;
   const label = (pane: string) => all(`.fork-office-desk[data-pane="${pane}"] button`)[0]!.getAttribute("aria-label");
 
-  it("shows sound waves at that agent's pet only while its reply plays", async () => {
+  it("shows a speech bubble over that agent's pet only while its reply plays", async () => {
     await draw({ agentsView: "office" });
     await act(async () => { queueSpeech("local:w1C:p1", "w1C:p1:1", "Hello there.", "alba"); });
-    expect(waves("w1C:p1")).toBe(0);
+    expect(bubbles("w1C:p1")).toBe(0);
     await startReply();
-    expect([waves("w1C:p1"), waves("w1D:p1"), waves("w1E:p1")]).toEqual([2, 0, 0]);
+    expect([bubbles("w1C:p1"), bubbles("w1D:p1"), bubbles("w1E:p1")]).toEqual([1, 0, 0]);
+    // its desk paints above the others, so a desk drawn after it does not cover the bubble
+    expect(all('.fork-office-desk.is-speaking').map((desk) => desk.getAttribute("data-pane"))).toEqual(["w1C:p1"]);
     expect(label("w1C:p1")).toContain("Speaking");
     expect(label("w1D:p1")).not.toContain("Speaking");
     await act(async () => { toggleSpeechPause(); });
-    expect(waves("w1C:p1")).toBe(0);
+    expect(bubbles("w1C:p1")).toBe(0);
     await act(async () => { toggleSpeechPause(); });
-    expect(waves("w1C:p1")).toBe(2);
+    expect(bubbles("w1C:p1")).toBe(1);
     // it works again, which stops its reply
     await act(async () => { dropSpeech("local:w1C:p1"); });
-    expect(waves("w1C:p1")).toBe(0);
+    expect(bubbles("w1C:p1")).toBe(0);
     expect(label("w1C:p1")).not.toContain("Speaking");
   });
 
-  it("shows a speaking sub-agent's waves above the neighboring pet", async () => {
+  it("shows a speaking sub-agent's bubble above the neighboring pet, on whole pixels", async () => {
     const team: Machine[] = structuredClone(machines);
     const lead = team[0]!.snapshot!.panes.find((pane) => pane.pane_id === "w1C:p1")!;
     for (const pane_id of ["w1C:s1", "w1C:s2"]) {
@@ -203,21 +205,28 @@ describe("an agent reading its reply aloud", () => {
     await act(async () => { queueSpeech("local:w1C:s1", "w1C:s1:1", "Hello there.", "alba"); });
     await startReply();
     const desk = all('.fork-office-desk[data-pane="w1C:p1"]')[0]!;
-    expect([desk.querySelectorAll(".fork-office-intern .office-wave").length, waves("w1C:p1")]).toEqual([2, 0]);
+    expect([desk.querySelectorAll(".fork-office-intern .office-bubble").length, bubbles("w1C:p1")]).toEqual([1, 0]);
     const [intern, neighbor] = desk.querySelectorAll(".fork-office-intern");
     expect(intern!.getAttribute("aria-label")).toContain("Speaking");
-    expect(neighbor!.querySelectorAll(".office-wave")).toHaveLength(0);
+    expect(neighbor!.querySelectorAll(".office-bubble")).toHaveLength(0);
+    // three dots, each a layer that pops in after the one before it
+    expect(intern!.querySelectorAll(".office-pop")).toHaveLength(3);
     // The stacking priority needs to be on the seat, not the animated layer inside it.
     const seatLayer = (seat: Element) => Number(getComputedStyle(seat).zIndex) || 0;
     expect(seatLayer(intern!)).toBeGreaterThan(seatLayer(neighbor!));
-    // On a 1x screen, crisp SVG edges can round a subpixel bar away.
+    // On a 1x screen, crisp SVG edges round a subpixel edge unevenly: every edge lies a whole number of pixels from the
+    // frame's corner, and the bubble sits above the head (the frame's top)
     const pet = intern!.querySelector<HTMLElement>(".office-pet")!;
-    const svg = pet.querySelector(".office-wave svg")!;
-    const [, , width, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const svg = pet.querySelector(".office-bubble")!.closest("svg")!;
+    const [left, top, width, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
     const pixelsPerUnit = Math.min(parseFloat(pet.style.width) / width!, parseFloat(pet.style.height) / height!);
-    const bars = [...pet.querySelectorAll(".office-wave rect")];
-    expect(bars).toHaveLength(4);
-    for (const bar of bars) expect(Number(bar.getAttribute("width")) * pixelsPerUnit).toBeGreaterThanOrEqual(1);
+    const rects = [...pet.querySelectorAll(".office-bubble rect, .office-pop rect")];
+    expect(rects.length).toBeGreaterThan(3);
+    const whole = (units: number) => Math.abs(units * pixelsPerUnit - Math.round(units * pixelsPerUnit)) < 1e-6;
+    for (const rect of rects) {
+      const [x, y, w, h] = ["x", "y", "width", "height"].map((name) => Number(rect.getAttribute(name)));
+      expect([whole(x! - left!), whole(y! - top!), whole(w!), whole(h!), Math.round(w! * pixelsPerUnit) >= 1, y! + h! <= 0]).toEqual([true, true, true, true, true, true]);
+    }
     await act(async () => { toggleSpeechPause(); });
     expect(seatLayer(intern!)).toBe(seatLayer(neighbor!));
   });

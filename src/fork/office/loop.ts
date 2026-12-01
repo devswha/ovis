@@ -21,6 +21,11 @@ export const swing = (property: "transform" | "opacity", from: string | number, 
   keyframes: [{ [property]: from }, { [property]: to }], duration: period / 2, easing: "steps(2, jump-none)", direction: "alternate",
 });
 
+/** hidden for the first `share` of each lap, then shown in one step until the lap ends */
+export const pop = (share: number, period: number): LoopSpec => ({
+  keyframes: [{ opacity: 0, easing: "step-end" }, { opacity: 1, offset: share }, { opacity: 1 }], duration: period, easing: "linear",
+});
+
 const motionQuery = (): MediaQueryList | null => typeof window === "undefined" || !window.matchMedia ? null : window.matchMedia("(prefers-reduced-motion: reduce)");
 function subscribeMotion(change: () => void): () => void {
   const query = motionQuery();

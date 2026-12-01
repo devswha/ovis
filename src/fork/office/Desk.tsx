@@ -60,7 +60,7 @@ export interface DeskProps {
   branch: string | null;
   /** it reads its replies aloud by itself (voice/speakReplies.tsx): a speaker on its nameplate */
   speaks?: boolean;
-  /** a reply it reads by itself plays now: sound waves at its pet's head */
+  /** a reply it reads by itself plays now: a speech bubble over its pet's head */
   speaking?: boolean;
   /** talk mode (talk.tsx) listens to it now: a ring pulses around its pet */
   listening?: boolean;
@@ -91,7 +91,7 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
   const on = interns.findIndex((intern) => intern.selected), start = on >= 3 ? on - 2 : 0;
   const shown = interns.slice(start, start + 3), hidden = interns.filter((intern) => !shown.includes(intern)), next = interns[(start + 3) % interns.length];
   const [plateBg, plateInk] = PLATE[plate];
-  return <li className={`fork-office-desk${dragging ? " is-dragging" : ""}${seat.lifted ? " is-lifted" : ""}`} data-machine={data.machine} data-pane={data.pane} data-state={data.state} style={{ left: at[0], top: at[1], width: petW }}>
+  return <li className={`fork-office-desk${dragging ? " is-dragging" : ""}${seat.lifted ? " is-lifted" : ""}${speaking ? " is-speaking" : ""}`} data-machine={data.machine} data-pane={data.pane} data-state={data.state} style={{ left: at[0], top: at[1], width: petW }}>
     <button ref={seat.ref} type="button" className="fork-office-seat" disabled={!online} aria-current={selected ? "true" : undefined} aria-label={label} title={tooltip} onClick={onSelect} {...seat.handlers}>
       <span className="fork-office-cubicle" aria-hidden="true" style={{ width: petW, height: seatH }}>
         <svg width={petW} height={seatH} viewBox={`0 0 ${petW} ${seatH}`} shapeRendering="crispEdges" focusable="false"><Shapes list={backShapes(P, petW, k)} /></svg>

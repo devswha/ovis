@@ -188,7 +188,9 @@
 :is(.fork-office-seat, .fork-office-intern) { -webkit-touch-callout: none; user-select: none; }
 /* a held finger lifts it a step; the dragged one rides over the others */
 :is(.fork-office-desk, .fork-office-intern).is-lifted { translate: 0 -3px; }
-.fork-office-desk.is-dragging { z-index: 1; }
+/* a speaking desk paints its bubble over the desks around it; the dragged one rides over all */
+.fork-office-desk.is-speaking { z-index: 1; }
+.fork-office-desk.is-dragging { z-index: 2; }
 .fork-office-desk.is-dragging > .fork-office-seat { cursor: grabbing; }
 .fork-office-seat:disabled { cursor: default; opacity: 0.5; }
 
@@ -218,7 +220,7 @@
 }
 
 .fork-office-intern { background: none; }
-/* Raise the seat so its waves paint above its neighbor's animated layers. */
+/* Raise the seat so its bubble paints above its neighbor's animated layers. */
 .fork-office-intern.is-speaking { z-index: 1; }
 /* the intern you are on stands on a short bar in a selected nameplate's color, under its body (the pet's frame keeps
    room at its left: its middle is at 66%, layout.ts's PET_CENTER) */
@@ -307,7 +309,9 @@
   overflow: visible;
 }
 
-.office-wave { pointer-events: none; }
+/* a speech bubble over a pet takes no taps from what it covers */
+.office-bubble,
+.office-pop { pointer-events: none; }
 
 /* duck.js's and scene.js's .loop() motions run on the GPU, none under reduced motion (loop.ts) */
 @media (prefers-reduced-motion: reduce) {
