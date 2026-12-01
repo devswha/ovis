@@ -4357,9 +4357,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the composer's side gap is its bottom one (`--composer-edge-gap`, 18px over a 34px home
   indicator; the held list and the prompt card keep that column) and, without a soft keyboard, the
   card's corner is `--device-corner-radius` less that gap (44px on an iPhone 16 Pro, 37px on an
-  iPhone 15, floored at `--radius-2xl`). The card stays as tall, its text and image tiles keep
-  `--space-4` from its sides so the larger corner never clips them, and above a soft keyboard the
-  corner returns to `--radius-2xl`;
+  iPhone 15, floored at `--radius-2xl`). The card stays as tall and its insides as they are (the
+  text clears the larger corner), and above a soft keyboard the corner returns to `--radius-2xl`;
   focus turns its border `--accent` (no inner outline). Above it the notices (below), the
   completion popover and the background-task list; inside, the image strip is its own row at the top, then the auto-growing
   message box as a row of its own at the card's full width (each tile's X is a `--chip-h` circle

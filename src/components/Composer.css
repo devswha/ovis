@@ -1052,14 +1052,6 @@ button.composer-context:not(.is-low):is(:active, [aria-expanded="true"]) {
     padding-right: var(--space-1);
   }
 
-  /* the text and the image tiles keep clear of a rounded-screen iPhone's larger card corner (kept
-     while the keyboard is up too, so focusing the box never reflows its text); the card stays as
-     tall. The control row's glyphs sit well inside their touch targets and clear it already */
-  :root[data-device-corner] .composer-attachments,
-  :root[data-device-corner] .composer-text,
-  :root[data-device-corner] .composer-measure {
-    padding-inline: var(--space-4);
-  }
 
   .composer-status {
     padding: var(--space-1) var(--space-2) var(--space-2) var(--space-1);
