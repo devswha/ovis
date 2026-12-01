@@ -12,7 +12,7 @@ import { callProblem, eventLine, faceAnswer, faceCall, faceEvents, givenArgs, tu
 import { fail } from "./fap-errors.ts";
 import { FapFiles } from "./fap-files.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
-import type { FapEvent } from "../../shared/harness-contract.generated.ts";
+import type { FapEvent, SessionState } from "../../shared/harness-contract.generated.ts";
 import { projectSafeCommand } from "../entries.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { AcpChildren } from "../acp/children.ts";
@@ -534,7 +534,10 @@ export class AgentToolHub {
     if (verb === "model") return this.serial(run.id, async () => mine() ? this.model(row, args, mine) : allowed() ? refuse("not_owner", "Not your child.") : deny());
     if (verb === "interrupt") return this.serial(run.id, async () => {
       if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
-      const out = await driver.interrupt(row, args.turn);
+      // a queued turn id names the turn it was sent as; one still waiting (or never sent) has nothing running to stop
+      const queued = typeof args.turn === "string" ? queuedEntry(row, args.turn) : undefined;
+      if (queued && queued.started === null) return answer("interrupted", { session, turn_id: queued.id, outcome: "already_ended" });
+      const out = await driver.interrupt(row, queued?.started ?? args.turn);
       if (isRefusal(out)) return out;
       // nothing was sent or pressed: nothing changed, so no audit row and no receipt
       if (out.outcome === "already_ended") return answer("interrupted", { session, turn_id: out.turn_id, outcome: out.outcome });
@@ -565,6 +568,9 @@ export class AgentToolHub {
         }
         // a key that already named a sent turn is a retry of it: the driver answers the first; one a queued message took
         // answers with that message's queued id, as its first receipt did
+        // an attached agent whose spec changed takes nothing more, queued or not
+        const changed = driver === this.fap ? this.fap.specChanged(row) : null;
+        if (changed) return changed;
         const retry = keySent(row, key) && !row.queue?.some(entry => entry.key === key);
         const queued = follows && !retry ? queueAhead(row, task, key, this.now(), run.id) : null;
         if (queued) { this.ledger.save(); return queued; }
@@ -577,6 +583,14 @@ export class AgentToolHub {
         this.ledger.save();
         this.pump(row);
         return held;
+      }
+      // the FAP face's close without force leaves a running turn, or one waiting to go, alone (spec: Thread setup, Closing):
+      // checked here, after every check above and in the child's own queue, so no send slips in between
+      if (args.unless_running === true && !row.held) {
+        // a state that cannot be read does not keep the child: close goes on, as a forced one would
+        const now = await driver.state(row, true).catch(() => ({ state: "idle" }) as SessionState);
+        if (now.state === "working" || now.state === "waiting_human" || now.state === "waiting_parent" || pending(row).length > 0)
+          return answer("closed", { session, closed: false, state: now });
       }
       const refused = await driver.close(row, signal);
       if (refused) return refused;
@@ -1043,6 +1057,12 @@ export class AgentToolHub {
       if (acp) {
         // an ACP child: a person's Stop is the hold the chat's Stop takes; its words go through its chat
         if (verb === "interrupt") {
+          // a named turn stops only when it is the one running: any other id stops nothing
+          if (args.turn !== undefined) {
+            const last = child?.turns.at(-1), current = child && last && last.end === null ? `${child.id}.${last.n}` : null;
+            if (args.turn !== current) return child?.turns.some(t => `${child.id}.${t.n}` === args.turn)
+              ? answer("interrupted", { session, turn_id: String(args.turn), outcome: "already_ended" }) : refuse("unknown_session", "Unknown turn.", "no_turn");
+          }
           if (!acp.client.connected || !acp.client.session) return refuse("unavailable", "No connected ACP child.");
           const generation = await acp.client.hold(acp.client.session).catch(() => null);
           if (generation === null) return refuse("unavailable", "The keeper could not confirm the hold.");
@@ -1223,7 +1243,8 @@ export class AgentToolHub {
     if (!allowed()) return deny();
     if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
     if (verb === "send" && isRecord(args.answer)) return this.remote.answer();
-    const { session: _session, ...rest } = args;
+    // a child on another PC closes there at once: that PC's Ovis may not know `unless_running`
+    const { session: _session, unless_running: _unlessRunning, ...rest } = args;
     const out = await this.remote.forward(row, verb, rest, signal);
     const refused = out.kind === "refusal" && isRecord(out.error) ? String(out.error.code) : null;
     if (verb === "close" && (refused === null || refused === "unknown_session")) return this.drop(row);

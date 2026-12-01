@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, LEGACY_CONTRACT, VIEW_VERBS, fapCallName, harnessVerb, isRecord, legacyVerb, refuse, type Contract } from "../../shared/harness-tool.ts";
-import { faceAnswer, faceCalls } from "./fap-face.ts";
+import { callProblem, faceAnswer, faceCalls } from "./fap-face.ts";
 import { HARNESS_SKILL } from "../../shared/harness-skill.ts";
 import { lineCall } from "../line-call.ts";
 
@@ -95,7 +95,9 @@ export async function mcpMessage(door: ToolDoor, input: unknown) {
       // and ovis-harness/0's agent_start, agent_wait, ...
       const value = fapCallName(name) ? await callHarness(door, name, params.arguments ?? {}, FAP_FACE)
         : harnessVerb(verb) ? await callHarness(door, verb, params.arguments ?? {})
-        : legacyVerb(verb) ? await callHarness(door, verb, params.arguments ?? {}, LEGACY_CONTRACT) : inContract(FAP_FACE, refuse("bad_request", "Unknown tool."));
+        : legacyVerb(verb) ? await callHarness(door, verb, params.arguments ?? {}, LEGACY_CONTRACT)
+        // a call Ovis does not offer is named in its refusal, as on every other door (FAP spec: Schema)
+        : callProblem(name, {}) ?? inContract(FAP_FACE, refuse("bad_request", "Unknown tool."));
       result = { content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value, isError: value.kind === "refusal" || value.kind === "error" }; break;
     }
     default: return { jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method." } };

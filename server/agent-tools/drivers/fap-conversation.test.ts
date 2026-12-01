@@ -67,9 +67,19 @@ it("settles every answer the agent gives: odd acks, odd ends and tool frames wit
   const missing = wire.prompt("t3", "three", () => {});
   feed({ type: "ack", id: sent[4]?.id, status: "active" });
   feed({ type: "turn_ended" });
-  expect(await missing.done).toMatchObject({ status: "error", error: "the agent ended the turn with status undefined" });
+  expect(await missing.done).toMatchObject({ status: "error", error: "the agent ended the turn with status none" });
+  // a status of the agent's own shape is told as JSON: formatting it never throws out of the line handler
+  const shaped = wire.prompt("t5", "five", () => {});
+  feed({ type: "ack", id: sent[5]?.id, status: { toString: 1 } });
+  expect(await shaped.ack).toEqual({ status: "rejected", reason: 'the agent answered the prompt with status {"toString":1}' });
+  const strange = wire.prompt("t6", "six", () => {});
+  feed({ type: "ack", id: sent[6]?.id, status: "active" });
+  feed({ type: "usage", input_tokens: 4, output_tokens: 8 }); feed({ type: "usage" });
+  feed({ type: "turn_ended", status: { toString: 1 } });
+  expect(await strange.done).toMatchObject({ status: "error", error: 'the agent ended the turn with status {"toString":1}' });
+  expect((await strange.done).usage).toEqual({});
   const canceled = wire.prompt("t4", "four", () => {});
-  feed({ type: "ack", id: sent[5]?.id, status: "active" });
+  feed({ type: "ack", id: sent[7]?.id, status: "active" });
   feed({ type: "turn_ended", status: "canceled" });
   expect(await canceled.done).toMatchObject({ status: "interrupted", from: "fap" });
   expect((await canceled.done).error).toBeUndefined();

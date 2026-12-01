@@ -22,6 +22,8 @@ export function fapEnvironment(ctx: FapContext): Record<string, string> {
   return { FAP_VERSION: "1", FAP_THREAD: ctx.thread, FAP_MODEL: ctx.model, FAP_PRESET: ctx.preset, ...(ctx.reasoning !== "" && { FAP_REASONING: ctx.reasoning }),
     ...(ctx.session && { FAP_SESSION: ctx.session.id, ...(ctx.session.file !== undefined && { FAP_SESSION_FILE: ctx.session.file }) }) };
 }
+/** a value an agent sent, as words: JSON of its own shape, never a conversion an object of the agent's could break */
+const shown = (value: unknown): string => typeof value === "string" ? value : JSON.stringify(value) ?? "none";
 function agentFrame(raw: Record<string, unknown>): AgentFrame | null {
   switch (raw.type) {
     case "assistant": case "thinking": case "notice":
@@ -40,7 +42,8 @@ function agentFrame(raw: Record<string, unknown>): AgentFrame | null {
         const n = raw[key];
         if (typeof n === "number" && Number.isFinite(n) && n >= 0 && (key === "cost_usd" || Number.isSafeInteger(n))) usage[key] = n;
       }
-      return Object.keys(usage).length ? { type: "usage", usage } : null;
+      // a frame with no counts still replaces the last one: each missing count reads as 0
+      return { type: "usage", usage };
     }
     default: return null;
   }
@@ -97,7 +100,7 @@ export class FapConversation {
       const turn = this.turns.find(t => t.id === raw.id && !t.accepted);
       if (!turn) return;
       if (raw.status === "active" || raw.status === "queued") { turn.accepted = true; turn.ack.resolve({ status: raw.status }); return; }
-      const reason = typeof raw.reason === "string" ? raw.reason : raw.status === "rejected" ? "Agent rejected the prompt." : `the agent answered the prompt with status ${String(raw.status)}`;
+      const reason = typeof raw.reason === "string" ? raw.reason : raw.status === "rejected" ? "Agent rejected the prompt." : `the agent answered the prompt with status ${shown(raw.status)}`;
       this.turns.splice(this.turns.indexOf(turn), 1);
       turn.ack.resolve({ status: "rejected", reason });
       turn.done.resolve({ status: "error", error: reason, from: "fap", response: "", failures: 0 });
@@ -112,7 +115,7 @@ export class FapConversation {
     if (raw.type === "turn_ended") {
       // `canceled` ends the turn as Ovis's interrupted; any other status, or none, ends it as an error (spec: Events, turn_ended)
       const status = raw.status === "success" || raw.status === "error" || raw.status === "interrupted" ? raw.status : raw.status === "canceled" ? "interrupted" : "error";
-      const error = typeof raw.error === "string" ? raw.error : status === "error" && raw.status !== "error" ? `the agent ended the turn with status ${String(raw.status)}` : undefined;
+      const error = typeof raw.error === "string" ? raw.error : status === "error" && raw.status !== "error" ? `the agent ended the turn with status ${shown(raw.status)}` : undefined;
       this.turns.shift();
       this.endSteers();
       turn.done.resolve({ status, from: "fap", response: typeof raw.response === "string" ? raw.response : turn.response,

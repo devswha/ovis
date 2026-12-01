@@ -49,8 +49,10 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   `session_closed`, `report`, `claimed`, `missed`, `heartbeat`), with `epoch` and the rest under
   `ovis`. A stream armed with `until_idle` also ends when the child waits on a person or on its
   parent, with that state under `ovis`, so the caller is woken for the card.
-- **Errors** ([Errors][errors]): each carries Ovis's own code in `details.ovis_code` (`not_owner`, `taken_over`,
-  `waiting_human`, `depth_exceeded`, ...). Ovis's refusals map onto the spec's codes: refusals of
+- **Errors** ([Errors][errors]): a refusal from one of Ovis's own checks carries Ovis's code in
+  `details.ovis_code` (`not_owner`, `taken_over`, `waiting_human`, `depth_exceeded`, ...); an error
+  about the call itself (an unknown call or parameter, a schema, a long message) carries only the
+  spec's details. Ovis's refusals map onto the spec's codes: refusals of
   a person's rule (owner protection, take-over, the policy, depth, time and rate limits, a waiting
   card) are `scope_denied`, an unknown session `not_found`, a call that may have reached the agent
   `device_unavailable` with `reason: delivery_unknown`.
@@ -106,13 +108,15 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   a host must offer"): a wider mode is always asked for.
 - **Closing** ([Thread setup][thread-setup], "Closing"). A plain `thread_close` of a thread whose turn
   runs (or waits on a person) answers `closed: false`, `reason: turn_running`; `force: true` ends the
-  turn and drops queued messages; `graceful: true` waits for the turn first, at most 45 seconds. A
-  closed thread is dropped, not archived: a second close, a read or a send names nothing (`not_found`).
-  The answer has no `canceled_turns`.
+  turn and drops queued messages; `graceful: true` waits for the turn first, in whole seconds and at
+  most 45. A child on another PC, and a session a person's device closes, close at once (a device's
+  `graceful` is refused). A closed thread is dropped, not archived: a second close, a read or a send
+  names nothing (`not_found`). The answer has no `canceled_turns`.
 - **Threads** ([Thread setup][thread-setup], "Naming and addressing") are Ovis's sessions, named by
   their address (`t12`, or `<pc>/t12` on another PC), or by the name their owner gave them, which is
-  never a session's address. A prefix names nothing. `alias` is refused. A caller sees its own
-  children, so `all_scope` is not taken. `max_bytes` is accepted and not applied: a read pages the
+  never a session's address. A prefix names nothing. `alias` is refused. `thread_list` lists every
+  agent session the caller may view and takes `all_scope` without changing that; the calls that act on
+  a thread act only on the caller's own children and do not take `all_scope`. `max_bytes` is accepted and not applied: a read pages the
   transcript its own way. `summary` is accepted and not kept with the turn.
 - **Waits** ([Receipts][receipts], "Waiting instead") last at most 45 seconds per call;
   `wait.ended: false` says to read again.

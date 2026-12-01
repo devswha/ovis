@@ -306,16 +306,18 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         ovis: { outcome: r.outcome, receipt: r.receipt ?? null } });
     }
     case "thread_close": {
-      // a running turn of the caller's own child ends only with force; graceful waits for it first (spec: Thread setup,
-      // Closing). Any other session is refused by close itself, as before
-      if (params.force !== true && port.child(session)) {
-        const waitS = params.graceful === true ? Math.min(WAIT_S, Math.ceil((typeof params.wait_ms === "number" ? params.wait_ms : 30_000) / 1000)) : undefined;
-        const now = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
-        if (refused(now)) return fromRefusal(now);
-        if (isRecord(now.state) && WORKING.has(String(now.state.state))) return ok({ thread: session, closed: false, reason: "turn_running", ovis: { state: now.state } });
+      // the caller's own child keeps a running turn unless the close says force; graceful waits for it first (spec: Thread
+      // setup, Closing). The hub decides it in the child's own queue. A device, as a person, closes at once, as before
+      const own = port.child(session) !== null, gentle = own && params.force !== true;
+      if (params.graceful === true && !own) return fail("unsupported", "Ovis closes a thread at once, ending a running turn.", "Wait for the turn (thread_read with wait_ms), then close.");
+      if (gentle && params.graceful === true) {
+        // the wait only gives the turn time to end: close itself checks again, and says what stands in its way
+        await port.exec("read", { session, what: "state", wait_s: Math.min(WAIT_S, Math.ceil((typeof params.wait_ms === "number" ? params.wait_ms : 30_000) / 1000)) });
       }
-      const r = await port.exec("close", { session });
-      return refused(r) ? fromRefusal(r) : ok({ thread: session, closed: true, reason: "closed", ovis: { receipt: r.receipt ?? null } });
+      const r = await port.exec("close", { session, ...(gentle && { unless_running: true }) });
+      if (refused(r)) return fromRefusal(r);
+      return r.closed === false ? ok({ thread: session, closed: false, reason: "turn_running", ovis: { state: r.state } })
+        : ok({ thread: session, closed: true, reason: "closed", ovis: { receipt: r.receipt ?? null } });
     }
     case "thread_rename": {
       if (params.alias !== undefined) return fail("unsupported", "Ovis keeps one name per thread.", "Leave alias out.");
