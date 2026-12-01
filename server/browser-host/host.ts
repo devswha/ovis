@@ -137,6 +137,8 @@ class Running {
   readonly pictures = new Map<string, Promise<string>>();
   /** tabs a picture is being taken of now */
   readonly picturing = new Set<string>();
+  /** tabs of a launch whose token was taken back, closing: still its own until gone, but shown to no new connection */
+  readonly closing = new Set<string>();
   idleSince: number;
 
   constructor(readonly pipe: ChromePipe, readonly proxy: PolicyProxy, readonly policy: () => BrowserPolicy, now: number) {
@@ -145,7 +147,7 @@ class Running {
   }
 
   pagesOf(grant: string): TargetInfo[] {
-    return [...this.owners].flatMap(([id, owner]) => owner === grant && this.targets.has(id) ? [this.targets.get(id)!] : []);
+    return [...this.owners].flatMap(([id, owner]) => owner === grant && this.targets.has(id) && !this.closing.has(id) ? [this.targets.get(id)!] : []);
   }
 
   /** a tab is a launch's: its connections are told, and attached where they asked to be */
@@ -191,6 +193,7 @@ class Running {
         this.targets.delete(targetId);
         this.pictures.delete(targetId);
         this.owners.delete(targetId);
+        this.closing.delete(targetId);
         if (owner !== undefined) for (const client of this.clients) if (client.grant.grant === owner) client.destroyed(targetId);
         return;
       }
@@ -516,12 +519,12 @@ export class ServerBrowser {
       return;
     }
     if (!this.options.enabled()) return this.close();
-    for (const [targetId, grant] of running.owners) {
-      if (existsSync(join(this.options.tokensDir, `${grant}.token`))) continue;
-      // no longer that launch's from now on: a connection made while it closes does not see it
-      running.owners.delete(targetId);
-      // a tab that did not close stays the launch's, for the next sweep to close and the limits to count
-      await running.pipe.send("Target.closeTarget", { targetId }).catch(() => { if (running.targets.has(targetId)) running.owners.set(targetId, grant); });
+    // its owner stays until Chrome says the tab is gone (a popup opened meanwhile is still that launch's); a connection
+    // made while it closes does not see it, and a tab that did not close is tried again by the next sweep
+    for (const [targetId, grant] of [...running.owners]) {
+      if (running.closing.has(targetId) || existsSync(join(this.options.tokensDir, `${grant}.token`))) continue;
+      running.closing.add(targetId);
+      await running.pipe.send("Target.closeTarget", { targetId }).catch(() => { running.closing.delete(targetId); });
     }
     const now = this.now();
     if (running.owners.size > 0 || running.clients.size > 0) running.idleSince = now;
