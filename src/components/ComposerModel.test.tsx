@@ -296,6 +296,16 @@ describe("the composer's model switch", () => {
     expect(pill().textContent).toBe("claude-sonnet-5 high");
   });
 
+  it("shows the model a plain pi answers with by the id its conversation will report, without the provider", async () => {
+    agent = { ...agent, via: "pi", models: [{ id: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "ollama/org/qwen:7b", label: "org/qwen:7b" }], current: { model: "anthropic/claude-opus-5-5", effort: "high" } };
+    reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
+    await open(undefined, "pi");
+    await press(models()[1]);
+    await until(() => pill().getAttribute("aria-busy") === null && changes === 1);
+    // the id itself may hold a slash: only the provider before the first one goes
+    expect(pill().textContent).toBe("org/qwen:7b high");
+  });
+
   it("names the model as the conversation does when a change comes back to the model it still reports", async () => {
     agent = { ...agent, models: [{ id: "team/claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "team/claude-sonnet-5", label: "Claude Sonnet 5" }], current: { model: "team/claude-opus-5-5", effort: "high" } };
     reports = { model: "claude-opus-5-5", reasoning_effort: "high" };
