@@ -317,12 +317,13 @@ export class TerminalDriver implements SessionDriver {
 
   /**
    * A person typed into a child's terminal through Ovis (G9): from then on the parent's sends and interrupts are
-   * refused (`taken_over`) and the child is the person's, until it is closed.
+   * refused (`taken_over`) and the child is the person's, until it is closed. True: this call took it.
    */
-  personTyped(paneId: string): void {
+  personTyped(paneId: string): boolean {
     const row = this.options.ledger.children.get(paneId);
-    if (row?.drive !== "terminal" || row.held) return;
+    if (row?.drive !== "terminal" || row.held) return false;
     row.held = true; this.options.ledger.save();
+    return true;
   }
 
   /** Something hc reported about a child's terminal: tells a changed state and ends a turn the facts now end. */
@@ -372,7 +373,7 @@ export class TerminalDriver implements SessionDriver {
     this.options.events?.emit({ session: row.terminal, type: "turn_ended", turn_id: `${row.id}.${turn.n}`, stop_reason: stop, end_from: from, turn_end: term.turn_end });
   }
 
-  async open({ run, kind, cwd, key, args, regranted, lead = false }: Launch): Promise<ToolChild | Refusal> {
+  async open({ run, kind, cwd, key, args, regranted, lead = false, browser }: Launch): Promise<ToolChild | Refusal> {
     const wire = wireOf(kind);
     const executable = wire ? this.options.which(wire.launch.binary) : null;
     if (!wire || !executable) return refuse("unsupported", "This agent cannot be opened in a terminal for an agent here.");
@@ -397,7 +398,7 @@ export class TerminalDriver implements SessionDriver {
     const placed = await this.place(args.place, parent, lead, checkout?.labels ?? {});
     if ("error" in placed) { key.cancel(); return placed; }
     // a child on another machine cannot reach this PC's agent tools; Ovis's own variables come last, so none is replaced
-    const env: Record<string, string> = machine ? {} : { ...(isRecord(args.env) ? args.env as Record<string, string> : {}), OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile };
+    const env: Record<string, string> = machine ? {} : { ...(isRecord(args.env) ? args.env as Record<string, string> : {}), ...browser?.env, OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile };
     const output = await this.options.version(executable, { cwd, env });
     const changed = regranted();
     if (changed) { key.cancel(); return changed; }
