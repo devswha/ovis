@@ -29,6 +29,9 @@ export function chromeProgram(platform: string, env: Record<string, string | und
   return candidates.find((file) => exists(file)) ?? null;
 }
 
+/** how long a started browser may take to answer its first command */
+export const START_MS = 30_000;
+
 export interface ChromeStart {
   program: string;
   profile: string;
@@ -107,7 +110,7 @@ export class ChromePipe {
   }
 
   /** starts the browser; rejects with what it said when it ends before answering */
-  static async start(options: ChromeStart): Promise<ChromePipe> {
+  static async start(options: ChromeStart, startMs = START_MS): Promise<ChromePipe> {
     const child = spawn(options.program, chromeArgs(options), { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
     // heard before anything else: a program that cannot run (gone since it was found) says so only here
     const spawnFailed = new Promise<never>((_, reject) => child.once("error", (error) => reject(new Error(`The browser did not start: ${error.message}`))));
@@ -117,7 +120,16 @@ export class ChromePipe {
     child.stderr?.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8"); });
     const pipe = new ChromePipe(child, input, output);
     const failed = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(startFailure(stderr, code)))));
-    await Promise.race([pipe.send("Browser.getVersion"), failed, spawnFailed]);
+    // one that runs but never answers is ended; what rejects then comes with its exit, so the profile is free again
+    let late = false;
+    const timer = setTimeout(() => { late = true; child.kill("SIGKILL"); }, startMs);
+    try {
+      await Promise.race([pipe.send("Browser.getVersion"), failed, spawnFailed]);
+    } catch (error) {
+      throw late ? new Error(`The browser did not answer within ${startMs / 1000} s.`) : error;
+    } finally {
+      clearTimeout(timer);
+    }
     return pipe;
   }
 
