@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { chromeProgram } from "./chrome.ts";
@@ -22,6 +22,10 @@ function jpegWidth(bytes: Uint8Array): number {
  * own ports stay out for every request of a page, nothing reaches past its tabs, and the browser stops when unused.
  */
 const program = chromeProgram(process.platform, process.env);
+/** this PC's "own address" in the test: a second loopback address, or on a Mac, which has none, one of its own on its network */
+const OWN = process.platform === "darwin"
+  ? Object.values(networkInterfaces()).flat().find((each) => each?.family === "IPv4" && !each.internal)?.address ?? "127.0.0.2"
+  : "127.0.0.2";
 const keyA = `claude-${"a".repeat(32)}`, keyB = `codex-${"b".repeat(32)}`;
 const tokens = { a: "A".repeat(43), b: "B".repeat(43) };
 const PAGE = `<!doctype html><title>Form</title><input aria-label="Search"><button onclick="document.title = 'clicked'">Press me</button>`;
@@ -59,10 +63,10 @@ beforeAll(async () => {
   writeToken(keyB, tokens.b, "pb");
   site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
   // this PC's "own address" in the test, serving the same page
-  own = Bun.serve({ port: 0, hostname: "127.0.0.2", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
+  own = Bun.serve({ port: 0, hostname: OWN, fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
   host = new ServerBrowser({
     dir: join(root, "browser"), tokensDir: join(root, "tokens"), program: () => program, enabled: () => enabled, now: () => clock,
-    rules: { policy: () => ({ blocked: ["b.localhost"], ovis: [] }), ownAddresses: () => ["127.0.0.2"] },
+    rules: { policy: () => ({ blocked: ["b.localhost"], ovis: [] }), ownAddresses: () => [OWN] },
   });
   await host.start();
   port = host.door.address!;
@@ -105,7 +109,7 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
       };
       expect(await visit(`http://a.localhost:${site.port}/again`)).toBe("Form");
       expect(await visit(`http://b.localhost:${site.port}/`)).not.toBe("Form");
-      expect(await visit(`http://127.0.0.2:${own.port}/`)).not.toBe("Form");
+      expect(await visit(`http://${OWN}:${own.port}/`)).not.toBe("Form");
       expect(await page.content()).toContain("Ovis does not load this address");
       expect(await visit(`http://localhost:${port}/${tokens.a}/json/version`)).not.toContain("webSocketDebuggerUrl");
       expect(await page.content()).not.toContain("webSocketDebuggerUrl");

@@ -281,7 +281,10 @@ class Client implements CdpSession {
         this.autoAttach = params["autoAttach"] === true;
         if (this.autoAttach) {
           const attached = new Set(this.pageSessions.values());
-          for (const info of running.pagesOf(this.grant.grant)) if (!attached.has(info.targetId)) await this.attach(running, info.targetId);
+          // a tab that closed while the ones before it were attached (one of a launch whose token was taken back) is skipped, not the connection failed
+          for (const info of running.pagesOf(this.grant.grant)) {
+            if (!attached.has(info.targetId)) await this.attach(running, info.targetId).catch((error: unknown) => { if (running.owners.get(info.targetId) === this.grant.grant) throw error; });
+          }
         }
         return {};
       case "Target.getTargets":
@@ -507,7 +510,10 @@ export class ServerBrowser {
     }
     if (!this.options.enabled()) return this.close();
     for (const [targetId, grant] of running.owners) {
-      if (!existsSync(join(this.options.tokensDir, `${grant}.token`))) await running.pipe.send("Target.closeTarget", { targetId }).catch(() => {});
+      if (existsSync(join(this.options.tokensDir, `${grant}.token`))) continue;
+      // no longer that launch's from now on: a connection made while it closes does not see it
+      running.owners.delete(targetId);
+      await running.pipe.send("Target.closeTarget", { targetId }).catch(() => {});
     }
     const now = this.now();
     if (running.owners.size > 0 || running.clients.size > 0) running.idleSince = now;
