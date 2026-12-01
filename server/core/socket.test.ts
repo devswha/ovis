@@ -315,3 +315,20 @@ it("words an error frame's message by the server's view of failed herdr calls, k
     none: [{ code: "snapshot_failed", message: "a fault of the bridge's own" }, { code: "command_failed", message: "a fault of the bridge's own" }],
   });
 });
+
+it("tells every connected device its features again once this PC's browser changed, from Chrome to download to one it runs", () => {
+  let browser: "server-browser" | "server-browser-download" | null = "server-browser-download";
+  const clients = new Set<Client>();
+  const handler = createSocket({
+    clients, present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+    end() {}, holdPending() {}, attachments: new Map(), serverBrowser: () => browser,
+    clientSnapshot: async () => ({}) as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+  });
+  const sent: { type: string; features?: string[] }[] = [];
+  clients.add({ data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { sent.push(JSON.parse(raw)); return 1; }, close: () => {} });
+  handler.featuresChanged();
+  browser = "server-browser";
+  handler.featuresChanged();
+  const browserFeatures = sent.filter((frame) => frame.type === "features").map((frame) => frame.features!.filter((feature) => feature.startsWith("server-browser")));
+  expect(browserFeatures).toEqual([["server-browser-download"], ["server-browser"]]);
+});

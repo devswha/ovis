@@ -1092,6 +1092,11 @@ export class HerdrSocket {
     return this.features.has("server-browser");
   }
 
+  /** whether the PC would, but has no Chrome or Edge, so its owner may download Chrome for Testing for it (server/browser-host/download.ts) */
+  offersBrowserDownload(): boolean {
+    return this.features.has("server-browser-download");
+  }
+
   /** Whether this connection may take a held pane from another web bridge: a server that knows how, and not observing. */
   canTakeOver(): boolean {
     return this.connected && this.mode === "interact" && this.features.has("take-over");

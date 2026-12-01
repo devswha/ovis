@@ -21,7 +21,7 @@ function jpegWidth(bytes: Uint8Array): number {
  * (connectOverCDP on the endpoint, the token in its path): a launch sees its own tabs only, blocked sites and Ovis's
  * own ports stay out for every request of a page, nothing reaches past its tabs, and the browser stops when unused.
  */
-const program = chromeProgram(process.platform, process.env["PATH"] ?? "");
+const program = chromeProgram(process.platform, process.env);
 const keyA = `claude-${"a".repeat(32)}`, keyB = `codex-${"b".repeat(32)}`;
 const tokens = { a: "A".repeat(43), b: "B".repeat(43) };
 const PAGE = `<!doctype html><title>Form</title><input aria-label="Search"><button onclick="document.title = 'clicked'">Press me</button>`;
@@ -61,7 +61,7 @@ beforeAll(async () => {
   // this PC's "own address" in the test, serving the same page
   own = Bun.serve({ port: 0, hostname: "127.0.0.2", fetch: () => new Response(PAGE, { headers: { "content-type": "text/html" } }) });
   host = new ServerBrowser({
-    dir: join(root, "browser"), tokensDir: join(root, "tokens"), program, enabled: () => enabled, now: () => clock,
+    dir: join(root, "browser"), tokensDir: join(root, "tokens"), program: () => program, enabled: () => enabled, now: () => clock,
     rules: { policy: () => ({ blocked: ["b.localhost"], ovis: [] }), ownAddresses: () => ["127.0.0.2"] },
   });
   await host.start();

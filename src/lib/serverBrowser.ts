@@ -5,6 +5,11 @@
 import { useEffect, useState } from "react";
 import { machinePath } from "../../shared/machines.ts";
 import { apiFetch } from "./api-request-id.ts";
+import type { ChromeDownloadState } from "../../shared/protocol.ts";
+
+const SERVER_BROWSER_CHROME = "/api/browser/chrome";
+/** how often a download of Chrome for Testing in progress is read again */
+export const CHROME_DOWNLOAD_POLL_MS = 1000;
 
 /** how often the tabs and each card's picture are read again while they show */
 export const SERVER_BROWSER_POLL_MS = 4000;
@@ -65,5 +70,30 @@ export async function serverBrowserPicture(machineId: string, id: string): Promi
     return `data:image/jpeg;base64,${btoa(binary)}`;
   } catch {
     return null;
+  }
+}
+
+/** the server's word on downloading Chrome for Testing for this page's own PC (POST and GET /api/browser/chrome); null when it is none */
+export function chromeDownloadState(value: unknown): ChromeDownloadState | null {
+  const answer = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+  switch (answer["state"]) {
+    case "idle": return { state: "idle" };
+    case "installing": return { state: "installing" };
+    case "downloading": return { state: "downloading", received: Number(answer["received"]) || 0, total: Number(answer["total"]) || 0 };
+    case "failed": return { state: "failed", error: text(answer["error"]) ?? "" };
+    default: {
+      const error = typeof answer["error"] === "object" && answer["error"] !== null ? text((answer["error"] as Record<string, unknown>)["message"]) : null;
+      return error === null ? null : { state: "failed", error };
+    }
+  }
+}
+
+/** reads how the download goes, or starts it (`start`); a failure to reach the PC is a failed download */
+export async function chromeDownload(start = false): Promise<ChromeDownloadState> {
+  try {
+    const answer = await apiFetch(SERVER_BROWSER_CHROME, start ? { method: "POST" } : { cache: "no-store" });
+    return chromeDownloadState(await answer.json()) ?? { state: "failed", error: `HTTP ${answer.status}` };
+  } catch (error) {
+    return { state: "failed", error: error instanceof Error ? error.message : String(error) };
   }
 }

@@ -104,7 +104,7 @@ import type { UsageService } from "./usage.ts";
 import type { VoiceService } from "./voice.ts";
 import type { MemoryStore } from "./memory/store.ts";
 import type { ServerBrowser } from "./browser-host/host.ts";
-import { handleServerBrowserRequest } from "./browser-host/routes.ts";
+import { handleServerBrowserRequest, type ChromeDownloadService } from "./browser-host/routes.ts";
 
 type PortalStartup = { ok: true } | { ok: false; error: unknown };
 
@@ -168,6 +168,8 @@ export interface RequestServices {
   readonly memory: MemoryStore;
   /** the browser this PC runs for its agents (server/browser-host/host.ts), null without one */
   readonly serverBrowser: ServerBrowser | null;
+  /** Chrome for Testing for this PC's own browser where it has no Chrome or Edge (browser-host/download.ts) */
+  readonly chromeDownload?: ChromeDownloadService | null;
   readonly browserSnapshot: <S extends SessionSnapshot>(snapshot: S) => S;
   readonly core: ReturnType<typeof createCore>;
   readonly seen: SeenStore;
@@ -795,7 +797,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute("/api/browser");
     // the connection server asks for another PC's cards with that PC's bridge token (machine-api.ts)
     if (!bridgeAuthorized && (access.level !== "full" || access.via === "open" || access.via === "portal")) return jsonResponse({ error: { code: "forbidden", message: "Only a device of this PC's sees its browser" } }, 403);
-    return handleServerBrowserRequest(request, pathname, ctx.services.serverBrowser);
+    return handleServerBrowserRequest(request, pathname, ctx.services.serverBrowser, ctx.services.chromeDownload ?? null, ownerAccess(access));
   }
   // Settings → Memory: every change is a person's on a screen; the bridge token never reaches it (not a bridge path)
   if (pathname === "/api/memory" || pathname.startsWith("/api/memory/")) {

@@ -14,7 +14,9 @@ import { dictationLocale, VOICE_CONFIG_EVENT } from "../lib/voice.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { FILE_PANEL_DOCK_QUERY } from "../lib/filePanelWidth.ts";
 import { canReuseExternalLinkTab } from "../lib/externalLink.ts";
-import { hasDesktopBrowser, useServerBrowser } from "../lib/desktopBrowser.ts";
+import { hasDesktopBrowser, useServerBrowserOffer } from "../lib/desktopBrowser.ts";
+import { CHROME_DOWNLOAD_POLL_MS, chromeDownload } from "../lib/serverBrowser.ts";
+import type { ChromeDownloadState } from "../../shared/protocol.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
 
 function WrapPreview({ wrap }: { wrap: boolean }) {
@@ -24,7 +26,8 @@ const WRAP_PREVIEW_CODE = "const total = items.reduce(sum, 0);";
 
 export function ChatPage() {
   const { settings, update } = useSettings();
-  const serverBrowser = useServerBrowser();
+  const browserOffer = useServerBrowserOffer();
+  const serverBrowser = browserOffer === "server-browser";
   const t = useT();
   const touch = useMediaQuery("(pointer: coarse)");
   const filePanelAvailable = useMediaQuery(FILE_PANEL_DOCK_QUERY);
@@ -111,6 +114,7 @@ export function ChatPage() {
         </SettingsRow>
         <LinkBrowserRow />
         {(hasDesktopBrowser() || serverBrowser) && <BuiltInBrowserRows server={serverBrowser} />}
+        {!hasDesktopBrowser() && browserOffer === "server-browser-download" && <ChromeDownloadRow />}
       </SettingsGroup>
 
       <VoiceMain />
@@ -176,6 +180,39 @@ function BuiltInBrowserRows({ server }: { server: boolean }) {
           update({ browserBlockedSites: kept });
         }} />
     </SettingsRow>}
+  </>;
+}
+
+/**
+ * A PC without Chrome or Edge, whose server would run its agents' browser (server/browser-host/download.ts): its owner
+ * downloads Chrome for Testing for it here, once. When that is in, the PC lists its browser and the rows above take this
+ * one's place.
+ */
+function ChromeDownloadRow() {
+  const t = useT();
+  const [status, setStatus] = useState<ChromeDownloadState>({ state: "idle" });
+  const busy = status.state === "downloading" || status.state === "installing";
+  useEffect(() => {
+    let alive = true;
+    void chromeDownload().then((next) => { if (alive) setStatus(next); });
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    if (!busy) return;
+    let alive = true;
+    const timer = setInterval(() => void chromeDownload().then((next) => { if (alive) setStatus(next); }), CHROME_DOWNLOAD_POLL_MS);
+    return () => { alive = false; clearInterval(timer); };
+  }, [busy]);
+  const percent = status.state === "downloading" && status.total > 0 ? Math.floor(status.received / status.total * 100) : 0;
+  return <>
+    <SettingsRow icon={AppWindow} label={t("Built-in browser")} description={t("This PC has no Chrome or Edge for the browser Ovis runs for its agents. Ovis can download Chrome for Testing from Google for it, once (about 200 MB), apart from every browser you use.")}>
+      <button type="button" className="btn" disabled={busy} onClick={() => { setStatus({ state: "downloading", received: 0, total: 0 }); void chromeDownload(true).then(setStatus); }}>
+        {status.state === "downloading" ? t("Downloading {percent}%", { percent: String(percent) })
+          : status.state === "installing" ? t("Installing…")
+          : status.state === "failed" ? t("Try again") : t("Download Chrome")}
+      </button>
+    </SettingsRow>
+    {status.state === "failed" && status.error !== "" && <p className="settings-item settings-hint" role="alert">{status.error}</p>}
   </>;
 }
 

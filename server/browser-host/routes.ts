@@ -4,13 +4,31 @@
  * a device that only watches sees them too.
  */
 import { jsonResponse } from "../http.ts";
+import type { ChromeDownloadState } from "./download.ts";
 import type { ServerBrowser } from "./host.ts";
 
 export const SERVER_BROWSER_TABS = "/api/browser/tabs";
+/** GET: how the download of Chrome for Testing goes; POST (the PC's owner, from this app's page): start it */
+export const SERVER_BROWSER_CHROME = "/api/browser/chrome";
+
+/** Chrome for Testing for a PC without Chrome or Edge (download.ts), as the server offers it */
+export interface ChromeDownloadService {
+  readonly state: ChromeDownloadState;
+  start(): Promise<unknown>;
+}
 
 const json = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
 
-export async function handleServerBrowserRequest(request: Request, pathname: string, browser: ServerBrowser | null): Promise<Response> {
+export async function handleServerBrowserRequest(request: Request, pathname: string, browser: ServerBrowser | null, download: ChromeDownloadService | null = null, owner = false): Promise<Response> {
+  if (pathname === SERVER_BROWSER_CHROME) {
+    if (download === null) return json({ error: { code: "no_download", message: "This PC has a browser of its own, or none Ovis can download" } }, 404);
+    if (request.method === "GET") return json(download.state);
+    if (request.method !== "POST") return json({ error: { code: "method_not_allowed", message: "Use GET or POST" } }, 405);
+    if (!owner) return json({ error: { code: "forbidden", message: "Only this PC's owner can download its browser" } }, 403);
+    // how it ends is read again through GET
+    download.start().catch(() => {});
+    return json(download.state, 202);
+  }
   if (request.method !== "GET") return json({ error: { code: "method_not_allowed", message: "Use GET" } }, 405);
   if (browser === null || !browser.enabled) return json({ error: { code: "no_server_browser", message: "This PC runs no browser of its own" } }, 404);
   if (pathname === SERVER_BROWSER_TABS) return json({ tabs: await browser.tabs() });

@@ -1478,8 +1478,22 @@ export interface ClientConnectionTrace {
  * client send `notice-seen` and `notice-answer`.
  */
 export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3"
-  /** the PC runs a browser of its own for its agents (server/browser-host/host.ts): Settings offers it as the desktop app's built-in one */
-  | "server-browser";
+  | ServerBrowserFeature;
+
+/**
+ * `server-browser`: the PC runs a browser of its own for its agents (server/browser-host/host.ts): Settings offers it as
+ * the desktop app's built-in one. `server-browser-download`: it would, but has no Chrome or Edge, so Settings offers
+ * its owner Chrome for Testing to download (POST /api/browser/chrome, server/browser-host/download.ts); once that is
+ * in, the PC lists `server-browser` instead in a new `features` frame.
+ */
+export type ServerBrowserFeature = "server-browser" | "server-browser-download";
+
+/** how the download of Chrome for Testing goes (GET and POST /api/browser/chrome): idle again once it is in, or failed with why */
+export type ChromeDownloadState =
+  | { state: "idle" }
+  | { state: "downloading"; received: number; total: number }
+  | { state: "installing" }
+  | { state: "failed"; error: string };
 
 export type ServerMessage =
   | { type: "machine-event"; event: MachineEvent }

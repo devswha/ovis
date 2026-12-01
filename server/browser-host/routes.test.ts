@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { ServerBrowser } from "./host.ts";
-import { handleServerBrowserRequest } from "./routes.ts";
+import type { ChromeDownloadState } from "../../shared/protocol.ts";
+import { type ChromeDownloadService, handleServerBrowserRequest, SERVER_BROWSER_CHROME } from "./routes.ts";
 
 const browser = (enabled: boolean) => ({
   enabled,
@@ -25,5 +26,28 @@ describe("the server browser's cards over HTTP", () => {
     expect((await get("/api/browser/tabs/T2/picture", browser(true))).status).toBe(404);
     expect((await get("/api/browser/tabs/..%2F/picture", browser(true))).status).toBe(404);
     expect((await get("/api/browser/tabs", browser(true), "POST")).status).toBe(405);
+  });
+});
+
+describe("downloading Chrome for Testing over HTTP", () => {
+  const chrome = (owner: boolean, method: string, download: ChromeDownloadService | null) =>
+    handleServerBrowserRequest(new Request(`http://pc${SERVER_BROWSER_CHROME}`, { method }), SERVER_BROWSER_CHROME, null, download, owner);
+  const service = () => {
+    let started = 0;
+    return { get started() { return started; }, state: { state: "idle" } as ChromeDownloadState, start: async () => { started += 1; } };
+  };
+
+  it("tells any device of the PC how it goes, and starts it for the PC's owner only", async () => {
+    const download = service();
+    expect(await (await chrome(false, "GET", download)).json()).toEqual({ state: "idle" });
+    expect((await chrome(false, "POST", download)).status).toBe(403);
+    expect(download.started).toBe(0);
+    expect((await chrome(true, "POST", download)).status).toBe(202);
+    expect(download.started).toBe(1);
+    expect((await chrome(true, "DELETE", download)).status).toBe(405);
+  });
+
+  it("offers none where the PC has a browser of its own", async () => {
+    expect((await chrome(true, "POST", null)).status).toBe(404);
   });
 });

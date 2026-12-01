@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useMachineSessions } from "./machineSessionContext.tsx";
+import type { ServerBrowserFeature } from "../../shared/protocol.ts";
 
 export type DesktopBrowserProfile = "mine" | "agent";
 
@@ -83,11 +84,26 @@ export function builtInBrowserForAgents(): boolean {
 }
 
 /**
- * Whether this page's own PC runs a browser of its own for the agents it starts (server/browser-host/host.ts), where no
- * desktop app lends its built-in one: Settings offers it in the built-in browser's place.
+ * What this page's own PC offers of a browser of its own for the agents it starts (server/browser-host/host.ts), where
+ * no desktop app lends its built-in one: running one, which Settings offers in the built-in browser's place, or Chrome
+ * for Testing to download where the PC has no Chrome or Edge. Read again whenever the PC lists its features anew, as
+ * it does once that download is in.
  */
+export function useServerBrowserOffer(): ServerBrowserFeature | null {
+  const socket = useMachineSessions()?.peek("local")?.socket;
+  const read = useCallback((): ServerBrowserFeature | null => socket === undefined || inDesktopApp() ? null
+    : socket.hostsBrowser() ? "server-browser" : socket.offersBrowserDownload() ? "server-browser-download" : null, [socket]);
+  const [offer, setOffer] = useState(read);
+  useEffect(() => {
+    setOffer(read());
+    return socket?.on((message) => { if (message.type === "features" || message.type === "snapshot") setOffer(read()); });
+  }, [socket, read]);
+  return offer;
+}
+
+/** whether this page's own PC runs a browser of its own for its agents (useServerBrowserOffer) */
 export function useServerBrowser(): boolean {
-  return useMachineSessions()?.peek("local")?.socket.hostsBrowser() === true && !inDesktopApp();
+  return useServerBrowserOffer() === "server-browser";
 }
 
 /** the running agents given the built-in browser and holding it now (their pane, and the agent it was issued for) */

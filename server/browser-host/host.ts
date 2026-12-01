@@ -10,8 +10,10 @@
  * new context, another launch's tab). The browser starts when an agent first comes, and stops when no tab or
  * connection was there for IDLE_MS, when the setting is turned off, or with the server.
  */
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { CDP_NOOP, CdpDoor, type AgentGrant, type CdpBack, type CdpCommand, type CdpPage, type CdpSend, type CdpSession } from "../../shared/browser-cdp-door.ts";
 import { decide, shownAddress, type BrowserPolicy } from "../../shared/browser-policy.ts";
 import { CdpError, ChromePipe, type CdpMessage } from "./chrome.ts";
@@ -53,40 +55,75 @@ export interface ServerBrowserOptions {
   /** its folder in the server's state folder: the profile, and the endpoint's port file */
   dir: string;
   tokensDir: string;
-  program: string;
+  /** the Chrome or Edge it runs (chrome.ts chromeProgram), or the Chrome for Testing downloaded for it (download.ts); null while the PC has none */
+  program(): string | null;
   /** the shared Built-in browser setting */
   enabled(): boolean;
   /** the policy without the endpoint and the proxy, which are added to its Ovis servers */
   rules: ProxyRules;
   /** the summed memory of the browser's processes, null where it cannot be read */
-  memory?(pid: number): number | null;
+  memory?(pid: number): number | null | Promise<number | null>;
   now?(): number;
 }
 
 const refused = (message: string, code = -32000) => new CdpError(message, code);
 
-/** the resident memory of `root` and every process below it, from Linux's /proc; null elsewhere */
-export function processTreeMemory(root: number, proc = "/proc"): number | null {
-  if (!existsSync(join(proc, String(root)))) return null;
+/** one process of a table of them: its id, its parent's, and its resident memory in bytes */
+export type ProcessRow = [pid: number, parent: number, bytes: number];
+
+/** the memory of `root` and every process below it in `rows`; null when `root` is not among them */
+export function treeMemory(root: number, rows: ProcessRow[]): number | null {
+  if (!rows.some(([pid]) => pid === root)) return null;
   const children = new Map<number, number[]>();
-  for (const name of readdirSync(proc)) {
-    if (!/^\d+$/.test(name)) continue;
-    try {
-      const stat = readFileSync(join(proc, name, "stat"), "utf8");
-      const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-      children.set(parent, [...(children.get(parent) ?? []), Number(name)]);
-    } catch {}
+  const bytes = new Map<number, number>();
+  for (const [pid, parent, used] of rows) {
+    children.set(parent, [...(children.get(parent) ?? []), pid]);
+    bytes.set(pid, used);
   }
   let total = 0;
-  const pending = [root];
-  while (pending.length > 0) {
+  const seen = new Set<number>();
+  for (const pending = [root]; pending.length > 0;) {
     const pid = pending.pop()!;
-    try {
-      total += Number(readFileSync(join(proc, String(pid), "statm"), "utf8").split(" ")[1]) * 4096;
-    } catch {}
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    total += bytes.get(pid) ?? 0;
     pending.push(...(children.get(pid) ?? []));
   }
   return total;
+}
+
+/** rows of "pid parent amount" lines, the amount times `unit` bytes (a Mac's ps in KiB, Windows' CIM in bytes) */
+export function processRows(table: string, unit: number): ProcessRow[] {
+  return table.split("\n").flatMap((line) => {
+    const [pid, parent, amount] = line.trim().split(/\s+/).map(Number);
+    return Number.isSafeInteger(pid) && Number.isSafeInteger(parent) && Number.isFinite(amount) ? [[pid!, parent!, amount! * unit] as ProcessRow] : [];
+  });
+}
+
+function linuxRows(proc: string): ProcessRow[] {
+  return readdirSync(proc).flatMap((name): ProcessRow[] => {
+    if (!/^\d+$/.test(name)) return [];
+    try {
+      const stat = readFileSync(join(proc, name, "stat"), "utf8");
+      const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      return [[Number(name), parent, Number(readFileSync(join(proc, name, "statm"), "utf8").split(" ")[1]) * 4096]];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const run = promisify(execFile);
+const WINDOWS_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize)\" }";
+
+/** the resident memory of `root` and every process below it: from /proc on Linux, ps on a Mac, the process list on Windows; null where it cannot be read */
+export async function processTreeMemory(root: number, platform: string = process.platform, proc = "/proc"): Promise<number | null> {
+  try {
+    if (platform === "linux") return existsSync(join(proc, String(root))) ? treeMemory(root, linuxRows(proc)) : null;
+    if (platform === "darwin") return treeMemory(root, processRows((await run("/bin/ps", ["-A", "-o", "pid=,ppid=,rss="])).stdout, 1024));
+    if (platform === "win32") return treeMemory(root, processRows((await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROCESSES], { windowsHide: true })).stdout, 1));
+  } catch {}
+  return null;
 }
 
 /** one started browser, its proxy, and who owns which of its tabs */
@@ -427,6 +464,8 @@ export class ServerBrowser {
   }
 
   private async launch(): Promise<Running> {
+    const program = this.options.program();
+    if (program === null) throw refused("This PC has no Chrome or Edge for the Ovis browser: download Chrome for Testing in Ovis's Settings, under Chat.");
     const profile = join(this.options.dir, "profile");
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     let ports: number[] = [];
@@ -439,7 +478,7 @@ export class ServerBrowser {
     ports = [proxyPort, ...(this.door.address === null ? [] : [this.door.address])];
     let pipe: ChromePipe;
     try {
-      pipe = await ChromePipe.start({ program: this.options.program, profile, proxyPort });
+      pipe = await ChromePipe.start({ program, profile, proxyPort });
     } catch (error) {
       proxy.stop();
       throw refused(error instanceof Error ? error.message : String(error));
@@ -474,7 +513,7 @@ export class ServerBrowser {
     if (running.owners.size > 0 || running.clients.size > 0) running.idleSince = now;
     else if (now - running.idleSince >= IDLE_MS) return this.close();
     const pid = running.pipe.pid;
-    const used = pid === undefined ? null : (this.options.memory ?? processTreeMemory)(pid);
+    const used = pid === undefined ? null : await (this.options.memory ?? processTreeMemory)(pid);
     if (used !== null && used > MEMORY_CAP) await this.closeHeaviest(running);
   }
 

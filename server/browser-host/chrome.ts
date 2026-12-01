@@ -6,22 +6,27 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, win32 } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 const LINUX_NAMES = ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "microsoft-edge-stable", "microsoft-edge"];
 
-/** the browser program this PC has, by the PATH a server was started with; null when there is none */
-export function chromeProgram(platform: string, path: string, exists: (file: string) => boolean = existsSync): string | null {
-  if (platform !== "linux") return null;
-  for (const name of LINUX_NAMES) {
-    for (const dir of path.split(delimiter)) {
-      if (dir === "") continue;
-      const file = join(dir, name);
-      if (exists(file)) return file;
-    }
-  }
-  return null;
+/** where a Mac keeps each, in /Applications or the user's own ~/Applications */
+const MAC_APPS = ["Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Chromium.app/Contents/MacOS/Chromium"];
+/** where Windows keeps each, per user (LOCALAPPDATA) or for every user (the Program Files folders); Edge is always there */
+const WINDOWS_APPS = ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"];
+
+/** the browser program this PC has installed: by the PATH a server was started with on Linux, in the usual places on a Mac or Windows; null when there is none */
+export function chromeProgram(platform: string, env: Record<string, string | undefined>, exists: (file: string) => boolean = existsSync): string | null {
+  const candidates = platform === "linux"
+    ? LINUX_NAMES.flatMap((name) => (env["PATH"] ?? "").split(delimiter).filter((dir) => dir !== "").map((dir) => join(dir, name)))
+    : platform === "darwin"
+      ? ["/Applications", ...(env["HOME"] ? [join(env["HOME"], "Applications")] : [])].flatMap((root) => MAC_APPS.map((app) => join(root, app)))
+      : platform === "win32"
+        ? WINDOWS_APPS.flatMap((app) => [env["LOCALAPPDATA"], env["PROGRAMFILES"] ?? env["ProgramFiles"], env["PROGRAMFILES(X86)"] ?? env["ProgramFiles(x86)"]]
+          .flatMap((root) => root ? [win32.join(root, app)] : []))
+        : [];
+  return candidates.find((file) => exists(file)) ?? null;
 }
 
 export interface ChromeStart {
