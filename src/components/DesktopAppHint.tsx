@@ -19,7 +19,8 @@ function readDismissed(): boolean {
  * One line in the older Mac app (app/mac, which has no updater of its own, so only the page it shows can say
  * anything): the desktop app is out, and its account sign-in reaches the other PCs. Nobody is moved; the second
  * line says why one might stay, since the desktop app runs its own herdr-core and this Mac's herdr terminals do
- * not show there. Like InstallHint it never comes back once closed.
+ * not show there, and how to keep both: both apps are named Ovis.app, so Finder offers to replace this one.
+ * Like InstallHint it never comes back once closed.
  */
 export function DesktopAppHint() {
   const t = useT();
@@ -34,7 +35,7 @@ export function DesktopAppHint() {
       <MonitorDown aria-hidden="true" />
       <span className="device-notice-text">
         <span>{t("A new desktop app is out. Sign in and it connects to your other PCs right away.")}</span>
-        <span className="settings-hint">{t("It runs its own herdr-core, so the herdr terminals on this Mac do not show in it.")}</span>
+        <span className="settings-hint">{t("It runs its own herdr-core, so this Mac's herdr terminals do not show in it. To keep this app too, choose Keep Both when Finder asks.")}</span>
       </span>
       <div className="device-paired-actions">
         <ExternalLink kind="link" className="btn" href={DOWNLOAD}>{t("Download")}</ExternalLink>

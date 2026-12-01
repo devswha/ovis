@@ -146,7 +146,7 @@ describe("ovis.sh beta page", () => {
   });
 
   it("downloads the desktop app on a Mac, not the older Mac app", () => {
-    fail(BETA_PAGES.filter((file) => !html(file).includes(`<a href="https://ovis.sh/Ovis-mac-arm64.dmg">`) || html(file).includes("https://ovis.sh/Ovis.dmg")),
+    fail(BETA_PAGES.filter((file) => ["arm64", "x64"].some((cpu) => !html(file).includes(`<a href="https://ovis.sh/Ovis-mac-${cpu}.dmg">`)) || html(file).includes("https://ovis.sh/Ovis.dmg")),
       "The beta pages' Mac tile downloads the desktop app (https://ovis.sh/Ovis-mac-arm64.dmg, with the Intel build under it), not the older Ovis.dmg:");
   });
 });
