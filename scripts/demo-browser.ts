@@ -79,12 +79,24 @@ export async function withDemoBrowser<T>(
 
 /** the demo's server telling this page it runs a browser of its own (server/core/socket.ts), where the page asked for it */
 export function serverBrowserFeature(): void {
-  if (localStorage.getItem("ovis:test-server-browser") !== "1") return;
+  const said = localStorage.getItem("ovis:test-server-browser");
+  if (said !== "1" && said !== "download") return;
+  let feature = said === "download" ? "server-browser-download" : "server-browser";
   const Demo = window.WebSocket;
   const Told = function (url: string | URL, protocols?: string | string[]) {
     const socket = new Demo(url, protocols) as WebSocket & { push(frame: Record<string, unknown>): void };
     const push = socket.push.bind(socket);
-    socket.push = (frame) => push((frame.type === "features" || frame.type === "snapshot") && Array.isArray(frame.features) ? { ...frame, features: [...(frame.features as string[]), "server-browser"] } : frame);
+    let listed: { features: string[]; lifetime: unknown } | null = null;
+    socket.push = (frame) => {
+      if ((frame.type !== "features" && frame.type !== "snapshot") || !Array.isArray(frame.features)) return push(frame);
+      listed = { features: frame.features as string[], lifetime: frame.type === "snapshot" ? (frame.snapshot as { herdr_lifetime?: unknown }).herdr_lifetime : frame.herdr_lifetime };
+      push({ ...frame, features: [...listed.features, feature] });
+    };
+    // the PC lists its features anew, as a server does once Chrome for Testing is in (server/core/socket.ts featuresChanged)
+    (window as unknown as { ovisTestServerBrowser: (next: string) => void }).ovisTestServerBrowser = (next) => {
+      feature = next;
+      if (listed !== null) push({ type: "features", features: [...listed.features, feature], herdr_lifetime: listed.lifetime, server_time: Date.now() });
+    };
     return socket;
   };
   for (const name of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"] as const) Object.defineProperty(Told, name, { value: Demo[name] });

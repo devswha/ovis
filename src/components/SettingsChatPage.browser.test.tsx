@@ -48,7 +48,7 @@ async function withChatPage(chrome: (method: string) => Response, check: (page: 
   }
 }
 
-const button = (page: Page, label: string) => [...page.window.document.querySelectorAll<HTMLButtonElement>("button")].find((each) => each.textContent === label) ?? null;
+const button = (page: Page, label: string) => ([...page.window.document.querySelectorAll("button")] as unknown as HTMLButtonElement[]).find((each) => each.textContent === label) ?? null;
 
 test("offers Chrome for Testing to download where the PC has no browser, and the built-in browser once it has", () =>
   withChatPage((method) => Response.json(method === "POST" ? { state: "downloading", received: 50, total: 200 } : { state: "idle" }, { status: method === "POST" ? 202 : 200 }), async (page, list) => {

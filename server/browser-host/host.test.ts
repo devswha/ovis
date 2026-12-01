@@ -72,9 +72,9 @@ beforeAll(async () => {
   port = host.door.address!;
 });
 
-afterAll(() => {
+afterAll(async () => {
   if (program === null) return;
-  host.stop(false);
+  await host.stop(false);
   site.stop(true);
   own.stop(true);
   rmSync(root, { recursive: true, force: true });
@@ -143,7 +143,8 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
       expect(jpegWidth(new Uint8Array(await picture!.arrayBuffer()))).toBeLessThanOrEqual(PICTURE_WIDTH);
       // a dialog holds the tab: the picture is given up rather than waited for as long as the request
       const opened = new Promise<{ dismiss(): Promise<void> }>((shown) => page.once("dialog", shown));
-      void page.evaluate(() => alert("held"));
+      // its answer comes once the dialog is gone, or never when the tab closes first (as on Windows): either is fine
+      void page.evaluate(() => alert("held")).catch(() => {});
       const dialog = await opened;
       const asked = performance.now();
       expect(await host.picture(listed!.id)).toBeNull();

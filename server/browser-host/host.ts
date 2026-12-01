@@ -362,25 +362,27 @@ export class ServerBrowser {
     this.timer.unref?.();
   }
 
-  stop(keep = true): void {
+  /** closes the endpoint and the browser; settles once the browser's process ended (on Windows its profile is held till then) */
+  stop(keep = true): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.door.stop(keep);
-    this.close();
+    return this.close();
   }
 
   get started(): boolean {
     return this.running !== null;
   }
 
-  /** closes the browser (its tabs go with it); the next agent that comes starts it again */
-  close(): void {
+  /** closes the browser (its tabs go with it); the next agent that comes starts it again. Settles once its process ended */
+  close(): Promise<void> {
     const running = this.running;
     this.running = null;
-    void running?.then((each) => {
+    return running?.then((each) => {
       each.pipe.close();
       each.proxy.stop();
-    }, () => {});
+      return each.pipe.exited;
+    }, () => {}) ?? Promise.resolve();
   }
 
   /** the agents' tabs while the browser runs; none when it does not, which this never starts */
