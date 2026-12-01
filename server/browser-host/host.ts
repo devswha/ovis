@@ -527,7 +527,8 @@ export class ServerBrowser {
       await running.pipe.send("Target.closeTarget", { targetId }).catch(() => { running.closing.delete(targetId); });
     }
     const now = this.now();
-    if (running.owners.size > 0 || running.clients.size > 0) running.idleSince = now;
+    // a tab closing is not in use
+    if (running.owners.size > running.closing.size || running.clients.size > 0) running.idleSince = now;
     else if (now - running.idleSince >= IDLE_MS) return this.close();
     const pid = running.pipe.pid;
     const used = pid === undefined ? null : await (this.options.memory ?? processTreeMemory)(pid);
