@@ -245,7 +245,7 @@ describe("pi-ask bridge extension", () => {
     /** pi's session, with ExtensionAPI's model calls behaving as pi 1.7.0's do. */
     function pi(scoped: unknown[], current: unknown, logins = new Set(["anthropic", "openai", "ollama"])) {
       const all = [sonnet, opus, mini, local];
-      const session = { model: current, level: "medium" as string, calls: [] as string[] };
+      const session = { model: current, level: "medium" as string, calls: [] as string[], renders: 0 };
       const levelsOf = (model: unknown): string[] => (model as { reasoning?: boolean }).reasoning ? ["off", "minimal", "low", "medium", "high"] : ["off"];
       const host: PiModelHost = {
         getThinkingLevel: () => session.level,
@@ -260,13 +260,22 @@ describe("pi-ask bridge extension", () => {
         setThinkingLevel: (level) => { session.calls.push(`effort:${level}`); session.level = level; },
         levels: levelsOf,
       };
+      // pi's interactive UI (ExtensionUIContext.setWidget): a factory widget is built with pi's TUI
+      const tui = { requestRender: () => { session.renders++; } };
+      const widgets = new Map<string, { lines: string[]; placement: unknown }>();
       const context = {
         ...ui(),
+        ui: {
+          setWidget: (key: string, content: ((ui: typeof tui, theme: unknown) => { render(width: number): string[] }) | undefined, options?: { placement?: string }) => {
+            if (content === undefined) widgets.delete(key);
+            else widgets.set(key, { lines: content(tui, {}).render(80), placement: options?.placement });
+          },
+        },
         get model() { return session.model; },
         scopedModels: scoped.map((model) => ({ model })),
         modelRegistry: { find: (provider: string, id: string) => all.find((model) => model.provider === provider && model.id === id) },
       };
-      return { host, context, session };
+      return { host, context, session, widgets };
     }
 
     async function serve(scoped: unknown[], current: unknown, logins?: Set<string>) {
@@ -327,6 +336,22 @@ describe("pi-ask bridge extension", () => {
 
       expect(reply.body).toMatchObject({ ok: true, state: { current: "anthropic/claude-sonnet", thinkingLevel: "high" } });
       expect(session.calls).toEqual(["effort:high"]);
+    });
+
+    it("repaints pi's screen after each change it applied, as pi does not for an extension's, and not after a refusal", async () => {
+      if (!posix) return;
+      const { path, session, widgets } = await serve([sonnet, mini], sonnet, new Set(["anthropic"]));
+      // the widget that hands the bridge pi's TUI draws nothing, below the editor where no spacer is added for it
+      expect([...widgets.values()]).toEqual([{ lines: [], placement: "belowEditor" }]);
+
+      await change(path, { pid: 4242, effort: "high" });
+      expect(session.renders).toBe(1);
+      await change(path, { pid: 4242, model: "openai/gpt-mini" });
+      await change(path, { pid: 4242, effort: "max" });
+      await change(path, { pid: 99, effort: "low" });
+      expect(session.renders).toBe(1);
+      await change(path, { pid: 4242, model: "anthropic/claude-sonnet" });
+      expect(session.renders).toBe(2);
     });
 
     it("refuses what pi does not offer, know, log into or support, and changes nothing", async () => {
