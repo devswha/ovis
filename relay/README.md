@@ -410,7 +410,8 @@ beside `relay-ap.ovis.sh` (`REGIONAL_APPS` in `shared/relay-regions.ts`):
    them here too. A copy without them (or with one unreadable or empty) is answered 503, never served
    without a policy: on a box whose site predates them, first put the current `relay/shell-mirror.ts`,
    `shared/web-policy.ts` and `shared/render-host.ts` in the mirror's folder (step 3) and run it once
-   (it installs the copy it serves again, with them), then reload Caddy with the new site.
+   (it installs the copy it serves again, with them), then put the new site in place of the old one
+   (replace its block: Caddy refuses the same address twice) and reload Caddy.
 3. `bun relay/shell-mirror.ts --dir /opt/ovis-shell`, from a folder that holds `relay/shell-mirror.ts`,
    `shared/web-policy.ts` and `shared/render-host.ts`, run every few minutes (a systemd timer) as a user
    that owns only that folder. Each run reads the commit `app.ovis.sh` serves from its
