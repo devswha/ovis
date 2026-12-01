@@ -53,6 +53,7 @@ import { forgetGjcPane, forgetGjcState, gjcPidUnderShell, gjcTranscriptFileForPa
 import { isOmoProcess, omoProcessIdentity, omoSessionForPane, processEnviron, processInfo as omoPaneProcessInfo, withOmoDescendants, type ProcessInfo as OmoProcessInfo } from "./omo.ts";
 import { processAlive, processStartedAtAsync } from "./process-start.ts";
 import { ompBlobStore, ompHeldOpen, ompPaneRoute, ompRouteOwns, ompRouteStore, ompRouteTranscript } from "./omp.ts";
+import { forgetWindowsOmpProof } from "./omp-windows.ts";
 import { forgetOpencodeRead, forgetOpencodeState, OPENCODE_IMAGE_REF, opencodeConversation, opencodeDatabasePath, opencodeFreshSession, opencodeImage, opencodeReadKey, opencodeSessionId, opencodeToolOutput } from "./opencode.ts";
 import { PI_NPM_ENTRY, piTranscriptPath, unwrittenSession } from "./pi.ts";
 import { cmdModelCatalogPath, cmdTranscriptPath } from "./cmd.ts";
@@ -68,7 +69,7 @@ import { MuseLogUnreadable, resolveMuseSession } from "./muse-store.ts";
 import { LettaUnavailable, lettaToolOutputOffThread, parseLettaTranscript } from "./letta.ts";
 import { programName } from "./agent-identity.ts";
 import { lettaLocalSettings, resolveLettaTranscript } from "./letta-store.ts";
-import { followKimiUndo, forgetKimiWindowsTable, kimiToolOutput, kimiTranscriptForPane, parseKimiTranscript, type KimiUndo } from "./kimi.ts";
+import { followKimiUndo, forgetKimiPane, forgetKimiWindowsTable, kimiToolOutput, kimiTranscriptForPane, parseKimiTranscript, type KimiUndo } from "./kimi.ts";
 import { windowsTableWatermark } from "./windows-processes.ts";
 import { withinRetentionBudget } from "./retention-budget.ts";
 import { forgetAllPiIndexes, forgetPiIndex, piAbandonedTurns, piBranchRecords, piBranchSegments } from "./pi-tree.ts";
@@ -1369,6 +1370,7 @@ export function forgetTranscriptState(): void {
   forgetSubagents();
   forgetOpencodeState();
   forgetOmpBlobTypes();
+  forgetWindowsOmpProof();
   liveScans.clear();
   copilotTurnScans.clear();
   settledTurns.clear();
@@ -1403,6 +1405,8 @@ export function forgetPaneTranscriptState(paneId: string): void {
   copilotBindings.delete(paneId);
   launchedAgents.forget(paneId);
   forgetGjcPane(paneId);
+  forgetWindowsOmpProof(paneId);
+  forgetKimiPane(paneId);
   if (reads === undefined) return;
   const shared = (pick: (other: PaneReads) => Set<string>, value: string): boolean => [...paneReads.values()].some((other) => pick(other).has(value));
   for (const session of reads.sessions) if (!shared((other) => other.sessions, session)) writtenSessions.delete(session);
@@ -1833,6 +1837,7 @@ function ompBlobIdentity({ path, root, identity }: { path: string; root: string;
  * `identity`: the authorized file's exact dev:ino (authorizedTranscript), so later reads can be held to it.
  */
 export async function ompTranscriptPath(paneId: string, cwd: string, known?: KnownProcesses): Promise<{ path: string; blobs: string | null; identity?: string }> {
+  const began = forgets;
   const agent = await agentGet(paneId);
   const session = agent.agent_session;
   const path = session?.kind === "path" && typeof session.value === "string" ? session.value : null;
@@ -1841,6 +1846,10 @@ export async function ompTranscriptPath(paneId: string, cwd: string, known?: Kno
   const reportedStore = windows ? ompSessionStore(path, home) : null;
   let route = reportedStore !== null ? null : await ompPaneRoute(paneId, known);
   if (route === null && known != null && reportedStore === null) route = await ompPaneRoute(paneId);
+  if (windows) {
+    if (forgottenSince(paneId, began)) throw new ConversationUnavailable("no_session_path");
+    if (route === null || route === "unproved") forgetWindowsOmpProof(paneId);
+  }
   if (route === "unproved") throw new ConversationUnavailable("no_session_path");
   const store = windows ? reportedStore : route === null ? ompSessionStore(path, home) : path === null ? null : ompRouteStore(route, path);
   if (path !== null && store !== null) {
