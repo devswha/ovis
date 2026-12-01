@@ -286,6 +286,18 @@ describe("a GJC pane's status in place of herdr's provider-child status", () => 
     expect(gjc.detachedOf("gjc")).toMatchObject([{ id: "0-A", category: "subagent", status: "running", ended_at: null }]);
   });
 
+  it("lists the jobs it keeps counting for a pane found again before its transcript reads again", async () => {
+    const { gjc, state } = setup(lines(message("user"), taskStarted("0-A"), message("assistant", "stop", "2026-10-02T00:00:30.000Z")));
+    await gjc.refresh(herdr().panes);
+    state.discovered.delete("gjc");
+    await gjc.refresh(herdr().panes);
+    state.discovered.set("gjc", { path: FILE, startedAt: null });
+    state.failing = true;
+    await gjc.refresh(herdr().panes);
+    expect(gjc.backgroundOf("gjc")).toBe(1);
+    expect(gjc.detachedOf("gjc").map((task) => task.id)).toEqual(["0-A"]);
+  });
+
   it("reads READY not DONE for a turn that ended in an error or an abort, and DONE once a retry answers", async () => {
     const { gjc, told, append, state } = setup(lines(message("user"), message("assistant", "toolUse"), message("toolResult")));
     const completions = new CompletionTracker(null);
