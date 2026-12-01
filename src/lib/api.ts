@@ -6,7 +6,7 @@ import type { AlertWebhookSave, AlertWebhookView } from "../../shared/alert-webh
 import type { SeenFinish, SeenPresentation } from "../../shared/seen.ts";
 import type { MemoryView } from "../../shared/memory.ts";
 import type { AgentCatalogResponse, AgentTabStarted } from "../../shared/agent-catalog.ts";
-import { AGENT_MODELS_PATH, type AgentModels } from "../../shared/agent-models.ts";
+import { AGENT_MODELS_MISSING_CODES, AGENT_MODELS_PATH, type AgentModels, type AgentModelsMissing } from "../../shared/agent-models.ts";
 import type { ConversationSearchResponse } from "../../shared/conversation-search.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { PullRequestCheckLog, PullRequestMergeRequest, PullRequestView } from "../../shared/pull-request.ts";
@@ -46,6 +46,7 @@ import type {
   PaneSummaries,
   ClaudeArtifact,
   OmpBtwHistory,
+  SideQuestionAnswer,
   PaneBackgroundAgentDetail,
   OpenWorktreeRequest,
   PairedDevice,
@@ -1135,15 +1136,15 @@ export async function fetchPaneModel(paneId: string, machineId = "local", signal
   return getJson<PaneModelState>(machinePath(machineId, `pane/model?${new URLSearchParams({ pane_id: paneId }).toString()}`), { cache: "no-store", ...(signal ? { signal } : {}) });
 }
 
-/** The installed agent's model list on this PC, or null if that PC has no list for it. */
-export async function fetchAgentModels(agent: string, machineId = "local", signal?: AbortSignal, again = false): Promise<AgentModels | null> {
+/** The installed agent's model list on this PC; else why not, where the user can change it, or null if that PC has no list for it. */
+export async function fetchAgentModels(agent: string, machineId = "local", signal?: AbortSignal, again = false): Promise<AgentModels | AgentModelsMissing | null> {
   const query = new URLSearchParams({ agent, ...(again && { again: "1" }) });
   const path = machinePath(machineId, `${AGENT_MODELS_PATH.slice("/api/".length)}?${query}`);
   try {
     return await getJson<AgentModels>(path, { cache: "no-store", ...(signal ? { signal } : {}) });
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    return (Object.keys(AGENT_MODELS_MISSING_CODES) as AgentModelsMissing[]).find((why) => AGENT_MODELS_MISSING_CODES[why] === error.code) ?? null;
   }
 }
 
@@ -1477,6 +1478,27 @@ export async function fetchPaneArtifacts(paneId: string, machineId = "local"): P
 export async function fetchPaneBtw(paneId: string, machineId = "local", signal?: AbortSignal): Promise<OmpBtwHistory> {
   const answer = await getJson<Partial<OmpBtwHistory>>(machinePath(machineId, `pane/btw?pane_id=${encodeURIComponent(paneId)}`), { signal });
   return { topics: answer.topics ?? [], more: answer.more === true };
+}
+
+/**
+ * A side question (the chat's `/btw`) about the pane's conversation, or a follow-up in the side conversation `thread`
+ * an answer named: the server holds it until the agent answers, for minutes at most.
+ */
+export async function askSideQuestion(paneId: string, question: string, machineId = "local", signal?: AbortSignal, thread?: string): Promise<SideQuestionAnswer> {
+  const url = machinePath(machineId, "pane/side-question");
+  const response = await apiFetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-herdr-machine": "1" },
+    body: JSON.stringify({ pane_id: paneId, question, ...(thread ? { thread } : {}) }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) throw await errorFrom(url, response);
+  return await response.json() as SideQuestionAnswer;
+}
+
+/** The side question's card closed: the server throws its copy of the conversation away. */
+export async function closeSideQuestion(thread: string, machineId = "local"): Promise<void> {
+  await sendJson(machinePath(machineId, "pane/side-question/close"), "POST", { thread }, true);
 }
 
 export async function fetchPanePlan(paneId: string, machineId = "local"): Promise<{ steps: PlanStep[] | null; serverTime: string | null }> {

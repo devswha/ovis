@@ -58,11 +58,15 @@ async function read(control: ReturnType<typeof piModelControl>): Promise<ReturnT
 
 const failure = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);
 
+/** A pane of its own for each control: the driver remembers which pi each pane's lists came from. */
+let panes = 0;
+const pane = () => `pane-${++panes}`;
+
 describe.skipIf(process.platform === "win32")("pi model control", () => {
   it("reads pi's offered models and the levels of its current one, as pi named them", async () => {
     const { socket } = bridge(() => Response.json(STATE));
 
-    expect(await piModelControl(target(socket)).read()).toEqual({
+    expect(await piModelControl(pane(), target(socket)).read()).toEqual({
       via: "pi",
       models: [{ id: "anthropic/claude-sonnet", label: "Claude Sonnet" }, { id: "ollama/org/qwen:7b", label: "org/qwen:7b" }],
       efforts: [{ id: "off", label: "off" }, { id: "low", label: "low" }, { id: "high", label: "high" }],
@@ -73,31 +77,31 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
   it("offers a lone model's levels, and nothing when pi offers nothing to choose", async () => {
     let state: PiBridgeModelState = { ...STATE, models: [STATE.models[0]!] };
     const { socket } = bridge(() => Response.json(state));
-    expect(await piModelControl(target(socket)).read()).toMatchObject({ models: [{ id: "anthropic/claude-sonnet" }], efforts: [{ id: "off" }, { id: "low" }, { id: "high" }] });
+    expect(await piModelControl(pane(), target(socket)).read()).toMatchObject({ models: [{ id: "anthropic/claude-sonnet" }], efforts: [{ id: "off" }, { id: "low" }, { id: "high" }] });
     state = { ...STATE, models: [STATE.models[1]!], current: "ollama/org/qwen:7b", thinkingLevel: "off" };
-    expect(await piModelControl(target(socket)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(socket)).read()).toBeNull();
   });
 
   it("has no control without a bridge, with one from before the model routes, or one answering for another pi", async () => {
-    expect(await piModelControl(async () => null).read()).toBeNull();
+    expect(await piModelControl(pane(), async () => null).read()).toBeNull();
     const older = bridge(() => Response.json({ ok: false, error: "not_found" }, { status: 404 }));
-    expect(await piModelControl(target(older.socket)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(older.socket)).read()).toBeNull();
     const versionOne = bridge(() => Response.json({ ...STATE, version: 1 }));
-    expect(await piModelControl(target(versionOne.socket)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(versionOne.socket)).read()).toBeNull();
     const other = bridge(() => Response.json({ ...STATE, pid: 841 }));
-    expect(await piModelControl(target(other.socket)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(other.socket)).read()).toBeNull();
     const huge = bridge(() => new Response(JSON.stringify({ ...STATE, padding: "x".repeat(300 * 1024) })));
-    expect(await piModelControl(target(huge.socket)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(huge.socket)).read()).toBeNull();
   });
 
   it("drops a read once the pi that answered left the front of the pane", async () => {
     const { socket } = bridge(() => Response.json(STATE));
-    expect(await piModelControl(target(socket, () => false)).read()).toBeNull();
+    expect(await piModelControl(pane(), target(socket, () => false)).read()).toBeNull();
   });
 
   it("sends a change with the pid it found, and returns once pi applied it", async () => {
     const { socket, requests } = changing(() => ({ version: 2, pid: 840, ok: true, state: STATE }));
-    const control = await read(piModelControl(target(socket)));
+    const control = await read(piModelControl(pane(), target(socket)));
 
     await control.change({ model: "ollama/org/qwen:7b" });
     await control.change({ effort: "high" });
@@ -105,10 +109,45 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     expect(requests).toEqual(["GET", { pid: 840, model: "ollama/org/qwen:7b" }, { pid: 840, effort: "high" }]);
   });
 
+  it("reports what pi runs after a change that leaves nothing more to choose", async () => {
+    // the scope holds one model without reasoning, and pi runs another until the change
+    const scoped = STATE.models[1]!;
+    let state: PiBridgeModelState = { ...STATE, models: [scoped, STATE.models[0]!] };
+    const { socket } = bridge((request) => {
+      if (request.method === "POST") state = { ...STATE, models: [scoped], current: scoped.id, thinkingLevel: "off" };
+      return Response.json(request.method === "GET" ? state : { version: 2, pid: 840, ok: true, state });
+    });
+    const control = await read(piModelControl(pane(), target(socket)));
+
+    await control.change({ model: scoped.id });
+
+    expect(await control.read()).toEqual({ via: "pi", models: [{ id: scoped.id, label: scoped.label }], efforts: [], current: { model: scoped.id, effort: "off" } });
+    // with nothing to choose, the pill is display-only again
+    expect(await control.read()).toBeNull();
+  });
+
+  it("leaves a change pi has not answered in time to the read after it", async () => {
+    // pi set the model, and still awaits another extension's model_select hook before it answers
+    const hook = Promise.withResolvers<void>();
+    let state = STATE;
+    const { socket } = bridge(async (request) => {
+      if (request.method === "GET") return Response.json(state);
+      state = { ...STATE, current: "ollama/org/qwen:7b" };
+      await hook.promise;
+      return Response.json({ version: 2, pid: 840, ok: true, state });
+    });
+    const control = await read(piModelControl(pane(), target(socket), 50));
+
+    await control.change({ model: "ollama/org/qwen:7b" });
+
+    expect((await control.read())?.current).toEqual({ model: "ollama/org/qwen:7b", effort: "low" });
+    hook.resolve();
+  });
+
   it("words each refusal pi gives, and never reports a refused change as applied", async () => {
     let error = "no_login";
     const { socket } = changing(() => ({ version: 2, pid: 840, ok: false, error, message: "the provider config at /home/me/.pi/agent/auth.json" }));
-    const control = await read(piModelControl(target(socket)));
+    const control = await read(piModelControl(pane(), target(socket)));
 
     expect(await failure(control.change({ model: "anthropic/claude-sonnet" })))
       .toEqual(new ModelChangeFailed("pi has no login for this model's provider: sign in with /login in its terminal"));
@@ -127,7 +166,7 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     const { socket, requests } = changing(() => ({ version: 2, pid: 840, ok: true, state: STATE }));
     let present = true;
     let foreground = true;
-    const control = await read(piModelControl(async () => present ? { pid: 840, socket, still: async () => foreground } : null));
+    const control = await read(piModelControl(pane(), async () => present ? { pid: 840, socket, still: async () => foreground } : null));
 
     present = false;
     expect(await failure(control.change({ effort: "high" }))).toBeInstanceOf(ModelChangeFailed);
@@ -141,7 +180,7 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     const first = bridge(() => Response.json(STATE));
     const second = bridge(() => Response.json({ ...STATE, pid: 841 }));
     let front: PiForegroundBridge = { pid: 840, socket: first.socket, still: async () => true };
-    const control = piModelControl(async () => front);
+    const control = piModelControl(pane(), async () => front);
 
     expect(await control.read()).not.toBeNull();
     // pi 840 quit and pi 841 now runs in front of the pane, with its own socket
@@ -151,9 +190,29 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     expect(second.requests).toEqual([]);
   });
 
+  it("never changes a pi that took the place of the one whose lists the pane showed, though each request has its own control", async () => {
+    const first = changing(() => ({ version: 2, pid: 840, ok: true, state: STATE }));
+    const second = bridge((request) => Response.json(request.method === "GET" ? { ...STATE, pid: 841 } : { version: 2, pid: 841, ok: true, state: { ...STATE, pid: 841 } }));
+    const id = pane();
+    expect(await piModelControl(id, target(first.socket)).read()).not.toBeNull();
+
+    // pi 840 quit and pi 841 now runs in front of the pane; the pick from 840's lists comes as a request of its own
+    const replaced = async () => ({ pid: 841, socket: second.socket, still: async () => true });
+    for (const attempt of [1, 2]) {
+      const stale = await read(piModelControl(id, replaced));
+      expect(await failure(stale.change({ effort: "high" }))).toEqual(new ModelChangeFailed("Another pi runs in this pane now: pick again from its list"));
+      expect(second.requests).toHaveLength(attempt);
+    }
+
+    // once the pane read 841's lists, a pick from them goes to 841
+    expect(await piModelControl(id, replaced).read()).not.toBeNull();
+    await (await read(piModelControl(id, replaced))).change({ effort: "high" });
+    expect(second.requests).toEqual(["GET", "GET", "GET", "GET", { pid: 841, effort: "high" }]);
+  });
+
   it("changes nothing it has not read first", async () => {
     const { socket, requests } = changing(() => ({ version: 2, pid: 840, ok: true, state: STATE }));
-    expect(await failure(piModelControl(target(socket)).change({ effort: "high" }))).toBeInstanceOf(ModelChangeFailed);
+    expect(await failure(piModelControl(pane(), target(socket)).change({ effort: "high" }))).toBeInstanceOf(ModelChangeFailed);
     expect(requests).toEqual([]);
   });
 
@@ -162,7 +221,7 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     models.push({ id: "p/last", label: "Last", levels: ["off", "high"] });
     const { socket } = bridge(() => Response.json({ ...STATE, models, current: "p/last", thinkingLevel: "high" }));
 
-    const read = (await piModelControl(target(socket)).read())!;
+    const read = (await piModelControl(pane(), target(socket)).read())!;
 
     expect(read.models).toHaveLength(601);
     expect(read.efforts.map((effort) => effort.id)).toEqual(["off", "high"]);
@@ -171,10 +230,10 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
 
   it("fails a change no pi answers for", async () => {
     const wrongPid = changing(() => ({ version: 2, pid: 841, ok: true, state: STATE }));
-    expect(await failure((await read(piModelControl(target(wrongPid.socket)))).change({ effort: "high" })))
+    expect(await failure((await read(piModelControl(pane(), target(wrongPid.socket)))).change({ effort: "high" })))
       .toEqual(new ModelChangeFailed("pi did not answer the change; check its terminal"));
     const gone = changing(() => ({ version: 2, pid: 840, ok: true, state: STATE }));
-    const control = await read(piModelControl(target(gone.socket)));
+    const control = await read(piModelControl(pane(), target(gone.socket)));
     servers.splice(0).forEach((server) => server.stop(true));
     expect(await failure(control.change({ effort: "high" })))
       .toEqual(new ModelChangeFailed("pi did not answer the change; check its terminal"));

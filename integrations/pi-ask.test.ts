@@ -380,7 +380,7 @@ describe("pi-ask bridge extension", () => {
     it("answers the composer's model API through Ovis's pi driver, from pi's state after each change", async () => {
       if (!posix) return;
       const { path, session } = await serve([sonnet, mini], sonnet, new Set(["anthropic"]));
-      const control = piModelControl(async () => ({ pid: 4242, socket: path, still: async () => true }));
+      const control = piModelControl("pane-4242", async () => ({ pid: 4242, socket: path, still: async () => true }));
       const api = async (body?: unknown) => {
         const url = new URL("http://localhost/api/pane/model?pane_id=w1:p1");
         const request = new Request(url, body === undefined ? {} : { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });

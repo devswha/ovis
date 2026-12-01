@@ -27,7 +27,9 @@ import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, 
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
 import { readOmpHeldFilesSetting } from "./omp.ts";
-import { readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { builtInBrowserFor, dropBuiltInBrowserLaunch, readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { BROWSER_TOKENS_DIR } from "../shared/browser-tools.ts";
+import { entryCommand } from "./entries.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { AgentToolHub } from "./agent-tools/hub.ts";
 import { useAgentToolHub } from "./agent-tools/launch.ts";
@@ -114,6 +116,7 @@ import { holdCommandHistory } from "./claude-command-history.ts";
 import { holdFilePool } from "./file-pool.ts";
 import type { MachineHc } from "./herdr-core/machine-files.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./dispatch.ts";
+import { catalogLocate, startSideQuestions } from "./side-question.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer, type LanHttpsConfig } from "./lan-https.ts";
 
 
@@ -462,7 +465,15 @@ export function createServer(
   const forkServices = createForkServices(stateDir, devices, options.speech);
   const { friends } = forkServices;
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
-  readBrowserToolSetting(() => preferences.get().settings.agentBrowserTools, join(stateDir, "browser tools"));
+  // the desktop app names the file its built-in browser's endpoint is in (app/electron/src/children.ts serverEnv); the
+  // agent's browser tool starts through this same program's browser-cdp entry (server/browser-cdp.ts)
+  const browserDoor = process.env["OVIS_DESKTOP_APP"] === "1" ? process.env["OVIS_BROWSER_CDP"] || null : null;
+  readBrowserToolSetting(() => preferences.get().settings.agentBrowserTools, join(stateDir, "browser tools"), {
+    door: browserDoor,
+    enabled: () => preferences.get().settings.builtInBrowser === true,
+    tokensDir: join(stateDir, BROWSER_TOKENS_DIR),
+    command: entryCommand("browser-cdp"),
+  });
   // a turn a hook tells of goes to the status of its pane, and a command it ran to the chat's send of it: no hook runs
   // before the core below starts an agent
   const approvals = new ApprovalHub(join(stateDir, "approval hooks"), APPROVAL_ADAPTERS, {
@@ -546,6 +557,8 @@ export function createServer(
 
   const shellAgents = options.shellAgents ?? new ShellAgentLocator({ probe: null });
   const agentDetector = options.agentDetector ?? new AgentDetector({ locate: catalogLocator({ probe: null }) });
+  // the side questions' copies a run before this one could not throw away, found with the CLI that made them (side-question.ts)
+  void startSideQuestions(join(stateDir, "side-questions.json"), catalogLocate(agentDetector));
   const catalogPlatformHere = catalogPlatform(process.platform);
   // the agent's version as the catalog reads it (its version flag, kept per executable): none read is none supported
   readHeldApprovals(approvals);
@@ -890,7 +903,8 @@ export function createServer(
           serving: pane => servedStatus(pane) !== null,
           lastEnd: pane => { const end = servedTurnEnd(pane); return end === "answered" || end === "failed" ? end : null; },
           startTurn: async (pane, input, clientId, mayWrite, outputSchema) => { const thread = servedStatus(pane)?.threadId; return thread ? servedTurn(pane, thread, input, clientId, mayWrite, outputSchema) : "unsent"; },
-        } }, setting: () => harnessToolSetting(preferences.get().settings.agentHarnessTool), paneRunEpoch: () => preferences.paneRunEpoch });
+        } }, setting: () => harnessToolSetting(preferences.get().settings.agentHarnessTool), paneRunEpoch: () => preferences.paneRunEpoch,
+        browser: { issue: kind => builtInBrowserFor(kind, null), drop: dropBuiltInBrowserLaunch } });
       const hub = agentTools;
       void acpReady?.then(async restored => {
         if (!restored) throw new Error("ACP restore incomplete.");

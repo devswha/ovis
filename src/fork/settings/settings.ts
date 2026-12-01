@@ -1,7 +1,7 @@
 import { isPiVoice, type PiVoice } from "../../../shared/pi-voice.ts";
 import { SPEECH_DEFAULT_VOICE, SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 
-import { DEFAULT_KEY_BAR_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
+import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
 
 /** How the wide app moves between its places: upstream's inbox rail and sidebar row, or the rail in both. */
 export const NAVIGATIONS = ["upstream", "rail"] as const;
@@ -14,7 +14,7 @@ export type Navigation = typeof NAVIGATIONS[number];
 export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];
 
-const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.filter((item) => item.type !== "panel").flatMap((item): KeyBarItem[] =>
+const legacyKeyBarItems: KeyBarItem[] = KEY_BAR_FULL_ITEMS.filter((item) => item.type === "key" || item.type === "modifier").flatMap((item): KeyBarItem[] =>
   item.type === "modifier" && item.modifier === "shift" ? [item, { type: "modifier", modifier: "super" }] : [item]);
 
 /** Fork choices. New devices keep upstream's behavior. */

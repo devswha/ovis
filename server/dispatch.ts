@@ -33,6 +33,8 @@ import { handleTasksRequest } from "./tasks-routes.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "./claude-artifacts.ts";
 import { handleBtwRequest } from "./omp-btw.ts";
+import { catalogLocate, handleSideQuestionRequest } from "./side-question.ts";
+import { personTypedInto } from "./agent-tools/launch.ts";
 import { AGENT_MODELS_PATH } from "../shared/agent-models.ts";
 import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
 import { createAgentModelsHandler } from "./agent-models.ts";
@@ -40,7 +42,7 @@ import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { handlePaneModelRequest, paneModelControl } from "./pane-model.ts";
 import { terminalModelReason } from "./agent-tools/drivers/terminal-model.ts";
 import { paneTranscript } from "./conversation.ts";
-import { ConversationUnavailable } from "./conversation-shared.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
 import type { ShellAgentLocator } from "./shell-agent.ts";
 import { handleAgentsRequest } from "./agents-routes.ts";
 import type { AgentDetector } from "./agent-catalog-detect.ts";
@@ -52,7 +54,7 @@ import { handleFileRequest } from "./file-routes.ts";
 import { handleMachineFileRequest } from "./herdr-core/machine-files.ts";
 import { paneContext } from "./pane-context.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
-import { paneGet, ping } from "./herdr/client.ts";
+import { agentPrompt, HerdrError, paneGet, ping } from "./herdr/client.ts";
 import { version } from "../package.json";
 import { RUNTIME_MOVE_PATH, RUNTIME_MOVE_ROUTE } from "./runtime-move.ts";
 import type { StopRefusal } from "./runtime-move-service.ts";
@@ -239,7 +241,7 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {
   const { options, hostname, token, bridgeToken, bootId, devices, preferences, herdrSidebar, identityOf, serveOnly, portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartupResult, portalStartup, omarchyThemes } = ctx.services;
-  const { sidecar, serialize, push, alertWebhook, logPushError, omo, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, machines, broadcastAll, collector, queueFirstMessage, askFirstMessage } = core;
+  const { sidecar, serialize, push, alertWebhook, logPushError, omo, gjc, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, machines, broadcastAll, collector, queueFirstMessage, askFirstMessage } = core;
   return requestLog.handle(request, async (headers) => {
   if (options.profile === "machine") wordHerdrFailures(machineFailure, machineLayoutReason);
   const startup = portalStartupResult ?? await portalStartup;
@@ -1102,7 +1104,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const paneResponse = await handlePaneRequest(request, url, pathname, { ...options, approvals, closer: fapWho });
   if (paneResponse) return paneResponse;
 
-  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents });
+  const tasksResponse = await handleTasksRequest(request, url, pathname, { omo, claudeAgents, opencodeAgents, taskAgents, gjc });
   if (tasksResponse) return tasksResponse;
 
   // a GET a watching device may make on purpose: a subagent's prose and tool-call arguments (which can carry file
@@ -1124,6 +1126,33 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     ),
   });
   if (btwResponse) return btwResponse;
+
+  const sideQuestionResponse = await handleSideQuestionRequest(request, pathname, {
+    pane: (paneId) => paneContext(paneId),
+    transcript: (paneId) => paneTranscript(paneId, options.codexHome, undefined, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome, options.museData).catch(
+      (error: unknown) => { if (error instanceof ConversationUnavailable || error instanceof ConversationNotStarted) return null; throw error; },
+    ),
+    codexHome: options.codexHome,
+    // agy's own /btw, typed on the person's send as a chat message is: their FAP child in this pane is theirs from now on
+    terminal: {
+      prompt: async (paneId, text, session) => {
+        // a /btw waiting its turn is typed only into the agy conversation it was asked about
+        const now = await paneTranscript(paneId, options.codexHome).catch(() => null);
+        if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) throw new Error("the pane no longer runs that agy conversation");
+        // held before the prompt goes, so a parent's queued send cannot slip in; a prompt that typed nothing hands it back
+        const handBack = personTypedInto(paneId);
+        let wrote = false;
+        await agentPrompt(paneId, text, undefined, () => (wrote = true)).catch((error: unknown) => {
+          // nothing went, or herdr answered with a refusal: the prompt was not typed
+          if (!wrote || error instanceof HerdrError && error.fromReply) handBack();
+          throw error;
+        });
+      },
+    },
+    holdOpen: (seconds) => ctx.timeout(request, seconds),
+    locate: catalogLocate(agentDetector),
+  });
+  if (sideQuestionResponse) return sideQuestionResponse;
 
   if (pathname === SESSION_HISTORY_PATH) {
     setRequestRoute(SESSION_HISTORY_PATH);
