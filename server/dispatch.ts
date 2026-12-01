@@ -104,7 +104,7 @@ import type { UsageService } from "./usage.ts";
 import type { VoiceService } from "./voice.ts";
 import type { MemoryStore } from "./memory/store.ts";
 import type { ServerBrowser } from "./browser-host/host.ts";
-import { handleServerBrowserRequest } from "./browser-host/routes.ts";
+import { handleServerBrowserRequest, SERVER_BROWSER_FILES } from "./browser-host/routes.ts";
 import { DIRECT, LIVE_PATH, RELAY } from "./browser-host/live.ts";
 import { LiveProxy, liveTarget } from "./browser-host/live-proxy.ts";
 
@@ -263,7 +263,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || (request.method === "GET" && (pathname.startsWith("/api/browser/tabs") || pathname.startsWith("/api/browser/results") || pathname === LIVE_PATH)) || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || (request.method === "GET" && (pathname.startsWith("/api/browser/tabs") || pathname.startsWith("/api/browser/results") || pathname === LIVE_PATH)) || ((request.method === "PUT" || request.method === "POST") && SERVER_BROWSER_FILES.test(pathname)) || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -640,7 +640,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     if (pathname.startsWith("/api/machines/local/")) {
       if (!sameOrigin(request) || (request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1")) return jsonResponse({ error: { code: "invalid_origin", message: "Use PC controls from this app" } }, 403);
       pathname = pathname.replace("/api/machines/local/", "/api/");
-      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$|browser\/tabs(?:\/[A-Za-z0-9_-]{1,64}\/picture)?$|browser\/results(?:\/[A-Za-z0-9_-]{1,64})?$|browser\/live$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
+      if (!/^\/api\/(session|agents|agent-catalog$|agent-catalog\/(?:install|sign-in)$|integrations|pane\/|workspace\/|worktree\/|tab\/|layout\/ratio$|agent\/(?:rename|commands)$|plugins\/actions$|plugin\/action$|sessions\/(?:history|resume)$|browser\/tabs(?:\/[A-Za-z0-9_-]{1,64}\/(?:picture|files(?:\/\d{1,2})?))?$|browser\/results(?:\/[A-Za-z0-9_-]{1,64})?$|browser\/live$)/.test(pathname)) return badRequest("invalid_route", "Unknown PC endpoint");
       url.pathname = pathname;
     } else {
       // a worktree made with an agent waits on git and then agent.start, up to 150 s on the PC, and a

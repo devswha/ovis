@@ -3,18 +3,28 @@
  * and a still picture of each, which the page asks for again every few seconds while the card shows, and the files
  * their tabs downloaded. Read-only: a device that only watches sees them too, but for a download's own bytes
  * (server/dispatch.ts refuses it to a watching device, as every file of this PC).
+ *
+ * And the files a person holding a tab gives the file chooser its page opened (upload.ts), under the ticket only their
+ * connection was told: each file in chunks, `PUT …/files/<index>?ticket=&name=&offset=`, then `POST …/files?ticket=`
+ * with `{"sizes":[…]}`. A device that only watches never gets that far (dispatch.ts refuses its writes).
  */
 import { jsonResponse } from "../http.ts";
 import type { ServerBrowser } from "./host.ts";
+import { UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
 
 export const SERVER_BROWSER_TABS = "/api/browser/tabs";
 export const SERVER_BROWSER_RESULTS = "/api/browser/results";
+/** a held tab's file chooser's files: chunks (`/<n>`, PUT) and the files given (POST) */
+export const SERVER_BROWSER_FILES = /^\/api\/browser\/tabs\/([A-Za-z0-9_-]{1,64})\/files(?:\/(\d{1,2}))?$/;
 
 const json = (body: unknown, status = 200) => jsonResponse(body, status, { "cache-control": "no-store" });
+const refused = (code: string, message: string, status: number) => json({ error: { code, message } }, status);
 
 export async function handleServerBrowserRequest(request: Request, pathname: string, browser: ServerBrowser | null): Promise<Response> {
-  if (request.method !== "GET") return json({ error: { code: "method_not_allowed", message: "Use GET" } }, 405);
-  if (browser === null || !browser.enabled) return json({ error: { code: "no_server_browser", message: "This PC runs no browser of its own" } }, 404);
+  if (browser === null || !browser.enabled) return refused("no_server_browser", "This PC runs no browser of its own", 404);
+  const files = SERVER_BROWSER_FILES.exec(pathname);
+  if (files !== null) return handleFiles(request, browser, files[1]!, files[2]);
+  if (request.method !== "GET") return refused("method_not_allowed", "Use GET", 405);
   if (pathname === SERVER_BROWSER_TABS) return json({ tabs: await browser.tabs() });
   if (pathname === SERVER_BROWSER_RESULTS) return json({ results: await browser.results() });
   const result = /^\/api\/browser\/results\/([A-Za-z0-9_-]{1,64})$/.exec(pathname)?.[1];
@@ -28,9 +38,40 @@ export async function handleServerBrowserRequest(request: Request, pathname: str
     } });
   }
   const id = /^\/api\/browser\/tabs\/([A-Za-z0-9_-]{1,64})\/picture$/.exec(pathname)?.[1];
-  if (id === undefined) return json({ error: { code: "not_found", message: "Unknown browser endpoint" } }, 404);
+  if (id === undefined) return refused("not_found", "Unknown browser endpoint", 404);
   const picture = await browser.picture(id);
   return picture === null
-    ? json({ error: { code: "no_picture", message: "No picture of that tab" } }, 404)
+    ? refused("no_picture", "No picture of that tab", 404)
     : new Response(picture, { headers: { "content-type": "image/jpeg", "cache-control": "no-store" } });
+}
+
+async function handleFiles(request: Request, browser: ServerBrowser, tab: string, index: string | undefined): Promise<Response> {
+  const url = new URL(request.url);
+  const ticket = url.searchParams.get("ticket") ?? "";
+  if (index !== undefined) {
+    if (request.method !== "PUT") return refused("method_not_allowed", "Use PUT", 405);
+    const offset = Number(url.searchParams.get("offset"));
+    if (!Number.isSafeInteger(offset) || offset < 0) return refused("invalid_offset", "offset must be where the file's last chunk ended", 400);
+    if (Number(request.headers.get("content-length") ?? 0) > UPLOAD_CHUNK_BYTES) return refused("chunk_too_large", `Send at most ${UPLOAD_CHUNK_BYTES} bytes a chunk`, 413);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.length > UPLOAD_CHUNK_BYTES) return refused("chunk_too_large", `Send at most ${UPLOAD_CHUNK_BYTES} bytes a chunk`, 413);
+    const refusal = await browser.upload(tab, ticket, { index: Number(index), name: url.searchParams.get("name") ?? "", offset, bytes });
+    switch (refusal) {
+      case null: return new Response(null, { status: 204 });
+      case "no_chooser": return refused("no_chooser", "That file chooser is closed, or the tab is no longer yours", 409);
+      case "out_of_order": return refused("out_of_order", "That chunk does not follow the one before", 409);
+      case "too_many": return refused("too_many_files", "That chooser takes no more files", 409);
+      case "too_large": return refused("upload_too_large", "At most 200 MB of files may be given", 413);
+    }
+  }
+  if (request.method !== "POST") return refused("method_not_allowed", "Use POST", 405);
+  const body = await request.json().catch(() => null) as { sizes?: unknown } | null;
+  const sizes = body?.sizes;
+  if (!Array.isArray(sizes) || !sizes.every((size) => Number.isSafeInteger(size) && size >= 0)) return refused("invalid_sizes", "sizes must name each file's size", 400);
+  const refusal = await browser.choose(tab, ticket, sizes as number[]);
+  switch (refusal) {
+    case null: return new Response(null, { status: 204 });
+    case "no_chooser": return refused("no_chooser", "That file chooser is closed, or the tab is no longer yours", 409);
+    case "incomplete": return refused("upload_incomplete", "Not every file came whole", 409);
+  }
 }

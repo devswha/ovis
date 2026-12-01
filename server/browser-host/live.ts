@@ -15,6 +15,8 @@ export const LIVE_PATH = "/api/browser/live";
 
 export interface LiveLimits {
   fps: number;
+  /** while a person holds the tab (control.ts), whose clicks want to be seen soon */
+  controlFps: number;
   /** the viewer acks each picture; else the socket's own buffer says when the one before has gone */
   ack: boolean;
   maxWidth: number;
@@ -27,8 +29,8 @@ export interface LiveLimits {
   maxMs: number | null;
 }
 
-export const DIRECT: LiveLimits = { fps: 15, ack: true, maxWidth: 1280, quality: 60, maxFrameBytes: 256 * 1024, idleMs: null, maxMs: null };
-export const RELAY: LiveLimits = { fps: 2, ack: false, maxWidth: 960, quality: 40, maxFrameBytes: 15 * 1024, idleMs: 5 * 60_000, maxMs: 30 * 60_000 };
+export const DIRECT: LiveLimits = { fps: 15, controlFps: 15, ack: true, maxWidth: 1280, quality: 60, maxFrameBytes: 256 * 1024, idleMs: null, maxMs: null };
+export const RELAY: LiveLimits = { fps: 2, controlFps: 5, ack: false, maxWidth: 960, quality: 40, maxFrameBytes: 15 * 1024, idleMs: 5 * 60_000, maxMs: 30 * 60_000 };
 /** a picture the viewer has not taken for this long pauses the watch until it does */
 export const ACK_WAIT_MS = 5000;
 /** at most this many viewers of one tab */
@@ -86,13 +88,19 @@ export class LiveViewer implements LiveEnd {
   private tooLarge = 0;
   /** since when the socket, without acks, still held a picture */
   private blockedSince: number | null = null;
+  /** a person holds the tab: pictures at `controlFps` */
+  controlled = false;
 
   /** `join`: the tab's pictures for this viewer, or why there are none */
   constructor(readonly tab: string, readonly limits: LiveLimits, private join: (viewer: LiveViewer) => LiveSource | "none" | "busy", private clock: LiveClock = realClock) {}
 
   /** a viewer takes a picture now: not paused, the one before taken, and its pace allows */
   get waiting(): boolean {
-    return !this.ended && this.paused === null && !this.awaiting && this.clock.now() >= this.lastSent + 1000 / this.limits.fps;
+    return !this.ended && this.paused === null && !this.awaiting && this.clock.now() >= this.lastSent + 1000 / this.fps;
+  }
+
+  private get fps(): number {
+    return this.controlled ? this.limits.controlFps : this.limits.fps;
   }
 
   open(socket: LiveSocket): void {
@@ -186,14 +194,14 @@ export class LiveViewer implements LiveEnd {
       if (this.socket.getBufferedAmount() > 0) {
         this.blockedSince ??= this.clock.now();
         if (this.clock.now() - this.blockedSince >= ACK_WAIT_MS) this.pause("slow");
-        if (this.pending !== null || this.paused === "slow") this.later(1000 / this.limits.fps);
+        if (this.pending !== null || this.paused === "slow") this.later(1000 / this.fps);
         return;
       }
       this.blockedSince = null;
       if (this.paused === "slow") this.paused = null;
     }
     if (this.paused !== null || this.awaiting || this.pending === null) return;
-    const wait = this.lastSent + 1000 / this.limits.fps - this.clock.now();
+    const wait = this.lastSent + 1000 / this.fps - this.clock.now();
     if (wait > 0) return this.later(wait);
     const picture = this.pending;
     this.pending = null;
