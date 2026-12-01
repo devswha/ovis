@@ -211,8 +211,8 @@ export function shellCaddyfile(site: string, root = "/opt/ovis-shell/current"): 
     `\t@hidden path /_headers /_redirects /${SHELL_POLICY_FILES.page} /${SHELL_POLICY_FILES.render}`,
     `\t@asset {\n\t\tpath /assets/*\n\t\tfile\n\t}`,
     `\t@missingasset {\n\t\tpath /assets/*\n\t\tnot file\n\t}`,
-    `\t@nopagepolicy not file /${SHELL_POLICY_FILES.page}`,
-    `\t@norenderpolicy not file /${SHELL_POLICY_FILES.render}`,
+    // what the headers below read: a file missing, unreadable or empty is no value (null) or an empty one
+    `\t@nopolicy expression \`[${Object.values(SHELL_POLICY_FILES).map((name) => `"file.${root}/${name}"`).join(", ")}].exists(p, ph(req, p) in [null, ""])\``,
     // read on every answer from the copy served (relay/shell-mirror.ts writes them), never written in here: the site is
     // written once, and a policy it held stayed when a later release changed it (no WebAssembly, so no terminal, #5174)
     `\theader @notrender Content-Security-Policy "{file.${root}/${SHELL_POLICY_FILES.page}}"`,
@@ -225,8 +225,7 @@ export function shellCaddyfile(site: string, root = "/opt/ovis-shell/current"): 
     `\theader /build.json Access-Control-Allow-Origin "*"`,
     `\trespond @hidden 404`,
     // a policy that cannot be read is an empty header, so a copy without them is not served at all
-    `\trespond @nopagepolicy 503`,
-    `\trespond @norenderpolicy 503`,
+    `\trespond @nopolicy 503`,
     `\thandle @render {\n\t\trewrite * /render.html\n\t}`,
     `\thandle @manifest {\n\t\trewrite * /manifest.webmanifest\n\t}`,
     `\thandle @worker {\n\t\trewrite * /sw.js\n\t}`,

@@ -217,9 +217,10 @@ describe("the shell's Caddy site", () => {
     // a policy written into the site stays when a release changes it: #5174 lost WebAssembly, so every terminal
     for (const value of [shellContentSecurityPolicy(Object.values(REGIONAL_APPS)), pagePolicy(null)]) expect(site).not.toContain(value);
     expect(site).toContain(`@hidden path /_headers /_redirects /${SHELL_POLICY_FILES.page} /${SHELL_POLICY_FILES.render}`);
-    // a file it cannot read would be an empty policy: such a copy is not served
-    expect(site).toContain(`@nopagepolicy not file /${SHELL_POLICY_FILES.page}\n\t@norenderpolicy not file /${SHELL_POLICY_FILES.render}`);
-    expect(site).toContain("respond @nopagepolicy 503\n\trespond @norenderpolicy 503");
+    // a file missing, unreadable or empty would be an empty policy: such a copy is not served
+    const files = `"file./opt/ovis-shell/current/${SHELL_POLICY_FILES.page}", "file./opt/ovis-shell/current/${SHELL_POLICY_FILES.render}"`;
+    expect(site).toContain(`@nopolicy expression \`[${files}].exists(p, ph(req, p) in [null, ""])\``);
+    expect(site).toContain("respond @nopolicy 503");
     expect(site).toContain(`@asset {\n\t\tpath /assets/*\n\t\tfile\n\t}`);
     expect(site).toContain(`header @asset Cache-Control "${IMMUTABLE_CACHE}"`);
     expect(site).toContain(`@missingasset {\n\t\tpath /assets/*\n\t\tnot file\n\t}`);
