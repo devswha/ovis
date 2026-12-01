@@ -6,10 +6,24 @@ import "./DevicePairedNotice.css";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { useT } from "../lib/i18n.ts";
 import { inMacApp } from "../lib/nativeApp.ts";
+import { compareVersions, parseVersion } from "../lib/relay/skew.ts";
+
+declare const __APP_VERSION__: string;
 
 const KEY = "ovis:desktop-app-hint-dismissed";
 /** The home page offers the Apple silicon and the Intel build: the Mac app's web view cannot tell which this Mac needs. */
 const DOWNLOAD = "https://ovis.sh/";
+
+/**
+ * The first stable release whose desktop app signs in to an account. This page ships with its server's release,
+ * so a stable version at or past it says that desktop app is out; before it, or on a pre-release, nothing shows.
+ */
+const FIRST_RELEASE = [0, 5, 14] as const;
+
+function desktopAppReleased(version: string): boolean {
+  const parsed = parseVersion(version);
+  return parsed !== null && !version.includes("-") && compareVersions(parsed, FIRST_RELEASE) >= 0;
+}
 
 function readDismissed(): boolean {
   try { return window.localStorage.getItem(KEY) === "1"; } catch { return false; }
@@ -25,7 +39,7 @@ function readDismissed(): boolean {
 export function DesktopAppHint() {
   const t = useT();
   const [dismissed, setDismissed] = useState(readDismissed);
-  if (dismissed || !inMacApp()) return null;
+  if (dismissed || !inMacApp() || !desktopAppReleased(__APP_VERSION__)) return null;
   const dismiss = () => {
     try { window.localStorage.setItem(KEY, "1"); } catch { }
     setDismissed(true);

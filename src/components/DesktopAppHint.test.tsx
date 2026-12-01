@@ -12,9 +12,13 @@ const ELECTRON = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/53
 describe("the desktop app hint", () => {
   let page: Page;
 
-  afterEach(async () => { await page.close(); });
+  afterEach(async () => {
+    await page.close();
+    Reflect.deleteProperty(globalThis, "__APP_VERSION__");
+  });
 
-  const open = async (userAgent: string) => {
+  const open = async (userAgent: string, version = "0.5.14") => {
+    Object.assign(globalThis, { __APP_VERSION__: version });
     page = openPage();
     Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: userAgent });
     await page.render(<SettingsProvider><DesktopAppHint /></SettingsProvider>);
@@ -30,6 +34,16 @@ describe("the desktop app hint", () => {
   it.each([["a browser", SAFARI], ["the desktop app", ELECTRON]])("does not show in %s", async (_where, userAgent) => {
     await open(userAgent);
     expect(hint()).toBeNull();
+  });
+
+  it.each(["0.5.13", "0.5.14-beta.6", "0.5.14-rc.1"])("does not show on %s, before the desktop app's first stable release with sign-in", async (version) => {
+    await open(MAC_APP, version);
+    expect(hint()).toBeNull();
+  });
+
+  it("shows on a later stable release", async () => {
+    await open(MAC_APP, "0.6.0");
+    expect(hint()).not.toBeNull();
   });
 
   it("stays closed once dismissed, also in a later window", async () => {
