@@ -82,15 +82,11 @@ export function useListedApprovalPrompt(enabled: boolean): readonly ListedPrompt
 }
 
 export function AccountDeviceApproval({ own }: { own?: { serverId: string; request: string } | undefined }) {
-  const t = useT();
   const [shown, setShown] = useState<{ session: AccountSession; rows: PcApprovalRequest[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let seq = 0;
     const read = async () => {
       if (document.hidden) return;
-      setFailed(false);
       const mine = ++seq;
       try {
         const session = await indexedAccountService.session();
@@ -100,7 +96,7 @@ export function AccountDeviceApproval({ own }: { own?: { serverId: string; reque
     };
     // every return to sight reads again: a request another device settled meanwhile goes
     const visible = () => { if (!document.hidden) void read(); };
-    const reset = () => { seq++; setFailed(false); setShown(null); void read(); };
+    const reset = () => { seq++; setShown(null); void read(); };
     const events = [ACCOUNT_RING_EVENT, "ovis-account-approval-waiting"];
     for (const event of events) window.addEventListener(event, read);
     window.addEventListener(ACCOUNT_SESSION_EVENT, reset);
@@ -120,14 +116,25 @@ export function AccountDeviceApproval({ own }: { own?: { serverId: string; reque
   const { session } = shown;
   const row = shown.rows.find(r => r.server_id !== own?.serverId || r.request !== own.request);
   if (!row) return null;
+  const allowed = () => setShown(current => current && current.session.sign_in_id === session.sign_in_id
+    ? { ...current, rows: current.rows.filter(r => r.server_id !== row.server_id || r.request !== row.request) } : current);
+  // a card of its own per request: the next device waiting never inherits the button just pressed
+  return <ApprovalCard key={`${row.server_id}:${row.request}`} row={row} session={session} onAllowed={allowed} />;
+}
+
+/** How long a request's Allow stays off once its card shows: the second press of a double click never approves it. */
+export const ARM_MS = 600;
+
+function ApprovalCard({ row, session, onAllowed }: { row: PcApprovalRequest; session: AccountSession; onAllowed: () => void }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [armed, setArmed] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setArmed(true), ARM_MS); return () => clearTimeout(timer); }, []);
   const locale = currentLocale();
   const allow = async () => {
     setBusy(true); setFailed(false);
-    try {
-      await indexedAccountService.forSignIn(session).allowRequest(row);
-      setShown(current => current && current.session.sign_in_id === session.sign_in_id
-        ? { ...current, rows: current.rows.filter(r => r.server_id !== row.server_id || r.request !== row.request) } : current);
-    }
+    try { await indexedAccountService.forSignIn(session).allowRequest(row); onAllowed(); }
     catch { setFailed(true); } finally { setBusy(false); }
   };
   return <div className="update-notice is-paired device-notice" role="status">
@@ -136,6 +143,6 @@ export function AccountDeviceApproval({ own }: { own?: { serverId: string; reque
       <span>{t("The device connects once this PC confirms.")}</span>
       <span>{[row.os && ACCOUNT_OS_NAMES[row.os], placeName(locale, row) ?? t("Network location unknown"), new Date(row.at).toLocaleString(locale)].filter(Boolean).join(" · ")}</span>
       {failed && <span role="alert">{t("Could not approve. Try again.")}</span>}
-    </span><button type="button" className="btn" disabled={busy} onClick={() => void allow()}>{t("Allow")}</button>
+    </span><button type="button" className="btn" disabled={busy || !armed} onClick={() => void allow()}>{t("Allow")}</button>
   </div>;
 }
