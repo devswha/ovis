@@ -26,6 +26,9 @@ import { handleTasksRequest } from "./tasks-routes.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "./claude-artifacts.ts";
 import { handleBtwRequest } from "./omp-btw.ts";
+import { handleSideQuestionRequest } from "./side-question.ts";
+import { delimiter, isAbsolute } from "node:path";
+import { personTypedInto } from "./agent-tools/launch.ts";
 import { AGENT_MODELS_PATH } from "../shared/agent-models.ts";
 import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
 import { createAgentModelsHandler } from "./agent-models.ts";
@@ -33,7 +36,7 @@ import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { handlePaneModelRequest, paneModelControl } from "./pane-model.ts";
 import { terminalModelReason } from "./agent-tools/drivers/terminal-model.ts";
 import { paneTranscript } from "./conversation.ts";
-import { ConversationUnavailable } from "./conversation-shared.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
 import type { ShellAgentLocator } from "./shell-agent.ts";
 import { handleAgentsRequest } from "./agents-routes.ts";
 import type { AgentDetector } from "./agent-catalog-detect.ts";
@@ -45,7 +48,7 @@ import { handleFileRequest } from "./file-routes.ts";
 import { handleMachineFileRequest } from "./herdr-core/machine-files.ts";
 import { paneContext } from "./pane-context.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
-import { paneGet, ping } from "./herdr/client.ts";
+import { agentPrompt, paneGet, ping } from "./herdr/client.ts";
 import { version } from "../package.json";
 import { RUNTIME_MOVE_PATH, RUNTIME_MOVE_ROUTE } from "./runtime-move.ts";
 import type { StopRefusal } from "./runtime-move-service.ts";
@@ -1104,6 +1107,33 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     ),
   });
   if (btwResponse) return btwResponse;
+
+  const sideQuestionResponse = await handleSideQuestionRequest(request, pathname, {
+    pane: (paneId) => paneContext(paneId),
+    transcript: (paneId) => paneTranscript(paneId, options.codexHome, undefined, options.devinDbPath, options.opencodeDb, options.hermesHome, options.grokHome, options.museData).catch(
+      (error: unknown) => { if (error instanceof ConversationUnavailable || error instanceof ConversationNotStarted) return null; throw error; },
+    ),
+    codexHome: options.codexHome,
+    // agy's own /btw, typed on the person's send as a chat message is: their FAP child in this pane is theirs from now on
+    terminal: {
+      prompt: async (paneId, text, session) => {
+        // a /btw waiting its turn is typed only into the agy conversation it was asked about
+        const now = await paneTranscript(paneId, options.codexHome).catch(() => null);
+        if (now?.source !== "agy-transcript" || !("agy" in now) || now.agy?.session !== session) throw new Error("the pane no longer runs that agy conversation");
+        personTypedInto(paneId);
+        await agentPrompt(paneId, text);
+      },
+    },
+    holdOpen: (seconds) => ctx.timeout(request, seconds),
+    // as the agents list finds a CLI: this server's PATH, the login shell's, then the installer's folder
+    locate: async (binary) => {
+      const platform = catalogPlatform(process.platform);
+      const dirs = platform === null ? [] : AGENT_CATALOG.find((entry) => entry.detect.binaries.includes(binary))?.detect.install_dirs?.[platform] ?? [];
+      const executable = await agentDetector.executable(binary, dirs, platform);
+      return executable === null ? null : { executable, path: agentDetector.commandPath(executable).split(delimiter).filter(isAbsolute).join(delimiter) };
+    },
+  });
+  if (sideQuestionResponse) return sideQuestionResponse;
 
   if (pathname === SESSION_HISTORY_PATH) {
     setRequestRoute(SESSION_HISTORY_PATH);
