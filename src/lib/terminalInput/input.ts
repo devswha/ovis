@@ -305,6 +305,8 @@ export class TerminalInput {
   private _keyDown(event: KeyboardEvent): boolean | undefined {
     this._sendTextKey();
     this._keyDownHandled = false;
+    // the keypress of the key before (its keyup may come after this keydown) handled nothing of this one
+    this._keyPressHandled = false;
     this._keyDownSeen = true;
     this._keyAwaitsKeyPress = false;
     this._keyPressText = undefined;
@@ -499,6 +501,9 @@ export class TerminalInput {
 
     this.keyEvent.fire({ key, domEvent: ev });
     this.triggerData(key, true);
+    // A key held back from keydown leaves the textarea as its keydown would have: no insertion, so an
+    // input method that reads or replaces the field finds no text the pty already holds.
+    if (this._keyAwaitsKeyPress) this.cancel(ev, true);
 
     this._keyPressHandled = true;
     this._keyPressText = key;

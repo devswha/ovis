@@ -298,9 +298,9 @@ for (const [key, keyCode, text] of [['"', 222, "”"], [",", 188, ","]] as const
     editors.push(e);
     const { textarea } = e.term;
     const shiftKey = key === '"';
-    // a browser gives a canceled keydown no keypress and no insertion
-    if (!dispatch(textarea, "keydown", { key, keyCode, shiftKey }).defaultPrevented) {
-      dispatch(textarea, "keypress", { key, charCode: text.charCodeAt(0), shiftKey });
+    // a browser gives a canceled keydown no keypress, and a canceled keypress no insertion
+    if (!dispatch(textarea, "keydown", { key, keyCode, shiftKey }).defaultPrevented
+      && !dispatch(textarea, "keypress", { key, charCode: text.charCodeAt(0), shiftKey }).defaultPrevented) {
       dispatch(textarea, "beforeinput", { inputType: "insertText", data: text });
       textarea.value = text;
       textarea.selectionStart = textarea.selectionEnd = text.length;
@@ -309,8 +309,23 @@ for (const [key, keyCode, text] of [['"', 222, "”"], [",", 188, ","]] as const
     dispatch(textarea, "keyup", { key, keyCode, shiftKey });
     jest.runAllTimers();
     expect(e.sent).toEqual([text]);
+    // as when keydown sent the key: the textarea holds none of what the pty already has
+    expect(textarea.value).toBe("");
   });
 }
+
+it("Linux sends a multi-character candidate picked before the keyup of a punctuation key", () => {
+  const e = fixture({ platform: { platform: "Linux x86_64", userAgent: "Chrome/130.0" } });
+  editors.push(e);
+  const { textarea } = e.term;
+  dispatch(textarea, "keydown", { key: ".", keyCode: 190 });
+  dispatch(textarea, "keypress", { key: ".", charCode: 46 });
+  dispatch(textarea, "keydown", { key: "3", keyCode: 51 });
+  dispatch(textarea, "input", { inputType: "insertText", data: "的地" });
+  dispatch(textarea, "keyup", { key: ".", keyCode: 190 });
+  dispatch(textarea, "keyup", { key: "3", keyCode: 51 });
+  expect(e.sent).toEqual([".", "的地"]);
+});
 
 it("clamps the textarea to the visible screen and aligns the clipped preedit to its end", () => {
   const e = fixture({ cursor: { x: 12, y: 4 } });
