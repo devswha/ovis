@@ -18,7 +18,7 @@ const EXTENSION_AGENTS: Record<string, object> = {
   omo: { lifecycle: "eager", requestTimeoutMs: 100_000 },
   pi: { timeout: 100 },
 };
-const extensionSource = (servers: readonly { name: string; command: string; args: readonly string[] }[], fields: object) => [
+export const launchExtensionSource = (servers: readonly { name: string; command: string; args: readonly string[] }[], fields: object) => [
   "// Ovis's agent tools for one launch of this agent (server/agent-tools/launch.ts). Written by Ovis; pi reads it again on /new and /reload, so it stays until the run ends.",
   `const SERVERS = ${JSON.stringify(Object.fromEntries(servers.map(({ name, command, args }) => [name, { type: "stdio", command, args, exposure: "direct", ...fields }])))};`,
   "export default function ovisAgentTool(pi) {",
@@ -27,6 +27,9 @@ const extensionSource = (servers: readonly { name: string; command: string; args
   "}",
   "",
 ].join("\n");
+
+/** the fields an agent that takes its tools from a launch extension gives each of its MCP servers; null for any other */
+export const launchExtensionFields = (kind: string): object | null => Object.hasOwn(EXTENSION_AGENTS, kind) ? EXTENSION_AGENTS[kind]! : null;
 
 let hub: AgentToolHub | null = null;
 export const OVIS_AGENT_LAUNCH_LABEL = "ovis.agent-launch";
@@ -41,7 +44,7 @@ export async function markLocalAgentLaunch(pane: string, platform: string): Prom
 /** `builtIn` is the desktop app's built-in browser launch issued for this one (server/agent-launch.ts) when it is the agent's choice; null leaves it out. */
 export function launchHarnessTool(pane: string, kind: string, options: { args?: string[]; platform: string; browsers: unknown; builtIn?: BuiltInBrowserLaunch | null }) {
   if (!hub || hcMachine() !== null || !capabilities().acpChildren || options.platform === "win32") return null;
-  const extension = Object.hasOwn(EXTENSION_AGENTS, kind) ? EXTENSION_AGENTS[kind] : null;
+  const extension = launchExtensionFields(kind);
   if (!(extension || takesMcpArgs(kind)) || hub.setting.level === "off") return null;
   const r = hub.runs.reserve();
   try {
@@ -63,7 +66,7 @@ export function launchHarnessTool(pane: string, kind: string, options: { args?: 
       args = withBrowserToolArgs(options.args ?? [], mcpLaunchArgs(kind, tools, file));
     } else {
       const file = privateFile(hub, `${r.id}.js`);
-      writePrivate(file, extensionSource(tools, extension!));
+      writePrivate(file, launchExtensionSource(tools, extension!));
       args = ["-e", file, ...options.args ?? []];
     }
     r.bind({ self: pane, depth: 0, started_by: null, root: r.id, harness: kind });

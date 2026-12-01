@@ -11,11 +11,11 @@ import { agentStartArgs } from "./claude-settings-file.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
 import type { CodexServers } from "./approvals/codex.ts";
 import { DSH_EFFORTS, launchArgsFault } from "../shared/launch-rules.ts";
-import { BROWSER_CDP_ENV, BUILT_IN_BROWSER_TOOL, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
+import { BROWSER_CDP_ENV, BROWSER_TOOL_SERVER, BUILT_IN_BROWSER_TOOL, browserToolArgs, browserToolChoices, browserToolCommand, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
 import { hcMachine } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { userHome } from "./user-home.ts";
-import { forgetLocalRun, launchHarnessTool, markLocalAgentLaunch } from "./agent-tools/launch.ts";
+import { forgetLocalRun, launchExtensionFields, launchExtensionSource, launchHarnessTool, markLocalAgentLaunch } from "./agent-tools/launch.ts";
 
 export type AgentPayload = { kind?: unknown; name?: unknown; args?: unknown };
 
@@ -285,20 +285,26 @@ export function dropBuiltInBrowserLaunch(key: string): void {
   if (host) dropBuiltInKey(host, key);
 }
 
-/** `args` with the agent's browser tool added, `builtIn` being the built-in browser's launch issued for it when that is its choice */
+/**
+ * `args` with the agent's browser tool added, `builtIn` being the built-in browser's launch issued for it when that is
+ * its choice. OmO takes it from an extension of the launch (agent-tools/launch.ts), as it does with the agent tools on.
+ */
 export function withBrowserTool(kind: string, args: string[] | undefined, platform: string, builtIn?: (BuiltInBrowserLaunch & { key: string }) | null): string[] | undefined {
-  if (browserTools === null || !takesMcpArgs(kind)) return args;
+  if (browserTools === null || !isBrowserToolAgent(kind)) return args;
   const tool = browserToolChoices(browserTools.read())[kind];
   if (tool === undefined || (tool === BUILT_IN_BROWSER_TOOL && !builtIn)) return args;
   const given = tool === BUILT_IN_BROWSER_TOOL ? builtIn ?? undefined : undefined;
+  const extension = takesMcpArgs(kind) ? null : launchExtensionFields(kind);
+  if (!takesMcpArgs(kind) && extension === null) return args;
   let file = "";
   if (kind !== "codex") {
     if (hcMachine() !== null) {
       console.warn(`browser tool: not added to ${kind}, which starts on another machine than this PC's config file`);
       return args;
     }
-    file = join(browserTools.dir, given ? `${kind}-${tool}-${given.key}.json` : `${kind}-${tool}.json`);
-    const config = browserToolConfig(kind, tool, platform, given);
+    file = join(browserTools.dir, `${given ? `${kind}-${tool}-${given.key}` : `${kind}-${tool}`}.${extension === null ? "json" : "js"}`);
+    const [command, ...rest] = browserToolCommand(tool, platform, given);
+    const config = takesMcpArgs(kind) ? browserToolConfig(kind, tool, platform, given) : launchExtensionSource([{ name: BROWSER_TOOL_SERVER, command, args: rest }], extension!);
     if (!existsSync(file) || readFileSync(file, "utf8") !== config) {
       mkdirSync(browserTools.dir, { recursive: true, mode: 0o700 });
       // a new file renamed over the old one: a link left at that name is replaced, never written through
@@ -312,7 +318,7 @@ export function withBrowserTool(kind: string, args: string[] | undefined, platfo
       }
     }
   }
-  return withBrowserToolArgs(args ?? [], browserToolArgs(kind, tool, platform, file, given));
+  return takesMcpArgs(kind) ? withBrowserToolArgs(args ?? [], browserToolArgs(kind, tool, platform, file, given)) : ["-e", file, ...args ?? []];
 }
 
 export async function agentLaunch(paneId: string, agent: AgentPayload, launched?: (pid: number) => void, locator?: ShellAgentLocator, options: { platform?: string; settingsDir?: string; home?: string } = {}): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
@@ -353,7 +359,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       try {
         const pid = kind === "dsh-tui" && args !== undefined
           ? await startDshTui(paneId, args, shellOptions, options.home ?? userHome())
-          : await startShellAgent(kind, paneId, tool?.args ?? args, Object.keys(env).length > 0 ? { ...shellOptions, env } : shellOptions);
+          : await startShellAgent(kind, paneId, tool?.args ?? withBrowserTool(kind, args, options.platform ?? process.platform, builtIn), Object.keys(env).length > 0 ? { ...shellOptions, env } : shellOptions);
         if (pid !== null) launched?.(pid);
       } catch (error) {
         // an agent that did not start takes no token with it

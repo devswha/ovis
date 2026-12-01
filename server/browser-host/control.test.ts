@@ -74,8 +74,8 @@ async function rawAgent() {
   await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
   const answers = new Map<number, (result: Record<string, unknown>) => void>();
   socket.onmessage = (event) => {
-    const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown> };
-    if (message.id !== undefined) answers.get(message.id)?.(message.result ?? {});
+    const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: unknown };
+    if (message.id !== undefined) answers.get(message.id)?.(message.error === undefined ? message.result ?? {} : { error: message.error });
   };
   let next = 0;
   return {
@@ -197,6 +197,28 @@ describe.skipIf(program === null)("a person taking an agent's tab of a server's 
       expect(((await read)["result"] as { value: unknown }).value).toBe("one two three");
       await Promise.all(typed);
     } finally {
+      await host.leave(person);
+      agent.close();
+    }
+  }, 60_000);
+
+  it("sends nothing an agent asked while the tab was held once its token was taken back meanwhile", async () => {
+    const agent = await rawAgent();
+    const person = {};
+    try {
+      const tab = (await agent.send("Target.createTarget", { url: `http://127.0.0.1:${site.port}/revoked` }))["targetId"] as string;
+      const session = (await agent.send("Target.attachToTarget", { targetId: tab, flatten: true }))["sessionId"] as string;
+      await agent.send("Runtime.evaluate", { expression: "new Promise((loaded) => document.readyState === 'complete' ? loaded() : addEventListener('load', () => loaded()))", awaitPromise: true }, session);
+      expect(await host.take(tab, person)).toBe(true);
+      const write = agent.send("Runtime.evaluate", { expression: "document.title = 'ran'" }, session);
+      // answered after the write was let in (the endpoint takes a connection's commands in order) and while it waits
+      await agent.send("Target.getTargets");
+      rmSync(join(root, "tokens", `${key}.token`));
+      await host.give(tab, person);
+      // run, it would have answered with its result
+      expect(await write).toHaveProperty("error");
+    } finally {
+      writeFileSync(join(root, "tokens", `${key}.token`), token, { mode: 0o600 });
       await host.leave(person);
       agent.close();
     }

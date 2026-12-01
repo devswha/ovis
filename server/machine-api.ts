@@ -539,9 +539,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (movePath || accountPc) headers.set("x-herdr-update", "1");
       if (accountRecords || accountPc) headers.set("x-herdr-machine", "1");
       const abort = new AbortController();
-      if (path === "fs/file") {
-        // a file (a video, say) streams through, with its ranges, never held here; it can
-        // play for longer than any request timeout
+      if (path === "fs/file" || /^browser\/results\/[A-Za-z0-9_-]{1,64}$/.test(path)) {
+        // a file (a video, say, or what an agent's tab downloaded, up to MAX_DOWNLOAD_BYTES) streams through, with its
+        // ranges, never held here; it can play for longer than any request timeout
         const range = request.headers.get("range");
         if (range) headers.set("range", range);
         try {

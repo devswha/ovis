@@ -46,11 +46,13 @@ const writeToken = (key: string, token: string, pane: string) => {
   writeFileSync(join(root, "tokens", `${key}.pane`), pane, { mode: 0o600 });
 };
 /** one browser-level command on a connection of its own, as any CDP client may send it: its error's message */
-async function raw(method: string): Promise<string> {
+/** `method`'s answer on a connection of its own, `before` sent ahead of it as they are */
+async function raw(method: string, before: string[] = []): Promise<string> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/${tokens.a}`);
   try {
     await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
     const answer = new Promise<{ error?: { message: string } }>((heard) => { socket.onmessage = (event) => heard(JSON.parse(String(event.data))); });
+    for (const text of before) socket.send(text);
     socket.send(JSON.stringify({ id: 1, method }));
     return (await answer).error?.message ?? "answered";
   } finally {
@@ -314,9 +316,15 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
     const a = await connect(tokens.a);
     try {
       for (const method of ["Browser.close", "Target.createBrowserContext", "Target.attachToBrowserTarget"]) expect(await raw(method)).toMatch(/not offered/);
+      // any JSON value parses: one that is no command is passed over, and the connection goes on
+      expect(await raw("Browser.getVersion", ["null", "5", "[]"])).toBe("answered");
       await expect(a.newContext()).rejects.toThrow();
       const context = a.contexts()[0]!;
-      while (context.pages().length < MAX_AGENT_TABS) await context.newPage();
+      // asked for all at once, as many as its share open and the rest are refused
+      const before = context.pages().length;
+      const asked = await Promise.allSettled(Array.from({ length: MAX_AGENT_TABS + 4 }, () => context.newPage()));
+      expect(asked.filter((each) => each.status === "fulfilled")).toHaveLength(MAX_AGENT_TABS - before);
+      for (const each of asked) if (each.status === "rejected") expect(String(each.reason)).toMatch(/most tabs/);
       await expect(context.newPage()).rejects.toThrow(/most tabs/);
       expect(host.started).toBe(true);
     } finally {

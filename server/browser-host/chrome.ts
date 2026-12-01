@@ -82,8 +82,10 @@ export class ChromePipe {
 
   private constructor(private child: ChildProcess, private input: Writable, output: Readable) {
     let buffered = "";
+    // a character may be split across two chunks
+    const decoder = new TextDecoder();
     output.on("data", (chunk: Buffer) => {
-      buffered += chunk.toString("utf8");
+      buffered += decoder.decode(chunk, { stream: true });
       for (let end = buffered.indexOf("\0"); end >= 0; end = buffered.indexOf("\0")) {
         const text = buffered.slice(0, end);
         buffered = buffered.slice(end + 1);
@@ -107,11 +109,14 @@ export class ChromePipe {
   /** starts the browser; rejects with what it said when it ends before answering */
   static async start(options: ChromeStart): Promise<ChromePipe> {
     const child = spawn(options.program, chromeArgs(options), { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
-    let stderr = "";
-    child.stderr!.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8"); });
-    const pipe = new ChromePipe(child, child.stdio[3] as Writable, child.stdio[4] as Readable);
-    const failed = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(startFailure(stderr, code)))));
+    // heard before anything else: a program that cannot run (gone since it was found) says so only here
     const spawnFailed = new Promise<never>((_, reject) => child.once("error", (error) => reject(new Error(`The browser did not start: ${error.message}`))));
+    const input = child.stdio[3] as Writable | null, output = child.stdio[4] as Readable | null;
+    if (input === null || output === null) return spawnFailed;
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8"); });
+    const pipe = new ChromePipe(child, input, output);
+    const failed = new Promise<never>((_, reject) => child.once("exit", (code) => reject(new Error(startFailure(stderr, code)))));
     await Promise.race([pipe.send("Browser.getVersion"), failed, spawnFailed]);
     return pipe;
   }

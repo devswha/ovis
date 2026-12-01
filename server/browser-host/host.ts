@@ -258,6 +258,14 @@ class Running {
   }
 
   /** a tab is a launch's: its connections are told, and attached where they asked to be */
+  /** tab creations, one at a time: each is held to the limits only once the one before it has its tab */
+  private creations: Promise<unknown> = Promise.resolve();
+  oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.creations.then(work);
+    this.creations = next.catch(() => {});
+    return next;
+  }
+
   async adopt(targetId: string, grant: string): Promise<void> {
     this.owners.set(targetId, grant);
     if (!this.targets.has(targetId)) {
@@ -474,7 +482,12 @@ class Client implements CdpSession {
   /** the sessions of frames and workers under this connection's pages: id -> tab */
   private childTabs = new Map<string, string>();
 
-  constructor(private running: () => Promise<Running>, readonly grant: AgentGrant, private send: CdpSend) {}
+  constructor(private running: () => Promise<Running>, readonly grant: AgentGrant, private send: CdpSend, private still: () => boolean) {}
+
+  /** a command that waited for a person to give the tab back goes on only while its launch's token is still there */
+  private mustStill(): void {
+    if (!this.still()) throw refused("This agent's token for the Ovis browser was taken back.");
+  }
 
   dispose(): void {
     void this.running().then((running) => {
@@ -586,15 +599,18 @@ class Client implements CdpSession {
         const url = typeof params["url"] === "string" && params["url"] !== "" ? params["url"] : "about:blank";
         if (params["browserContextId"] !== undefined) throw refused("The Ovis browser has one profile: open the tab without a browser context.");
         if (url !== "about:blank" && !decide(url, running.policy()).allowed) throw refused("That address is blocked or is not a web address.");
-        if (running.pagesOf(this.grant.grant).length >= MAX_AGENT_TABS || running.owners.size >= MAX_TABS) throw refused("You have the most tabs there may be: close one first.");
-        const { targetId } = await running.pipe.send("Target.createTarget", { url, ...(params["background"] === true ? { background: true } : {}) }) as { targetId: string };
-        await running.adopt(targetId, this.grant.grant);
-        return { targetId };
+        return running.oneAtATime(async () => {
+          if (running.pagesOf(this.grant.grant).length >= MAX_AGENT_TABS || running.owners.size >= MAX_TABS) throw refused("You have the most tabs there may be: close one first.");
+          const { targetId } = await running.pipe.send("Target.createTarget", { url, ...(params["background"] === true ? { background: true } : {}) }) as { targetId: string };
+          await running.adopt(targetId, this.grant.grant);
+          return { targetId };
+        });
       }
       case "Target.closeTarget":
         this.own(running, params["targetId"]);
         // nor is a tab a person holds closed under them
         await running.holds.free(params["targetId"] as string);
+        this.mustStill();
         return running.pipe.send("Target.closeTarget", { targetId: params["targetId"] });
       case "Browser.setDownloadBehavior":
         // the browser's own behaviour stays Ovis's; where this connection wants its downloads is remembered
@@ -625,6 +641,7 @@ class Client implements CdpSession {
       await running.holds.free(tab);
       // what the person sent before giving it back lands first
       await running.inputs.get(tab);
+      this.mustStill();
     }
     if (method === "Page.navigate" && params["url"] !== "about:blank" && !decide(String(params["url"]), running.policy()).allowed) {
       return { frameId: "", errorText: "net::ERR_BLOCKED_BY_CLIENT" };
@@ -911,7 +928,7 @@ export class ServerBrowser {
         const version = await (await this.ensure()).pipe.send("Browser.getVersion") as { product: string; userAgent: string; jsVersion: string };
         return { product: version.product, userAgent: version.userAgent, jsVersion: version.jsVersion };
       },
-      open: (grant: AgentGrant, send: CdpSend) => new Client(() => this.ensure(), grant, send),
+      open: (grant: AgentGrant, send: CdpSend) => new Client(() => this.ensure(), grant, send, () => existsSync(join(this.options.tokensDir, `${grant.grant}.token`))),
       pages: async (grant: AgentGrant): Promise<CdpPage[]> => (await this.ensure()).pagesOf(grant.grant).map((info) => ({ id: info.targetId, title: info.title, url: info.url })),
     };
   }

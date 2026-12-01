@@ -193,7 +193,11 @@ describe("the built-in browser as an agent's browser tool", () => {
     const omo = builtInBrowserFor("omo", "p3")!;
     expect(omo.url).toBe(ENDPOINT);
     expect(ownerOf(omo.tokenFile)).toBe("p3");
-    expect(withBrowserTool("omo", ["--x"], "linux", omo)).toEqual(["--x"]);
+    // its tool comes in an extension of the launch, there with the agent tools off too
+    const [flag, extension, ...rest] = withBrowserTool("omo", ["--x"], "linux", omo)!;
+    expect([flag, ...rest]).toEqual(["-e", "--x"]);
+    expect(readFileSync(extension!, "utf8")).toContain(`"ovis-browser":{"type":"stdio"`);
+    expect(readFileSync(extension!, "utf8")).toContain(ENDPOINT);
     expect(builtInBrowserFor("copilot", "p4")).toBeNull();
     expect(readdirSync(tokensDir).filter((name) => name.endsWith(".token"))).toEqual([omo.tokenFile.slice(tokensDir.length + 1)]);
   });

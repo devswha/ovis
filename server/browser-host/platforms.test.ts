@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { chromeProgram } from "./chrome.ts";
+import { ChromePipe, chromeProgram } from "./chrome.ts";
 import { processRows, treeMemory } from "./host.ts";
 
 /** where each system keeps Chrome or Edge, as a server finds the one its PC has (chrome.ts chromeProgram) */
@@ -25,6 +25,10 @@ describe("the Chrome or Edge a server finds on its PC", () => {
     expect(found("win32", env, [edge, chrome])).toBe(chrome);
     expect(found("win32", env, [edge, chrome, mine])).toBe(mine);
     expect(found("win32", {}, [edge])).toBeNull();
+  });
+
+  it("says the one it found cannot start when it is gone by then, and the server goes on", async () => {
+    await expect(ChromePipe.start({ program: "/no/such/chrome", profile: "/no/such/profile", proxyPort: 1 })).rejects.toThrow(/did not start/);
   });
 
   it("finds Linux's by the PATH the server was started with", () => {

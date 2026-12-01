@@ -312,13 +312,14 @@ export class CdpDoor {
   }
 
   private async message(entry: { ws: WsConnection; session: CdpSession }, text: string, still: () => boolean): Promise<void> {
-    let command: CdpCommand;
+    let command: CdpCommand | null;
     try {
-      command = JSON.parse(text) as CdpCommand;
+      command = JSON.parse(text) as CdpCommand | null;
     } catch {
       return;
     }
-    if (typeof command.id !== "number" || typeof command.method !== "string") return;
+    // any JSON value parses: `null` or a number is no command
+    if (typeof command !== "object" || command === null || typeof command.id !== "number" || typeof command.method !== "string") return;
     const reply = (body: object) => entry.ws.send(JSON.stringify({ id: command.id, ...(command.sessionId ? { sessionId: command.sessionId } : {}), ...body }));
     if (!still()) {
       reply({ error: { code: -32000, message: TAKEN_BACK } });
