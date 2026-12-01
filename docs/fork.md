@@ -1,6 +1,29 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `857ecf5260750bf95053948461526130636e4fe4`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `92bc6cd5a0174a218325b81a12146af20a56fcfc`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+
+## Upstream sync to 92bc6cd5a
+
+| Conflicts | Resolution |
+| --- | --- |
+| `THIRD_PARTY_NOTICES.md` | Keep the fork's voice orb attribution. Upstream removed the Orca-derived file and its notice in `92bc6cd5a`. |
+| `integrations/pi-ask.test.ts`, `server/agent-tools/drivers/pi-model.test.ts`, `server/agent-tools/drivers/pi-model.ts`, `server/agent-tools/drivers/terminal-model.ts` | Upstream's `79a31edc4` replaces the fork's plain Pi picker, including Pi's terminal redraw. It also checks for process replacement across requests and confirms changes that answer late or leave no choices. Keep upstream's Claude model error from `dcf89da16`. |
+| `server/core/status.ts` | Keep friend lookups and the moved pane's workspace for alerts. Move the built-in browser token with the pane and use upstream's shared task resolver. |
+| `server/dispatch.ts`, `server/machine-api.ts` | Register upstream's GJC tasks and side questions alongside Follow Omarchy and the fork's Pi voice and pull request proxy routes. |
+| `server/herdr-core/adapter.ts`, `server/herdr-core/machine-bridge.ts`, `server/herdr-core/snapshot.ts`, `shared/protocol.ts` | Keep hidden-workspace filtering, PC target and host, and fork pane labels alongside the core's status timestamps, PC logout warnings, browser launch environment and draft handling. |
+| `site/demo/transport.ts` | Keep the fork's pull request responses alongside the side question demo. |
+| `src/App.tsx`, `src/components/AgentSidebar.tsx`, `src/components/InboxList.tsx` | Keep hidden panes out of the normal lists and carry fork tree and fold metadata alongside logout warnings and core status times. |
+| `src/components/KeyBar.tsx`, `src/components/KeyBarEditor.tsx`, `src/lib/settings.ts` | Use upstream's movable Input line, Paste and Attach controls from `73c1c51eb`. Keep Super, saved chords and fork device migrations. New devices start on Lean. Legacy fork devices with no saved bar keep the old keys and gain the controls where their custom bar previously drew them. |
+| `src/lib/i18n.test.ts` | Check dictionary ownership for both the fork's inbox row menu and upstream's side questions. |
+
+Upstream's root lockfile is unchanged from the merge base. Bun validated the retained Notes resolutions offline against the merged manifest. An offline regeneration starting from upstream's lockfile could not resolve the uncached TipTap manifests.
+
+## Quick checks
+
+- `bun run generate:types --check`
+- `bun run generate:themes --check`
+- `bun run typecheck`
+- `bun run build`
 
 ## Upstream sync to 857ecf526
 

@@ -8,7 +8,7 @@ import type { AgentStatus } from "../../shared/protocol.ts";
 import { hiddenWords, inboxMachines } from "../fork/hidden/hiddenAgents.ts";
 import { heldOrder, INBOX_FILTERS, inboxEmpty, inboxFiltered, inboxKey, inboxOrder, inboxSearched, inboxSinceAt, inboxStatus, inboxWords, plainWords, type InboxFilter } from "../lib/agentInbox.ts";
 import { agentGroup, type AgentRow } from "../lib/agentRoster.ts";
-import { stateSince } from "../lib/agentStateSince.ts";
+import { reportedSince, stateSince } from "../lib/agentStateSince.ts";
 import { connectionWord as wordFor, type HeaderConnection } from "../lib/headerConnection.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { inboxAsks, inboxRowLine, inboxStateWord } from "../lib/inboxRow.ts";
@@ -199,7 +199,7 @@ export function InboxList({ ref, machines: roster, allMachines, activity, watchi
     const line = inboxRowLine({ online, group, words: wordsOf(row), place, failed }, t);
     return {
       key, machine, pane, online, status, group, title, topic, line, failed, mark: paneMark(entry) ?? "", kind, state, forkTree, forkFold,
-      asks: online && inboxAsks(group), since: online ? inboxSinceAt(group, summary, group === "blocked" ? stateSince(stamps, machine.id, pane.pane_id, pane.terminal_id, "blocked") : null) : null,
+      asks: online && inboxAsks(group), since: online ? reportedSince(pane, group) ?? inboxSinceAt(group, summary, group === "blocked" ? stateSince(stamps, machine.id, pane.pane_id, pane.terminal_id, "blocked") : null) : null,
     };
   });
   const timed = rows.some((row) => row.since !== null);

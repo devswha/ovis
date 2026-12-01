@@ -10,12 +10,14 @@ import { cmdQuote, plainPosixShell, powershellNativeArgs, SHELL_AGENTS, shellCom
 import { descendantProcesses, type ProcessRow, windowsProcessTable } from "../windows-processes.ts";
 import { jobProcessesBelow } from "../foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
-import { type HcConnection, HcError } from "./connection.ts";
+import { type HcConnection, HcError, HcReplyError } from "./connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "./layout-doc.ts";
 import { isCmdProcess, isHermesInstalledLauncher, paneSession } from "../agent-identity.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { HIDDEN_WORKSPACE_ID } from "../../shared/fork/pane.ts";
-import { agentInfoOf, agentOfStatus, agyPlanReview, type CoreHost, coreHost, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus, type HcTerminal, hcKeyName, HERDR_PROTOCOL, isRecord, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
+import { BROWSER_CDP_ENV } from "../../shared/browser-tools.ts";
+import { agentInfoOf, agentOfStatus, agyPlanReview, type CoreHost, coreHost, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus, type HcTerminal, hcKeyName, HERDR_PROTOCOL, isRecord, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, statusTimeSupported, TAB_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
 import { type CoreChange, coreModel, type SessionNote } from "./core-model.ts";
 import { EVENT_LINE_BYTES, openEventStream } from "./event-stream.ts";
 import { AdapterError } from "./errors.ts";
@@ -39,7 +41,8 @@ import type { HerdrWorkspaceWorktree } from "../../shared/protocol.ts";
  * - `pane.send_keys` as those keys' bytes in the same way, or hc's `terminal.keys` for a key that
  *   only hc can encode for the program's keyboard mode;
  * - `agent.prompt` as hc's `terminal.send` (paste and Enter, refused while the program is blocked, but for
- *   agy's plan review, whose input box takes the reply: snapshot.ts `agyPlanReview`);
+ *   agy's plan review, whose input box takes the reply: snapshot.ts `agyPlanReview`), refused as `input_draft`
+ *   once hc dropped a send it held past DRAFT_HOLD_MS for a draft typed in the terminal;
  * - `events.subscribe` from hc's own event stream: status changes per pane, and terminal and layout
  *   changes as herdr's lifecycle events.
  *
@@ -482,6 +485,13 @@ function herdrCode(error: HcError, missing: string): string {
     default: return error.kind;
   }
 }
+
+/**
+ * How long a prompt may wait in hc before hc is asked to drop it: past its wait for a program just started to
+ * settle (at most 5 s, input.rs `SETTLE_MAX`) and its pause for a person's typing (3 s, `quiet`), hc 0.1.20+
+ * holds a send only for a draft typed in the terminal and not sent, up to a minute after their last key (`draft_wait`).
+ */
+export const DRAFT_HOLD_MS = 10_000;
 
 /** How long git's facts for a pane's folder are kept: a snapshot is read on every change in the core. */
 const CHECKOUT_FACTS_MS = 5_000;
@@ -939,8 +949,17 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
         const door = socket !== undefined || tokenFile !== undefined;
         if (door && (platform === "win32" || typeof socket !== "string" || typeof tokenFile !== "string" || !isAbsolute(socket) || !isAbsolute(tokenFile)
           || /[\u0000-\u001f\u007f\\]/.test(socket + tokenFile))) throw new AdapterError("invalid_params", "invalid agent tool paths");
-        const line = door ? startLine(shell, "/usr/bin/env", [`OVIS_AGENT_SOCKET=${socket}`, `OVIS_AGENT_TOKEN_FILE=${tokenFile}`, run, ...agentArgs])
-          : startLine(shell, run, agentArgs);
+        // the built-in browser's endpoint and the file its token is in (shared/browser-tools.ts BROWSER_CDP_ENV): typed
+        // where the pane shows them, so the token itself never is
+        const browserUrl = params["ovis_browser_url"], browserTokenFile = params["ovis_browser_token_file"];
+        const browser = browserUrl !== undefined || browserTokenFile !== undefined;
+        if (browser && (platform === "win32" || typeof browserUrl !== "string" || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(browserUrl)
+          || typeof browserTokenFile !== "string" || !isAbsolute(browserTokenFile) || /[\u0000-\u001f\u007f\\]/.test(browserTokenFile))) throw new AdapterError("invalid_params", "invalid built-in browser endpoint");
+        const env = [
+          ...(door ? [`OVIS_AGENT_SOCKET=${socket}`, `OVIS_AGENT_TOKEN_FILE=${tokenFile}`] : []),
+          ...(browser ? [`${BROWSER_CDP_ENV.url}=${browserUrl}`, `${BROWSER_CDP_ENV.tokenFile}=${browserTokenFile}`] : []),
+        ];
+        const line = env.length > 0 ? startLine(shell, "/usr/bin/env", [...env, run, ...agentArgs]) : startLine(shell, run, agentArgs);
         // and a plain shell in front now: a program it runs, or one it `exec`ed (same pid, `exec bash -c …` too), would take the line
         if (!ready.pid || front?.pid !== ready.pid || startShellOf(frontArgv, platform) === null) throw new AdapterError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
         // on Windows the shell is in front whatever it runs: what it runs is below it
@@ -1021,7 +1040,19 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
         }
         if (!pane.agent) throw new AdapterError("agent_not_found", `no agent in pane ${paneId}`);
         const force = agyPlanReview(current.status);
-        await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000);
+        // past hc's quiet pause, a send it still holds waits for a draft typed in the terminal (hc 0.1.20+), which the
+        // person cannot send or clear from Ovis while this message holds the pane: hc is asked to drop it, and only
+        // its own `cancelled` says nothing was typed. A send it had begun typing answers as usual
+        const draftHeld = new AbortController();
+        const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
+        try {
+          await hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal);
+        } catch (error) {
+          if (error instanceof HcReplyError && error.kind === "cancelled") throw new AdapterError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
+          throw error;
+        } finally {
+          clearTimeout(asked);
+        }
       });
       return { type: "ok" };
     },
@@ -1333,8 +1364,9 @@ async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, requ
     const [event, type] = LIFECYCLE[change.type];
     if (structure) emit(event, { type, ...("terminal" in change && change.terminal ? { pane_id: change.terminal } : {}) });
   };
+  let timed = false;
   const tell = (change: Extract<CoreChange, { type: "status" }>) => {
-    if (!acp?.forPane(change.terminal) && statusPanes.has(change.terminal)) emit(STATUS_EVENT, { pane_id: change.terminal, agent_status: change.shown, agent: change.agent });
+    if (!acp?.forPane(change.terminal) && statusPanes.has(change.terminal)) emit(STATUS_EVENT, { pane_id: change.terminal, agent_status: change.shown, agent: change.agent, core_status_time: timed ? change.core_status_time : undefined });
   };
   const deliver = (changes: readonly CoreChange[]) => {
     for (const change of changes) {
@@ -1344,6 +1376,7 @@ async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, requ
   };
   const model = coreModel({ firstTurn, host, observeSeen, noteSession });
   try {
+    timed = statusTimeSupported((await hc.hello()).version);
     const { result, channel } = await openEventStream(hc, {
       event: (event) => { if (!ended) deliver(model.event(event)); },
       resync: end,

@@ -67,8 +67,11 @@ const IN_TERMINAL: Record<string, string> = {
   copilot: "Copilot lists its models only in a new session: pick one in its terminal with /model",
   claude: "Ovis types /model for Claude Code only where it runs agent tools: pick one in its terminal",
 };
+/** where Ovis runs agent tools but Claude Code gave it no models to pick from (claude-model.ts) */
+const CLAUDE_UNLISTED = "Ovis could not read Claude Code's models: pick one in its terminal with /model";
 export async function terminalModelReason(paneId: string): Promise<string | null> {
-  return IN_TERMINAL[(await paneGet(paneId)).agent ?? ""] ?? null;
+  const agent = (await paneGet(paneId)).agent ?? "";
+  return agent === "claude" && fapRunning() ? CLAUDE_UNLISTED : IN_TERMINAL[agent] ?? null;
 }
 
 /** The model controls of the TUI in terminal pane `paneId`, or null where its agent cannot be asked as data. */
@@ -81,7 +84,7 @@ export async function terminalModelControl(paneId: string): Promise<ModelControl
   if (socket !== null) return omoModelControl(socket);
   if (pane.agent !== "pi") return null;
   // found again before each call, as long as the pane still shows the same terminal running pi
-  return piModelControl(async () => {
+  return piModelControl(paneId, async () => {
     const now = await paneGet(paneId).catch(() => null);
     return now?.agent === "pi" && now.terminal_id === pane.terminal_id ? await piForegroundBridge(paneId) : null;
   });

@@ -70,6 +70,9 @@ export const SETUP_JA: Record<string, string> = {
   "Old record": "古い記録",
   "Install another agent ({count})": "別のエージェントをインストール ({count})",
   "A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.": "エージェントが操作できるブラウザです。Ovis がこのエージェントを起動するときに、バージョンを固定した MCP サーバーを追加します。そのブラウザは専用のプロフィールを使うため、あなたのログインは使われません。Ovis はそのブラウザを監視も制限もしません。次の起動から適用され、ターミナルから直接起動したエージェントは変わりません。",
+  "The agent drives tabs of its own in this app's built-in browser: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply, and its tabs keep cookies apart from yours. Applies from the next start; an agent started from a terminal is not changed.": "エージェントはこのアプリの内蔵ブラウザーで自分のタブを操作します。Ovis はそのタブにつないだ Playwright MCP を追加し、エージェント自身のブラウザツールもつなげるようにアドレスを渡します。ブロックしたサイトがそのまま適用され、エージェントのタブの Cookie は自分のタブとは別に保存されます。次回の起動から適用され、ターミナルから起動したエージェントは変わりません。",
+  "Running now with this browser: {count}": "このブラウザーを受け取って実行中: {count}",
+  "None running has it yet: start a new one from Ovis.": "まだ受け取ったエージェントはありません: Ovis から新しく起動してください。",
   "Other model…": "ほかのモデル…",
   "Let agents call other agents": "ほかのエージェントを呼び出す",
   "On this PC only. Only you can approve requests.": "この PC でのみ。承認はご自身で行います。",
@@ -85,4 +88,5 @@ export const SETUP_JA: Record<string, string> = {
   "On: pi runs each shell command without asking, here and in its terminal. Applies from the next start.": "オン: pi はシェルコマンドを確認せずに実行します(ここでも端末でも)。次の起動から適用されます。",
   "Move {name} up": "{name} を上へ移動",
   "Move {name} down": "{name} を下へ移動",
+  "Sign in to {agent} to see its models": "{agent} にサインインするとモデル一覧が表示されます",
 };

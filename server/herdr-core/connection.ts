@@ -12,6 +12,7 @@
  */
 
 import type { HcMethod, HcMethods } from "./hc-api.generated.ts";
+import { logoutWarning } from "../../shared/logout-warning.ts";
 
 export type HcStreamMethod = "terminal.attach" | "events.subscribe";
 
@@ -165,7 +166,7 @@ interface Line {
 }
 
 /** What the core answered hello with: what it can do is read from `methods` and `features`, never from `version`. */
-export interface HelloInfo { version: string; core: { id: string; name: string }; methods: string[]; features: string[] }
+export interface HelloInfo { version: string; core: { id: string; name: string }; methods: string[]; features: string[]; logoutWarning?: import("../../shared/protocol.ts").LogoutWarning }
 
 /** What an HcConnection may be told beyond its transport; without them it keeps its defaults. */
 export interface HcConnectionOptions {
@@ -197,8 +198,12 @@ export class HcConnection {
     return this.current().hello;
   }
 
-  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = this.timeoutMs): Promise<HcMethods[M]["result"]> {
-    return this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs);
+  /**
+   * `cancel`, once aborted, asks hc to drop the call (`$/cancelRequest`), whose answer is still awaited: hc's own
+   * `cancelled`, or the result of what it had begun (a send it was already typing). Aborted before it was sent, it is never sent.
+   */
+  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = this.timeoutMs, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> {
+    return this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, undefined, undefined, cancel);
   }
 
   async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers, timeoutMs = this.timeoutMs): Promise<{ result: HcMethods[M]["result"]; channel: Channel }> {
@@ -262,7 +267,7 @@ export class HcConnection {
     if (line) this.end(line, "closed", "the hc connection was closed");
   }
 
-  private async request<T>(method: string, params: Record<string, unknown>, timeoutMs: number, channel?: ChannelHandlers, given?: Line): Promise<T> {
+  private async request<T>(method: string, params: Record<string, unknown>, timeoutMs: number, channel?: ChannelHandlers, given?: Line, cancel?: AbortSignal): Promise<T> {
     const line = given ?? this.current();
     const id = this.nextId++;
     let sentAt = Number.POSITIVE_INFINITY;
@@ -279,9 +284,25 @@ export class HcConnection {
       if (line.heardAt < sentAt) this.end(line, "timeout", "hc stopped answering");
     }, timeoutMs);
     line.pending.set(id, { resolve: resolve as (result: unknown) => void, reject, timer, ...(channel ? { channel } : {}) });
+    const cancelAtHc = () => {
+      if (!line.dead && line.pending.has(id) && sentAt !== Number.POSITIVE_INFINITY) {
+        line.transport.write(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } })));
+      }
+    };
+    if (cancel) {
+      cancel.addEventListener("abort", cancelAtHc, { once: true });
+      const done = () => cancel.removeEventListener("abort", cancelAtHc);
+      void promise.then(done, done);
+    }
     void line.hello.then(() => {
       waitingHello = false;
       if (line.dead || !line.pending.has(id)) return;
+      if (cancel?.aborted) {
+        line.pending.delete(id);
+        clearTimeout(timer);
+        reject(new HcError("cancelled", `hc ${method} was cancelled before it was sent`));
+        return;
+      }
       sentAt = performance.now();
       line.transport.write(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id, method, params })));
     }).catch((error: unknown) => {
@@ -450,7 +471,7 @@ function parseReason(payload: Uint8Array): Record<string, unknown> | null {
 }
 
 export function parseHello(text: string): HelloInfo | string {
-  let message: { result?: { generation?: unknown; framed?: unknown; version?: unknown; core?: { id?: unknown; name?: unknown }; methods?: unknown; features?: unknown }; error?: { message?: unknown } };
+  let message: { result?: { generation?: unknown; framed?: unknown; version?: unknown; core?: { id?: unknown; name?: unknown }; methods?: unknown; features?: unknown; keeps_running_after_logout?: unknown; logout_linger_user?: unknown }; error?: { message?: unknown } };
   try {
     message = JSON.parse(text);
   } catch {
@@ -462,5 +483,6 @@ export function parseHello(text: string): HelloInfo | string {
   if (result.framed !== true) return "hc did not switch the connection to framed mode";
   if (typeof result.version !== "string" || typeof result.core?.id !== "string" || typeof result.core.name !== "string") return "hc's hello is missing its version or core";
   const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : []);
-  return { version: result.version, core: { id: result.core.id, name: result.core.name }, methods: strings(result.methods), features: strings(result.features) };
+  const warning = logoutWarning(result);
+  return { version: result.version, core: { id: result.core.id, name: result.core.name }, methods: strings(result.methods), features: strings(result.features), ...(warning ? { logoutWarning: warning } : {}) };
 }
