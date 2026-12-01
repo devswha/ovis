@@ -383,6 +383,9 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     const previous = turns.at(-1);
     const opens = woken && fromPlanner;
     if (previous?.role === "assistant" && !opens) {
+      for (const part of previous.parts) {
+        if (part.kind === "text" && part.phase === "final_answer") delete part.phase;
+      }
       previous.parts.push(...parts);
       if (!woken && (!idle || fromPlanner)) previous.end_ts = ts ?? undefined;
     } else {
@@ -451,6 +454,8 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     const parts: ConversationPart[] = [];
     const callParts: ToolPart[] = [];
     let malformedCall = false;
+    const completed = value.type === "PLANNER_RESPONSE"
+      && (!Array.isArray(value.tool_calls) || value.tool_calls.length === 0) && content.trim().length > 0;
     if (value.type === "GENERIC") {
       const images = agyMediaImages(value, line, value.step_index as number);
       if (!content && images.length === 0) continue;
@@ -460,7 +465,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
       if (content) trimOutput(part, content, path && step ? outputRef(path, step) : `agy:${hash(line)}`);
       parts.push(part);
     } else {
-      if (content) parts.push({ kind: "text", text: content });
+      if (content) parts.push({ kind: "text", text: content, ...(completed ? { phase: "final_answer" as const } : {}) });
       for (const call of Array.isArray(value.tool_calls) ? value.tool_calls : []) {
         const tool = record(call), input = record(tool.args);
         if (typeof tool.name !== "string") { malformedCall = true; continue; }
@@ -475,7 +480,7 @@ export function parseAgyTranscript(text: string, path?: string): ConversationTur
     }
     if (!parts.length) continue;
     if (value.type === "PLANNER_RESPONSE") {
-      idle = (!Array.isArray(value.tool_calls) || value.tool_calls.length === 0) && content.trim().length > 0;
+      idle = completed;
       if (callParts.length > 0 && !malformedCall) {
         pendingBatch = { plannerIndex: value.step_index as number, calls: callParts, generics: [] };
       }
