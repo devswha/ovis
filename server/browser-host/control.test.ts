@@ -45,7 +45,10 @@ beforeAll(async () => {
   } });
   host = new ServerBrowser({ dir: join(root, "browser"), tokensDir: join(root, "tokens"), program, enabled: () => true, rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
   await host.start();
-});
+  // the browser starts with the first agent that comes: once here, so no test's own connection waits out a cold start
+  // on a busy machine
+  expect((await fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`)).status).toBe(200);
+}, 120_000);
 
 afterAll(() => {
   if (program === null) return;
