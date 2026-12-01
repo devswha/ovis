@@ -524,7 +524,7 @@ export const TERMINAL_FONT_MAX = 22;
 export const TERMINAL_WHEEL_SPEED_MIN = 1;
 export const TERMINAL_WHEEL_SPEED_MAX = 10;
 
-export const CHAT_FONT_MIN = 11;
+export const CHAT_FONT_MIN = 9;
 export const HISTORY_PROMPTS = 10;
 
 export const CHAT_FONT_MAX = 24;

@@ -986,7 +986,9 @@ describe("telemetry settings snapshot", () => {
     expect(telemetrySettings({ ...snapshot, theme: null })).toBeNull();
     expect(telemetrySettings({ ...snapshot, terminalFontSize: 9 })).toBeNull();
     expect(telemetrySettings({ ...snapshot, terminalWheelSpeed: 2.5 })).toBeNull();
-    expect(telemetrySettings({ ...snapshot, chatFontSize: 10 })).toBeNull();
+    expect(telemetrySettings({ ...snapshot, chatFontSize: 8 })).toBeNull();
+    expect(telemetrySettings({ ...snapshot, chatFontSize: 9 })?.chatFontSize).toBe(9);
+    expect(telemetrySettings({ ...snapshot, chatFontSize: 10 })?.chatFontSize).toBe(10);
     expect(telemetrySettings({ ...snapshot, quickReplyCount: 13 })).toBeNull();
     expect(telemetrySettings({ ...snapshot, usageHiddenCount: 65 })).toBeNull();
     expect(telemetrySettings(Object.assign(Object.create({ inherited: true }), snapshot))).toBeNull();
@@ -1089,7 +1091,9 @@ describe("chat font size", () => {
     expect(chatFontSize(sanitizeSettings({ density: "compact" }))).toBe(13);
     expect(chatFontSize(sanitizeSettings({ density: "compact", chatFontSize: 17 }))).toBe(17);
     expect(sanitizeSettings({ chatFontSize: 99 }).chatFontSize).toBe(CHAT_FONT_MAX);
+    expect(CHAT_FONT_MIN).toBe(9);
     expect(sanitizeSettings({ chatFontSize: 2 }).chatFontSize).toBe(CHAT_FONT_MIN);
+    for (const size of [9, 10, 11, 24]) expect(sanitizeSettings({ chatFontSize: size }).chatFontSize).toBe(size);
     expect(sanitizeSettings({ chatFontSize: 15.6 }).chatFontSize).toBe(16);
     expect(sanitizeSettings({ chatFontSize: "18" }).chatFontSize).toBeNull();
     expect(sanitizeSettings({ terminalFontSize: 15 }).chatFontSize).toBeNull();

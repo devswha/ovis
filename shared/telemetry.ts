@@ -137,7 +137,7 @@ const TELEMETRY_SETTINGS_VALIDATORS = {
   terminalWheelSpeed: integerBetween(1, 10),
   paneClipboard: booleanValue,
   releasePaneAway: booleanValue,
-  chatFontSize: nullableIntegerBetween(11, 24),
+  chatFontSize: nullableIntegerBetween(9, 24),
   uiFontSize: nullableIntegerBetween(11, 20),
   chatWidth: oneOf(["narrow", "default", "wide", "full"]),
   enterSends: booleanValue,
