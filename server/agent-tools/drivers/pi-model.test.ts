@@ -105,6 +105,41 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
     expect(requests).toEqual(["GET", { pid: 840, model: "ollama/org/qwen:7b" }, { pid: 840, effort: "high" }]);
   });
 
+  it("reports what pi runs after a change that leaves nothing more to choose", async () => {
+    // the scope holds one model without reasoning, and pi runs another until the change
+    const scoped = STATE.models[1]!;
+    let state: PiBridgeModelState = { ...STATE, models: [scoped, STATE.models[0]!] };
+    const { socket } = bridge((request) => {
+      if (request.method === "POST") state = { ...STATE, models: [scoped], current: scoped.id, thinkingLevel: "off" };
+      return Response.json(request.method === "GET" ? state : { version: 2, pid: 840, ok: true, state });
+    });
+    const control = await read(piModelControl(target(socket)));
+
+    await control.change({ model: scoped.id });
+
+    expect(await control.read()).toEqual({ via: "pi", models: [{ id: scoped.id, label: scoped.label }], efforts: [], current: { model: scoped.id, effort: "off" } });
+    // with nothing to choose, the pill is display-only again
+    expect(await control.read()).toBeNull();
+  });
+
+  it("leaves a change pi has not answered in time to the read after it", async () => {
+    // pi set the model, and still awaits another extension's model_select hook before it answers
+    const hook = Promise.withResolvers<void>();
+    let state = STATE;
+    const { socket } = bridge(async (request) => {
+      if (request.method === "GET") return Response.json(state);
+      state = { ...STATE, current: "ollama/org/qwen:7b" };
+      await hook.promise;
+      return Response.json({ version: 2, pid: 840, ok: true, state });
+    });
+    const control = await read(piModelControl(target(socket), 50));
+
+    await control.change({ model: "ollama/org/qwen:7b" });
+
+    expect((await control.read())?.current).toEqual({ model: "ollama/org/qwen:7b", effort: "low" });
+    hook.resolve();
+  });
+
   it("words each refusal pi gives, and never reports a refused change as applied", async () => {
     let error = "no_login";
     const { socket } = changing(() => ({ version: 2, pid: 840, ok: false, error, message: "the provider config at /home/me/.pi/agent/auth.json" }));

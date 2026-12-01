@@ -28,8 +28,8 @@ const REFUSALS: Record<PiBridgeModelError, string> = {
   unsupported_effort: "pi's current model does not offer this thinking level",
 };
 
-/** The JSON the socket answered, or null: no answer in time, too long, or not JSON. */
-async function ask(socket: string, ms: number, init: RequestInit = {}): Promise<{ status: number; body: unknown } | null> {
+/** The JSON the socket answered; "late" when it gave none in time, null when it could not be asked or its answer was too long or not JSON. */
+async function ask(socket: string, ms: number, init: RequestInit = {}): Promise<{ status: number; body: unknown } | "late" | null> {
   try {
     const response = await fetch("http://localhost/v2/model", { ...init, unix: socket, signal: AbortSignal.timeout(ms) });
     const reader = response.body?.getReader();
@@ -41,8 +41,8 @@ async function ask(socket: string, ms: number, init: RequestInit = {}): Promise<
       chunks.push(chunk.value);
     }
     return { status: response.status, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof DOMException && error.name === "TimeoutError" ? "late" : null;
   }
 }
 
@@ -59,11 +59,12 @@ function modelState(body: unknown, pid: number): PiBridgeModelState | null {
   return { version: PI_BRIDGE_MODEL_VERSION, pid, models, current: text(body["current"]), thinkingLevel: text(body["thinkingLevel"]) };
 }
 
-function paneState(state: PiBridgeModelState): PaneModelState | null {
+/** The pane's lists, or null when pi leaves nothing to choose; the read that confirms a change reports what pi runs either way. */
+function paneState(state: PiBridgeModelState, confirming: boolean): PaneModelState | null {
   const levels = state.models.find((model) => model.id === state.current)?.levels ?? [];
   // a model without reasoning offers only "off"
   const efforts = levels.length > 1 ? levels.map((level) => ({ id: level, label: level })) : [];
-  if (state.models.length < 2 && efforts.length === 0) return null;
+  if (!confirming && state.models.length < 2 && efforts.length === 0) return null;
   return {
     via: "pi",
     models: state.models.map(({ id, label }) => ({ id, label })),
@@ -77,34 +78,40 @@ function paneState(state: PiBridgeModelState): PaneModelState | null {
  * foreground pi may have changed since. The first read that answers binds the control to that pi process: a change is
  * sent only to it, after its choices were read, and a pi that took its place reads as no control.
  */
-export function piModelControl(target: () => Promise<PiForegroundBridge | null>): ModelControl {
+export function piModelControl(target: () => Promise<PiForegroundBridge | null>, changeMs = CHANGE_MS): ModelControl {
   let bound: number | null = null;
+  let confirming = false;
   const front = async (): Promise<PiForegroundBridge | null> => {
     const pi = await target();
     return pi !== null && (bound === null || pi.pid === bound) ? pi : null;
   };
   return {
     read: async () => {
+      const confirm = confirming;
+      confirming = false;
       const pi = await front();
       if (pi === null) return null;
       const answer = await ask(pi.socket, READ_MS);
-      const state = answer?.status === 200 ? modelState(answer.body, pi.pid) : null;
+      const state = answer !== "late" && answer?.status === 200 ? modelState(answer.body, pi.pid) : null;
       if (state === null || !await pi.still()) return null;
       bound = pi.pid;
-      return paneState(state);
+      return paneState(state, confirm);
     },
     change: async (change: ModelChange) => {
       const pi = bound === null ? null : await front();
       // asked again right before the write: the request carries the pid, which the extension checks as well
       if (pi === null || !await pi.still()) throw new ModelChangeFailed("pi is no longer the one program in this pane");
       const request: PiBridgeModelChange = { pid: pi.pid, ...change };
-      const answer = await ask(pi.socket, CHANGE_MS, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+      const answer = await ask(pi.socket, changeMs, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+      // pi sets the model before it awaits other extensions' model_select hooks, and answers after them: the read
+      // that follows tells whether it took the change
+      if (answer === "late") { confirming = true; return; }
       if (answer === null) throw new ModelChangeFailed("pi did not answer the change; check its terminal");
       const reply = answer.body;
       if (!isObject(reply) || reply["version"] !== PI_BRIDGE_MODEL_VERSION || reply["pid"] !== pi.pid) {
         throw new ModelChangeFailed("pi did not answer the change; check its terminal");
       }
-      if (reply["ok"] === true && answer.status === 200) return;
+      if (reply["ok"] === true && answer.status === 200) { confirming = true; return; }
       const error = reply["error"] as PiBridgeModelError;
       throw new ModelChangeFailed(Object.hasOwn(REFUSALS, error) ? REFUSALS[error] : REFUSALS.invalid_request);
     },
