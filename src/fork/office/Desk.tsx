@@ -6,7 +6,7 @@ import { CHAIR, CONFETTI, PLATE, STEEL } from "./palette.ts";
 import { Pet, type Mood, type Species } from "./Pet.tsx";
 import { useLoop } from "./loop.ts";
 import { usePress, type PressActions } from "./press.ts";
-import { TalkRing } from "./talk.tsx";
+import { TalkRing, useSpokeDone } from "./talk.tsx";
 
 /** [x, y, w, h, color, corner radius, only the top corners rounded] */
 type Shape = readonly [number, number, number, number, string, number?, boolean?];
@@ -117,11 +117,11 @@ export function OfficeDesk({ plan, at, species, mood, done, plate, name, branch,
 /** a sub-agent at the front of its agent's desk: a tap opens it, a right click or a held finger its own menu */
 function InternSeat({ intern, online, height, left, top }: { intern: Intern; online: boolean; height: number; left: number; top: number }) {
   const press = usePress({ onMenu: intern.onMenu });
-  const t = useT(), speaking = useSpeaking(intern.key), label = intern.listening === true ? `${intern.label} · ${t("Listening")}` : speaking ? `${intern.label} · ${t("Speaking")}` : intern.label;
+  const t = useT(), speaking = useSpeaking(intern.key), spoke = useSpokeDone(intern.key, intern.mood === "happy"), label = intern.listening === true ? `${intern.label} · ${t("Listening")}` : speaking ? `${intern.label} · ${t("Speaking")}` : intern.label;
   return <button ref={press.ref} type="button" className={`fork-office-intern${press.lifted ? " is-lifted" : ""}${speaking ? " is-speaking" : ""}`} disabled={!online} aria-current={intern.selected ? "true" : undefined}
     aria-label={label} title={label} style={{ left, top }} onClick={intern.onSelect} {...press.handlers}>
     {intern.listening === true && <TalkRing />}
-    <Pet species={intern.species} mood={intern.mood} height={height} speaking={speaking} />
+    <Pet species={intern.species} mood={spoke ? "content" : intern.mood} height={height} speaking={speaking} />
     {intern.heard != null && <span className="fork-office-heard">{intern.heard}</span>}
   </button>;
 }

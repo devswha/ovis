@@ -21,7 +21,7 @@ import { moodOf, speciesOf } from "./Pet.tsx";
 import { OfficeBoard, OfficeRoom, type BoardPlace } from "./Room.tsx";
 import { lastViewedPane } from "../../lib/lastViewedPane.ts";
 import type { PressActions } from "./press.ts";
-import { TalkButton, TalkUnsent, TalkContext, useTalk, useTalkMode, type TalkTarget } from "./talk.tsx";
+import { TalkButton, TalkUnsent, TalkContext, useSpokeDone, useTalk, useTalkMode, type TalkTarget } from "./talk.tsx";
 import "./office.css";
 
 interface OfficeProps {
@@ -365,7 +365,7 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
   const group = groupOf(row);
   const name = title(row);
   const ago = entry.pane.changed_at === undefined || plan.cellW < 90 ? null : since(now - entry.pane.changed_at);
-  const speaks = useSpeaksReplies(keyOf(row)), speaking = useSpeaking(keyOf(row));
+  const speaks = useSpeaksReplies(keyOf(row)), speaking = useSpeaking(keyOf(row)), spoke = useSpokeDone(keyOf(row), online && group === "done");
   const talk = useTalk(), aim = (at: AgentRow): TalkTarget => ({ key: keyOf(at), machineId: at.machine.id, paneId: at.entry.pane.pane_id });
   const listening = talk?.listening === keyOf(row), heard = talk?.heard?.key === keyOf(row) ? talk.heard.text : null;
   const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t), listening ? t("Listening") : speaking ? t("Speaking") : speaks ? t("Speaks replies") : null].filter(Boolean);
@@ -376,7 +376,7 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
     listening: talk?.listening === keyOf(intern), heard: talk?.heard?.key === keyOf(intern) ? talk.heard.text : null,
     onMenu: (anchor, point) => onMenu(intern, anchor, point),
   }));
-  return <OfficeDesk plan={plan} at={at} species={speciesOf(entry.canonicalAgent ?? entry.pane.agent)} mood={moodOf(group)} done={online && group === "done"}
+  return <OfficeDesk plan={plan} at={at} species={speciesOf(entry.canonicalAgent ?? entry.pane.agent)} mood={moodOf(spoke ? "idle" : group)} done={online && group === "done" && !spoke}
     plate={selected ? "selected" : online && group === "blocked" ? "blocked" : "plain"} name={ago === null ? name : `${name} · ${ago}`} branch={branch} speaks={speaks} speaking={speaking} listening={listening} heard={heard}
     interns={pets} online={online} selected={selected} label={words.join(" · ")} tooltip={words.join("\n")}
     data={{ machine: machine.id, pane: entry.pane.pane_id, state: online ? group : undefined }} onSelect={talk === null ? () => onSelect(machine.id, entry.pane.pane_id) : () => talk.tap(aim(row))}

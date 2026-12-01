@@ -15,7 +15,7 @@ import { paneLifetimes } from "../../lib/paneLifetime.ts";
 import { useSettings } from "../../lib/settings.ts";
 import { useVoiceInput } from "../../lib/voice.ts";
 import { talkTo } from "../voice/speakReplies.tsx";
-import { speechBusy, stopSpeech, unlockSpeech } from "../voice/speech.ts";
+import { speechBusy, stopSpeech, unlockSpeech, useSpeaking } from "../voice/speech.ts";
 import { useLoop } from "./loop.ts";
 
 export interface TalkTarget { key: string; machineId: string; paneId: string }
@@ -49,6 +49,22 @@ const holdsInput = ({ machineId, paneId }: TalkTarget): boolean => {
 };
 
 const typing = (target: EventTarget | null): boolean => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName));
+
+/**
+ * Whether agent `key`, done, celebrates no more: in talk mode its reply is what it was done for, so once it has spoken
+ * it, it rests until it works again. Out of talk mode it celebrates as ever.
+ */
+export function useSpokeDone(key: string, done: boolean): boolean {
+  const talking = useTalk() !== null, speaking = useSpeaking(key);
+  const [spoke, setSpoke] = useState(false);
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && !speaking && done) setSpoke(true);
+    was.current = speaking;
+  }, [speaking]);
+  useEffect(() => { if (!done) setSpoke(false); }, [done]);
+  return talking && done && spoke;
+}
 
 /** `selected` is the desk the space bar talks to; `shown` whether the office shows its talk button at all; tests hand in their microphone. */
 export function useTalkMode(shown: boolean, selected: TalkTarget | null, useVoice: typeof useVoiceInput = useVoiceInput): Talk {
