@@ -46,9 +46,8 @@ import { textEditAllowed } from "./file-edit.ts";
 import { handleFileRequest } from "./file-routes.ts";
 import { handleMachineFileRequest } from "./herdr-core/machine-files.ts";
 import { paneContext } from "./pane-context.ts";
-import { refusedFirstWrite } from "./core/composer.ts";
 import { BACKGROUND_AGENT_PATH, handleBackgroundAgentRequest } from "./background-agent.ts";
-import { agentPrompt, paneGet, ping } from "./herdr/client.ts";
+import { agentPrompt, HerdrError, paneGet, ping } from "./herdr/client.ts";
 import { version } from "../package.json";
 import { RUNTIME_MOVE_PATH, RUNTIME_MOVE_ROUTE } from "./runtime-move.ts";
 import type { StopRefusal } from "./runtime-move-service.ts";
@@ -1124,7 +1123,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
         const handBack = personTypedInto(paneId);
         let wrote = false;
         await agentPrompt(paneId, text, undefined, () => (wrote = true)).catch((error: unknown) => {
-          if (!wrote || refusedFirstWrite(error)) handBack();
+          // nothing went, or herdr answered with a refusal: the prompt was not typed
+          if (!wrote || error instanceof HerdrError && error.fromReply) handBack();
           throw error;
         });
       },
