@@ -4,6 +4,7 @@
  * (no Python) that goes into the state directory then, with its model weights beside it (HF_HOME points there, so
  * removing the folder removes everything). It runs as `pocket-tts serve` on a loopback port while read aloud is in
  * use, so the model loads once, and is stopped after a quiet spell; requests take turns, sparing a small machine's CPU.
+ * Its audio is passed on as the engine makes it, so a browser plays a stretch's start while its end is being made.
  */
 
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -30,17 +31,9 @@ const ARCHIVES: Record<string, { triple: string; ext: string; sha256: string }> 
 
 /** What reading aloud needs from the engine; tests pass their own. */
 export interface SpeechEngine {
-  wav(text: string, voice: SpeechVoice): Promise<ArrayBuffer>;
+  /** A stretch as WAV, streamed as it is made: its header comes first, with placeholder sizes the browser does not read. */
+  stream(text: string, voice: SpeechVoice, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>;
   dispose(): Promise<void>;
-}
-
-/** The server streams its WAV with placeholder sizes (2 GB) in the header; write the real ones so any decoder accepts it. */
-export function sizedWav(wav: ArrayBuffer): ArrayBuffer {
-  if (wav.byteLength < 44) throw new Error("the speech engine answered with no audio");
-  const view = new DataView(wav);
-  view.setUint32(4, wav.byteLength - 8, true);
-  view.setUint32(40, wav.byteLength - 44, true);
-  return wav;
 }
 
 /** Downloads the pinned release into `<dir>/<release name>` once, checking its sha256, and returns the binary's path. */
@@ -109,13 +102,13 @@ async function startPocket(dir: string): Promise<SpeechEngine> {
     await Bun.sleep(500);
   }
   return {
-    wav: async (text, voice) => {
+    stream: async (text, voice, signal) => {
       const form = new FormData();
       form.set("text", text);
       form.set("voice_url", voice);
-      const response = await fetch(`${base}/tts`, { method: "POST", body: form });
-      if (!response.ok) throw new Error(`Pocket TTS answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
-      return sizedWav(await response.arrayBuffer());
+      const response = await fetch(`${base}/tts`, { method: "POST", body: form, signal });
+      if (!response.ok || !response.body) throw new Error(`Pocket TTS answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+      return response.body;
     },
     dispose: stop,
   };
@@ -143,19 +136,32 @@ export class SpeechService {
     this.cleanup = rm(join(options.stateDir, "speech"), { recursive: true, force: true }).catch(() => {});
   }
 
-  /** One stretch at a time: a second phone, or the next stretch, waits for the one being made. */
-  speak(text: string, voice: SpeechVoice, signal?: AbortSignal): Promise<ArrayBuffer> {
+  /**
+   * One stretch at a time: a second phone, or the next stretch, waits until the stream being made has ended, been
+   * read to its end or been dropped by its reader.
+   */
+  speak(text: string, voice: SpeechVoice, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    const { promise: ended, resolve: end } = Promise.withResolvers<void>();
     const turn = this.queue.then(async () => {
       signal?.throwIfAborted();
       if (this.idle) clearTimeout(this.idle);
       // a failed load is forgotten, so the next tap tries again
       const engine = this.engine ??= this.load().catch((error: unknown) => { this.engine = null; throw error; });
-      try { return await (await engine).wav(text, voice); }
       // an engine that failed (a stopped child) is dropped, so the next tap starts a fresh one
-      catch (error) { void this.unload(); throw error; }
-      finally { this.idle = setTimeout(() => void this.unload(), this.idleMs); this.idle.unref?.(); }
+      const failed = (error: unknown): never => { void this.unload(); throw error; };
+      const reader = await (await engine).stream(text, voice, signal).catch(failed).then((body) => body.getReader());
+      return new ReadableStream<Uint8Array>({
+        pull: async (controller) => {
+          try {
+            const { done, value } = await reader.read();
+            if (done) { controller.close(); end(); } else controller.enqueue(value);
+          } catch (error) { controller.error(error); end(); void this.unload(); }
+        },
+        cancel: async (reason) => { end(); await reader.cancel(reason).catch(() => {}); },
+      });
     });
-    this.queue = turn.catch(() => {});
+    turn.catch(() => end());
+    this.queue = ended.then(() => { this.idle = setTimeout(() => void this.unload(), this.idleMs); this.idle.unref?.(); });
     return turn;
   }
 
@@ -183,8 +189,8 @@ export async function handleSpeechRequest(request: Request, service: SpeechServi
     return jsonResponse({ error: { code: "invalid_request", message: `Send { text, voice }: text of 1-${SPEECH_MAX_CHARS} characters and a known voice` } }, 400);
   }
   try {
-    const wav = await service.speak(text, voice as SpeechVoice, request.signal);
-    return new Response(wav, { status: 200, headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
+    const audio = await service.speak(text, voice as SpeechVoice, request.signal);
+    return new Response(audio, { status: 200, headers: { "content-type": "audio/wav", "cache-control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

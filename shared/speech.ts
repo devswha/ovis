@@ -1,5 +1,5 @@
 /**
- * Read aloud: POST /api/speech `{ text, voice }` answers one stretch of an agent's reply as WAV, made by
+ * Read aloud: POST /api/speech `{ text, voice }` answers one stretch of an agent's reply as WAV streamed as it is made, by
  * Kyutai's Pocket TTS on the server (server/speech.ts). The browser splits a reply into stretches and asks for the next
  * while the last one plays (src/lib/speech.ts).
  */

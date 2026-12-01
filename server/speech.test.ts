@@ -5,35 +5,50 @@ import { join } from "node:path";
 
 import { speechChunks, speechText } from "../src/lib/speech.ts";
 import { createServer } from "./index.ts";
-import { engineEnv, handleSpeechRequest, sizedWav, SpeechService, type SpeechEngine } from "./speech.ts";
+import { engineEnv, handleSpeechRequest, SpeechService, type SpeechEngine } from "./speech.ts";
 
+const streamOf = (...parts: string[]) => new ReadableStream<Uint8Array>({
+  start(controller) { for (const part of parts) controller.enqueue(new TextEncoder().encode(part)); controller.close(); },
+});
 const post = (body: unknown) => new Request("http://ovis/api/speech", { method: "POST", body: JSON.stringify(body) });
 
 describe("read aloud", () => {
-  test("nothing loads until a reply is read, requests take turns, and a failed load is tried again", async () => {
+  test("nothing loads until a reply is read, a stretch streams as it is made, the next waits for its end, and a failed load is tried again", async () => {
     const order: string[] = [];
     let loads = 0;
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    const more = Promise.withResolvers<void>();
     const engine: SpeechEngine = {
-      wav: async (text) => {
+      stream: async (text) => {
         order.push(`start ${text}`);
-        if (text === "One.") { started.resolve(); await finish.promise; }
-        order.push(`end ${text}`);
-        return new TextEncoder().encode(text).buffer;
+        const encoder = new TextEncoder();
+        // "One." sends its first half, then holds its second until the test lets it
+        return new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode(text.slice(0, 2)));
+            if (text === "One.") await more.promise;
+            controller.enqueue(encoder.encode(text.slice(2)));
+            order.push(`end ${text}`);
+            controller.close();
+          },
+        });
       },
       dispose: async () => {},
     };
     const service = new SpeechService({ stateDir: "/nonexistent", load: async () => { loads += 1; if (loads === 1) throw new Error("offline"); return engine; } });
     expect(loads).toBe(0);
     expect((await handleSpeechRequest(post({ text: "Hi.", voice: "alba" }), service)).status).toBe(500);
-    const first = handleSpeechRequest(post({ text: "One.", voice: "alba" }), service);
-    await started.promise;
+    const first = await handleSpeechRequest(post({ text: "One.", voice: "alba" }), service);
+    expect([first.status, first.headers.get("content-type")]).toEqual([200, "audio/wav"]);
+    const reader = first.body!.getReader();
+    // its start arrives before the rest is made
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("On");
     const second = handleSpeechRequest(post({ text: "Two.", voice: "michael" }), service);
-    finish.resolve();
-    const [a, b] = await Promise.all([first, second]);
-    expect([a.status, b.status, a.headers.get("content-type")]).toEqual([200, 200, "audio/wav"]);
-    expect(await a.text()).toBe("One.");
+    expect(order).toEqual(["start One."]);
+    more.resolve();
+    let rest = "";
+    for (let part = await reader.read(); !part.done; part = await reader.read()) rest += new TextDecoder().decode(part.value);
+    expect(rest).toBe("e.");
+    expect(await (await second).text()).toBe("Two.");
     expect(order).toEqual(["start One.", "end One.", "start Two.", "end Two."]);
     expect(loads).toBe(2);
     for (const body of [{ text: "", voice: "alba" }, { text: "Hi.", voice: "jarvis" }, { text: "x".repeat(1001), voice: "alba" }]) {
@@ -41,14 +56,19 @@ describe("read aloud", () => {
     }
   });
 
-  test("the engine's streamed WAV, sized 2 GB in its header, gets its real sizes", () => {
-    const wav = new ArrayBuffer(44 + 100);
-    const view = new DataView(wav);
-    view.setUint32(4, 2_000_000_036, true);
-    view.setUint32(40, 2_000_000_000, true);
-    sizedWav(wav);
-    expect([view.getUint32(4, true), view.getUint32(40, true)]).toEqual([136, 100]);
-    expect(() => sizedWav(new ArrayBuffer(10))).toThrow("no audio");
+  test("a stretch its reader drops lets the next one start", async () => {
+    const started: string[] = [];
+    const engine: SpeechEngine = {
+      stream: async (text) => { started.push(text); return new ReadableStream<Uint8Array>({ pull: () => new Promise(() => {}) }); },
+      dispose: async () => {},
+    };
+    const service = new SpeechService({ stateDir: "/nonexistent", load: async () => engine });
+    const first = await service.speak("One.", "alba");
+    const second = service.speak("Two.", "alba");
+    expect(started).toEqual(["One."]);
+    await first.cancel();
+    await second;
+    expect(started).toEqual(["One.", "Two."]);
   });
 
   test("the engine's model files stay in its folder even when the server inherits another Hugging Face cache", () => {
@@ -60,11 +80,11 @@ describe("read aloud", () => {
   test("stopping the server stops a running engine, which a SIGTERM would not", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "ovis-speech-stop-"));
     let disposed = 0;
-    const engine: SpeechEngine = { wav: async () => new ArrayBuffer(44), dispose: async () => { disposed += 1; } };
+    const engine: SpeechEngine = { stream: async () => streamOf("RIFF"), dispose: async () => { disposed += 1; } };
     const speech = new SpeechService({ stateDir, load: async () => engine });
     const server = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "t", machines: false, sidecar: false, tailscaleOwner: null, speech });
     try {
-      await speech.speak("Hi.", "alba");
+      await (await speech.speak("Hi.", "alba")).cancel();
       expect(disposed).toBe(0);
     } finally { await server.stop(); rmSync(stateDir, { recursive: true, force: true }); }
     expect(disposed).toBe(1);

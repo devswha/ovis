@@ -18,6 +18,7 @@ import { seatRows } from "./Office.tsx";
 import { OfficeBoard } from "./Room.tsx";
 import { HORIZON, OFFICE_HEIGHT } from "./layout.ts";
 import { dropSpeech, queueSpeech, stopSpeech, toggleSpeechPause } from "../voice/speech.ts";
+import { fakeBuffer, silentWav } from "../voice/speech.fixture.ts";
 
 const machines: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
 let page: Page;
@@ -151,7 +152,8 @@ describe("an agent reading its reply aloud", () => {
     destination = {};
     async resume() { this.state = "running"; }
     async suspend() { this.state = "suspended"; }
-    async decodeAudioData() { return { duration: 1 }; }
+    sampleRate = 24_000;
+    createBuffer(channels: number, frames: number, rate: number) { return fakeBuffer(channels, frames, rate); }
     createBufferSource() { return { onended: null, connect() {}, start() {}, stop() {} }; }
   }
   const realFetch = globalThis.fetch, realContext = (globalThis as { AudioContext?: unknown }).AudioContext;
@@ -159,7 +161,7 @@ describe("an agent reading its reply aloud", () => {
     Object.assign(globalThis, { AudioContext: FakeAudioContext });
     // the server answers when the test lets it: until then the reply is loading
     const answered = new Promise<void>((resolve) => { answer = resolve; });
-    globalThis.fetch = Object.assign(async () => { await answered; return new Response(new ArrayBuffer(8)); }, { preconnect: realFetch.preconnect });
+    globalThis.fetch = Object.assign(async () => { await answered; return new Response(silentWav()); }, { preconnect: realFetch.preconnect });
   });
   afterEach(async () => {
     await act(async () => { stopSpeech(); });
