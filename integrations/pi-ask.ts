@@ -35,7 +35,12 @@ export interface PiSessionContext {
   model?: unknown;
   scopedModels?: readonly unknown[];
   modelRegistry?: { find(provider: string, modelId: string): unknown };
+  /** pi's UI (ExtensionUIContext); interactive pi builds a factory widget with its TUI, RPC pi ignores one */
+  ui?: { setWidget?(key: string, content: PiWidgetFactory | undefined, options?: { placement?: "aboveEditor" | "belowEditor" }): void };
 }
+
+/** pi-tui's TUI and Component, as far as the bridge uses them */
+export type PiWidgetFactory = (tui: { requestRender(): void }, theme: unknown) => { render(width: number): string[]; invalidate(): void };
 
 export interface PiExtensionAPI {
   events: PiEventBus;
@@ -75,6 +80,7 @@ export interface PiAskBridge {
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
+const RENDER_WIDGET = "herdr-web-ui-render";
 
 /** pi's own rule (config.js getAgentDir, utils/paths.js normalizePath): PI_CODING_AGENT_DIR with `~` and file: URLs expanded, else ~/.pi/agent. */
 export function piAgentDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
@@ -136,6 +142,7 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
   const submitTimeoutMs = options.submitTimeoutMs ?? PI_ASK_SUBMIT_TIMEOUT_MS;
   const flows = new Map<string, PiAskFlow>();
   let context: PiSessionContext | undefined;
+  let repaint: (() => void) | undefined;
   let server: Server | null = null;
 
   events.on(PI_ASK_EVENTS.started, (data) => {
@@ -226,6 +233,7 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
       if (!levels.includes(effort as string)) return refuse(200, "unsupported_effort");
       host.setThinkingLevel(effort as string);
     }
+    repaint?.();
     return { status: 200, reply: { version: PI_BRIDGE_MODEL_VERSION, pid, ok: true, state: (await modelState(host)).state } };
   };
 
@@ -304,6 +312,17 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
     }
   };
 
+  /** pi does not repaint after an extension sets its model or level (its footer shows the change on its next render),
+   * and only a widget factory is handed its TUI: an empty one, below the editor where it adds no spacer. */
+  const holdRenderer = (session: PiSessionContext): void => {
+    try {
+      session.ui?.setWidget?.(RENDER_WIDGET, (tui) => {
+        repaint = () => tui.requestRender();
+        return { render: () => [], invalidate: () => {} };
+      }, { placement: "belowEditor" });
+    } catch {}
+  };
+
   const removeSocket = (): void => {
     if (isSocket(socketPath)) {
       try { unlinkSync(socketPath); } catch {}
@@ -313,6 +332,8 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
   const start = async (next: PiSessionContext): Promise<void> => {
     if (next?.hasUI !== true) return;
     context = next;
+    repaint = undefined;
+    holdRenderer(next);
     if (server !== null || platform === "win32" || Buffer.byteLength(socketPath) > PI_ASK_SOCKET_PATH_MAX) return;
     const directory = dirname(socketPath);
     try {
@@ -339,6 +360,7 @@ export function createPiAskBridge(options: PiAskBridgeOptions): PiAskBridge {
     const closing = server;
     server = null;
     context = undefined;
+    repaint = undefined;
     flows.clear();
     if (closing === null) return;
     await new Promise<void>((done) => closing.close(() => done()));

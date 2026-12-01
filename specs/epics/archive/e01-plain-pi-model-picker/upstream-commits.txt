@@ -1,0 +1,7 @@
+# e01s01's upstream-ready commits, oldest first: verify-release.sh upstream replays exactly these on upstream/main.
+943dd5d7466f0145b24016c27a48ca33dae83c5d feat(pi): drive a plain pi's model from the composer pill
+df88e943140af3d15d1d8e59cdc19230f69d644c docs(pi): explain the plain pi model pill and test its install
+00bcf39d8cd1a61b4234d7bd35eae6aaa4123b9f test(pi): use no key-shaped string in the refusal fixture
+fe69bc11788c572fca607f113b6827317057998f fix(composer): name a plain pi's model as its conversation does
+6778c670289bfd79047c209911fdaad563ffdd82 fix(pi): change only the pi whose models were read, and keep them all
+5b233066a7fedaca2713dfa1fb5ca7dada993c58 fix(pi): repaint pi after the bridge changes its model or level
