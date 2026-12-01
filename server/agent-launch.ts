@@ -299,7 +299,7 @@ export function builtInBrowserFor(kind: string, paneId: string | null): BrowserG
  */
 export function builtInBrowserForStart(kind: string, paneId: string | null, platform: string): BrowserGrant | null {
   if (platform !== "win32") return builtInBrowserFor(kind, paneId);
-  if (browserTools !== null && browserToolChoices(browserTools.read())[kind] === BUILT_IN_BROWSER_TOOL) console.warn(`browser tool: the built-in browser is not added to ${kind}: an agent Ovis starts on Windows cannot be given it yet`);
+  if (browserTools !== null && isBrowserToolAgent(kind) && browserToolChoices(browserTools.read())[kind] === BUILT_IN_BROWSER_TOOL) console.warn(`browser tool: the built-in browser is not added to ${kind}: an agent Ovis starts on Windows cannot be given it yet`);
   return null;
 }
 
