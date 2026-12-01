@@ -584,9 +584,10 @@ export class BrowserTabs {
   /**
    * Whether an address the policy allowed reaches an Ovis server after all: at any port on one of this PC's own
    * addresses (`tailscale serve` or a proxy may front the server on any port of them), or at a name that resolves,
-   * in the profile's own resolver, to one of those or to an Ovis server of the policy. A loopback name was decided
-   * by the policy, and a dev server is reached under it. A name this PC cannot resolve is let through: the browser
-   * cannot resolve it either, so it reaches no address of this PC except through a proxy, which sees no loopback.
+   * in the profile's own resolver, to one of those or to an Ovis server of the policy; and at an address, or a name
+   * resolving to one, where an Ovis server of the policy saved by its name resolves now (`namedOvis`). A loopback name
+   * was decided by the policy, and a dev server is reached under it. A name this PC cannot resolve is let through: the
+   * browser cannot resolve it either, so it reaches no address of this PC except through a proxy, which sees no loopback.
    */
   private async reachesOvis(partition: Session, address: string): Promise<boolean> {
     let url: URL;
@@ -598,19 +599,34 @@ export class BrowserTabs {
     if (url.protocol === "blob:" || url.protocol === "filesystem:") return false;
     const host = canonicalHost(url.hostname);
     if (this.ownAddresses().includes(host)) return true;
-    if (host === "" || machineHost(host) === "localhost" || isIP(host.replace(/^\[|\]$/g, "")) !== 0) return false;
     const port = urlPort(url);
+    if (isIP(host.replace(/^\[|\]$/g, "")) !== 0) return await this.namedOvis(partition, [host], port);
+    if (host === "" || machineHost(host) === "localhost") return false;
+    let resolved: string[];
     try {
-      const { endpoints } = await partition.resolveHost(host);
-      // read once the answer is in: an interface may have come up while the name resolved
-      const own = new Set(this.ownAddresses());
-      return endpoints.some(({ address: resolved }) => {
-        const form = hostForm(resolved);
-        return own.has(form) || ovisAt(form, port, this.policy);
-      });
+      resolved = (await partition.resolveHost(host)).endpoints.map(({ address: each }) => hostForm(each));
     } catch {
       return false;
     }
+    // read once the answer is in: an interface may have come up while the name resolved
+    const own = new Set(this.ownAddresses());
+    return resolved.some((form) => own.has(form) || ovisAt(form, port, this.policy)) || await this.namedOvis(partition, resolved, port);
+  }
+
+  /**
+   * Whether one of `addresses` (in the host form the policy compares) at `port` is where an Ovis server of the policy
+   * saved by its name (a PC added by its tailnet name) resolves now, in the profile's own resolver. As the server's own
+   * browser decides it (server/browser-host/proxy.ts); a saved name that does not resolve now is reached by no address.
+   */
+  private async namedOvis(partition: Session, addresses: readonly string[], port: number): Promise<boolean> {
+    const wanted = new Set(addresses);
+    for (const server of this.policy.ovis) {
+      const name = canonicalHost(server.host);
+      if (server.port !== port || machineHost(name) === "localhost" || isIP(name.replace(/^\[|\]$/g, "")) !== 0) continue;
+      const at = await partition.resolveHost(name).then(({ endpoints }) => endpoints.map(({ address }) => hostForm(address)), () => []);
+      if (at.some((each) => wanted.has(each))) return true;
+    }
+    return false;
   }
 
   tell(): void {
