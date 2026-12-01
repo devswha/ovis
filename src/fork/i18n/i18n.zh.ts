@@ -8,6 +8,7 @@ import { GITHUB_I18N } from "../github/githubI18n.ts";
 import { NOTES_I18N } from "../notes/notesI18n.ts";
 
 export const FORK_ZH: Record<string, string> = {
+  "Closed": "已关闭",
   ...FORK_FEATURE_I18N.zh,
   ...GITHUB_I18N.zh,
   ...NOTES_I18N.zh,

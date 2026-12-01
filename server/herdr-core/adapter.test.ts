@@ -1588,15 +1588,21 @@ describe("herdr-core adapter, new and closed terminals", () => {
   });
 
   it("starts a new tab in the app's space, where that space's first pane works, and one in Other terminals on its own", async () => {
-    const { socket, runs } = await living([terminal("t1", { cwd: "/repo/api" })]);
+    const { socket, runs } = await living([terminal("t1", { cwd: tmpdir() })]);
     const tab = await tabCreate({ workspaceId: "s1", label: "logs" }, socket);
-    expect(runs[0]).toMatchObject({ keep: true, cwd: "/repo/api" });
+    expect(runs[0]).toMatchObject({ keep: true, cwd: tmpdir() });
     expect(runs[0]!["labels"]).toMatchObject({ "herdr.space": "s1", "ovis.tab": "logs" });
     expect(tab.tab).toMatchObject({ workspace_id: "s1", label: "logs" });
     expect(tab.root_pane.pane_id).toBe("t2");
     await tabCreate({ workspaceId: "hc-other" }, socket);
-    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0" });
+    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0", "ovis.owner": "user" });
     await expect(tabCreate({ workspaceId: "nope" }, socket)).rejects.toMatchObject({ code: "workspace_not_found" });
+  });
+
+  it("starts a new tab at this PC's home when the folder the space's first pane worked in is gone", async () => {
+    const { socket, runs } = await living([terminal("t1", { cwd: "/nonexistent/removed-worktree" })]);
+    await tabCreate({ workspaceId: "s1" }, socket);
+    expect(runs[0]!["cwd"]).toBe(homedir());
   });
 
   it("closes a pane, a tab or a workspace by ending each of its terminals and removing its record", async () => {
@@ -1686,6 +1692,17 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "codex-1", kind: "codex", paneId: "t1", program: "launch" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
   });
 
+  it("types the agent's own file in place of its name with its args, as an alias the quoted name would not expand to (#3727)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["-zsh"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "node", argv: ["node", "/Users/me/.claude/local/node_modules/.bin/claude"] } : shell }),
+    });
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", args: ["--model", "m"], agentProgram: "/Users/me/.claude/local/claude" }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/Users/me/.claude/local/claude' '--model' 'm'\r");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1", agentProgram: "claude" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+  });
+
   it("counts an agent run through its interpreter as started, and a shell's command-not-found handler as a failed start", async () => {
     const shell = { pid: 10, name: "bash" };
     const sequence = (after: { pid: number; name: string; argv?: string[] }[]) => {
@@ -1703,6 +1720,27 @@ describe("herdr-core adapter, agents", () => {
     const failed = await posix([missing.record], { "terminal.get": missing.get });
     missing.holder.cores = failed.cores;
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+  });
+
+  it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
+    const loading = [{ pid: 12, name: "conda", argv: ["/opt/miniconda3/bin/conda", "shell.zsh", "hook"] }, shell, { pid: 13, name: "git", argv: ["git", "-C", "/Users/me/src/claude-tools", "status"] }, shell];
+    const after = [...loading, { pid: 14, name: "claude" }];
+    let seen = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? after[Math.min(seen++, after.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+    expect(seen).toBe(after.length);
+    // a handler that names the command inside one argument still ends the start at once
+    const handler = [{ pid: 12, name: "zsh", argv: ["/usr/local/bin/notfound", "zsh: command not found: amp"] }, shell];
+    let looks = 0;
+    const missing = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: missing.cores[0]?.typed.length ? handler[Math.min(looks++, handler.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, missing.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(looks).toBe(2);
   });
 
   it("confirms installer-launched Hermes on macOS even when hc names the process Python", async () => {
@@ -2150,8 +2188,57 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect(await splitRun("/nonexistent/only-on-lab", "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
   });
 
-  it("splits a pane that reports no folder into a shell given none", async () => {
-    expect(await splitRun("")).not.toHaveProperty("cwd");
+  const tabRun = async (folder: string, given: { cwd?: string } = {}, machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`, { cwd: folder, labels: { "herdr.space": "S", "herdr.tab": "T" } })];
+    const { socket } = await setup(terminals, {
+      ...documents().handlers,
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("tab.create", { workspace_id: "S", ...given }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a new tab in the folder its caller gives, also when the space's first pane's folder is gone", async () => {
+    expect((await tabRun("/nonexistent/removed-worktree", { cwd: "/nonexistent/given" }))["cwd"]).toBe("/nonexistent/given");
+  });
+
+  it("starts a new tab on another machine in its first pane's folder, which this PC's disk does not hold", async () => {
+    expect(await tabRun("/nonexistent/only-on-lab", {}, "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
+  });
+
+  it("splits a pane that reports no folder into a shell at this PC's home, not where the server runs", async () => {
+    expect((await splitRun(""))["cwd"]).toBe(homedir());
+  });
+
+  const workspaceRun = async (machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`)];
+    const { socket } = await setup(terminals, {
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("workspace.create", { label: "web" }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a workspace given no folder at this PC's home, not where the server runs", async () => {
+    expect((await workspaceRun())["cwd"]).toBe(homedir());
+  });
+
+  it("starts a workspace given no folder on another machine where its core starts it", async () => {
+    expect(await workspaceRun("lab")).not.toHaveProperty("cwd");
   });
 
   it("writes again at the new version when another writer came first, once", async () => {

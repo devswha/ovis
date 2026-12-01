@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { X509Certificate } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { get as httpsGet } from "node:https";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -153,11 +155,23 @@ describe("the LAN HTTPS listener", () => {
       const listener = app.lanHttps;
       if (listener === null) throw new Error("expected the LAN HTTPS listener");
       const ca = readFileSync(join(stateDir, "lan-https", "cert.pem"), "utf8");
-      const access = (authorization?: string) => fetch(`https://${address}:${listener.port}/api/access`, { tls: { ca }, headers: authorization ? { authorization } : {} });
-      expect((await access()).status).toBe(401);
+      // Use a direct TLS connection from the chosen LAN interface so the listener checks that peer.
+      const access = async (authorization?: string) => {
+        const response = await new Promise<IncomingMessage>((resolve, reject) => {
+          httpsGet(`https://${address}:${listener.port}/api/access`, {
+            agent: false, localAddress: address, ca, headers: authorization ? { authorization } : {},
+          }, resolve).once("error", reject);
+        });
+        response.setEncoding("utf8");
+        let body = "";
+        for await (const chunk of response) body += chunk;
+        return { status: response.statusCode, body };
+      };
+      const denied = await access();
+      expect(denied.status, denied.body).toBe(401);
       const answer = await access("Bearer the-token");
-      expect(answer.status).toBe(200);
-      expect(((await answer.json()) as { port: number }).port).toBe(app.port);
+      expect(answer.status, answer.body).toBe(200);
+      expect((JSON.parse(answer.body) as { port: number }).port).toBe(app.port);
     } finally {
       app.stop();
     }

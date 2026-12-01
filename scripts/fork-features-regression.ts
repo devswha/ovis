@@ -54,7 +54,9 @@ const openMenu = async (page: Page) => {
 };
 
 async function checkReadAloud(page: Page) {
-  await page.getByRole("button", { name: "Read aloud", exact: true }).first().click();
+  const reply = page.locator(".chat-turn-agent").filter({ has: page.getByRole("button", { name: "Read aloud", exact: true }) }).first();
+  await reply.locator(".markdown > p").first().tap();
+  await reply.getByRole("button", { name: "Read aloud", exact: true }).tap();
   await page.getByRole("button", { name: "Pause reading", exact: true }).waitFor();
   const speech = (await requests(page)).filter((request) => request.path === "/api/speech");
   assert.ok(speech.length > 0);

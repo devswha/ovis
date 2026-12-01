@@ -100,11 +100,14 @@ describe("fork settings compatibility", () => {
     records.set("ovis:settings", JSON.stringify({ contextCircle: false, phoneTabs: "header", squareCorners: false }));
     records.set(PHONE_TABS_STORAGE_KEY, JSON.stringify("row"));
     const settings = loadSettings();
-    expect(settings).toMatchObject({ phoneTabs: "row", squareCorners: false, moreViewToggle: true });
+    expect(settings).toMatchObject({ phoneTabs: "row", contextCircle: false, squareCorners: false, moreViewToggle: true });
+    expect(saveSettings(settings)).toBe(true);
+    records.set("ovis:settings", JSON.stringify({ language: "en" }));
+    expect(loadSettings().contextCircle).toBe(false);
     expect(saveSettings(settings)).toBe(true);
     expect(loadSettings()).toEqual(settings);
     expect(saveSettings(DEFAULT_SETTINGS)).toBe(true);
-    expect(loadSettings()).toMatchObject({ phoneTabs: "row", squareCorners: false, moreViewToggle: false });
+    expect(loadSettings()).toMatchObject({ phoneTabs: "row", contextCircle: true, squareCorners: false, moreViewToggle: false });
   });
 
   it("starts every agent silent and keeps the agents chosen to speak their replies, once each", () => {

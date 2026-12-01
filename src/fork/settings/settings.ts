@@ -14,7 +14,7 @@ export type Navigation = typeof NAVIGATIONS[number];
 export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];
 
-const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.flatMap((item): KeyBarItem[] =>
+const legacyKeyBarItems: KeyBarItem[] = DEFAULT_KEY_BAR_ITEMS.filter((item) => item.type !== "panel").flatMap((item): KeyBarItem[] =>
   item.type === "modifier" && item.modifier === "shift" ? [item, { type: "modifier", modifier: "super" }] : [item]);
 
 /** Fork choices. New devices keep upstream's behavior. */
@@ -29,6 +29,7 @@ export interface ForkSettings {
   foldSubAgents: boolean;
   hideBrand: boolean;
   piModelPicker: boolean;
+  contextCircle: boolean;
   chatMotion: boolean;
   piLiveVoice: boolean;
   computerView: boolean;
@@ -49,7 +50,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  piModelPicker: false, chatMotion: false, piLiveVoice: false,
+  piModelPicker: false, contextCircle: true, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
 };

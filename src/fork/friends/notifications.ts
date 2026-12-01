@@ -19,7 +19,7 @@ export async function requestForkNotificationPermission(): Promise<NotificationS
 }
 export function forkNotificationIcon(machineId: string, paneId: string): string {
   const friend = notificationFriend(machineId, paneId);
-  return friend ? friendPicturePath(friend) : "/icons/icon-192.png?v=sheep1";
+  return friend ? friendPicturePath(friend) : "/icons/icon-192.png?v=mono1";
 }
 
 /** Native taps return through notificationTarget, just like service-worker taps. */

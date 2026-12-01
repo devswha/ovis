@@ -15,9 +15,11 @@ const text = (input: Record<string, unknown>, ...keys: string[]): string | undef
  * Either may instead list several changes under `edits`, each read the same way, in order.
  */
 export function editCall(input: Record<string, unknown>): EditCall | null {
-  const path = text(input, "file_path", "path") ?? null;
-  const before = text(input, "old_string", "oldText");
-  const after = text(input, "new_string", "newText");
+  const path = text(input, "file_path", "path", "Path", "AbsolutePath", "TargetFile") ?? null;
+  const target = text(input, "Target");
+  const replacement = text(input, "Replacement");
+  const before = text(input, "old_string", "oldText") ?? (replacement === undefined ? undefined : target);
+  const after = text(input, "new_string", "newText") ?? (target === undefined ? undefined : replacement);
   if (before !== undefined || after !== undefined) return { path, edits: [{ before: before ?? "", after: after ?? "" }] };
   const edits = input["edits"];
   if (!Array.isArray(edits) || !edits.every((item) => item !== null && typeof item === "object")) return null;
