@@ -12,7 +12,7 @@ import { awakeLabel, DESKTOP_ACTIVITY_FILE, holdAwake, readAwakeSettings, readWo
 import { appUpdateState, checkFeeds, checkForUpdates, debInstallCommand, downloadsUpdate, nextOffer, NO_OFFER, readUpdateNotices, stillHeld, UPDATE_CHECK_INTERVAL_MS, updateChannel, updateNotice, updatePlan, writeUpdateNotices, type AppCheck, type AppUpdateState, type CheckOutcome, type FeedSource, type HeldUpdate, type UpdateNotices, type UpdateOffer, type UpdaterEvent } from "./updates.ts";
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
-import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
+import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
 import { hideWindow } from "./windowClose.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
 import { openOutside } from "./openOutside.ts";
@@ -81,14 +81,13 @@ async function readWindowsSystemLightTheme(): Promise<boolean | null> {
   return code === 0 ? parseWindowsSystemLightTheme(out) : null;
 }
 
-async function refreshDesktopIcon(): Promise<void> {
-  const systemLightTheme = await readWindowsSystemLightTheme();
+const refreshDesktopIcon = latestRefresh(readWindowsSystemLightTheme, (systemLightTheme) => {
   const next = desktopIconTone({ platform: process.platform, systemLightTheme, shouldUseDarkColors: nativeTheme.shouldUseDarkColors });
   if (next === iconTone) return;
   iconTone = next;
   tray?.setImage(trayIconImage(next));
   if (process.platform !== "darwin") window?.setIcon(nativeImage.createFromPath(currentIconPath(next)));
-}
+});
 
 let window: BrowserWindow | null = null;
 let cancelHide: (() => void) | null = null;

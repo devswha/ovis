@@ -37,6 +37,20 @@ export function desktopIconTone(state: {
   return state.shouldUseDarkColors ? "light" : "dark";
 }
 
+/**
+ * Wraps a theme refresh so only the newest call applies its answer: the startup refresh and
+ * the `nativeTheme` "updated" refreshes overlap, and an older `reg.exe` answer that arrives late
+ * must not put back the tone a newer one replaced.
+ */
+export function latestRefresh<T>(read: () => Promise<T>, apply: (value: T) => void): () => Promise<void> {
+  let generation = 0;
+  return async () => {
+    const mine = ++generation;
+    const value = await read();
+    if (mine === generation) apply(value);
+  };
+}
+
 export function desktopIconPath(state: {
   packaged: boolean;
   resourcesPath: string;

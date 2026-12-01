@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
-import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, parseWindowsSystemLightTheme, trayIconSize } from "./desktopIcon.ts";
+import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize } from "./desktopIcon.ts";
 
 describe("parseWindowsSystemLightTheme", () => {
   it("parses REG_DWORD hex values from reg query output", () => {
@@ -32,6 +32,30 @@ describe("desktopIconTone", () => {
     expect(desktopIconTone({ platform: "win32", systemLightTheme: null, shouldUseDarkColors: false })).toBe("dark");
     expect(desktopIconTone({ platform: "linux", systemLightTheme: null, shouldUseDarkColors: true })).toBe("light");
     expect(desktopIconTone({ platform: "linux", systemLightTheme: null, shouldUseDarkColors: false })).toBe("dark");
+  });
+});
+
+describe("latestRefresh", () => {
+  it("drops an older answer that arrives after a newer refresh started", async () => {
+    const answers: ((value: boolean) => void)[] = [];
+    const applied: boolean[] = [];
+    const refresh = latestRefresh(() => new Promise<boolean>((resolve) => answers.push(resolve)), (value) => applied.push(value));
+    const older = refresh();
+    const newer = refresh();
+    answers[1]!(true);
+    await newer;
+    answers[0]!(false);
+    await older;
+    expect(applied).toEqual([true]);
+  });
+
+  it("applies each answer when refreshes do not overlap", async () => {
+    const applied: boolean[] = [];
+    const values = [false, true];
+    const refresh = latestRefresh(async () => values.shift()!, (value) => applied.push(value));
+    await refresh();
+    await refresh();
+    expect(applied).toEqual([false, true]);
   });
 });
 
