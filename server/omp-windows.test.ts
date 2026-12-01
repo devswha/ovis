@@ -8,14 +8,14 @@ import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, type OmpRoute } from "./
 import { windowsOmpHeld } from "./omp-windows.ts";
 
 describe("Windows omp ownership", () => {
-  let root: string, dir: string, route: OmpRoute;
+  let root: string, dir: string, route: OmpRoute & { paneId: string };
   const owner = { pid: process.pid + 1, started: 1n };
   const peer = { pid: process.pid + 2, started: 2n };
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "omp-rm-")));
     dir = join(root, "store");
     mkdirSync(dir);
-    route = { pids: [owner.pid, peer.pid], askedAt: Date.now(), environOf: () => undefined, launchDir: null,
+    route = { paneId: root, pids: [owner.pid, peer.pid], askedAt: Date.now(), environOf: () => undefined, launchDir: null,
       layout: { sessions: dir, terminalSessions: root, depth: 1 } };
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -25,8 +25,34 @@ describe("Windows omp ownership", () => {
     return path;
   }
   async function bound(holders: NonNullable<Parameters<typeof windowsOmpHeld>[1]>) {
-    return ompRouteTranscript(await windowsOmpHeld(route, holders), root);
+    return ompRouteTranscript(await windowsOmpHeld({ ...route }, holders), root);
   }
+  it("rechecks an unchanged pane's transcript with only two Restart Manager queries", async () => {
+    const mine = transcript("mine");
+    transcript("other");
+    let queries = 0;
+    const holders = (paths: readonly string[]) => {
+      queries++;
+      return paths.includes(mine) ? [owner] : [];
+    };
+    expect(await bound(holders)).toBe(mine);
+    queries = 0;
+    expect(await bound(holders)).toBe(mine);
+    expect(queries).toBe(2);
+  });
+  it("proves the newly held transcript after omp resumes in the same process", async () => {
+    const mine = transcript("mine");
+    expect(await bound(paths => paths.includes(mine) ? [owner] : [])).toBe(mine);
+    const resumed = transcript("resumed");
+    expect(await bound(paths => paths.includes(resumed) ? [owner] : [])).toBe(resumed);
+  });
+  it("refuses a second transcript added since the last proof even when it has a foreign holder", async () => {
+    const mine = transcript("mine");
+    expect(await bound(paths => paths.includes(mine) ? [owner] : [])).toBe(mine);
+    const other = transcript("other");
+    const foreign = { pid: process.pid + 3, started: 3n };
+    expect(await bound(paths => [...(paths.includes(mine) ? [owner] : []), ...(paths.includes(other) ? [peer, foreign] : [])])).toBeNull();
+  });
   it("rejects a transcript shared with a foreign holder, but permits the bridge's own handle", async () => {
     const file = transcript("shared");
     const shared = (pid: number) => bound(() => [owner, { pid, started: 3n }]);
@@ -51,9 +77,9 @@ describe("Windows omp ownership", () => {
     for (let i = 0; i < 1023; i++) transcript(`filler-${i}`);
     const recent = transcript("recent");
     expect(await bound(paths => paths.includes(recent) ? [owner] : [])).toBe(recent);
-    expect(await bound(paths => paths.includes(old) ? [owner] : [])).toBeNull();
     // a held file outside the newest 1024 still makes the pane's sessions ambiguous
     expect(await bound(paths => paths.includes(recent) || paths.includes(old) ? [owner] : [])).toBeNull();
+    expect(await bound(paths => paths.includes(old) ? [owner] : [])).toBeNull();
   });
 });
 
