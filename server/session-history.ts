@@ -493,6 +493,13 @@ function piFamilyRow(agent: SessionHistoryAgent, scan: Scan, file: Found, cwds: 
       if (message.role === "user") firstMessage = textOf(message.content);
     }
   }
+  // Check the file's session id and cwd above before reading a fork/branch's copied tail.
+  if (agent === "omp" && file.size > HEAD_BYTES) {
+    for (const value of scan.tailRecords(file)) {
+      if (value.type === "title") title = str(value.title) ?? title;
+      else if (value.type === "session_info") title = str(value.name) ?? title;
+    }
+  }
   return row(agent, id, { title, firstMessage, startedAt: iso(header.timestamp), updatedAt: new Date(file.mtimeMs).toISOString() });
 }
 
@@ -559,8 +566,8 @@ async function piSessions(sessions: string, folders: readonly string[], cwds: re
   return rows;
 }
 
-function piFamily(agent: SessionHistoryAgent, sessions: string, folders: readonly string[], cwds: readonly string[], budget: Budget, read: SessionHistoryOptions["readHead"], idFromName = false): Row[] {
-  const scan = scanOf(budget, sessions, read);
+function piFamily(agent: SessionHistoryAgent, sessions: string, folders: readonly string[], cwds: readonly string[], budget: Budget, read: SessionHistoryOptions["readHead"], idFromName = false, readTail?: SessionHistoryOptions["readTail"]): Row[] {
+  const scan = scanOf(budget, sessions, read, readTail);
   if (scan === null) return [];
   const files = sessionFiles(scan, folders.map((folder) => join(sessions, folder)));
   return rowsOf(files, (file) => piFamilyRow(agent, scan, file, cwds, idFromName));
@@ -1171,7 +1178,7 @@ export function listSessions(agent: SessionHistoryAgent, cwd: string, options: S
         const environ = Object.entries({ ...env, HOME: home }).flatMap(([key, value]) => value === undefined ? [] : [`${key}=${value}`]);
         const layout = ompStoreLayout(["omp"], environ, budget.platform);
         const sessions = layout?.depth === 2 ? layout.sessions : join(home, ".omp", "agent", "sessions");
-        return piFamily("omp", sessions, ompFolders(), cwds, budget, read);
+        return piFamily("omp", sessions, ompFolders(), cwds, budget, read, false, options.readTail);
       }
       case "gjc": return piFamily("gjc", join(env["GJC_CODING_AGENT_DIR"] || join(home, ".gjc", "agent"), "sessions"), ompFolders(), cwds, budget, read);
       case "cmd": return piFamily("cmd", join(home, ".commandcode", "projects"), keys(cmdSlug), cwds, budget, read, true);

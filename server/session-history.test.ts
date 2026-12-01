@@ -147,6 +147,33 @@ describe("listSessions", () => {
     expect(bytes).toBe(HEAD_BYTES);
   });
 
+  it("reads a bounded OMP tail title only after the session header and cwd match", () => {
+    const home = newHome();
+    const store = join(home, ".omp", "agent", "sessions", FOLDERS.omp!);
+    mkdirSync(store, { recursive: true });
+    const branched = join(store, `${ID(6)}.jsonl`);
+    writeFileSync(branched, piHeader(ID(6)) + piPrompt("branch prompt")
+      + `${JSON.stringify({ type: "session_info", name: "Copied parent title" })}\n`
+      + `${JSON.stringify({ type: "message", message: { role: "assistant", content: "x".repeat(2 * HEAD_BYTES) } })}\n`
+      + `${JSON.stringify({ type: "session_info", name: "Branch title" })}\n`);
+    const wrongCwd = join(store, `${ID(7)}.jsonl`);
+    writeFileSync(wrongCwd, piHeader(ID(7), "/elsewhere")
+      + `${JSON.stringify({ type: "message", message: { role: "assistant", content: "x".repeat(2 * HEAD_BYTES) } })}\n`
+      + `${JSON.stringify({ type: "session_info", name: "Wrong cwd title" })}\n`);
+    let tailCalls = 0;
+    const rows = listSessions("omp", CWD, {
+      home, env: {},
+      readTail: (fd, offset, max) => {
+        tailCalls++;
+        const buffer = Buffer.alloc(max);
+        const read = readSync(fd, buffer, 0, max, offset);
+        return buffer.subarray(0, read);
+      },
+    });
+    expect(rows.map((row) => [row.id, row.title, row.firstMessage])).toEqual([[ID(6), "Branch title", "branch prompt"]]);
+    expect(tailCalls).toBe(1);
+  });
+
   const codexTable = (home: string) => {
     const day = join(home, ".codex", "sessions", "2026", "10", "20");
     mkdirSync(day, { recursive: true });
