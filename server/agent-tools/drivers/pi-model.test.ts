@@ -198,13 +198,16 @@ describe.skipIf(process.platform === "win32")("pi model control", () => {
 
     // pi 840 quit and pi 841 now runs in front of the pane; the pick from 840's lists comes as a request of its own
     const replaced = async () => ({ pid: 841, socket: second.socket, still: async () => true });
-    const stale = await read(piModelControl(id, replaced));
-    expect(await failure(stale.change({ effort: "high" }))).toEqual(new ModelChangeFailed("Another pi runs in this pane now: pick again from its list"));
-    expect(second.requests).toEqual(["GET"]);
+    for (const attempt of [1, 2]) {
+      const stale = await read(piModelControl(id, replaced));
+      expect(await failure(stale.change({ effort: "high" }))).toEqual(new ModelChangeFailed("Another pi runs in this pane now: pick again from its list"));
+      expect(second.requests).toHaveLength(attempt);
+    }
 
     // once the pane read 841's lists, a pick from them goes to 841
+    expect(await piModelControl(id, replaced).read()).not.toBeNull();
     await (await read(piModelControl(id, replaced))).change({ effort: "high" });
-    expect(second.requests).toEqual(["GET", "GET", { pid: 841, effort: "high" }]);
+    expect(second.requests).toEqual(["GET", "GET", "GET", "GET", { pid: 841, effort: "high" }]);
   });
 
   it("changes nothing it has not read first", async () => {

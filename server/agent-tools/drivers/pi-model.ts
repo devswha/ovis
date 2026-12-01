@@ -113,7 +113,11 @@ export function piModelControl(paneId: string, target: () => Promise<PiForegroun
       const pi = bound === null ? null : await front();
       // asked again right before the write: the request carries the pid, which the extension checks as well
       if (pi === null || !await pi.still()) throw new ModelChangeFailed("pi is no longer the one program in this pane");
-      if (shown !== undefined && shown !== pi.pid) throw new ModelChangeFailed("Another pi runs in this pane now: pick again from its list");
+      if (shown !== undefined && shown !== pi.pid) {
+        // the read this change ran first showed nothing: the same pick sent again is refused too, until the pane reads anew
+        readFrom.set(paneId, shown);
+        throw new ModelChangeFailed("Another pi runs in this pane now: pick again from its list");
+      }
       const request: PiBridgeModelChange = { pid: pi.pid, ...change };
       const answer = await ask(pi.socket, changeMs, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
       // pi sets the model before it awaits other extensions' model_select hooks, and answers after them: the read
