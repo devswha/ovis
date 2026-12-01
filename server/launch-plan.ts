@@ -15,7 +15,7 @@ import { COMPILED, ENTRIES, ROOT } from "./entries.ts";
 import { restoreRuntime } from "./herdr-core/runtime-file.ts";
 import { herdrSocketPath } from "./herdr/client.ts";
 import { profileFolderRefusal } from "./profile-marker.ts";
-import { defaultStateDir, moveLegacyStateDir, updateStateDir } from "./update-state.ts";
+import { defaultStateDir, moveLegacyStateDir, releaseSource, updateStateDir } from "./update-state.ts";
 import { installedBinaryAt, pluginBinaryOf, Updater } from "./updater.ts";
 
 type Env = Record<string, string | undefined>;
@@ -36,8 +36,10 @@ export function probeHost(host: string): string {
 }
 
 export async function launchPlan(env: Env = process.env, platform: NodeJS.Platform = process.platform): Promise<LaunchPlan | string> {
-  const root = resolve(env["OVIS_SOURCE_ROOT"] || ROOT);
   const port = Number(env["PORT"] || DEFAULT_PORT);
+  const given = env["OVIS_SOURCE_ROOT"] || ROOT;
+  // started from an installed release's own folder: its checkout is the one to run and update
+  const root = releaseSource(given, port) ?? resolve(given);
   const supervisor = { root, port, directory: ROOT };
   const marked = profileFolderRefusal(resolve(defaultStateDir(env, supervisor)));
   if (marked !== null) return marked;

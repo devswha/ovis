@@ -3,12 +3,12 @@ import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { releaseSupervisor as launcherSupervisor } from "./managed.ts";
-import { isReleaseFolder, latestTag, NOTES_FILE_LIMIT, readNotesFile, RELEASE_FOLDER_REASON, UPDATE_CHANNEL_FILE, updateChannel, Updater, runCommand, type Release } from "./updater.ts";
+import { isReleaseFolder, NOTES_FILE_LIMIT, readNotesFile, RELEASE_FOLDER_REASON, UPDATE_CHANNEL_FILE, updateChannel, Updater, runCommand, type Release } from "./updater.ts";
 import { updateStateDir } from "./update-state.ts";
 import { spawnSync } from "node:child_process";
 import { symlinkSync } from "node:fs";
 import { HERDR_SOCKET_PATH } from "../shared/protocol.ts";
-import type { UpdateCommand } from "../shared/update.ts";
+import { latestTag, taggedVersion, type UpdateCommand } from "../shared/update.ts";
 
 let directory: string, upstream: string, root: string, stateDir: string;
 let updater: Updater;
@@ -706,6 +706,12 @@ describe("managed source updates with real Git repositories and builds", () => {
     expect(beta.status.error).toBeNull();
     expect(beta.status.channel).toBe("beta");
     expect(beta.status.current_revision).toBe(newest);
+    // a beta tag is main's commit as it is, its package.json the release before it's: the tag names the version that runs
+    expect(beta.status.current_version).toBe("0.2.1-beta.10");
+    const resumed = new Updater({ ...beta.options, publish() {} });
+    await resumed.initialize();
+    expect(resumed.status.current_version).toBe("0.2.1-beta.10");
+    resumed.stop();
 
     const stable = await release("release", "v0.2.1");
     await beta.request("check");
@@ -1503,6 +1509,9 @@ describe("update channels", () => {
     expect(latestTag(tags, "beta")).toBe("beta/v0.4.23-beta.10");
     expect(latestTag([...tags, "v0.4.23"], "beta")).toBe("v0.4.23");
     expect(latestTag(["beta/v0.4.23-beta.2"], "stable")).toBeUndefined();
+    expect(taggedVersion(["beta/v0.4.23-beta.2", "remote-v9", ""])).toBe("0.4.23-beta.2");
+    expect(taggedVersion(["v0.4.23", "beta/v0.4.23-beta.2"])).toBe("0.4.23");
+    expect(taggedVersion(["remote-v9", ""])).toBeNull();
   });
 
   it("reads the channel from OVIS_UPDATE_CHANNEL first, then the state dir's file, else stable", () => {

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { CHECKOUT_CHANGED_REASON, noInstalledNotes, readUpdateChannel, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
+import { CHECKOUT_CHANGED_REASON, latestTag, noInstalledNotes, readUpdateChannel, taggedVersion, tagVersion, type UpdateChannel, noUpdateNotes, unmanagedUpdateStatus, type InstalledNotes, type UpdateCommand, type UpdateNotes, type UpdateStatus } from "../shared/update.ts";
 import { compareVersions, releaseNotes, releaseSummaries, SUMMARIES_FILE } from "./release-notes.ts";
 import { releaseVersion } from "./pc-update.ts";
 import { releaseIn } from "./update-state.ts";
@@ -63,23 +63,8 @@ export function isReleaseFolder(directory: string): boolean {
   const parent = dirname(resolved);
   return basename(resolved).startsWith("release-") && /^[0-9a-f]{16}$/.test(basename(parent)) && basename(dirname(parent)) === "updates";
 }
-const RELEASE_TAG = /^v(\d+)\.(\d+)\.(\d+)$/;
-/** Outside `v*`, which the installers, the app setups and the release jobs read as releases. */
-const BETA_TAG = /^beta\/v(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$/;
-const tagVersion = (tag: string) => tag.replace(/^(beta\/)?v/, "");
-
-export function latestTag(tags: string[], channel: UpdateChannel): string | undefined {
-  let best: { tag: string; key: number[] } | undefined;
-  for (const tag of tags) {
-    const release = RELEASE_TAG.exec(tag);
-    const match = release ?? (channel === "beta" ? BETA_TAG.exec(tag) : null);
-    if (!match) continue;
-    const key = [Number(match[1]), Number(match[2]), Number(match[3]), release ? Infinity : Number(match[4])];
-    const i = best ? key.findIndex((part, j) => part !== best!.key[j]) : 0;
-    if (!best || (i !== -1 && key[i]! > best.key[i]!)) best = { tag, key };
-  }
-  return best?.tag;
-}
+/** A beta's notes are its release's: the changelog names no beta builds. */
+const releaseBase = (version: string) => version.replace(/-beta\.\d+$/, "");
 
 export const UPDATE_CHANNEL_FILE = "update-channel";
 
@@ -281,18 +266,24 @@ export class Updater {
           if (directory !== null && await runCommand(directory, ["git", "rev-parse", "HEAD"]) === saved.revision) this.release = { ...saved, directory };
         } catch { }
       }
-      this.installed = this.brought(this.release);
-      this.patch({ current_revision: this.release.revision, current_version: packageVersion(this.release.directory), blocked_reason: reason });
+      const version = await this.versionAt(this.release.directory);
+      this.installed = this.brought(this.release, version);
+      this.patch({ current_revision: this.release.revision, current_version: version, blocked_reason: reason });
     } catch {
       this.patch({ managed: false, blocked_reason: "Updates require a Git checkout on the main branch." });
     }
     return this.release;
   }
 
-  private brought(release: Release): InstalledNotes {
+  /** The version `directory` runs: its commit's own release tag's (taggedVersion), else its package.json's. */
+  private async versionAt(directory: string): Promise<string | null> {
+    const tags = await runCommand(directory, ["git", "tag", "--points-at", "HEAD"], this.controller.signal).catch(() => "");
+    return taggedVersion(tags.split("\n")) ?? packageVersion(directory);
+  }
+
+  private brought(release: Release, version: string | null): InstalledNotes {
     const none = { ...noInstalledNotes(), revision: release.revision };
     if (release.directory === this.options.root) return none;
-    const version = packageVersion(release.directory);
     if (!version) return none;
     let previous: string | null = null;
     if (release.installed_at !== undefined) previous = typeof release.previous_version === "string" ? release.previous_version : null;
@@ -305,7 +296,7 @@ export class Updater {
       } catch { }
       for (const directory of builds) {
         const other = directory === release.directory ? null : packageVersion(directory);
-        if (!other || !((compareVersions(version, other) ?? 0) > 0)) continue;
+        if (!other || !((compareVersions(releaseBase(version), other) ?? 0) > 0)) continue;
         if (previous === null || (compareVersions(other, previous) ?? 0) > 0) previous = other;
       }
     }
@@ -320,7 +311,7 @@ export class Updater {
       const changelog = read("CHANGELOG.md");
       let summaries = "";
       try { summaries = read(SUMMARIES_FILE); } catch { }
-      notes = releaseNotes(changelog, previous, version, undefined, releaseSummaries(summaries));
+      notes = releaseNotes(changelog, releaseBase(previous), releaseBase(version), undefined, releaseSummaries(summaries));
     } catch { }
     return { revision: release.revision, version, previous_version: previous, installed_at, ...notes };
   }
@@ -384,7 +375,7 @@ export class Updater {
         block = "The running version is not part of the release history; automatic downgrade is disabled.";
       }
     }
-    this.notes = available ? await this.changes(target, tagVersion(latest).replace(/-beta\.\d+$/, "")) : noUpdateNotes();
+    this.notes = available ? await this.changes(target, releaseBase(tagVersion(latest))) : noUpdateNotes();
     this.patch({ latest_revision: target, latest_version: tagVersion(latest), checked_at, blocked_reason: block, available });
   }
 
@@ -397,7 +388,8 @@ export class Updater {
     try {
       const changelog = await this.git("show", `${revision}:CHANGELOG.md`);
       const summaries = await this.git("show", `${revision}:${SUMMARIES_FILE}`).catch(() => "");
-      return { revision, ...releaseNotes(changelog, this.status.current_version, version, undefined, releaseSummaries(summaries)) };
+      const current = this.status.current_version;
+      return { revision, ...releaseNotes(changelog, current && releaseBase(current), version, undefined, releaseSummaries(summaries)) };
     } catch { return { ...noUpdateNotes(), revision }; }
   }
 
@@ -533,7 +525,7 @@ export class Updater {
         this.installing = null;
         const previous = this.release;
         const next: Release = { directory: stage, revision, source_revision: this.sourceRevision,
-          previous_version: previous ? packageVersion(previous.directory) : null, installed_at: new Date().toISOString() };
+          previous_version: previous ? this.status.current_version : null, installed_at: new Date().toISOString() };
         this.patch({ phase: "restarting", step: "restart" });
         await this.options.activate(next, () => {
           const file = join(this.options.stateDir, "current.json");
@@ -543,8 +535,9 @@ export class Updater {
         this.release = next;
         stage = null;
         this.notes = noUpdateNotes();
-        this.installed = this.brought(next);
-        this.patch({ current_revision: revision, current_version: packageVersion(next.directory), available: false });
+        const version = await this.versionAt(next.directory);
+        this.installed = this.brought(next, version);
+        this.patch({ current_revision: revision, current_version: version, available: false });
         this.failedRevision = null;
         rmSync(join(this.options.stateDir, "failed.json"), { force: true });
         for (const entry of readdirSync(this.options.stateDir, { withFileTypes: true })) {
