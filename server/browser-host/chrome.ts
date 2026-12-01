@@ -84,6 +84,11 @@ export class ChromePipe {
   readonly exited: Promise<void>;
 
   private constructor(private child: ChildProcess, private input: Writable, output: Readable) {
+    // a browser gone before it read its pipe fails the write (EPIPE): every command waiting fails, never the server
+    input.on("error", (error) => {
+      for (const { failed } of this.waiting.values()) failed(new CdpError(`The browser closed: ${error.message}`, -32000));
+      this.waiting.clear();
+    });
     let buffered = "";
     // a character may be split across two chunks
     const decoder = new TextDecoder();

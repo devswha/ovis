@@ -34,6 +34,16 @@ describe("the Chrome or Edge a server finds on its PC", () => {
     await expect(ChromePipe.start({ program: "/no/such/chrome", profile: "/no/such/profile", proxyPort: 1 })).rejects.toThrow(/did not start/);
   });
 
+  // in a process of its own: the write to a program already gone fails after the start did, and only that process's
+  // exit tells whether anything was left to throw it
+  it.skipIf(process.platform === "win32")("lets a program that ends before reading its first command fail its start, and the server goes on", async () => {
+    const script = `import { ChromePipe } from ${JSON.stringify(join(import.meta.dir, "chrome.ts"))};
+await ChromePipe.start({ program: "/bin/false", profile: "/no/such/profile", proxyPort: 1 }).then(() => process.exit(2), () => {});`;
+    const child = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "pipe" });
+    const [code, said] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect({ code, said }).toEqual({ code: 0, said: "" });
+  });
+
   it("finds Linux's by the PATH the server was started with", () => {
     expect(found("linux", { PATH: "/opt/x:/usr/bin" }, ["/usr/bin/chromium", "/usr/bin/google-chrome-stable"])).toBe("/usr/bin/google-chrome-stable");
     expect(found("freebsd", { PATH: "/usr/bin" }, ["/usr/bin/chromium"])).toBeNull();
