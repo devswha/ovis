@@ -314,6 +314,99 @@ for (const [key, keyCode, text] of [['"', 222, "”"], [",", 188, ","]] as const
   });
 }
 
+// Recorded on macOS 27, Chrome 158 (#5122): an input method that pairs symbols commits （） for ( and puts the caret between
+// them with no key of its own (Chrome's second keydown carries the move, only selectionchange shows it). Then Pinyin
+// composes 你好 in the pair and its comma goes out from its keypress. Main sent （）好），.
+function pairedEditor(applicationCursorKeys = false) {
+  const e = fixture({ platform: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36" } });
+  editors.push(e);
+  e.modes.applicationCursorKeys = applicationCursorKeys;
+  const { textarea } = e.term;
+  const value = (text: string, caret = text.length) => {
+    textarea.value = text;
+    textarea.selectionStart = textarea.selectionEnd = caret;
+  };
+  const pair = () => {
+    const head = textarea.value.substring(0, textarea.selectionStart);
+    const paired = head + "（）" + textarea.value.substring(textarea.selectionEnd);
+    dispatch(textarea, "keydown", { key: "Shift", keyCode: 16, shiftKey: true });
+    dispatch(textarea, "keydown", { key: "(", keyCode: 229, shiftKey: true });
+    dispatch(textarea, "beforeinput", { inputType: "insertText", data: "（）" });
+    value(paired, head.length + 2);
+    dispatch(textarea, "input", { inputType: "insertText", data: "（）" });
+    dispatch(textarea, "keyup", { key: "(", keyCode: 57, shiftKey: true });
+    if (!dispatch(textarea, "keydown", { key: "(", keyCode: 57, shiftKey: true }).defaultPrevented) value(paired, head.length + 1);
+    dispatch(textarea, "selectionchange");
+    dispatch(textarea, "keyup", { key: "(", keyCode: 57, shiftKey: true });
+    dispatch(textarea, "keyup", { key: "Shift", keyCode: 16 });
+    jest.runAllTimers();
+  };
+  const compose = (keys: string, text: string) => {
+    const head = textarea.value.substring(0, textarea.selectionStart);
+    const tail = textarea.value.substring(textarea.selectionEnd);
+    dispatch(textarea, "keydown", { key: keys[0], keyCode: 229 });
+    dispatch(textarea, "compositionstart");
+    for (const preedit of [...[...keys].map((_, i) => keys.slice(0, i + 1)), text]) {
+      dispatch(textarea, "compositionupdate", { data: preedit });
+      dispatch(textarea, "beforeinput", { inputType: "insertCompositionText", data: preedit, isComposing: true });
+      value(head + preedit + tail, head.length + preedit.length);
+      dispatch(textarea, "input", { inputType: "insertCompositionText", data: preedit, isComposing: true });
+      dispatch(textarea, "selectionchange");
+      jest.runOnlyPendingTimers();
+    }
+    dispatch(textarea, "compositionend", { data: text });
+    dispatch(textarea, "selectionchange");
+    jest.runAllTimers();
+  };
+  const comma = () => {
+    if (!dispatch(textarea, "keydown", { key: "，", keyCode: 188 }).defaultPrevented
+      && !dispatch(textarea, "keypress", { key: "，", charCode: 0xff0c }).defaultPrevented) {
+      value(textarea.value.substring(0, textarea.selectionStart) + "，" + textarea.value.substring(textarea.selectionEnd), textarea.selectionStart + 1);
+      dispatch(textarea, "input", { inputType: "insertText", data: "，" });
+    }
+    dispatch(textarea, "keyup", { key: "，", keyCode: 188 });
+    jest.runAllTimers();
+  };
+  return { ...e, textarea, value, pair, compose, comma };
+}
+
+it("moves the pty cursor into a pair an input method put the caret in, and types there", () => {
+  const e = pairedEditor();
+  e.pair();
+  e.compose("nihao", "你好");
+  e.comma();
+  expect(e.sent).toEqual(["（）", "\x1b[D", "你好", "，"]);
+  // the next pair inside the first: its own caret move, in application cursor mode too
+  const app = pairedEditor(true);
+  app.pair();
+  app.pair();
+  expect(app.sent).toEqual(["（）", "\x1bOD", "（）", "\x1bOD"]);
+});
+
+it("sends a caret moved forward over the closing symbol as a right arrow", () => {
+  const e = pairedEditor();
+  e.pair();
+  e.value("（）", 2);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["（）", "\x1b[D", "\x1b[C"]);
+});
+
+it("sends no move for a caret over text no edit put in the textarea", () => {
+  const e = pairedEditor();
+  // iOS's held-Backspace space, a copy's selection: put there without an edit, never sent
+  e.value(" ", 1);
+  dispatch(e.textarea, "selectionchange");
+  e.value(" ", 0);
+  dispatch(e.textarea, "selectionchange");
+  e.value("");
+  e.pair();
+  e.textarea.value = "copied";
+  dispatch(e.textarea, "selectionchange");
+  e.value("copied", 0);
+  dispatch(e.textarea, "selectionchange");
+  expect(e.sent).toEqual(["（）", "\x1b[D"]);
+});
+
 it("Linux sends a multi-character candidate picked before the keyup of a punctuation key", () => {
   const e = fixture({ platform: { platform: "Linux x86_64", userAgent: "Chrome/130.0" } });
   editors.push(e);
