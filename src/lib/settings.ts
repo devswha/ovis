@@ -1022,8 +1022,7 @@ export function applyToDocument(settings: Settings, entry: DrawnTheme, language:
   root.dataset["markdownStyle"] = settings.markdownStyle;
   const uiPx = uiFontSize(settings);
   root.style.setProperty("--ui-scale", String(fontScale(uiPx, BODY_FONT[settings.density])));
-  // A chosen size is exact pixels; the CSS base varies with density and phone width.
-  root.style.setProperty("--chat-scale", settings.chatFontSize === null ? "1" : `calc(${settings.chatFontSize}px / var(--fs-chat))`);
+  root.style.setProperty("--chat-scale", String(fontScale(chatFontSize(settings), uiPx)));
   root.style.setProperty("--file-scale", String(fontScale(fileFontSize(settings), uiPx)));
   if (settings.fileFontSize === null) root.style.removeProperty("--file-source-scale");
   else {

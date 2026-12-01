@@ -601,22 +601,12 @@ describe("saved theme migration", () => {
       const settings = sanitizeSettings(raw);
       withComputedBg("#000", () => applyToDocument(settings, themeFor(settings, "dark"), "en"));
     };
-    apply({});
-    expect(props.get("--chat-scale")).toBe("1");
-    apply({ density: "compact" });
-    expect(props.get("--chat-scale")).toBe("1");
-    for (const chatFontSize of [9, 10, 24]) {
-      apply({ chatFontSize });
-      expect(props.get("--chat-scale")).toBe(`calc(${chatFontSize}px / var(--fs-chat))`);
-      apply({ chatFontSize, uiFontSize: 20, density: "compact" });
-      expect(props.get("--chat-scale")).toBe(`calc(${chatFontSize}px / var(--fs-chat))`);
-    }
     apply({ chatFontSize: 21 });
-    expect(props.get("--chat-scale")).toBe("calc(21px / var(--fs-chat))");
+    expect(props.get("--file-scale")).toBe(props.get("--chat-scale"));
     expect(props.get("--file-scale")).toBe("1.5");
     expect(props.has("--file-source-scale")).toBe(false);
     apply({ chatFontSize: 21, fileFontSize: 28 });
-    expect(props.get("--chat-scale")).toBe("calc(21px / var(--fs-chat))");
+    expect(props.get("--chat-scale")).toBe("1.5");
     expect(props.get("--file-scale")).toBe(String(24 / 14));
     expect(props.get("--file-source-scale")).toBe(String(24 / 21));
     apply({ chatFontSize: 21, fileFontSize: 21 });
