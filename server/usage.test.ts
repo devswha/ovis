@@ -916,6 +916,21 @@ describe("providers", () => {
     expect(commandCalls).toEqual([AGY_USAGE]);
   });
 
+  it("drops the last Antigravity numbers when a /usage run that gave no answer ran across a switch to a Gemini API key", async () => {
+    agyData();
+    commands.set(AGY_USAGE.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.75 }]));
+    const ctx = context();
+    const service = new UsageService(ctx, only("antigravity"));
+    expect((await service.report()).providers).toMatchObject([{ windows: [{ used_percent: 25 }] }]);
+    ctx.run = async (argv) => {
+      commandCalls.push(argv);
+      write(join(home, ".gemini", "antigravity-cli", "settings.json"), { modelProvider: "gemini" });
+      return null;
+    };
+    now += MIN_REFRESH_MS;
+    expect((await service.report(true)).providers).toEqual([]);
+  });
+
   it("drops the numbers of a /usage run when the CLI was switched to a Gemini API key while it ran", async () => {
     agyData();
     const ctx: UsageContext = { ...context(), run: async (argv) => {

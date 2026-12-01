@@ -768,6 +768,8 @@ const antigravity: UsageProvider = {
       run.then(() => antigravityRuns.delete(ctx), () => antigravityRuns.delete(ctx));
     }
     const parsed = parseJson(await run);
+    // a mode switched to a Gemini API key meanwhile: whatever the run gave is no longer its
+    if (await antigravityUsesApiKey(ctx)) return null;
     // no JSON answer (a CLI that is gone, timed out, signed out with an error exit, or failed): where it gave numbers
     // before, a failed read, which keeps them; elsewhere nothing to show
     if (parsed === null || typeof parsed !== "object") {
@@ -775,8 +777,6 @@ const antigravity: UsageProvider = {
       return null;
     }
     const cli = record(parsed);
-    // a mode switched to a Gemini API key meanwhile: these numbers are no longer its
-    if (await antigravityUsesApiKey(ctx)) return null;
     // signed out, or a CLI with no /usage: nothing to show
     const windows = cli["status"] === "SUCCESS" ? antigravityWindows(record(record(cli["command"])["data"])["groups"]) : [];
     if (windows.length === 0) return null;
