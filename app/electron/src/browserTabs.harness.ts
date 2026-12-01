@@ -80,6 +80,11 @@ void app.whenReady().then(async () => {
     mapped: await loads(`http://[::ffff:7f00:3]:${namedPort}/named-mapped`),
     alias: await loads(`http://alias.test:${namedPort}/named-alias`),
   };
+  // one saved by a name with a public address (a CDN or a shared proxy in front of it, publicpc.test at 203.0.113.5): the
+  // other sites on that address are not refused. Asked of the guard's check itself: a load would wait on an unroutable address
+  tabs.setPolicy({ blocked: ["b.localhost"], ovis: [{ host: "localhost", port: ovisPort }, { host: "publicpc.test", port: 443 }] });
+  const mine = session.fromPartition("persist:ovis-browser-mine");
+  result["sharedPublic"] = { name: await tabs["reachesOvis"](mine, "https://shared.test/"), address: await tabs["reachesOvis"](mine, "https://203.0.113.5/") };
   tabs.setPolicy({ blocked: ["b.localhost"], ovis: [{ host: "localhost", port: ovisPort }] });
   // a download past the size cap is cancelled, one below it is kept
   const downloadState = (url: string) => new Promise<string>((done) => {

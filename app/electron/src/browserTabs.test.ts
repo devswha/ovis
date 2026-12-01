@@ -8,7 +8,8 @@ import { join, resolve } from "node:path";
  * b.localhost, b.localhost is blocked, and nothing the tabs try (a page, a redirect, a frame, a
  * fetch, a socket, an image, a new window, a link) may reach it, or reach the Ovis server beside it,
  * also by a name that resolves to it (`--host-resolver-rules` maps rebind.test to loopback), or another PC's
- * Ovis saved by its name, at its address or under another name (namedpc.test and alias.test map to 127.0.0.3).
+ * Ovis saved by its name, at its address or under another name (namedpc.test and alias.test map to 127.0.0.3),
+ * though not the other sites on a public address such a name has (publicpc.test and shared.test map to 203.0.113.5).
  * Linux only: it runs Electron without a display (`--ozone-platform=headless`).
  */
 const seen: { host: string; path: string }[] = [];
@@ -79,7 +80,7 @@ describe.skipIf(!linux)("the built-in browser in Electron", () => {
   it("never lets a request reach a blocked site or an Ovis server, and lists a tab without its query", async () => {
     const electron = resolve(import.meta.dir, "..", "node_modules", "electron", "dist", "electron");
     if (!existsSync(electron)) throw new Error(`No Electron binary at ${electron}: bun install does not fetch it; run node node_modules/electron/install.js in app/electron`);
-    const run = Bun.spawn([electron, "--no-sandbox", "--ozone-platform=headless", "--disable-gpu", "--host-resolver-rules=MAP rebind.test 127.0.0.1, MAP own.test 127.0.0.2, MAP late.test 127.0.0.1, MAP namedpc.test 127.0.0.3, MAP alias.test 127.0.0.3", join(build, "browserTabs.harness.js")], {
+    const run = Bun.spawn([electron, "--no-sandbox", "--ozone-platform=headless", "--disable-gpu", "--host-resolver-rules=MAP rebind.test 127.0.0.1, MAP own.test 127.0.0.2, MAP late.test 127.0.0.1, MAP namedpc.test 127.0.0.3, MAP alias.test 127.0.0.3, MAP publicpc.test 203.0.113.5, MAP shared.test 203.0.113.5", join(build, "browserTabs.harness.js")], {
       env: { ...process.env, OVIS_TEST_PORT: String(site.port), OVIS_TEST_OVIS_PORT: String(ovis.port), OVIS_TEST_OWN_PORT: String(own.port), OVIS_TEST_NAMED_PORT: String(named.port), ELECTRON_ENABLE_LOGGING: "", XDG_SESSION_TYPE: "x11", WAYLAND_DISPLAY: "" },
       stdout: "pipe",
       stderr: "ignore",
@@ -109,6 +110,7 @@ describe.skipIf(!linux)("the built-in browser in Electron", () => {
     expect(ownSeen).toEqual([]);
     expect(result.named).toEqual({ address: "ERR_BLOCKED_BY_CLIENT", mapped: "ERR_BLOCKED_BY_CLIENT", alias: "ERR_BLOCKED_BY_CLIENT" });
     expect(namedSeen).toEqual([]);
+    expect(result.sharedPublic).toEqual({ name: false, address: false });
     expect(result.late).toBe("ERR_BLOCKED_BY_CLIENT");
     expect(result.bigDownload).toBe("cancelled");
     expect(result.smallDownload).toBe("completed");
