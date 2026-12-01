@@ -42,6 +42,7 @@ import { ForkFoldCount, ForkHelpersFace } from "../fork/inbox/HelpersFace.tsx";
 import { forkAgentsRoster } from "../fork/sidebar/treeRows.ts";
 import { forkHideItem } from "../fork/hidden/hideItem.ts";
 import { ForkSpeaksMark, forkSpeakRepliesItem } from "../fork/voice/speakReplies.tsx";
+import { fullHeightOffice } from "../fork/settings/settings.ts";
 import { ForkAgentsOffice } from "../fork/office/Office.tsx";
 import { AgentFace } from "../fork/office/PetFace.tsx";
 import { RowMenu } from "./RowMenu.tsx";
@@ -365,7 +366,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     setBackgroundFilterFold(null);
     setRestingFilterOpen(null);
   }, [filter.active]);
-  const folded = filter.active ? filterFold ?? (collapsed && rows.length === 0) : collapsed;
+  const fullOffice = fullHeightOffice(settings);
+  const folded = !fullOffice && (filter.active ? filterFold ?? (collapsed && rows.length === 0) : collapsed);
   const backgroundFolded = filter.active ? backgroundFilterFold ?? false : backgroundCollapsed;
   const restingShown = filter.active ? restingFilterOpen ?? true : restingOpen;
   // the times tick only while the list is open and a row has one to draw. The clock stands still meanwhile, so it is
@@ -717,8 +719,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   };
   const oneLine = settings.sidebarRows === "one";
   const waiting = allRows.filter((row) => rowStatus(row) === "blocked").length;
-  return <section ref={sectionRef} onPointerEnter={() => setPointerIn(true)} onPointerLeave={() => setPointerIn(false)} onTouchEnd={holdAfterTouch} onTouchCancel={holdAfterTouch} onFocus={(event) => { setFocusIn(true); heldFocus.current = event.target; }} onBlur={(event) => { forgetFocus(event.target); if (!(typeof Node === "function" && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocusIn(false); }} className={`agents-sidebar${folded ? " is-collapsed" : ""}${rows.length === 0 ? " is-empty" : ""}${oneLine ? " is-one-line is-compact" : ""}`} aria-label={t("Agents")}>
-    <button type="button" className="agent-section-toggle sidebar-section-label" aria-expanded={!folded} aria-controls={listId} onClick={() => {
+  return <section ref={sectionRef} onPointerEnter={() => setPointerIn(true)} onPointerLeave={() => setPointerIn(false)} onTouchEnd={holdAfterTouch} onTouchCancel={holdAfterTouch} onFocus={(event) => { setFocusIn(true); heldFocus.current = event.target; }} onBlur={(event) => { forgetFocus(event.target); if (!(typeof Node === "function" && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocusIn(false); }} className={`agents-sidebar${folded ? " is-collapsed" : ""}${rows.length === 0 ? " is-empty" : ""}${oneLine ? " is-one-line is-compact" : ""}`} aria-label={t(fullOffice ? "Pixel office" : "Agents")}>
+    {!fullOffice && <button type="button" className="agent-section-toggle sidebar-section-label" aria-expanded={!folded} aria-controls={listId} onClick={() => {
       if (filter.active) { setFilterFold(!folded); return; }
       setCollapsed(!collapsed);
       try { window.localStorage.setItem(FOLD_KEY, collapsed ? "0" : "1"); } catch {}
@@ -727,10 +729,10 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
       <span>{t("Agents")}</span>
       {folded && waiting > 0 && <span className="agent-section-waiting">{t("{count} need you", { count: waiting })}</span>}
       {allRows.length > 0 && !compact && <span className="agent-section-count">{allRows.length}</span>}
-    </button>
+    </button>}
     <div ref={listRef} className="agent-list-contents" id={listId} hidden={folded}>
-      <p className={shownEmpty === null ? "visually-hidden" : "agent-empty"} role="status">{shownEmpty}</p>
-      {rows.length > 0 && <ForkAgentsOffice rows={rows} machines={machines} title={(row) => describe(row).title} status={rowStatus} selected={{ machineId: selectedMachineId, paneId: selectedPaneId }} onSelect={onSelect}
+      {!fullOffice && <p className={shownEmpty === null ? "visually-hidden" : "agent-empty"} role="status">{shownEmpty}</p>}
+      {(fullOffice || rows.length > 0) && <ForkAgentsOffice rows={rows} machines={machines} title={(row) => describe(row).title} status={rowStatus} selected={{ machineId: selectedMachineId, paneId: selectedPaneId }} onSelect={onSelect}
         onMenu={(row, anchor, point) => setMenu({ key: sidebarPinKey(row.machine.id, row.entry.pane.pane_id), anchor, point, previousFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null })}>
         {split.pinned.length > 0 && <>
           <p className="sidebar-pinned-label" aria-hidden="true"><span><Pin />{t("Pinned")}</span></p>

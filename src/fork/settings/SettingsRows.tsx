@@ -59,7 +59,8 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       </SettingsRow>
       {friends && toggle("friendBadge", t("Harness badge"), BadgeCheck, t("Each friend wears its agent's harness logo on its corner."))}
       {friends && <RepoFriendsRows />}
-      {office && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, it shows every agent the Agents section shows."))}
+      {office && toggle("officeFullHeight", t("Full height"), PanelLeft, t("Fill the sidebar with the Pixel office."))}
+      {office && !settings.officeFullHeight && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, choose a workspace or all workspaces from the office sign."))}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show only their title."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>}

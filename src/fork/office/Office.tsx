@@ -10,6 +10,7 @@ import { inboxStateWord } from "../../lib/inboxRow.ts";
 import { DETACHED, usePaneBranch } from "../../lib/paneBranch.ts";
 import { sidebarPinKey } from "../../lib/sidebarPins.ts";
 import { useSettings } from "../../lib/settings.ts";
+import { fullHeightOffice } from "../settings/settings.ts";
 import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
 import { SOLO_PANE_QUERY } from "../../lib/paneCanvas.ts";
 import { useFocusTrap } from "../../lib/useFocusTrap.ts";
@@ -190,6 +191,12 @@ function useMergedToday(workspace: { machineId: string; id: string } | null, fin
   return merged !== null && merged.key === key ? merged.count : mergedSeen.get(key);
 }
 
+interface OfficeWorkspace { machineId: string; id: string; label: string | undefined }
+
+function sameWorkspace(a: OfficeWorkspace | null, b: OfficeWorkspace | null): boolean {
+  return a?.machineId === b?.machineId && a?.id === b?.id;
+}
+
 interface Drag { key: string; grab: readonly [number, number]; at: readonly [number, number]; lastRow: number; cell: number }
 
 /**
@@ -205,8 +212,11 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const [seats, setSeats] = useSeats();
   const [drag, setDrag] = useState<Drag | null>(null);
   const on = settings.agentsView === "office";
-  // like Pixel HQ's floors: only the agents of the workspace the selected pane is in
-  const workspace = on && settings.officeThisWorkspace ? selectedWorkspace(machines, selected) : null;
+  const followWorkspace = on && settings.officeThisWorkspace && !fullHeightOffice(settings);
+  const [filter, setFilter] = useState<OfficeWorkspace | null>(null);
+  const filtered = machines.find((machine) => machine.id === filter?.machineId)?.snapshot?.workspaces.find((place) => place.workspace_id === filter?.id);
+  const workspace = followWorkspace ? selectedWorkspace(machines, selected)
+    : on && filter !== null && filtered !== undefined ? { ...filter, label: filtered.label } : null;
   const finished = workspace === null ? 0 : rows.filter((row) => row.machine.id === workspace.machineId && row.entry.pane.workspace_id === workspace.id && agentGroup(status(row)) === "done").length;
   const merged = useMergedToday(workspace, finished, minute);
   const talk = useTalkMode(on && settings.readAloud, selected.paneId === null ? null : { key: sidebarPinKey(selected.machineId, selected.paneId), machineId: selected.machineId, paneId: selected.paneId });
@@ -228,9 +238,13 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   // a phone's Back leaves it, as it closes the app's other surfaces
   usePhoneSheetBack(() => talk.setOpen(false), talk.open);
   if (!on) return <>{children}</>;
-  const shown = settings.officeThisWorkspace ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id) : rows;
+  const shown = followWorkspace || workspace !== null
+    ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id)
+    : rows;
   const desks = seatRows(shown);
   const groupOf = (row: AgentRow): AgentGroup => row.machine.state === "connected" ? agentGroup(status(row)) : "idle";
+  const places = openWorkspaces(machines, rows, groupOf, workspace, followWorkspace, onSelect, setFilter);
+  if (!followWorkspace) places.unshift({ key: "all", label: t("All workspaces"), note: "", current: workspace === null, onOpen: () => setFilter(null) });
   const rowsUsed = Math.max(0, ...desks.map(({ lead }) => { const seat = seats[keyOf(lead)]; return seat === undefined ? 0 : Math.round(seat[1]) + 1; }));
   // the rows desks were put on count, so a desk on a new row under the others shows whole; when no scale shows them all,
   // the desks keep to the rows the office shows, each put-by-hand desk at the free cell nearest its own
@@ -255,9 +269,9 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
     <OfficeRoom width={width} height={height} minute={minute} room={plan.wall} needYou={needYou} load={load}
       shipped={board.filter((agent) => agent.status === "done").length} needYouWord={t("Needs you").toUpperCase()} />
     <OfficeBoard width={width} room={plan.wall} office={height} agents={board} load={load} now={minute} rest={workspace?.label === undefined ? undefined : { place: workspace.label, merged }}
-      places={workspace === null ? undefined : openWorkspaces(machines, rows, groupOf, workspace, onSelect)} />
+      places={places.length === 0 ? undefined : places} />
     {desks.length === 0
-      ? <p className="fork-office-empty" style={{ top: plan.horizon + 12 }}>{t("No agents in this workspace")}</p>
+      ? <p className="fork-office-empty" style={{ top: plan.horizon + 12 }}>{t(workspace !== null || followWorkspace ? "No agents in this workspace" : "No agents running")}</p>
       : <ul className="fork-office-floor">
         {desks.map(({ lead, interns }) => {
           const key = keyOf(lead), held = drag?.key === key;
@@ -303,9 +317,9 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
  * and the pane each opens on, as a workspace's row in the sidebar picks it (Sidebar.tsx's currentPane).
  */
 function openWorkspaces(machines: readonly Machine[], rows: readonly AgentRow[], groupOf: (row: AgentRow) => AgentGroup,
-  shown: { machineId: string; id: string }, onSelect: OfficeProps["onSelect"]): BoardPlace[] {
+  shown: OfficeWorkspace | null, follow: boolean, onSelect: OfficeProps["onSelect"], onFilter: (workspace: OfficeWorkspace) => void): BoardPlace[] {
   return machines.flatMap((machine) => {
-    const snapshot = machine.state === "connected" ? machine.snapshot : null;
+    const snapshot = follow && machine.state !== "connected" ? null : machine.snapshot;
     if (!snapshot) return [];
     return snapshot.workspaces.flatMap((workspace) => {
       const panes = snapshot.panes.filter((pane) => pane.workspace_id === workspace.workspace_id);
@@ -313,13 +327,14 @@ function openWorkspaces(machines: readonly Machine[], rows: readonly AgentRow[],
       const pane = pick(lastViewedPane("workspace", machine.id, workspace.workspace_id))
         ?? pick(snapshot.layouts?.find((layout) => layout.tab_id === workspace.active_tab_id)?.focused_pane_id)
         ?? panes.find((candidate) => candidate.focused) ?? panes[0];
-      if (pane === undefined) return [];
+      if (follow && pane === undefined) return [];
       const groups = rows.filter((row) => row.machine.id === machine.id && row.entry.pane.workspace_id === workspace.workspace_id).map(groupOf);
       const count = (group: AgentGroup): number => groups.filter((each) => each === group).length;
       const needs = count("blocked"), working = count("working"), done = count("done");
       const note = needs ? `${needs} NEED${needs > 1 ? "" : "S"} YOU` : working ? `${working} WORKING` : done ? `${done} DONE` : "";
-      return [{ key: `${machine.id}:${workspace.workspace_id}`, label: workspace.label, note, current: machine.id === shown.machineId && workspace.workspace_id === shown.id,
-        onOpen: () => onSelect(machine.id, pane.pane_id) }];
+      const place = { machineId: machine.id, id: workspace.workspace_id, label: workspace.label };
+      return [{ key: sidebarPinKey(place.machineId, place.id), label: workspace.label, note, current: sameWorkspace(place, shown),
+        onOpen: () => { if (!follow) onFilter(place); else if (pane !== undefined) onSelect(machine.id, pane.pane_id); } }];
     });
   });
 }
@@ -332,7 +347,7 @@ function dropAt(office: HTMLElement | null, { grab }: Drag, to: { x: number; y: 
 }
 
 /** the selected pane's workspace, and its name for the board */
-function selectedWorkspace(machines: readonly Machine[], { machineId, paneId }: OfficeProps["selected"]): { machineId: string; id: string; label: string | undefined } | null {
+function selectedWorkspace(machines: readonly Machine[], { machineId, paneId }: OfficeProps["selected"]): OfficeWorkspace | null {
   const machine = machines.find((candidate) => candidate.id === machineId);
   const pane = machine?.snapshot?.panes.find((candidate) => candidate.pane_id === paneId);
   if (pane === undefined) return null;

@@ -82,6 +82,31 @@ describe("the pixel office", () => {
     expect(all(".fork-office-desk").map((desk) => desk.dataset["pane"])).toEqual(["w1C:p1"]);
   });
 
+  it("fills the sidebar even when Agents was folded and filters desks without opening another pane", async () => {
+    localStorage.setItem("ovis:agents-collapsed", "1");
+    const selected: string[] = [];
+    await draw({ agentsView: "office", officeFullHeight: true, officeThisWorkspace: true }, (_machine, pane) => selected.push(pane));
+    expect(all(".agent-section-toggle")).toHaveLength(0);
+    const desks = () => all(".fork-office-desk").map((desk) => desk.dataset["pane"]);
+    expect(desks().length).toBeGreaterThan(1);
+
+    const board = all("button.fork-office-board")[0]!;
+    await act(async () => { board.click(); });
+    const choices = all("button.fork-office-place");
+    expect(choices[0]?.textContent).toBe("All workspaces");
+    expect(choices[0]?.getAttribute("aria-current")).toBe("true");
+    const label = machines[0]!.snapshot!.workspaces.find(({ workspace_id }) => workspace_id === "w1C")?.label;
+    const place = choices.find((choice) => choice.querySelector(".fork-office-place-name")?.textContent === label);
+    expect(place).toBeDefined();
+    await act(async () => { place!.click(); });
+    expect(desks()).toEqual(["w1C:p1"]);
+    expect(selected).toEqual([]);
+
+    await act(async () => { board.click(); });
+    await act(async () => { all("button.fork-office-place")[0]!.click(); });
+    expect(desks().length).toBeGreaterThan(1);
+  });
+
   it("seats nobody with Only this workspace on when the selected pane's PC runs no agent", async () => {
     // a second PC with only a shell, selected while the agents run on the first
     const shell: Machine = { ...structuredClone(machines[0]!), id: "pc-b" };
@@ -279,6 +304,12 @@ describe("Settings → Fork → Agents section", () => {
         await page.render(null);
       }
     }
+  });
+
+  it("hides Only this workspace while Full height is on", async () => {
+    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "office", officeFullHeight: true, officeThisWorkspace: true }));
+    await page.render(<SettingsProvider><SettingsQuery.Provider value={["workspace"]}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
+    expect(page.container.textContent).not.toContain("Only this workspace");
   });
 
   it("finds the Agents section choice by its tabs' names and the Agent friends switch it replaced", async () => {

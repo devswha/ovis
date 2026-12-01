@@ -103,7 +103,7 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
       if (evidence) await shell.screenshot({ path: join(evidence, `office-${screen.name}-${theme}-unfolded.png`) });
       if (screen.phone) {
         await page.locator("button.fork-office-board").tap();
-        assert.equal(await page.locator(".fork-office-board-full").count(), 1, `${label}: a tap opens the board's lines whole`);
+        assert.equal(await page.locator(".fork-office-board-full").count(), 1, `${label}: a tap opens the board's workspace choices`);
         await page.locator("button.fork-office-board").tap();
       }
 
@@ -127,16 +127,16 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         assert.ok(await page.locator(".office-pet :is(.office-move, .office-blink)").count() > 0, `${label}: the desks' pets have moving parts to hold still`);
         assert.deepEqual(await loops(), { css: 0, gpu: 0 }, `${label}: reduced motion holds every pet and light still`);
         assert.ok((quiet[1] ?? "").length > 0, `${label}: on one line that fits`);
-        // its lines whole, from a key, still
+        // the workspace menu also opens from the keyboard
         const board = page.locator("button.fork-office-board");
         await board.focus();
         await page.keyboard.press("Enter");
-        const whole = await board.evaluate((node) => [node.getAttribute("aria-label"), [...node.parentElement!.querySelectorAll(".fork-office-board-full > span")].map((line) => line.textContent).join(" · ")]);
-        assert.ok(whole[0] && whole[0] === whole[1], `${label}: Enter opens the board's lines whole: ${JSON.stringify(whole)}`);
+        assert.equal(await page.getByRole("button", { name: "All workspaces", exact: true }).getAttribute("aria-current"), "true",
+          `${label}: Enter opens the workspace menu`);
         // however many lines, the open panel stays inside the office and the keys that scroll a list scroll it
         const end = await page.evaluate(() => {
           const panel = document.querySelector<HTMLElement>(".fork-office-board-full")!;
-          for (let i = 0; i < 40; i++) panel.append(Object.assign(document.createElement("span"), { textContent: `! INVESTIGATE AUTHENTICATION FAILURE ${i} NEEDS YOU` }));
+          for (let i = 0; i < 40; i++) panel.append(Object.assign(document.createElement("li"), { textContent: `! INVESTIGATE AUTHENTICATION FAILURE ${i} NEEDS YOU` }));
           const room = panel.closest(".fork-office")!.getBoundingClientRect(), box = panel.getBoundingClientRect();
           return box.bottom <= room.bottom ? panel.scrollHeight - panel.clientHeight : -1;
         });
@@ -166,6 +166,60 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
       if (evidence) await page.locator(".mode-inbox").screenshot({ path: join(evidence, `inbox-${screen.name}-${theme}.png`) });
       assert.deepEqual(errors, [], `${label}: no page error`);
       console.log(`ok ${label}: ${JSON.stringify({ ...seen, ...inbox })}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  for (const screen of SCREENS) {
+    const context = await newContext({ viewport: screen.viewport, isMobile: screen.phone, hasTouch: screen.phone, colorScheme: "dark" });
+    try {
+      await context.addInitScript(() => {
+        if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark" }));
+        if (localStorage.getItem("ovis:fork-settings") === null) localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "office", officeThisWorkspace: true }));
+        if (localStorage.getItem("ovis:agents-collapsed") === null) localStorage.setItem("ovis:agents-collapsed", "0");
+      });
+      const page = await context.newPage();
+      const visit = async () => {
+        await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
+        if (screen.phone) await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
+      };
+      await visit();
+      await page.locator(".fork-office-desk").first().waitFor();
+      if (evidence) await page.screenshot({ path: join(evidence, `office-${screen.name}-before.png`) });
+
+      await page.evaluate(() => {
+        const settings = JSON.parse(localStorage.getItem("ovis:fork-settings")!);
+        localStorage.setItem("ovis:fork-settings", JSON.stringify({ ...settings, officeFullHeight: true }));
+        localStorage.setItem("ovis:agents-collapsed", "1");
+      });
+      await visit();
+      const drawer = page.locator("#workspace-drawer[data-fork-office-full]");
+      const desks = drawer.locator(".fork-office-desk");
+      await page.waitForFunction(() => document.querySelectorAll("#workspace-drawer .fork-office-desk").length > 1);
+      assert.equal(await drawer.locator(".agent-section-toggle, .pcs-sidebar, .sidebar-split").count(), 0);
+      const bounds = await drawer.locator(".fork-office").evaluate((office) => {
+        const shell = office.closest(".sidebar-shell")!.getBoundingClientRect();
+        const room = office.getBoundingClientRect();
+        return { top: room.top - shell.top, bottom: room.bottom - shell.bottom, width: room.width - shell.width };
+      });
+      assert.ok(Math.abs(bounds.top) <= 1 && bounds.bottom >= -1 && Math.abs(bounds.width) <= 1, JSON.stringify(bounds));
+      const controls = screen.phone ? "#drawer-toggle" : ".new-workspace-button, .sidebar-toggle";
+      for (const control of await page.locator(controls).all()) {
+        assert.equal(await control.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+      }
+      const board = drawer.locator("button.fork-office-board");
+      await board.click();
+      const all = drawer.getByRole("button", { name: "All workspaces", exact: true });
+      assert.equal(await all.getAttribute("aria-current"), "true");
+      if (evidence) await page.screenshot({ path: join(evidence, `office-${screen.name}-after.png`) });
+      const initial = await desks.count();
+      await drawer.locator("button.fork-office-place:not([aria-current])").first().click();
+      assert.ok(await desks.count() < initial, "workspace filters the desks");
+      assert.equal(new URL(page.url()).searchParams.get("pane"), panes.api);
+      await board.click();
+      await all.click();
+      assert.equal(await desks.count(), initial);
     } finally {
       await context.close();
     }

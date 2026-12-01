@@ -415,3 +415,49 @@
   font-size: 9.5px;
 }
 .fork-office-intern > .fork-office-heard { position: absolute; top: 100%; left: 0; max-width: 80px; }
+
+/* Full height gives the office the space that the PC list and section heading used. */
+[data-fork-office-full] > .sidebar-shell > .agents-sidebar {
+  flex: 1 1 0;
+  max-height: none;
+  padding: 0;
+}
+
+[data-fork-office-full] .agents-sidebar > .agent-list-contents {
+  flex: 1 1 0;
+  margin: 0;
+}
+
+[data-fork-office-full] .agent-list-contents > .fork-office {
+  margin: 0;
+  min-height: 100%;
+}
+
+@media (min-width: 769px) {
+  /* Paint the toolbar as the top of the office wall, with the desktop controls over it. */
+  .app:not(.sidebar-collapsed):has([data-fork-office-full]) .header-side {
+    justify-content: flex-end;
+    position: relative;
+    background: color-mix(in srgb, var(--bg-elevated) 86%, var(--bg-panel) 14%);
+  }
+
+  .app:not(.sidebar-collapsed):has([data-fork-office-full]) .header-side > :is(.new-workspace-button, .sidebar-toggle):not(:hover, :active) {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .app:has([data-fork-office-full].is-open) > .app-header {
+    background: linear-gradient(
+      to right,
+      color-mix(in srgb, var(--bg-elevated) 86%, var(--bg-panel) 14%) min(80vw, calc(var(--sidebar-w) - var(--space-5))),
+      var(--bar-bg) 0
+    );
+  }
+
+  .app:has([data-fork-office-full]) .header-side > .drawer-toggle:not(:hover, :active) {
+    background: transparent;
+    box-shadow: none;
+  }
+}

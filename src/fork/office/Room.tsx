@@ -68,13 +68,12 @@ export interface BoardPlace { key: string; label: string; note: string; current:
 /**
  * main.js's wallBoard(): an amber dot-matrix strip under the windows, cycling through who finished and when, red and
  * still while someone needs you. Its 250 ms frames are one column of lines that office.css steps through. A tap or a key
- * opens a list under it: with `places`, the open workspaces, each a shortcut that opens it and brings the office there;
- * else its lines whole, as its tooltip and label give them, scrolling what the office has no room for, by the wheel, a
+ * opens a list under it: with `places`, workspace choices that filter the office or open a workspace;
+ * otherwise its lines whole, as its tooltip and label give them, scrolling what the office has no room for, by the wheel, a
  * finger or the arrow, Page, Home and End keys.
  */
 export function OfficeBoard({ width, room, office, agents, load, now, rest, places }: { width: number; room: number; office: number; agents: readonly BoardAgent[]; load: number; now: number; rest?: BoardRest; places?: readonly BoardPlace[] }) {
   const [open, setOpen] = useState(false);
-  const full = useRef<HTMLSpanElement>(null);
   const spot = useRef<HTMLDivElement>(null);
   // a press anywhere else closes it; a press in its list does not, so a finger can pick a workspace
   useEffect(() => {
@@ -83,7 +82,8 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
     window.addEventListener("pointerdown", away, true);
     return () => window.removeEventListener("pointerdown", away, true);
   }, [open]);
-  const B = sceneLayout(width, room, room).board;
+  const scene = sceneLayout(width, room, room);
+  const B = scene.board ?? (places ? { x: 12, y: scene.base - 24, w: width - 24, h: 16 } : null);
   if (B === null) return null;
   const { needs, frames, still, lines } = boardFrames(agents, load, B.w - 8, now, rest);
   const panel = { maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: BOARD.face, borderColor: needs ? BOARD.edgeNeeds : BOARD.edge, color: needs ? BOARD.needs : BOARD.text };
@@ -92,10 +92,12 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
     onKeyDown={(event: KeyboardEvent) => { if (event.key === "Escape" && open) { setOpen(false); spot.current?.querySelector<HTMLElement>(".fork-office-board")?.focus(); } }}>
     <button type="button" className="fork-office-board" data-needs={needs ? "true" : undefined} aria-label={lines.join(" · ")} title={lines.join("\n")}
       aria-expanded={open} aria-haspopup={places ? "true" : undefined} onClick={() => setOpen(!open)} onKeyDown={(event: KeyboardEvent) => {
-        const top = full.current ? boardScroll(full.current, event.key) : null;
-        if (top === null || !full.current) return;
+        const panel = spot.current?.querySelector<HTMLElement>(".fork-office-board-full");
+        if (!panel) return;
+        const top = boardScroll(panel, event.key);
+        if (top === null) return;
         event.preventDefault();
-        full.current.scrollTop = top;
+        panel.scrollTop = top;
       }}
 >
       <svg width={B.w + 4} height={B.h + 8} viewBox={`${-2} ${-6} ${B.w + 4} ${B.h + 8}`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
@@ -113,13 +115,13 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
     {open && (places
       ? <ul className="fork-office-board-full fork-office-places" style={{ ...panel, color: BOARD.text }}>
         {places.map((place) => <li key={place.key}>
-          <button type="button" className="fork-office-place" aria-current={place.current ? "true" : undefined} onClick={() => { setOpen(false); if (!place.current) place.onOpen(); }}>
+          <button type="button" className="fork-office-place" aria-current={place.current ? "true" : undefined} onClick={() => { setOpen(false); spot.current?.querySelector<HTMLElement>(".fork-office-board")?.focus({ preventScroll: true }); if (!place.current) place.onOpen(); }}>
             <span className="fork-office-place-name">{place.label}</span>
             {place.note && <span className="fork-office-place-note" style={{ color: place.note.includes("NEED") ? BOARD.needs : undefined }}>{place.note}</span>}
           </button>
         </li>)}
       </ul>
-      : <span ref={full} className="fork-office-board-full" aria-hidden="true" style={panel}>
+      : <span className="fork-office-board-full" aria-hidden="true" style={panel}>
         {lines.map((line, i) => <span key={i}>{line}</span>)}
       </span>)}
   </div>;

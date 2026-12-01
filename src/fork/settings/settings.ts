@@ -41,6 +41,7 @@ export interface ForkSettings {
   notes: boolean;
   agentsView: AgentsView;
   officeThisWorkspace: boolean;
+  officeFullHeight: boolean;
 }
 
 export const FORK_DEFAULTS: ForkSettings = {
@@ -50,7 +51,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   foldSubAgents: false, hideBrand: false,
   piModelPicker: false, chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
-  muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false,
+  muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
 };
 
 export const FORK_SCOPE = {
@@ -80,6 +81,10 @@ export function sanitizeForkSettings(record: Record<string, unknown>): ForkSetti
 function withAgentsView(record: Record<string, unknown>): Record<string, unknown> {
   if (AGENTS_VIEWS.some((view) => view === record["agentsView"]) || (typeof record["agentFriends"] !== "boolean" && record["agentsView"] !== "list")) return record;
   return { ...record, agentsView: record["agentFriends"] === true ? "friends" : "default" };
+}
+
+export function fullHeightOffice(settings: Pick<ForkSettings, "agentsView" | "officeFullHeight">): boolean {
+  return settings.agentsView === "office" && settings.officeFullHeight;
 }
 
 /** Whether an agent's friend face stands for it: only with Friends chosen. */

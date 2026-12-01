@@ -10,7 +10,12 @@ friends switch: `withAgentsView` in `src/fork/settings/settings.ts` reads a stor
 off as Default and on as Friends, and a stored office stays Pixel office; `friendFaces()` is the one
 reader of "show friends" (friends.ts and the alerts follow it; the server never read the switch).
 Default is upstream's harness marks, Friends the friend faces (Harness badge and Repository friends
-under it), Pixel office the office (Only this workspace, `officeThisWorkspace`, under it). Settings
+under it), Pixel office the office. Full height (`officeFullHeight`, device scope, off by default)
+replaces the workspace tree, divider and Agents heading with the office. The header controls sit
+on the wall and the footer sits on the floor. Full height hides and suspends Only this workspace
+(`officeThisWorkspace`) until the normal layout returns. When the office is free to show every
+workspace, the sign offers All workspaces and a workspace filter that leaves the open pane alone.
+With Only this workspace on, the sign still opens a workspace and the office follows it. Settings
 search finds either tab's rows, and the choice by "agent friends" or a tab's name.
 `src/fork/office/Office.tsx` (`ForkAgentsOffice`) replaces the Agents section's list with Pixel HQ's
 room (`scene.ts`, `Room.tsx`: its windows, skyline and sky by the local clock, wall clock, plant, water
