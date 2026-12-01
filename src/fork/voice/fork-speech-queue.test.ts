@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "bun:test";
 import { dropSpeech, queueSpeech, speak, speechChunks, stopSpeech, toggleSpeechPause } from "./speech.ts";
+import { fakeBuffer, silentWav } from "./speech.fixture.ts";
 
 type Source = { onended: (() => void) | null; connect(): void; start(): void; stop(): void };
 let sources: Source[] = [];
@@ -9,7 +10,8 @@ class FakeAudioContext {
   destination = {};
   async resume() { this.state = "running"; }
   async suspend() { this.state = "suspended"; }
-  async decodeAudioData() { return { duration: 1 }; }
+  sampleRate = 24_000;
+  createBuffer(channels: number, frames: number, rate: number) { return fakeBuffer(channels, frames, rate); }
   createBufferSource(): Source {
     const source: Source = { onended: null, connect() {}, start() {}, stop() {} };
     sources.push(source);
@@ -21,6 +23,8 @@ class FakeAudioContext {
 let asked: string[] = [];
 /** A request for one of these texts waits until the test lets it answer. */
 let held = new Map<string, () => void>();
+/** A request for one of these texts answers with this stream instead of a whole second of silence. */
+let streamed = new Map<string, ReadableStream<Uint8Array>>();
 const realFetch = globalThis.fetch;
 const realContext = (globalThis as { AudioContext?: unknown }).AudioContext;
 beforeAll(() => {
@@ -29,7 +33,7 @@ beforeAll(() => {
     const { text } = JSON.parse(String(init?.body)) as { text: string };
     asked.push(text);
     if (held.has(text)) await new Promise<void>((resolve) => held.set(text, resolve));
-    return new Response(new ArrayBuffer(8));
+    return new Response(streamed.get(text) ?? silentWav());
   }) as typeof fetch;
 });
 afterAll(() => {
@@ -42,6 +46,7 @@ beforeEach(() => {
   asked = [];
   sources = [];
   held = new Map();
+  streamed = new Map();
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -127,4 +132,19 @@ it("keeps a reply paused while its later words arrive, the next one waiting", as
   await settle();
   await settle();
   expect(asked).not.toContain("Next reply.");
+});
+
+it("plays a stretch's first audio while the rest of it is still being made", async () => {
+  const wav = new Uint8Array(silentWav());
+  let send!: ReadableStreamDefaultController<Uint8Array>;
+  streamed.set("A long first sentence.", new ReadableStream({ start: (controller) => { send = controller; } }));
+  speak("r:1", "A long first sentence.", "alba");
+  // the header and a quarter second of its samples: a piece to play
+  send.enqueue(wav.subarray(0, 44 + 12_000));
+  for (const deadline = Date.now() + 2000; sources.length === 0 && Date.now() < deadline;) await Bun.sleep(5);
+  expect(sources.length).toBe(1);
+  send.enqueue(wav.subarray(44 + 12_000));
+  send.close();
+  for (const deadline = Date.now() + 2000; sources.length < 2 && Date.now() < deadline;) await Bun.sleep(5);
+  expect(sources.length).toBe(2);
 });

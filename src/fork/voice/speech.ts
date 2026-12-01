@@ -1,9 +1,10 @@
 /**
  * Read aloud: one agent reply at a time is spoken by the server's Pocket TTS (shared/speech.ts). The reply loses what
  * a voice should not read (code, tables, links' addresses, markdown marks) and is cut into stretches that grow from
- * one sentence. The server makes a few stretches ahead while earlier ones play, and each is scheduled to start the
- * moment the one before ends, so speech starts after the first sentence and runs without breaks. Pausing freezes
- * the audio clock, and the last few replies keep their audio, so resuming or reading one again makes nothing twice.
+ * one sentence. Each stretch plays as its audio streams in, a piece at a time, so speech starts as the engine's first
+ * words are made. The server makes a few stretches ahead while earlier ones play, and each piece is scheduled to start
+ * the sample the one before ends, so speech runs without breaks. Pausing freezes the audio clock, and the last few
+ * replies keep their audio, so resuming or reading one again makes nothing twice.
  */
 import { useSyncExternalStore } from "react";
 import { SPEECH_MAX_CHARS, type SpeechVoice } from "../../../shared/speech.ts";
@@ -67,21 +68,45 @@ export function speechChunks(text: string, size = 300): string[] {
 export type SpeechStatus = "idle" | "loading" | "playing" | "paused" | "failed";
 interface Playback { id: string; status: SpeechStatus }
 
+/** Pocket TTS's sample rate: the audio clock runs at it, so pieces join sample for sample, none resampled at a join. */
+const ENGINE_RATE = 24_000;
+/** The least audio a piece holds, but a stretch's last: the engine streams 80 ms frames, a node each would be needless. */
+const PIECE_SECONDS = 0.1;
+
+/** A stretch's audio as it streams in: its pieces so far, then whether it all came. One reader at a time. */
+class Arriving {
+  readonly pieces: AudioBuffer[] = [];
+  state: "coming" | "whole" | "failed" = "coming";
+  private wake: (() => void) | null = null;
+  add(piece: AudioBuffer): void { this.pieces.push(piece); this.poke(); }
+  finish(state: "whole" | "failed"): void { this.state = state; this.poke(); }
+  private poke(): void { const wake = this.wake; this.wake = null; wake?.(); }
+  /** Each piece once it has come; a stretch that failed throws where its audio stopped. */
+  async *read(): AsyncGenerator<AudioBuffer> {
+    for (let index = 0; ;) {
+      if (index < this.pieces.length) yield this.pieces[index++]!;
+      else if (this.state === "whole") return;
+      else if (this.state === "failed") throw new Error("speech stretch failed");
+      else await new Promise<void>((resolve) => { this.wake = resolve; });
+    }
+  }
+}
+
 /** Replies whose audio is kept, newest last; a long one is a few MB. */
 const KEPT = 4;
-const kept = new Map<string, { text: string; buffers: AudioBuffer[] }>();
+const kept = new Map<string, { text: string; takes: Arriving[] }>();
 
-function keptAudio(id: string, voice: SpeechVoice, text: string): AudioBuffer[] {
+function keptAudio(id: string, voice: SpeechVoice, text: string): Arriving[] {
   const key = `${voice}:${id}`;
   let entry = kept.get(key);
-  if (entry?.text !== text) entry = { text, buffers: [] };
+  if (entry?.text !== text) entry = { text, takes: [] };
   kept.delete(key);
   kept.set(key, entry);
   for (const old of kept.keys()) {
     if (kept.size <= KEPT) break;
     kept.delete(old);
   }
-  return entry.buffers;
+  return entry.takes;
 }
 
 let playback: Playback = { id: "", status: "idle" };
@@ -154,11 +179,17 @@ export function dropSpeech(from: string): void {
   next();
 }
 
+/** The one audio context, made at the engine's rate where the browser allows it. */
+function audio(): AudioContext {
+  if (context) return context;
+  try { context = new AudioContext({ sampleRate: ENGINE_RATE }); } catch { context = new AudioContext(); }
+  return context;
+}
+
 /** Lets later replies play with no tap where the browser allows it: call it from the tap that turns them on. */
 export function unlockSpeech(): void {
   if (typeof AudioContext === "undefined") return;
-  context ??= new AudioContext();
-  void context.resume().then(() => { if (playback.status === "idle") rest(); }, () => undefined);
+  void audio().resume().then(() => { if (playback.status === "idle") rest(); }, () => undefined);
 }
 
 function halt(): void {
@@ -180,10 +211,70 @@ export function toggleSpeechPause(): void {
   set({ id: playback.id, status: pausing ? "paused" : "playing" });
 }
 
-async function fetchChunk(text: string, voice: SpeechVoice, signal: AbortSignal): Promise<AudioBuffer> {
-  const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, voice }), credentials: "same-origin", signal });
-  if (!response.ok) throw new Error(`speech ${response.status}`);
-  return context!.decodeAudioData(await response.arrayBuffer());
+/** A WAV's sample format and where its samples start, once its header has come; null while more is needed. */
+export function wavFormat(bytes: Uint8Array): { rate: number; channels: number; start: number } | null {
+  if (bytes.length < 12) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at: number): string => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("speech is not WAV");
+  let format: { rate: number; channels: number } | null = null;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const id = tag(at), size = view.getUint32(at + 4, true);
+    // a streamed WAV's data size is a placeholder: its samples run to the end of the stream
+    if (id === "data") {
+      if (format === null) throw new Error("speech WAV has no format before its samples");
+      return { ...format, start: at + 8 };
+    }
+    if (at + 8 + size > bytes.length) return null;
+    if (id === "fmt ") {
+      if (view.getUint16(at + 8, true) !== 1 || view.getUint16(at + 22, true) !== 16) throw new Error("speech is not 16-bit PCM");
+      format = { channels: view.getUint16(at + 10, true), rate: view.getUint32(at + 12, true) };
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+/** 16-bit PCM samples as an AudioBuffer. */
+function pieceOf(bytes: Uint8Array, rate: number, channels: number): AudioBuffer {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const frames = bytes.byteLength / (2 * channels);
+  const buffer = audio().createBuffer(channels, frames, rate);
+  for (let channel = 0; channel < channels; channel++) {
+    const data = buffer.getChannelData(channel);
+    for (let frame = 0; frame < frames; frame++) data[frame] = view.getInt16((frame * channels + channel) * 2, true) / 32768;
+  }
+  return buffer;
+}
+
+/** Streams stretch `text` into `take`, a piece each time a tenth of a second or more of audio has come. */
+async function streamChunk(text: string, voice: SpeechVoice, signal: AbortSignal, take: Arriving): Promise<void> {
+  try {
+    const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, voice }), credentials: "same-origin", signal });
+    if (!response.ok || !response.body) throw new Error(`speech ${response.status}`);
+    const reader = response.body.getReader();
+    let held = new Uint8Array(0);
+    let format: ReturnType<typeof wavFormat> = null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (value) { const joined = new Uint8Array(held.length + value.length); joined.set(held); joined.set(value, held.length); held = joined; }
+      if (format === null) {
+        format = wavFormat(held);
+        if (format === null) { if (done) throw new Error("speech ended before its samples"); continue; }
+        held = held.subarray(format.start);
+      }
+      const frame = 2 * format.channels;
+      const whole = held.length - (held.length % frame);
+      if (whole > 0 && (done || whole >= PIECE_SECONDS * format.rate * frame)) {
+        take.add(pieceOf(held.subarray(0, whole), format.rate, format.channels));
+        held = held.slice(whole);
+      }
+      if (done) break;
+    }
+    take.finish("whole");
+  } catch {
+    take.finish("failed");
+  }
 }
 
 /** Starts `buffer` at `at` on the audio clock; the promise settles when it has played. */
@@ -213,36 +304,37 @@ function play(id: string, markdown: string, voice: SpeechVoice, from: string): v
   const text = speechText(markdown);
   const chunks = speechChunks(text);
   if (chunks.length === 0 || typeof AudioContext === "undefined") { if (from !== "") next(); return; }
-  const buffers = keptAudio(id, voice, text);
-  context ??= new AudioContext();
+  const takes = keptAudio(id, voice, text);
+  const context = audio();
   void context.resume().catch(() => undefined);
   const mine = ++session;
   const controller = abort = new AbortController();
   set({ id, status: "loading" });
   void (async () => {
-    const pending: Promise<AudioBuffer>[] = [];
+    // a stretch whose audio all came is played again as kept; one a stop cut short is asked for again
     const ask = (index: number) => {
-      if (index >= chunks.length) return;
-      const ready = buffers[index];
-      const chunk = ready ? Promise.resolve(ready) : fetchChunk(chunks[index]!, voice, controller.signal);
-      chunk.then((buffer) => { buffers[index] = buffer; }, () => {}); // a failure surfaces when its turn is awaited
-      pending[index] = chunk;
+      if (index >= chunks.length || takes[index]?.state === "whole") return;
+      void streamChunk(chunks[index]!, voice, controller.signal, takes[index] = new Arriving());
     };
     try {
       for (let index = 0; index <= AHEAD; index++) ask(index);
+      // the audio clock in whole samples, so each piece starts the sample the one before ends
+      const rate = context.sampleRate;
       let end = 0;
       let played: Promise<void> = Promise.resolve();
       for (let index = 0; index < chunks.length; index++) {
-        const buffer = await pending[index]!;
+        for await (const piece of takes[index]!.read()) {
+          if (mine !== session) return;
+          // a reply nobody tapped for, where the browser kept the audio asleep: it would wait silent forever (once it
+          // plays, a sleeping context is the user's pause)
+          if (from !== "" && playback.status === "loading" && context.state !== "running") throw new Error("audio needs a tap");
+          const at = Math.max(Math.ceil(context.currentTime * rate), end);
+          end = at + Math.round(piece.duration * rate);
+          played = schedule(piece, at / rate);
+          if (playback.status === "loading") set({ id, status: "playing" });
+        }
         if (mine !== session) return;
-        // a reply nobody tapped for, where the browser kept the audio asleep: it would wait silent forever (once it
-        // plays, a sleeping context is the user's pause)
-        if (from !== "" && playback.status === "loading" && context!.state !== "running") throw new Error("audio needs a tap");
         ask(index + AHEAD + 1);
-        const at = Math.max(context!.currentTime, end);
-        end = at + buffer.duration;
-        played = schedule(buffer, at);
-        if (playback.status === "loading") set({ id, status: "playing" });
       }
       await played;
       if (mine === session) { set({ id: "", status: "idle" }); next(); }

@@ -6,6 +6,7 @@ import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider, type Settings } from "../../lib/settings.ts";
 import { forkSpeakRepliesItem, talkTo, useSpeakReplies } from "./speakReplies.tsx";
 import { stopSpeech } from "./speech.ts";
+import { fakeBuffer, silentWav } from "./speech.fixture.ts";
 
 const t = ((key: string) => key) as Translate;
 
@@ -35,7 +36,8 @@ describe("agents that speak their replies", () => {
     destination = {};
     async resume() { this.state = "running"; }
     async suspend() { this.state = "suspended"; }
-    async decodeAudioData() { return { duration: 1 }; }
+    sampleRate = 24_000;
+    createBuffer(channels: number, frames: number, rate: number) { return fakeBuffer(channels, frames, rate); }
     createBufferSource() { return { onended: null, connect() {}, start() {}, stop() {} }; }
   }
   const realFetch = globalThis.fetch;
@@ -54,7 +56,7 @@ describe("agents that speak their replies", () => {
       const url = String(input);
       if (url.includes("/api/speech")) {
         spoken.push((JSON.parse(String(init?.body)) as { text: string }).text);
-        return new Response(new ArrayBuffer(8));
+        return new Response(silentWav());
       }
       const paneId = new URL(url, "http://ovis").searchParams.get("pane_id")!;
       read.push(paneId);
