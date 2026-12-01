@@ -32,6 +32,16 @@ it("turns herdr's resolved reverse video on the default colours back into revers
   }
   const reverse = new AttachReverseVideo();
   expect([...input].map((char) => reverse.push(char)).join("")).toBe(drawn);
+  expect(new AttachReverseVideo().push("\x1b[0;4:3;38;2;0;0;0;48;2;255;255;255mx")).toBe("\x1b[0;4:3;7mx");
+});
+
+it("gives back what a read left cut short when the attach ends, and holds no long sequence", () => {
+  const reverse = new AttachReverseVideo();
+  expect(reverse.push("ok\x1b[12;")).toBe("ok");
+  expect(reverse.flush()).toBe("\x1b[12;");
+  expect(reverse.flush()).toBe("");
+  const long = `\x1b[${"1;".repeat(40)}`;
+  expect(new AttachReverseVideo().push(long)).toBe(long);
 });
 
 it("leaves every other colour as herdr wrote it", () => {
@@ -41,7 +51,6 @@ it("leaves every other colour as herdr wrote it", () => {
     "\x1b[0;38;2;255;255;255;48;2;0;0;0mx",
     "\x1b[0;38;2;0;0;0mx\x1b[48;2;255;255;255my",
     "\x1b[48;2;38;2;0;0;0;48;2;255;255;255mx", // a red of 38, not a foreground
-    "\x1b[0;4:3;38;2;0;0;0;48;2;255;255;255mx",
   ]) expect(new AttachReverseVideo().push(input)).toBe(input);
 });
 

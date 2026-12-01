@@ -3121,7 +3121,8 @@ describe("WebSocket /ws", () => {
       });
       await new Promise<void>((resolve) => ws.addEventListener("open", () => resolve()));
       ws.send(JSON.stringify({ type: "attach", pane_id: paneId, cols: 80, rows: 24 }));
-      await streaming;
+      // an attach that never streams fails by the cell's deadline instead of waiting here
+      await Promise.race([streaming, cell]);
       // the cursor Claude Code draws itself: a reverse-video space
       await herdrRpc("pane.send_text", { pane_id: paneId, text: "clear; printf 'A\\033[7m \\033[0mB\\n'\n" });
       const style = await cell;

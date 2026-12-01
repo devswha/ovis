@@ -361,16 +361,23 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const outputTail = new AttachOutputTail();
       let tailTimer: ReturnType<typeof setTimeout> | undefined;
       let tailDeadline: number | null = null;
+      // drawn bytes only: readiness, refusals and takeovers are read from the attach's own
+      const show = (data: string): void => {
+        const drawn = reverseVideo ? reverseVideo.push(data) : data;
+        if (drawn) forward(drawn);
+      };
       const flushTail = (taken = false): void => {
         clearTimeout(tailTimer);
         tailDeadline = null;
         const data = outputTail.flush(taken);
-        if (data) forward(data);
+        if (data) show(data);
+        const cut = reverseVideo?.flush();
+        if (cut) forward(cut);
       };
       const publish = (data: string): void => {
         clearTimeout(tailTimer);
         const visible = outputTail.push(data);
-        if (visible) forward(visible);
+        if (visible) show(visible);
         if (!outputTail.pending) tailDeadline = null;
         else {
           tailDeadline ??= Date.now() + ATTACH_TAKEOVER_EXIT_MS;
@@ -400,7 +407,7 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
       const release = (): void => {
         clearTimeout(holdTimer);
         if (held === null) return;
-        const data = held + (reverseVideo?.push(probes?.flush() ?? "") ?? "");
+        const data = held + (probes?.flush() ?? "");
         held = null;
         update = null;
         if (data) guard(data);
@@ -659,7 +666,6 @@ export function createSpawnAttachment({ attachments, retiringAttachments, termin
             if (taken.replies) session.write(taken.replies);
             data = taken.output;
           } else data = (probes?.flush() ?? "") + data;
-          if (reverseVideo) data = reverseVideo.push(data);
           if (!data) return;
           output = (output + data).slice(-1024);
           if (held === null) return guard(data);
