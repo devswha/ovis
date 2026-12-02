@@ -70,8 +70,11 @@ describe.skipIf(program === null)("watching a server browser's tab through the r
       };
       const started = performance.now();
       const timer = setTimeout(() => enough.reject(new Error(`${sizes.length} pictures in time`)), 60_000);
-      await enough.promise;
-      clearTimeout(timer);
+      try {
+        await enough.promise;
+      } finally {
+        clearTimeout(timer);
+      }
       const seconds = (performance.now() - started) / 1000;
       const wakes = link.frames.length - downBefore + up - upBefore;
       const perMinute = wakes / seconds * 60;
