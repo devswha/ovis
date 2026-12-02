@@ -323,7 +323,7 @@ export function useAddressOpen(view = "page") {
   const take = (url: URL | null, options: { readonly askTailscale?: boolean; readonly other?: OtherWay } = {}): void => {
     if (url === null) { setError(t("That is not an http or https address.")); return; }
     // known without the network: said before an offline device is told to connect
-    if (signInCode(url)) { setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
+    if (signInCode(url)) { clearOutcome(); setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
     if (navigatorOffline()) {
       void confirmOffline().then((offline) => {
         if (!live.current) return;
