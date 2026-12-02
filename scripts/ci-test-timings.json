@@ -39,7 +39,6 @@
   "server/relay/session-ws.contract.test.ts": 14,
   "scripts/app-web-connect.test.ts": 13,
   "scripts/test-hc.test.ts": 13,
-  "scripts/ovis-tui-prepare.test.ts": 12,
   "server/core/pending-omp-start.test.ts": 11,
   "server/take-over.contract.test.ts": 11,
   "src/lib/relay/transport.direct.test.ts": 11,

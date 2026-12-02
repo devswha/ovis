@@ -689,7 +689,6 @@ describe("names from before Ovis", () => {
     "install.sh": "reads the old settings of an earlier install",
     "scripts/plugin-tui.ts": "withholds the old token name from ovis tui too, as a shell set up for an earlier install may export it",
     "scripts/plugin-tui.test.ts": "tests that ovis tui gets the old token name no more than the new one",
-    "crates/ovis-tui/src/main.rs": "removes the old token name from its environment too, as plugin-tui.ts withholds it",
     "scripts/install-herdr-core.test.ts": "tests that install.sh replaces an earlier install's runtime under its old name",
     "scripts/install-ovis-command.test.ts": "tests that the ovis command reads an earlier install's state dir setting under its old name",
     "install.ps1": "reads the old settings of an earlier install",

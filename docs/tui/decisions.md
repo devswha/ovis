@@ -15,7 +15,7 @@ This file records the design decisions behind Ovis's own herdr-core terminal scr
 - A1: plain `ovis` at a terminal joins an already running herdr-core session. Otherwise it prints `ovis status` output and exits with its code. It never starts a core.
 - A2: `ovis tui` opens the screen explicitly; `ovis status` is unchanged. `ovis --help`, `ovis --version` and `ovis tui --help` are still the command line's own (`scripts/plugin-cli.ts`). The screen starts before the command line's lifecycle work.
 - A3: keys follow herdr's bindings through `shared/herdr-keys.ts` (the user's herdr config when present, herdr's defaults otherwise), with prefix ctrl+b, so that the screen feels like herdr.
-- A4: the hc-tui based client in `crates/ovis-tui`, its pin, patches, workflow and notices are removed once `ovis tui` opens this screen and it has passed the rule tests carried over from that client.
+- A4: the hc-tui based client in `crates/ovis-tui`, with its pin, patches, workflow and notices, was removed once `ovis tui` opened this screen and it had passed the rule tests carried over from that client.
 - A5: outside the sidebar, status words and colours follow Ovis ("Needs you", "Working", "Done", "Ready"; theme tokens from `src/styles.css` through the generator); the sidebar uses herdr's own words and colours ([parity.md](parity.md)).
 - A6: screen text is English first, with every string in one table so translations can follow; the screen sends no telemetry.
 - A7: tests are written first for every pure module (decoder, reducer, layout, painter, attach machine) and with the change for IO glue; user-visible behaviour is also checked on a real isolated core in a pseudo-terminal.
