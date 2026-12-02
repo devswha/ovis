@@ -58,23 +58,34 @@ type Word = { start: number; length: number };
 
 /**
  * the word under `point` (start column, may be negative when it began on a row above, and its length in columns): xterm's
- * run between separators, cut to one word by the browser's word segmentation when `point` is on Chinese or Japanese
+ * run between separators. Where `cell`, the clicked cell (`point` is the nearest cell edge, which may round past it), is
+ * Chinese or Japanese, the run at that cell is cut to the word the browser's word segmentation finds there, unless the run
+ * is a path or a link.
  */
-export function wordAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean): Word | undefined {
-  const run = runAt(rows, cols, separators, point, allowWhitespace);
-  return run && cjkWord(rows, cols, point, run);
+export function wordAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean,
+  cell: Point = point): Word | undefined {
+  const column = unspacedColumn(rows, cell);
+  if (column === undefined || typeof Intl.Segmenter !== "function") return runAt(rows, cols, separators, point, allowWhitespace);
+  const run = runAt(rows, cols, separators, cell, allowWhitespace);
+  return run && cjkWord(rows, cols, [column, cell[1]], run);
 }
 
 /** scripts written without spaces between words; Korean is left out: it puts spaces between words */
 const UNSPACED = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/u;
+const PATH = /[/\\]/;
 let words: Intl.Segmenter | undefined;
 
-/** the word in `run` under `point`, when `point` is on Chinese or Japanese and the browser can segment words (not Safari 14) */
-function cjkWord(rows: ScreenRows, cols: number, point: Point, run: Word): Word {
-  const [x, y] = point;
+/** the column of the glyph at `point` when it is Chinese or Japanese: judged by its base character, not a mark on it */
+function unspacedColumn(rows: ScreenRows, [x, y]: Point): number | undefined {
   const line = rows.getLine(y);
-  const column = line && width(line, x) === 0 ? x - 1 : x;
-  if (!line || !UNSPACED.test(chars(line, column)) || typeof Intl.Segmenter !== "function") return run;
+  if (!line) return undefined;
+  const column = width(line, x) === 0 ? x - 1 : x;
+  const base = chars(line, column).codePointAt(0);
+  return base !== undefined && UNSPACED.test(String.fromCodePoint(base)) ? column : undefined;
+}
+
+/** the word in `run` (not Safari 14 or Firefox before 125: they have no Intl.Segmenter) at the glyph at `point` */
+function cjkWord(rows: ScreenRows, cols: number, [column, y]: Point, run: Word): Word {
   // the run's text, and the cells each of its UTF-16 units was read from, as offsets from the clicked row's start
   let text = "", clicked = 0;
   const starts: number[] = [], ends: number[] = [];
@@ -86,13 +97,20 @@ function cjkWord(rows: ScreenRows, cols: number, point: Point, run: Word): Word 
     text += glyph;
     for (let i = 0; i < glyph.length; i++) { starts.push(offset); ends.push(offset + width(row, col)); }
   }
+  if (PATH.test(text)) return run;
   words ??= new Intl.Segmenter(undefined, { granularity: "word" });
   const found = words.segment(text).containing(clicked);
   const start = found && starts[found.index], end = found && ends[found.index + found.segment.length - 1];
   return start === undefined || end === undefined ? run : { start, length: end - start };
 }
 
-/** the run of cells between separators under `point`, as xterm's _getWordAt */
+/** whether row `y` ends in the blank cell a wide glyph leaves when it does not fit and wraps onto the next row */
+function padded(rows: ScreenRows, cols: number, y: number): boolean {
+  const line = rows.getLine(y), below = rows.getLine(y + 1);
+  return line !== undefined && chars(line, cols - 1) === "" && below?.isWrapped === true && width(below, 0) === 2;
+}
+
+/** the run of cells between separators under `point`, as xterm's _getWordAt, also over the blank a wrapped wide glyph leaves */
 function runAt(rows: ScreenRows, cols: number, separators: string, point: Point, allowWhitespace: boolean,
   followAbove = true, followBelow = true): Word | undefined {
   const [x, y] = point;
@@ -133,8 +151,9 @@ function runAt(rows: ScreenRows, cols: number, separators: string, point: Point,
   if (!allowWhitespace && text.slice(startIndex, endIndex).trim() === "") return undefined;
   if (followAbove && start === 0 && !isSpace(line, 0)) {
     const above = rows.getLine(y - 1);
-    if (above && line.isWrapped && !isSpace(above, cols - 1)) {
-      const word = runAt(rows, cols, separators, [cols - 1, y - 1], false, true, false);
+    const last = padded(rows, cols, y - 1) ? cols - 2 : cols - 1;
+    if (above && line.isWrapped && !isSpace(above, last)) {
+      const word = runAt(rows, cols, separators, [last, y - 1], false, true, false);
       if (word) {
         const offset = cols - word.start;
         start -= offset;
@@ -142,11 +161,12 @@ function runAt(rows: ScreenRows, cols: number, separators: string, point: Point,
       }
     }
   }
-  if (followBelow && start + length === cols && !isSpace(line, cols - 1)) {
+  const pad = padded(rows, cols, y) ? 1 : 0;
+  if (followBelow && start + length + pad === cols && !isSpace(line, cols - 1 - pad)) {
     const below = rows.getLine(y + 1);
     if (below?.isWrapped && !isSpace(below, 0)) {
       const word = runAt(rows, cols, separators, [0, y + 1], false, false, true);
-      if (word) length += word.length;
+      if (word) length += pad + word.length;
     }
   }
   return { start, length };
