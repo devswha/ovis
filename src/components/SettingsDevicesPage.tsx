@@ -33,7 +33,7 @@ import { AccountSection, type AccountState } from "./AccountSection.tsx";
 import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
-import { nameTails } from "../lib/pcNames.ts";
+import { nameTails, tailedName } from "../lib/pcNames.ts";
 import { machineDotState, manageActions, STATE_WORD } from "./MachineSidebar.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { StatusDot, type StatusDotState } from "./StatusDot.tsx";
@@ -325,7 +325,7 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
   onSetup: (machine: Machine, update: boolean) => void;
   children?: ReactNode }) {
   const t = useT();
-  const [removing, setRemoving] = useState<Machine | null>(null);
+  const [removing, setRemoving] = useState<{ readonly machine: Machine; readonly name: string } | null>(null);
   const local = machines.find((machine) => machine.kind === "local");
   const [ownId, setOwnId] = useState<string | null>(null);
   useEffect(() => {
@@ -358,11 +358,11 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
       )}
       {children}
       {(others.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
-        {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} tail={tails.get(`machine:${machine.id}`)} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving(machine)} />)}
+        {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} tail={tails.get(`machine:${machine.id}`)} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving({ machine, name: tailedName(machine.name, tails.get(`machine:${machine.id}`)) })} />)}
         {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} tails={tails} />}
       </ul>}
-      {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
-        onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
+      {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
+        onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}
     </>
   );
 }
