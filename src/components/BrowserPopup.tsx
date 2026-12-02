@@ -17,7 +17,7 @@ export function BrowserPopup({ label, whole = false, className = "", keysToPage 
   useSheetSwipe(surface, onClose);
   usePhoneSheetBack(onClose, true, true);
   const onKey = useEffectEvent((event: KeyboardEvent): void => {
-    if (event.key !== "Escape" || event.defaultPrevented || focusInOtherModal(surface.current) || nativeModalOver(surface.current)) return;
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented || focusInOtherModal(surface.current) || nativeModalOver(surface.current)) return;
     event.preventDefault();
     onClose();
   });
