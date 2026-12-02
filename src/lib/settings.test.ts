@@ -985,6 +985,11 @@ describe("telemetry settings snapshot", () => {
     expect(telemetrySettings({ ...snapshot, theme: "neon" })).toBeNull();
     expect(telemetrySettings({ ...snapshot, theme: null })).toBeNull();
     expect(telemetrySettings({ ...snapshot, terminalFontSize: 9 })).toBeNull();
+    for (const size of [9, 10]) {
+      const reported = telemetrySettingsSnapshot(sanitizeSettings({ terminalFontSize: size, uiFontSize: size }));
+      expect(reported.terminalFontSize).toBe(10);
+      expect(reported.uiFontSize).toBe(11);
+    }
     expect(telemetrySettings({ ...snapshot, terminalWheelSpeed: 2.5 })).toBeNull();
     expect(telemetrySettings({ ...snapshot, chatFontSize: 10 })).toBeNull();
     for (const size of [9, 10]) expect(telemetrySettingsSnapshot(sanitizeSettings({ chatFontSize: size })).chatFontSize).toBe(11);
@@ -1084,6 +1089,19 @@ it("draws no Attach files control in the terminal until this device turns it on"
 
 it("drops the folder grouping an older version stored", () => {
   expect(sanitizeSettings({ sidebarGrouping: "directory" })).not.toHaveProperty("sidebarGrouping");
+});
+
+describe("interface and terminal font minimums", () => {
+  it("accepts 9 and 10 without changing defaults or ceilings", () => {
+    expect(DEFAULT_SETTINGS.uiFontSize).toBeNull();
+    expect(DEFAULT_SETTINGS.terminalFontSize).toBe(13);
+    for (const size of [9, 10, 13, 22]) expect(sanitizeSettings({ terminalFontSize: size }).terminalFontSize).toBe(size);
+    expect(sanitizeSettings({ terminalFontSize: 1 }).terminalFontSize).toBe(9);
+    expect(sanitizeSettings({ terminalFontSize: 99 }).terminalFontSize).toBe(22);
+    for (const size of [9, 10, 14, 20]) expect(sanitizeSettings({ uiFontSize: size }).uiFontSize).toBe(size);
+    expect(sanitizeSettings({ uiFontSize: 1 }).uiFontSize).toBe(9);
+    expect(sanitizeSettings({ uiFontSize: 99 }).uiFontSize).toBe(20);
+  });
 });
 
 describe("chat font size", () => {
