@@ -1,8 +1,8 @@
 /**
  * Speak replies: an agent switched on from its row's menu reads each reply it ends aloud by itself, on this device
  * only, through the read-aloud queue (speech.ts). Every agent starts silent and a sub-agent inherits nothing. Speak
- * everyone (the office's speaker button) makes them all speak, and the row's switch then mutes one: each meaning keeps
- * its own list. Job runners (ovis.view=work) are in no snapshot (server/herdr-core/snapshot.ts), so none ever speaks.
+ * everyone (the office's speaker button) makes the top agents speak, and the row's switch then mutes one: each meaning keeps
+ * its own list. A sub-agent stays quiet then, unless its own switch turns it on. Job runners (ovis.view=work) are in no snapshot (server/herdr-core/snapshot.ts), so none ever speaks.
  */
 import { useEffect, useRef } from "react";
 import { Volume2, VolumeX } from "lucide-react";
@@ -22,8 +22,12 @@ import { dropSpeech, dropSpeechUnless, queueSpeech, stopSpeech, unlockSpeech } f
 type Speaking = Pick<ForkSettings, "readAloud" | "speakingAgents" | "speakEveryone" | "mutedAgents">;
 type Update = (change: Partial<Settings> | ((current: Settings) => Partial<Settings>)) => void;
 
+// the sub-agents (a pane another agent started) the mounted watcher (useSpeakReplies) last saw
+let subAgents: ReadonlySet<string> = new Set();
+/** Whether the switch of agent `key` mutes it (Speak everyone on, a top agent) rather than turning it on. */
+const muting = (settings: Speaking, key: string): boolean => settings.speakEveryone && !subAgents.has(key);
 const speaks = (settings: Speaking, key: string): boolean =>
-  settings.readAloud && (settings.speakEveryone ? !settings.mutedAgents.includes(key) : settings.speakingAgents.includes(key));
+  settings.readAloud && (muting(settings, key) ? !settings.mutedAgents.includes(key) : settings.speakingAgents.includes(key));
 
 // the agents talked to in the office's talk mode (office/talk.tsx): they speak while it is open, their switch untouched
 const talking = new Set<string>();
@@ -41,7 +45,7 @@ const speaksNow = (settings: Speaking, key: string): boolean => speaks(settings,
 /** An agent row menu's Speak replies switch (AgentSidebar's menu, which the office's desks open too): only with Read aloud on. */
 export function forkSpeakRepliesItem(key: string, settings: Speaking, update: Update, t: Translate): RowMenuItem[] {
   if (!settings.readAloud) return [];
-  const on = speaks(settings, key), everyone = settings.speakEveryone;
+  const on = speaks(settings, key), everyone = muting(settings, key);
   const flip = (keys: string[]): string[] => keys.includes(key) ? keys.filter((held) => held !== key) : [...keys, key];
   return [{
     id: "speak-replies", label: !on ? t("Speak replies") : everyone ? t("Mute replies") : t("Stop speaking replies"), icon: on ? VolumeX : Volume2, checked: on,
@@ -182,6 +186,7 @@ export function useSpeakReplies(machines: readonly Machine[]): void {
   };
 
   useEffect(() => {
+    subAgents = new Set(machines.flatMap((machine) => machine.snapshot?.panes.filter((pane) => pane.parent_pane_id !== undefined).map((pane) => sidebarPinKey(machine.id, pane.pane_id)) ?? []));
     const observed = observeTurns(seen.current, machines);
     seen.current = observed.seen;
     const { turns, spoken, line } = now.current;

@@ -173,6 +173,17 @@ describe("agents that speak their replies", () => {
     expect(read).toEqual(["e"]);
   });
 
+  it("keeps sub-agents quiet while Speak everyone is on, unless switched on one by one", async () => {
+    window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakEveryone: true, speakingAgents: ["pc:sk"] }));
+    const parents = { sj: "si", sk: "si" };
+    const view = (statuses: Record<string, string>) => page.render(<SettingsProvider><Watcher at={machines(statuses, parents)} /></SettingsProvider>);
+    await view({ si: "idle", sj: "idle", sk: "idle" });
+    await view({ si: "working", sj: "working", sk: "working" });
+    await view({ si: "idle", sj: "idle", sk: "idle" });
+    await speechRequested.promise;
+    expect([...read].sort()).toEqual(["si", "sk"]);
+  });
+
   it("reads replies in the order their turns ended, however late a transcript comes", async () => {
     window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ readAloud: true, speakEveryone: true }));
     const late = Promise.withResolvers<void>(), fetchNow = globalThis.fetch;
