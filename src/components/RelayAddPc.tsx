@@ -5,7 +5,6 @@ import { ChevronRight, type LucideIcon } from "lucide-react";
 
 import { useT, type Translate } from "../lib/i18n.ts";
 import { callNative, hasNativeMethod, hasNativePlugin } from "../lib/nativeApp.ts";
-import { accountServiceOf } from "../lib/account/service.ts";
 import { ACCOUNT_PROVIDERS } from "../lib/account/store.ts";
 import { isLoopbackHost, tailnetHost } from "../lib/phone.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
@@ -130,6 +129,18 @@ function pcPage(url: URL): string | null {
   const signIn = url.hash.startsWith("#sign-in=") && (ACCOUNT_PROVIDERS as readonly string[]).includes(url.hash.slice("#sign-in=".length));
   if (url.hash !== "" && !signIn && !url.hash.startsWith("#offer=")) return null;
   return url.origin + serverScopePath(serverId) + url.hash;
+}
+
+/** the user code of an account service's link page, as a PC's sign-in checks it (lib/account/deviceSignIn.ts) */
+const USER_CODE = /^[A-Z0-9-]{4,16}$/;
+
+/**
+ * Whether `url` is an account service's link page with a sign-in's code, `/link?code=<code>` on any origin (the
+ * service this build names, staging, or one it has none of): the QR code a PC shows while it signs in, which a
+ * phone's camera opens, never a PC. The app's own page reads it the same way (app/web/shell.js `signInCode`).
+ */
+export function signInCode(url: URL): boolean {
+  return url.pathname === "/link" && [...url.searchParams.keys()].join() === "code" && USER_CODE.test(url.searchParams.get("code") ?? "");
 }
 
 /** One way to add a PC, as a card: its icon, what it is and where it takes the person. */
@@ -311,6 +322,8 @@ export function useAddressOpen(view = "page") {
    */
   const take = (url: URL | null, options: { readonly askTailscale?: boolean; readonly other?: OtherWay } = {}): void => {
     if (url === null) { setError(t("That is not an http or https address.")); return; }
+    // known without the network: said before an offline device is told to connect
+    if (signInCode(url)) { setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
     if (navigatorOffline()) {
       void confirmOffline().then((offline) => {
         if (!live.current) return;
@@ -328,8 +341,6 @@ export function useAddressOpen(view = "page") {
       else setError(t("That is not an http or https address."));
       return;
     }
-    // the account service's page: the QR code a PC shows while it signs in, which a phone's camera opens, never a PC
-    if (url.origin === accountServiceOf(document)) { setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
     if (offer) { setError(t("This pairing link is not this app's. Scan the QR code your PC shows.")); return; }
     if (publicHttp(url) && warned.current !== url.href) {
       warned.current = url.href;
