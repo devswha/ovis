@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CdpDoor, type CdpBack, type CdpCommand } from "../../shared/browser-cdp-door.ts";
 import { FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { AcpChildren } from "../acp/children.ts";
+import { callProblem } from "./fap-face.ts";
 import { BROWSER_CALLS_PER_MINUTE, BrowserCalls, OUTLINE_BYTES, keyEvents, outline, webAddress, type AxNode, type BrowserCaller, type BrowserRefusal } from "./browser-calls.ts";
 import { AgentToolHub } from "./hub.ts";
 import { callHarness, mcpMessage } from "./mcp.ts";
@@ -57,8 +58,16 @@ describe("keys and addresses", () => {
     expect(keyEvents("Shift+A")?.[0]).toMatchObject({ type: "keyDown", modifiers: 8, text: "A" });
     expect(keyEvents("Hyper+a")).toBeNull();
     expect(keyEvents("NotAKey")).toBeNull();
+    expect(keyEvents("toString")).toBeNull();
+    expect(keyEvents("Control+constructor")).toBeNull();
     expect(keyEvents("+")?.[0]).toMatchObject({ key: "+", text: "+", modifiers: 0 });
     expect(keyEvents("Control++")?.[0]).toMatchObject({ key: "+", modifiers: 2 });
+  });
+
+  it("takes text of spaces alone to type, and a ref of any length the outline gave", () => {
+    expect(callProblem("ovis_browser_type", { ref: "e1", text: "  " })).toBeNull();
+    expect(callProblem("ovis_browser_click", { ref: "e1000000" })).toBeNull();
+    expect(callProblem("ovis_browser_press", { key: "  " })).toMatchObject({ error: { code: "invalid_arguments" } });
   });
 
   it("adds the scheme a typed address leaves out", () => {
@@ -74,6 +83,7 @@ describe("keys and addresses", () => {
 function fakeBrowser() {
   const tabs: { id: string; url: string }[] = [];
   const viewport = { clientWidth: 1000, clientHeight: 1000 };
+  const page = { covered: false };
   const sent: { grant: string; command: CdpCommand }[] = [];
   const back: CdpBack = {
     version: async () => ({ product: "Fake", userAgent: "Fake", jsVersion: "0" }),
@@ -98,6 +108,8 @@ function fakeBrowser() {
           case "DOM.getContentQuads": return { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] };
           case "Page.getLayoutMetrics": return { cssLayoutViewport: viewport };
           case "Page.getFrameTree": return { frameTree: { frame: { id: "main" } } };
+          case "DOM.resolveNode": return { object: { objectId: "node-42" } };
+          case "Runtime.callFunctionOn": return { result: { value: !page.covered } };
           case "Page.captureScreenshot": return { data: Buffer.from("png").toString("base64") };
           case "Page.enable": case "DOM.scrollIntoViewIfNeeded": case "Input.dispatchMouseEvent": return {};
           default: throw new Error(`${command.method} is not offered.`);
@@ -105,7 +117,7 @@ function fakeBrowser() {
       },
     }),
   };
-  return { back, tabs, sent, viewport };
+  return { back, tabs, sent, viewport, page };
 }
 
 describe("the browser calls, through the browser's endpoint", () => {
@@ -118,6 +130,7 @@ describe("the browser calls, through the browser's endpoint", () => {
     browser.tabs.length = 0;
     browser.sent.length = 0;
     Object.assign(browser.viewport, { clientWidth: 1000, clientHeight: 1000 });
+    browser.page.covered = false;
     asked = [];
     refusal = null;
     door = new CdpDoor(() => browser.back, tokens(), join(state, "cdp.json"));
@@ -145,6 +158,13 @@ describe("the browser calls, through the browser's endpoint", () => {
     await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
     expect(await calls.call(caller, "ovis_browser_snapshot", {})).toMatchObject({ snapshot: { text: "- button \"Save\" [ref=e2]" } });
     expect(await calls.call(caller, "ovis_browser_click", { ref: "e1" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "stale_ref" } } });
+    expect(browser.sent.some(({ command }) => command.method.startsWith("Input."))).toBe(false);
+  });
+
+  it("clicks nothing an element drawn over the target would take, and says so", async () => {
+    await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
+    browser.page.covered = true;
+    expect(await calls.call(caller, "ovis_browser_click", { ref: "e1" })).toMatchObject({ kind: "error", error: { details: { ovis_code: "covered" } } });
     expect(browser.sent.some(({ command }) => command.method.startsWith("Input."))).toBe(false);
   });
 
@@ -192,11 +212,12 @@ describe("the browser calls, through the browser's endpoint", () => {
     await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
     const shot = await calls.call(caller, "ovis_browser_screenshot", {});
     expect(shot).toMatchObject({ kind: "ok", mime_type: "image/png", bytes: 3 });
-    expect(statSync(String((shot as Record<string, unknown>)["path"])).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(String((shot as Record<string, unknown>)["path"])).mode & 0o777).toBe(0o600);
   });
 });
 
-describe("who calls the browser, as the hub tells it", () => {
+describe.skipIf(process.platform === "win32")("who calls the browser, as the hub tells it", () => {
+  let paneAgentFails = false;
   let hub: AgentToolHub, setting: HarnessToolSetting, terminals: PaneTerminal[], asked: BrowserCaller[], refusal: BrowserRefusal | null;
   const { inPane, outside } = paneCallers(() => state, (terminal) => { terminals = [...terminals.filter((t) => t.address !== terminal.address), terminal]; });
 
@@ -206,19 +227,29 @@ describe("who calls the browser, as the hub tells it", () => {
     refusal = null;
     setting = { level: "off", depth: 1, harnesses: [] };
     const browserCalls = new BrowserCalls({ grant: (who) => { asked.push(who); return "off"; }, refusal: () => refusal, shots: join(state, "shots") });
-    hub = new AgentToolHub({ dir: join(state, "agent-tools"), setting: () => setting, acp: new AcpChildren(join(state, "acp")), resolve: () => null, browserCalls, paneAgent: async (pane) => pane === "t9" ? "codex" : null,
+    hub = new AgentToolHub({ dir: join(state, "agent-tools"), setting: () => setting, acp: new AcpChildren(join(state, "acp")), resolve: () => null, browserCalls, paneAgent: async (pane) => { if (paneAgentFails) throw new Error("no snapshot"); return pane === "t9" ? "codex" : null; },
       panes: { list: async () => terminals, get: async (address) => terminals.find((t) => t.address === address) ?? null } });
     hub.listen();
   });
   afterEach(() => hub.close());
 
-  describe.skipIf(process.platform === "win32")("from a pane hc started", () => {
+  describe("from a pane hc started", () => {
     it("reaches the browser as the proved pane, with agent calls off, naming the pane's birth and its agent", async () => {
       const { reply } = await inPane("t7", ["call", "ovis_browser_snapshot", "--params", "{}"]);
       expect(reply).toMatchObject({ kind: "error", error: { details: { ovis_code: "browser_off" } } });
       expect(asked).toEqual([{ pane: "t7", kind: "terminal", born: expect.any(Number) }]);
       await inPane("t9", ["call", "ovis_browser_snapshot", "--params", "{}"]);
       expect(asked.at(-1)).toMatchObject({ pane: "t9", kind: "terminal", agent: "codex" });
+    });
+
+    it("refuses a pane whose agent cannot be told, and a pane another PC's agent's child runs in", async () => {
+      paneAgentFails = true;
+      expect((await inPane("t6", ["call", "ovis_browser_snapshot", "--params", "{}"])).reply).toMatchObject({ error: { details: { ovis_code: "pane_agent_unknown" } } });
+      paneAgentFails = false;
+      const peer = hub.runs.bindPeer("0123456789abcdef", "lead");
+      hub.runs.reserve().bind({ self: "t5", depth: 1, started_by: peer.id, root: peer.id, harness: "claude" });
+      expect((await inPane("t5", ["call", "ovis_browser_snapshot", "--params", "{}"])).reply).toMatchObject({ error: { code: "unsupported" } });
+      expect(asked).toEqual([]);
     });
 
     it("refuses a process in no pane before the browser hears of it", async () => {

@@ -171,6 +171,10 @@ describe("the built-in browser as an agent's browser tool", () => {
     const launched = tokenOf(give("claude", [], "p1")!);
     const reused = browserGrantForPane("claude", "p1");
     expect(typeof reused === "object" && reused.token).toBe(readFileSync(launched, "utf8"));
+    // a process of the pane itself never takes the launch's grant (it may be an earlier pane's at this address), nor ends it
+    const ownGrant = browserGrantForPane("terminal", "p1", { born: 7 });
+    expect(typeof ownGrant === "object" && ownGrant.key).toMatch(/^terminal-/);
+    expect(existsSync(launched)).toBe(true);
     const shell = browserGrantForPane("terminal", "p2");
     if (typeof shell !== "object") throw new Error(`no grant: ${shell}`);
     expect(shell).toMatchObject({ url: ENDPOINT, key: expect.stringMatching(/^terminal-[0-9a-f]{32}$/) });

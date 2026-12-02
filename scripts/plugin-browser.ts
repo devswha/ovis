@@ -42,6 +42,7 @@ export function browserWords(words: readonly string[]): { name: string; params: 
       return positional.length === 0 && known() ? call(verb, {}) : `Usage: ovis browser ${verb}`;
     case "click": {
       const ref = one();
+      if (flags["button"] !== undefined && !["left", "right", "middle"].includes(String(flags["button"]))) return "Usage: ovis browser click <ref> [--double] [--button left|right|middle]";
       return ref !== null && known("double", "button") ? call("click", { ref, ...(flags["double"] ? { double: true } : {}), ...(flags["button"] ? { button: flags["button"] } : {}) }) : "Usage: ovis browser click <ref> [--double] [--button left|right|middle]";
     }
     case "hover": {

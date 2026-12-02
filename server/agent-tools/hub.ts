@@ -428,7 +428,12 @@ export class AgentToolHub {
     try {
       const proof = await provePane(peer, hint, this.options.panes ?? hcPanes);
       if (!proof || !stillIn(peer, proof.key)) return outside;
-      const agent = await this.options.paneAgent?.(proof.key.pane).catch(() => null) ?? null;
+      // what another PC's agent opened here reaches no browser of this PC, by its token or as its pane
+      if (this.runs.tokenRuns(proof.key.pane).some(run => this.browserCaller(run) === null)) return fail("unsupported", `Ovis does not offer ${verb} to this agent here.`, "Do not retry.", { op: verb });
+      // the pane's agent decides whose Browser tool choice applies: not knowing it is no answer
+      let agent: string | null;
+      try { agent = await this.options.paneAgent?.(proof.key.pane) ?? null; }
+      catch { return fail("device_unavailable", "Ovis could not tell which agent runs in this pane: nothing was done.", "Call again in a moment.", { ovis_code: "pane_agent_unknown" }); }
       return await this.browse({ pane: proof.key.pane, kind: TERMINAL_GRANT, born: proof.key.created_ms, ...(agent ? { agent } : {}) }, verb, args, signal);
     } finally { peer.close(); }
   }

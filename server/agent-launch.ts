@@ -345,20 +345,33 @@ export function browserGrantForPane(kind: string, paneId: string, { born, agent 
       return null;
     }
   };
+  const own = (key: string) => key.startsWith(`${TERMINAL_GRANT}-`);
   for (const { key, pane } of builtInOwners(host.tokensDir)) {
     if (pane !== paneId) continue;
-    if (born !== undefined && key.startsWith(`${TERMINAL_GRANT}-`) && bornOf(key) !== String(born)) {
-      dropBuiltInKey(host, key);
+    // a pane's own process (`born` named) takes only its pane's own grant, made for this pane: a launch's grant at this
+    // address may be an earlier pane's, whose close this server did not hear
+    if (born !== undefined && (!own(key) || bornOf(key) !== String(born))) {
+      if (own(key)) dropBuiltInKey(host, key);
       continue;
     }
     const token = tokenOf(key);
     if (token !== null) return { key, url, token };
   }
-  const issued = builtInLaunch(host, kind, paneId);
-  const token = issued === null ? null : tokenOf(issued.key);
-  if (issued === null || token === null) return "unreachable";
-  if (born !== undefined) writeAnew(join(host.tokensDir, `${issued.key}.born`), String(born));
-  return { key: issued.key, url, token };
+  // issued beside the pane's other grants (a launch's keeps its tabs), not in their place as a new launch's is
+  const issued = builtInLaunch(host, kind, born === undefined ? paneId : null);
+  if (issued === null) return "unreachable";
+  try {
+    if (born !== undefined) {
+      writeAnew(join(host.tokensDir, `${issued.key}.born`), String(born));
+      builtInGrantedAt.set(issued.key, Date.now());
+      writeAnew(join(host.tokensDir, `${issued.key}.pane`), paneId);
+    }
+  } catch (error) {
+    issued.revoke();
+    throw error;
+  }
+  const token = tokenOf(issued.key);
+  return token === null ? "unreachable" : { key: issued.key, url, token };
 }
 
 /** a launch's token taken back, with what was made for it */

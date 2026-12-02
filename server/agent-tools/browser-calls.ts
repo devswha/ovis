@@ -148,11 +148,11 @@ export function keyEvents(chord: string): Json[] | null {
   if (key === undefined || key === "") return null;
   let modifiers = 0;
   for (const part of literalPlus ? parts.filter((each) => each !== "") : parts) {
-    const bit = MODIFIERS[part];
+    const bit = Object.hasOwn(MODIFIERS, part) ? MODIFIERS[part] : undefined;
     if (bit === undefined) return null;
     modifiers |= bit;
   }
-  const named = KEYS[key];
+  const named = Object.hasOwn(KEYS, key) ? KEYS[key] : undefined;
   let base: Json;
   if (named) {
     const name = key === "Space" ? " " : key;
@@ -176,6 +176,10 @@ const SELECT_ALL = `function () {
   if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) { this.select(); return; }
   const range = document.createRange(); range.selectNodeContents(this);
   const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
+}`;
+const ON_TOP = `function (x, y) {
+  const hit = document.elementFromPoint(x, y);
+  return hit !== null && (hit === this || this.contains(hit));
 }`;
 const CHOOSE = `function (values) {
   if (!(this instanceof HTMLSelectElement)) return -1;
@@ -265,7 +269,7 @@ export class BrowserCalls {
     try {
       return await run;
     } catch (error) {
-      return this.failed(grant.key, error);
+      return this.failed(grant.key, error, driver);
     } finally {
       if (--driver.busy === 0) this.idle(grant.key, driver);
     }
@@ -300,7 +304,13 @@ export class BrowserCalls {
       this.kept.set(grant.key, kept);
     }
     const driver = new Driver(client, grant.token, kept);
-    client.whenClosed(() => { if (this.drivers.get(grant.key) === driver) this.drop(grant.key, driver); });
+    // closed from the other end (its token taken back, the browser off): what the grant kept goes with it; an idle
+    // close of ours (drop) unregisters the connection first, and keeps it for the next call
+    client.whenClosed(() => {
+      if (this.drivers.get(grant.key) !== driver) return;
+      this.drop(grant.key, driver);
+      this.kept.delete(grant.key);
+    });
     // a tab closed by the person or the page drops out of the caller's view at once
     client.listen((event) => {
       if (event.method === "Target.detachedFromTarget" && typeof event.params["sessionId"] === "string") {
@@ -323,12 +333,15 @@ export class BrowserCalls {
     (driver.timer as { unref?: () => void }).unref?.();
   }
 
-  private failed(key: string, error: unknown): Failure {
+  /** a call's error as the caller's failure; `by`, the connection it ran on: a newer one of the grant is never dropped for it */
+  private failed(key: string, error: unknown, by?: Driver): Failure {
     // the endpoint answers a token taken back before it closes the connection (shared/browser-cdp-door.ts)
     if (error instanceof CdpClosed || (error instanceof CdpRefused && /taken back/i.test(error.message))) {
       const driver = this.drivers.get(key);
-      if (driver) this.drop(key, driver);
-      this.kept.delete(key);
+      if (driver && (by === undefined || driver === by)) {
+        this.drop(key, driver);
+        this.kept.delete(key);
+      }
       return failure("device_unavailable", `The Ovis browser is not answering: ${error.message}`, "Call again; if it keeps failing, the person checks the Built-in browser in Ovis's Settings.", "browser_unreachable", { reason: "delivery_unknown" });
     }
     if (error instanceof CdpTimeout) {
@@ -341,7 +354,7 @@ export class BrowserCalls {
     if (/most tabs/i.test(message)) return failure("scope_denied", message, "Close a tab you no longer need (ovis_browser_tabs).", "tab_limit");
     if (/taken control/i.test(message)) return failure("scope_denied", message, "A person holds this tab: leave it to them.", "taken_over");
     if (/No such target|No session/i.test(message)) {
-      const driver = this.drivers.get(key);
+      const driver = by ?? this.drivers.get(key);
       if (driver) { driver.tabs.clear(); driver.kept.current = null; }
       return failure("not_found", "That tab is no longer open.", "List your tabs with ovis_browser_tabs.", "tab_gone");
     }
@@ -376,6 +389,10 @@ export class BrowserCalls {
         if (isFailure(backendNodeId)) return backendNodeId;
         const point = await this.centre(driver, at, backendNodeId);
         if (isFailure(point)) return point;
+        // what is drawn at the point gets the events: another element over it (a banner, a sticky bar) would take the click
+        const { object: target } = await send("DOM.resolveNode", { backendNodeId }) as { object?: { objectId?: string } };
+        const { result: onTop } = await send("Runtime.callFunctionOn", { objectId: target?.objectId, functionDeclaration: ON_TOP, arguments: [{ value: point.x }, { value: point.y }], returnByValue: true }) as { result?: { value?: unknown } };
+        if (onTop?.value !== true) return failure("not_found", `Another element covers ${String(params["ref"])} where it would be clicked.`, "Close what covers it (a banner, a dialog), or scroll, then take a new snapshot.", "covered");
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
         if (name === "ovis_browser_hover") break;
         const button = typeof params["button"] === "string" ? params["button"] : "left";
@@ -411,9 +428,11 @@ export class BrowserCalls {
         const backendNodeId = node(params["ref"]);
         if (isFailure(backendNodeId)) return backendNodeId;
         const { object } = await send("DOM.resolveNode", { backendNodeId }) as { object?: { objectId?: string } };
-        const { result } = await send("Runtime.callFunctionOn", { objectId: object?.objectId, functionDeclaration: CHOOSE, arguments: [{ value: params["values"] }], returnByValue: true }) as { result?: { value?: unknown } };
-        if (result?.value === -1) return failure("invalid_arguments", `${String(params["ref"])} is not a select element.`, "Click it and pick from what opens instead.", "not_a_select");
-        if (result?.value === 0) return failure("not_found", "None of those options is in the list.", "Take a snapshot to see its options.", "no_option");
+        const { result, exceptionDetails } = await send("Runtime.callFunctionOn", { objectId: object?.objectId, functionDeclaration: CHOOSE, arguments: [{ value: params["values"] }], returnByValue: true }) as { result?: { value?: unknown }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
+        if (exceptionDetails) return { ...failure("unsupported", "The page refused the choice.", "Take a snapshot, then click the select and pick from what opens.", "select_failed"), page_error: untrusted("page", text(exceptionDetails.exception?.description ?? exceptionDetails.text, 2000)) };
+        if (typeof result?.value !== "number") return failure("unsupported", "The page gave no answer to the choice.", "Take a snapshot to see the select.", "select_failed");
+        if (result.value === -1) return failure("invalid_arguments", `${String(params["ref"])} is not a select element.`, "Click it and pick from what opens instead.", "not_a_select");
+        if (result.value === 0) return failure("not_found", "None of those options is in the list.", "Take a snapshot to see its options.", "no_option");
         break;
       }
       case "ovis_browser_wait": {
@@ -536,11 +555,13 @@ export class BrowserCalls {
   /** runs an act, then, when it started a page load in the tab, waits for that load (at most loadMs) */
   private async settle(driver: Driver, tab: Tab, act: () => Promise<unknown>): Promise<void> {
     const started = Promise.withResolvers<boolean>(), stopped = Promise.withResolvers<void>();
+    let seen = false;
     const off = driver.client.listen((event: CdpEvent) => {
       if (event.sessionId !== tab.sessionId) return;
       const main = event.params["frameId"] === tab.frame;
-      if (event.method === "Page.frameStartedLoading" && main) started.resolve(true);
-      if (event.method === "Page.loadEventFired" || (event.method === "Page.frameStoppedLoading" && main)) stopped.resolve();
+      if (event.method === "Page.frameStartedLoading" && main) { seen = true; started.resolve(true); }
+      // a stop counts only after the act's own load started: one of a load before the act would end the wait early
+      if (seen && (event.method === "Page.loadEventFired" || (event.method === "Page.frameStoppedLoading" && main))) stopped.resolve();
     });
     const timers: ReturnType<typeof setTimeout>[] = [];
     const within = <T>(ms: number, value: T) => new Promise<T>((done) => { timers.push(setTimeout(() => done(value), ms)); });
@@ -572,11 +593,15 @@ export class BrowserCalls {
     if (shows === null && goes === null) return failure("invalid_arguments", "Say what to wait for.", "Pass text or text_gone; for a pause, sleep in your own shell.", "nothing_to_wait_for");
     const until = Date.now() + (seconds ?? 30) * 1000;
     for (;;) {
-      const { result } = await driver.client.send("Runtime.evaluate", { expression: "document.body ? document.body.innerText : ''", returnByValue: true }, tab.sessionId) as { result?: { value?: unknown } };
+      // each read within the time left: a tab a person holds answers late, and a late answer is past the wait
+      const { result } = await driver.client.send("Runtime.evaluate", { expression: "document.body ? document.body.innerText : ''", returnByValue: true }, tab.sessionId, Math.max(1, until - Date.now())).catch((error: unknown) => {
+        if (error instanceof CdpTimeout) return { result: undefined };
+        throw error;
+      }) as { result?: { value?: unknown } };
       const page = String(result?.value ?? "");
-      if ((shows === null || page.includes(shows)) && (goes === null || !page.includes(goes))) return true;
+      if (Date.now() <= until && result !== undefined && (shows === null || page.includes(shows)) && (goes === null || !page.includes(goes))) return true;
       if (Date.now() >= until) return failure("not_found", shows !== null ? `"${shows}" did not show on the page.` : `"${goes}" is still on the page.`, "Take a snapshot to see the page.", "wait_timeout");
-      await Bun.sleep(250);
+      await Bun.sleep(Math.min(250, Math.max(0, until - Date.now())));
     }
   }
 
