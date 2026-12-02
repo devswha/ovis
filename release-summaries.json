@@ -5,15 +5,15 @@
         "Agents can use the desktop app's built-in browser.",
         "Watch and take over an agent's browser on a PC from any device.",
         "Ask a side question with /btw and keep the chat going.",
-        "The desktop app opens your account's PCs after one sign-in.",
+        "The desktop sidebar lists every PC of your account, each folding open.",
         "Change an agent's model and effort from the message box."
       ],
       "improved": [
         "Settings groups its pages by topic down the left.",
         "Build your own phone key bar, with an arrow pad and your keys.",
         "See and remove your account's sign-in devices in Settings.",
-        "Ask to join reaches your phone even when Ovis is closed.",
-        "The desktop app brings herdr-core 0.1.23."
+        "A lost Claude or Codex pane comes back on its conversation.",
+        "Chat, interface and terminal fonts go down to 9px."
       ],
       "fixed": [
         "Antigravity file edits ask in Chat with an approval card.",
@@ -28,15 +28,15 @@
         "에이전트가 데스크톱 앱의 내장 브라우저를 쓸 수 있어요.",
         "PC에서 에이전트가 쓰는 브라우저를 어느 기기에서나 보고 넘겨받을 수 있어요.",
         "/btw로 대화를 멈추지 않고 곁가지 질문을 할 수 있어요.",
-        "데스크톱 앱이 한 번 로그인하면 계정의 PC들을 열어요.",
+        "데스크톱 사이드바에 계정의 PC가 모두 나오고, 하나씩 펼쳐 볼 수 있어요.",
         "메시지 입력칸에서 에이전트의 모델과 추론 수준을 바꿀 수 있어요."
       ],
       "improved": [
         "설정 페이지가 왼쪽에 주제별로 묶였어요.",
         "방향키 패드와 내 키로 폰 키 바를 직접 꾸밀 수 있어요.",
         "설정에서 계정에 로그인한 기기를 보고 지울 수 있어요.",
-        "Ovis가 닫혀 있어도 참여 요청이 폰에 도착해요.",
-        "데스크톱 앱에 herdr-core 0.1.23이 들어 있어요."
+        "멈췄던 Claude·Codex 패널이 하던 대화 그대로 돌아와요.",
+        "채팅·화면·터미널 글자를 9px까지 줄일 수 있어요."
       ],
       "fixed": [
         "Antigravity의 파일 수정이 채팅의 승인 카드로 물어봐요.",
@@ -51,15 +51,15 @@
         "エージェントがデスクトップアプリの内蔵ブラウザを使えます。",
         "PC 上のエージェントのブラウザを、どの端末からでも見て操作を引き継げます。",
         "/btw で会話を止めずに横道の質問ができます。",
-        "デスクトップアプリは一度サインインするとアカウントの PC を開きます。",
+        "デスクトップのサイドバーにアカウントの PC がすべて並び、それぞれ開いて見られます。",
         "メッセージ欄からエージェントのモデルと推論レベルを変えられます。"
       ],
       "improved": [
         "設定のページが左側でトピック別にまとまりました。",
         "矢印パッドや自分のキーで、スマホのキーバーを作れます。",
         "設定でアカウントにサインインしたデバイスを確認・削除できます。",
-        "Ovis を閉じていても、参加リクエストがスマホに届きます。",
-        "デスクトップアプリに herdr-core 0.1.23 が入りました。"
+        "止まった Claude や Codex のペインが、元の会話のまま戻ります。",
+        "チャット・画面・ターミナルの文字を 9px まで小さくできます。"
       ],
       "fixed": [
         "Antigravity のファイル編集がチャットの承認カードで確認されます。",
@@ -74,15 +74,15 @@
         "智能体可以使用桌面应用的内置浏览器。",
         "可在任何设备上查看并接管 PC 上智能体的浏览器。",
         "用 /btw 提出旁支问题，对话照常进行。",
-        "桌面应用登录一次即可打开账户中的 PC。",
+        "桌面侧边栏列出账户中的所有 PC，每台都可展开查看。",
         "在消息框中切换智能体的模型和推理强度。"
       ],
       "improved": [
         "设置页面按主题在左侧分组。",
         "用方向键盘和自定义按键打造手机按键栏。",
         "在设置中查看并移除登录到账户的设备。",
-        "即使 Ovis 已关闭，加入请求也会送达手机。",
-        "桌面应用附带 herdr-core 0.1.23。"
+        "中断的 Claude 或 Codex 窗格会带着原来的对话恢复。",
+        "聊天、界面和终端字体可缩小到 9px。"
       ],
       "fixed": [
         "Antigravity 的文件编辑会在聊天中以审批卡片询问。",
