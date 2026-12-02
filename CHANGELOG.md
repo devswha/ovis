@@ -197,6 +197,21 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   where any device that may read the PC's files can save it. A file too large to save through the
   relay says so, to be saved on that PC instead.
   ([#5146](https://github.com/devswha/ovis/pull/5146), [#5180](https://github.com/devswha/ovis/pull/5180))
+- On herdr-core 0.1.23 or later, a Claude Code or Codex pane that herdr-core lost (out of memory,
+  a reboot, the core stopped) comes back on the same conversation instead of a bare shell, on Linux
+  and macOS.
+  ([#5192](https://github.com/devswha/ovis/pull/5192))
+- While the Built-in browser is on, agents can drive it through Ovis itself, with no browser tool
+  to download: the `ovis_browser_*` calls (open, snapshot, click, type, press, select, wait,
+  screenshot, tabs, back, evaluate) are listed in the `ovis-agent` tools of every agent Ovis
+  starts whose Browser tool is not None, Codex included, and an agent typed into an Ovis terminal
+  on Linux or macOS uses them from its shell with `ovis browser`. Its tabs show under its pane in the Browser panel, where you can take
+  control.
+  ([#5204](https://github.com/devswha/ovis/pull/5204))
+- Settings → Runtime has "Keep the last screen" on a PC whose terminals come from herdr-core 0.1.23 or
+  later (Linux, macOS): a terminal that comes back after a crash shows what it showed before, under its new
+  shell. It is the Herdr app's own `restore_screen` setting, so its terminals do the same. Off by default.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -396,12 +411,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   the plain `herdr-core`, signed with the app, not the separate Herdr Core app. An app update moves
   the running core to 0.1.23 and keeps its terminals.
   ([#5153](https://github.com/devswha/ovis/pull/5153))
-- Desktop app: an agent given the built-in browser (Settings → Browser) now drives its
-  tabs with Playwright MCP, through an endpoint on this computer that shows it only its own tabs.
-  The agent also finds that endpoint in `OVIS_BROWSER_CDP_URL` (its key in the file
-  `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its own can use the same tabs. OmO can be
-  given it too, and the Browser tool row says how many running agents have it. Ovis's own few
-  browser tools are gone. Blocked sites, the right panel and taking control work as before.
+- Desktop app: an agent given the built-in browser (Settings → Browser) works only on its own tabs,
+  through an endpoint on this computer that shows it nothing else. The agent also finds that endpoint in
+  `OVIS_BROWSER_CDP_URL` (its key in the file `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its
+  own can use the same tabs. OmO can be given it too, and the Browser tool row says how many running
+  agents have it. Blocked sites, the right panel and taking control work as before.
   ([#5143](https://github.com/devswha/ovis/pull/5143))
 - Your other devices now ask once when a new device signs in to your account, instead of asking
   once per PC. An older device can block an unfamiliar sign-in even when no PC is open.
@@ -409,6 +423,29 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Two PCs with the same name (two cloud VMs both called "cursor") are told apart in the sidebar and in
   My PCs by the start of their relay ID ("cursor · 0105"); nothing is renamed or hidden.
   ([#5167](https://github.com/devswha/ovis/pull/5167))
+- An agent Ovis starts with the Ovis browser no longer needs Node.js: it drives the browser through
+  Ovis's own `ovis-agent` tools (`ovis_browser_*`) instead of a Playwright MCP that npx downloads,
+  also while agent tools are off, and keeps them when agent tools are turned off as it runs. Where
+  Ovis has no way to tell an agent's terminal apart (Windows, Linux before 6.5, servers on the herdr
+  runtime), Playwright MCP stays, and a browser tool npx would start is left out, with a line in
+  Ovis's log, when neither the server nor the terminals find npx.
+  ([#5211](https://github.com/devswha/ovis/pull/5211))
+- Settings → Browser no longer shows a start command under an agent's browser tool: Ovis adds the
+  tool only to an agent it starts (the built-in browser's with an address and token it fills in
+  then), so a copied command did nothing. The row now says in one line who gets it: for the
+  built-in browser, agents Ovis starts get it as tools and one typed in a terminal uses
+  `ovis browser`; for Playwright MCP or Chrome DevTools MCP, only agents Ovis starts get it.
+  ([#5202](https://github.com/devswha/ovis/pull/5202))
+- Agent children Ovis starts (agent calls and ACP children) are kept by herdr-core: when the OS runs out of
+  memory and stops every terminal, their panes come back as shells in place instead of vanishing.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- When herdr-core loses every terminal at once, Ovis tells you once for the PC ("all terminals stopped,
+  likely out of memory") instead of a "terminal ended" alert for each pane.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- In the desktop app, the account's other PCs are listed in the sidebar like this PC: each folds
+  open to show its workspaces, several can be open at once, and picking one no longer moves the
+  whole window to that PC. PCs that are off gather in one small "N PCs off" row.
+  ([#5193](https://github.com/devswha/ovis/pull/5193))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
@@ -824,6 +861,75 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   a policy from when it was set up, which did not let the terminal's WebAssembly start. It now
   sends the policy of the release it serves, as `app.ovis.sh` does.
   ([#5176](https://github.com/devswha/ovis/pull/5176))
+- Two PCs of one name in your account no longer look the same in Manage account and Settings →
+  PCs & devices: each shows the start of its relay ID after its name ("Desk · 29c6"), as the sidebar
+  does, and every Remove confirm names the PC with it, so the right one is removed.
+  ([#5188](https://github.com/devswha/ovis/pull/5188))
+- The new-agent list on a Mac (and Linux) desktop app no longer leaves out Claude Code or another agent
+  that only `~/.zshrc` puts on the PATH (nvm's npm, for one) when that profile takes more than 2 s to
+  load: Ovis now waits up to 10 s for it, and reads it again later instead of keeping a slow first
+  read until Ovis restarts.
+  ([#5199](https://github.com/devswha/ovis/pull/5199))
+- An agent started from Ovis on Windows gets the Ovis browser it was given: the start no longer left it out, and
+  herdr listing the new pane before it sees the agent no longer takes the browser back.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- A FAP `thread_create` or `thread_send` with `content` blocks answers `unsupported`, as the spec asks.
+  ([#5211](https://github.com/devswha/ovis/pull/5211))
+- Chat font size and File text size now go down to 9px instead of stopping at 11px; the message
+  box with a mouse keeps its 11px minimum.
+  ([#5179](https://github.com/devswha/ovis/pull/5179) by @odfalik)
+- Interface and Terminal font size also accept 9px; defaults and maximums are unchanged.
+  ([#5179](https://github.com/devswha/ovis/pull/5179) by @odfalik)
+- While an answer streams into Chat, a half-written `**bold**`, `~~strike~~`, `*italic*`, inline
+  code or link no longer flashes as raw `**`, backticks or `[words](` until it closes: the last line
+  is drawn as it will read once whole. What is copied, and the finished answer, stay exactly as the
+  agent wrote them.
+  ([#5200](https://github.com/devswha/ovis/pull/5200))
+- With herdr-core on Linux and macOS, restarting Ovis (or the desktop app) no longer moves what you
+  were typing to "Recover unsent text" or switches every pane back to Terminal: the draft stays in the
+  message box and the chat stays open. Windows and another PC's terminals reached through herdr-core
+  keep the earlier behaviour.
+  ([#5197](https://github.com/devswha/ovis/pull/5197))
+- An agent that calls a new Codex now gets its question to that Codex; before, the new Codex started but never received it.
+  ([#5186](https://github.com/devswha/ovis/pull/5186))
+- A herdr-core someone else started with a stray `NO_COLOR` (an agent's `hc server start`) is restarted
+  once with colour on and the login shell's PATH when Ovis starts, where herdr-core 0.1.20 or later
+  allows it; its programs keep running.
+  ([#5191](https://github.com/devswha/ovis/pull/5191))
+- A Markdown task list's checkboxes in the chat are no longer cut off on the left.
+  ([#5182](https://github.com/devswha/ovis/pull/5182) by @ricardofelixb)
+- On Windows, Settings → Terminal runtime → Switch and restart restarts Ovis again: once Ovis had run for a few
+  seconds, its launcher no longer heard the switch (or an update to install), and Settings then said Ovis did not
+  answer although it did. Settings now tells a restart it could not confirm from Ovis not answering.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- On a phone or a narrow window, More → Browser now opens the agents' tabs of the PC's own browser:
+  watch a tab over the whole screen and take control of it, as a wide window does beside the pane.
+  ([#5190](https://github.com/devswha/ovis/pull/5190))
+- A file picked on Android for a page you control in the PC's browser now reaches the page: the
+  picker was opened a second time while it was up, which dropped the file.
+  ([#5190](https://github.com/devswha/ovis/pull/5190))
+- Scanning a PC's sign-in QR code with the Ovis app's scanner now says that the code signs a PC in
+  to an account and is for the phone's camera, instead of opening the sign-in page as if it were a
+  PC (iOS) or saying the address is not Ovis (Android).
+  ([#5213](https://github.com/devswha/ovis/pull/5213))
+- Double-clicking Chinese or Japanese in the terminal selects one word instead of the whole run up to
+  the next space. Korean, English, paths and links select as before.
+  ([#5196](https://github.com/devswha/ovis/pull/5196))
+- Double-clicking a word that wraps onto the next row after a wide character (Korean, Chinese,
+  Japanese) selects the whole word, not just the part on one row.
+  ([#5196](https://github.com/devswha/ovis/pull/5196))
+- On Windows, Chat shows a Codex conversation whose answers are short ("done", one word) too: it is found by the
+  rollout the pane's Codex holds open, not only by a long answer on screen.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- On Windows, restarting or updating Ovis no longer closes the terminals and agents in a
+  herdr-core session that Ovis started.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- The Windows installer stops the previous Ovis server when switching install modes and no longer
+  mistakes that server's response for the new install starting.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
+- Rerunning the Windows installer without a release ref no longer replaces a beta or a newer
+  installed release with an older stable release.
+  ([#5205](https://github.com/devswha/ovis/pull/5205))
 
 ## [0.5.13] - 2026-11-28
 
