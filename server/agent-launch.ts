@@ -294,7 +294,7 @@ export function builtInBrowserFor(kind: string, paneId: string | null): BrowserG
   const host = browserTools.builtIn;
   // the app's endpoint and the token are this PC's: an agent another machine of the core starts cannot reach them
   const launch = host !== null && hcMachine() === null ? builtInLaunch(host, kind, paneId) : null;
-  if (launch === null) console.warn(`browser tool: the built-in browser is not added to ${kind}: it is off, or its endpoint is not open`);
+  if (launch === null) console.warn(`browser tool: the built-in browser is not added to ${kind}: it is off, its endpoint is not open, or the agent runs on another machine of the core`);
   return launch;
 }
 
