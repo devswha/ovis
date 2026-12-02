@@ -502,6 +502,124 @@ export function foldToolOutput(output: string): { head: string; lines: number | 
 
 const MAX_QUOTE_DEPTH = 32;
 
+/**
+ * Whether the line after `head` is inside a code fence or display formula still open: what streams
+ * there is code or TeX, not marks to close. Fences are read as parseMarkdown reads them, inside
+ * quotes too; a formula is counted open from its first line to a blank one or its closer, which
+ * may count one closed where parseMarkdown does not, never the other way.
+ */
+function tailInBlock(head: string): boolean {
+  let fence: number | null = null;
+  let math = false;
+  for (const raw of head === "" ? [] : head.slice(0, -1).split("\n")) {
+    const prefix = /^(?:[ \t]*>[ \t]?)*/.exec(raw)![0];
+    const depth = prefix.split(">").length - 1;
+    const line = raw.slice(prefix.length);
+    if (fence !== null) {
+      // a fence in a quote ends where the quote does
+      if (depth >= fence) {
+        if (depth === fence && /^\s{0,3}```\s*$/.test(line)) fence = null;
+        continue;
+      }
+      fence = null;
+    }
+    if (/^ {0,3}```/.test(line)) { fence = depth; math = false; continue; }
+    if (line.trim() === "") math = false;
+    else if (/^\s*(?:\\\[|\$\$)/.test(line)) math = !wholeFormula(line);
+    else if (math && /\$\$|\\\]/.test(line)) math = false;
+  }
+  return fence !== null || math;
+}
+
+type StreamMark = "`" | "**" | "__" | "~~" | "~" | "*" | "_";
+
+/**
+ * A reply still streaming, as it will read once its last line is whole: on that line a `**`, `__`,
+ * `~~`, `*`, `_` or backtick still waiting for its closer is closed, one with nothing after it yet
+ * is held back, and a link whose address is still arriving shows its words, so the marks never
+ * flash as raw symbols. Only for drawing: the text kept and copied is the agent's own, and a reply
+ * that has ended is drawn from it. Inside an unclosed code fence or formula nothing changes.
+ */
+export function healStreamingMarkdown(source: string): string {
+  const start = source.lastIndexOf("\n") + 1;
+  const head = source.slice(0, start);
+  const line = source.slice(start);
+  if (line.trim() === "" || tailInBlock(head)) return source;
+  const prefix = /^(?:[ \t]*>[ \t]?)*/.exec(line)![0];
+  const body = line.slice(prefix.length);
+  if (/^ {0,3}```|^\s*(?:\\\[|\$\$)/.test(body)) return source;
+  // the first backticks of a fence
+  if (/^ {0,3}`{1,2}$/.test(body)) return head + prefix;
+  // what is open, innermost last: each mark at most once (its next copy closes it), links any number of times
+  const stack: ({ mark: StreamMark | "["; at: number; image: boolean; target?: number })[] = [];
+  // where each mark and each link's `[` stands in the stack: a line of thousands of `[` is read once, not once per `]`
+  const marks = new Map<StreamMark, number>();
+  const labels: number[] = [];
+  const truncate = (length: number): void => {
+    stack.length = length;
+    for (const [mark, at] of marks) if (at >= length) marks.delete(mark);
+    while ((labels.at(-1) ?? -1) >= length) labels.pop();
+  };
+  const word = /[\p{L}\p{N}\p{M}_]/u;
+  const address = /https?:\/\/|www\.|file:\/\/\//y;
+  const space = /\s/g;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    const top = stack.at(-1);
+    if (top?.mark === "`") { if (char === "`") stack.pop(); continue; }
+    if (top?.target !== undefined) { if (char === ")") truncate(stack.length - 1); continue; }
+    if (char === "\\") { index += 1; continue; }
+    // a bare address keeps its `*` and `_`: they are part of it
+    address.lastIndex = index;
+    if ((char === "h" || char === "w" || char === "f") && address.test(line)) {
+      space.lastIndex = index;
+      index = (space.exec(line)?.index ?? line.length) - 1;
+      continue;
+    }
+    if (char === "`") { stack.push({ mark: "`", at: index, image: false }); continue; }
+    if (char === "[") { labels.push(stack.length); stack.push({ mark: "[", at: index, image: line[index - 1] === "!" }); continue; }
+    if (char === "]") {
+      const label = labels.at(-1);
+      if (label === undefined) continue;
+      // what opened inside the words closed with them
+      if (line[index + 1] === "(") { truncate(label + 1); stack[label]!.target = index + 1; index += 1; }
+      else truncate(label);
+      continue;
+    }
+    if (char !== "*" && char !== "_" && char !== "~") continue;
+    let run = 1;
+    while (line[index + run] === char) run += 1;
+    const after = line[index + run];
+    // a lone `~` is a mark only as the line's last character: the first half of a `~~`
+    const mark = (run === 1 && (char !== "~" || after === undefined) ? char : run === 2 ? char + char : null) as StreamMark | null;
+    if (mark !== null) {
+      const open = marks.get(mark);
+      if (open !== undefined) {
+        if (char !== "_" || (/\S/.test(line[index - 1] ?? "") && !word.test(after ?? ""))) truncate(open);
+      } else if ((after === undefined || /\S/.test(after)) && (char !== "_" || !word.test(charBefore(line, index)))) {
+        marks.set(mark, stack.length);
+        stack.push({ mark, at: index, image: false });
+      }
+    }
+    index += run - 1;
+  }
+  let healed = line;
+  for (const open of stack.reverse()) {
+    if (open.mark === "[") {
+      if (open.target === undefined) continue;
+      // an image still arriving would be fetched from half its address: it waits whole
+      healed = open.image ? healed.slice(0, open.at - 1) : healed.slice(0, open.at) + healed.slice(open.at + 1, open.target - 1);
+    } else if (healed.slice(open.at + open.mark.length).trim() === "") {
+      healed = healed.slice(0, open.at);
+    } else {
+      // a closer goes after the words, not the spaces after them, or `_` would not close
+      const words = open.mark === "`" ? healed : healed.trimEnd();
+      healed = words + open.mark + healed.slice(words.length);
+    }
+  }
+  return head + healed;
+}
+
 export function parseMarkdown(source: string, depth = 0, html = false, visualizations = false): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
