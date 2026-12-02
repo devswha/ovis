@@ -11,7 +11,6 @@ import * as terminalEnv from "./herdr-core/terminal-env.ts";
 import { HcConnection } from "./herdr-core/connection.ts";
 import * as adapter from "./herdr-core/adapter.ts";
 import { coreDestination } from "./runtime-move-service.ts";
-import { tokenOwner } from "../shared/browser-cdp-door.ts";
 import { STARTUP_MS } from "./launched-agents.ts";
 
 const dirs: string[] = [];
