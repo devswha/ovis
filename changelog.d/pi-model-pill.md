@@ -1,7 +1,3 @@
-### Added
-- With pi's ovis-model extension, the context ring uses pi's own window, also for providers no
-  catalog on disk names (claude-bridge), and keeps it across a model switch.
-
 ### Changed
 - The context ring stands before the model pill and a tap shows its numbers in a bubble, on a phone
   too. pi's has no Compact button.

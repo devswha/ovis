@@ -33,22 +33,6 @@ export function contextOf(used: number, model: string | null, window: number | n
   return { used, window: long ? CLAUDE_LONG_WINDOW : null };
 }
 
-/** The ovis-model entry's models: the scoped ones, and the current one where it is not among them. */
-function ovisModels(data: RecordValue): NonNullable<ConversationMetadata["models"]> {
-  const read = (value: unknown) => {
-    const model = record(value);
-    const provider = label(model.provider);
-    const id = label(model.id);
-    if (!provider || !id) return null;
-    const levels = Array.isArray(model.levels) ? model.levels.filter((level): level is string => typeof level === "string") : [];
-    return { id: `${provider}/${id}`, name: label(model.name) ?? id, window: count(model.contextWindow), levels };
-  };
-  const current = read(data.model);
-  const scoped = (Array.isArray(data.scoped) ? data.scoped : []).map(read).filter((model) => model !== null);
-  if (current && !scoped.some((model) => model.id === current.id)) scoped.push(current);
-  return scoped.map((model) => ({ ...model, current: model.id === current?.id }));
-}
-
 // Claude Code's /model answer names the model by its display name: in backticks (2.1.3xx), or bare
 // before "and saved" / "for this session" in older versions (bold ones lose the bold to the strip)
 const CLAUDE_MODEL_SET = /^Set model to (?:`([^`]+)`|(.+?)(?= and saved | for this session|$))/u;
@@ -194,12 +178,6 @@ export function parseConversationMetadata(text: string, source: ConversationResp
         }
       }
       if (entry.type === "thinking_level_change") metadata.reasoning_effort = label(entry.thinkingLevel);
-      if (source === "pi-transcript" && entry.type === "custom" && entry.customType === "ovis-model") {
-        metadata.models = ovisModels(record(entry.data));
-        // a switch moves what the last request filled onto the new model's window, as pi's footer does
-        const current = metadata.models.find((model) => model.current);
-        if (current && metadata.context) metadata.context = { used: metadata.context.used, window: current.window };
-      }
       const message = piMessage(entry) ?? {};
       if (entry.type === "message" && message.role === "assistant" && label(message.model)) {
         metadata.model = label(message.model);
@@ -224,9 +202,7 @@ export function parseConversationMetadata(text: string, source: ConversationResp
           // failed or aborted request out, which filled nothing
           const filled = message.stopReason === "error" || message.stopReason === "aborted" ? 0
             : count(usage.totalTokens) || count(usage.input) + count(usage.output) + count(usage.cacheRead) + count(usage.cacheWrite);
-          // the extension's window is pi's own, also for a provider no catalog on disk names
-          const known = metadata.models?.find((model) => model.id === `${piProvider}/${metadata.model}`)?.window ?? null;
-          metadata.context = contextOf(filled, metadata.model, known, metadata.context, piWindow);
+          metadata.context = contextOf(filled, metadata.model, null, metadata.context, piWindow);
         }
       }
     } else if (source === "claude-transcript") {

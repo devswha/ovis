@@ -882,12 +882,6 @@ export interface ConversationMetadata {
    */
   context?: PaneContext;
   /**
-   * Pi's current and scoped models, as its ovis-model extension records them: `id` is
-   * "provider/id", `levels` the thinking levels that model takes. The history fold carries it
-   * across reads to size `context` for a provider no catalog names. Absent without the extension.
-   */
-  models?: { id: string; name: string; window: number; levels: string[]; current: boolean }[];
-  /**
    * The provider the conversation runs at, as omp, omo, gjc and pi name it (`anthropic`,
    * `openai-codex`): set by a model change and by each answer, absent when none is named.
    */
@@ -1619,10 +1613,6 @@ export type ServerMessage =
     & SidebarWorkHint & { core_status_time?: CoreStatusTime }
   /** Native transcript invalidation for an interested attached pane; signature is opaque, not a REST ETag. Refetch the existing conversation endpoint. */
   | { type: "conversation-changed"; pane_id: string; signature: string }
-  /** The message pi is writing in an interested attached pane, as a turn of its parts so far (ovis-model's live
-   * file), or null once it is gone. Its `ts` is when the message began: the transcript's last turn ending at or
-   * after it holds the message itself. Nothing is pushed for agents that stream no live message. */
-  | { type: "conversation-live"; pane_id: string; turn: ConversationTurn | null }
   /** the prompt on a watched pane's screen (`prompt-watch`) opened, closed or became another one: read GET /api/pane/prompt
    * again. The first comes with the watch's first read. `signature` is opaque, the same for the same prompt text */
   | { type: "prompt-changed"; pane_id: string; signature: string }

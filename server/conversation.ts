@@ -612,10 +612,10 @@ function hideOffBranch(stream: TranscriptStream, bytes: Buffer, from: number, to
   return bytes;
 }
 
-const SETTING_TYPES = ['"model_change"', '"thinking_level_change"', '"ovis-model"'];
+const SETTING_TYPES = ['"model_change"', '"thinking_level_change"'];
 const COPILOT_SETTING_TYPES = ['"session.model_change"', '"session.resume"'];
 const KIMI_SETTING_TYPES = ['"llm.request"'];
-type SettingType = "model_change" | "thinking_level_change" | "ovis-model" | "copilot_model" | "copilot_effort" | "kimi_request";
+type SettingType = "model_change" | "thinking_level_change" | "copilot_model" | "copilot_effort" | "kimi_request";
 /**
  * Claude names its model and effort on every answer, and a /rewind can leave any of them off the
  * branch, so each field keeps every record that set it since the last clear (where it lies, as
@@ -812,8 +812,7 @@ function* applyHistoryBoundarySteps(path: string, stream: TranscriptStream, sour
       else if (!skipping && source !== "claude-transcript" && (source === "copilot-transcript" ? COPILOT_SETTING_TYPES : source === "kimi-transcript" ? KIMI_SETTING_TYPES : SETTING_TYPES).some((type) => line.includes(type))) {
         try {
           const entry: unknown = JSON.parse(line.toString("utf8"));
-          const fields = entry !== null && typeof entry === "object" ? entry as { type?: unknown; customType?: unknown } : {};
-          const type = fields.type === "custom" && fields.customType === "ovis-model" ? "ovis-model" : fields.type ?? null;
+          const type = entry !== null && typeof entry === "object" && "type" in entry ? entry.type : null;
           if (source === "copilot-transcript") {
             if ((type === "session.model_change" || type === "session.resume") && copilotRootRecord(entry)) {
               const data = entry !== null && typeof entry === "object" && "data" in entry ? entry.data : null;
@@ -828,7 +827,7 @@ function* applyHistoryBoundarySteps(path: string, stream: TranscriptStream, sour
           } else if (source === "kimi-transcript") {
             // Kimi names the model and effort on each request; a compaction's own request is not the chat's
             if (type === "llm.request" && (entry as { kind?: unknown }).kind !== "compaction") scan.settings.kimi_request = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
-          } else if (type === "model_change" || type === "thinking_level_change" || type === "ovis-model") {
+          } else if (type === "model_change" || type === "thinking_level_change") {
             scan.settings[type] = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
           }
         } catch {}

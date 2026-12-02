@@ -19,14 +19,13 @@ import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTim
 import { ChatMinimap } from "./ChatMinimap.tsx";
 import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
-import { appendChatRowSlots, continuesHistory, createChatRowSlots, growChatRowSlots, prependChatRowSlots } from "../lib/chatRows.ts";
+import { continuesHistory, createChatRowSlots, growChatRowSlots, prependChatRowSlots } from "../lib/chatRows.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
-import { heldBackTurns, useHeldLive, withLiveTurn } from "../lib/liveTurn.ts";
 import { turnRevision } from "../lib/turnRevision.ts";
 import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex } from "../lib/panePresentation.ts";
 import { seenKey } from "../lib/seenFinishes.ts";
 import { ApiError, pinPaneConversation, unpinPaneConversation } from "../lib/api.ts";
-import { useSendMotion, withoutEmptyLiveTurn } from "../fork/chat/chatPresentation.ts";
+import { useSendMotion } from "../fork/chat/chatPresentation.ts";
 import { useWordFade } from "../fork/chat/wordFade.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
@@ -148,8 +147,6 @@ export interface ChatViewProps {
   pageScroll?: { current: ((direction: -1 | 1) => void) | null };
   refreshKey: number;
   invalidationKey?: number;
-  /** the message pi is writing (conversation-live): drawn after the turns read until they hold it */
-  live?: ConversationTurn | null;
   onConversationWatch?: (paneId: string, enabled: boolean) => void;
   conversationPushes?: boolean;
   onTerminalOutput?: (listener: (() => void) | null) => void;
@@ -349,7 +346,7 @@ function TerminalFallback({ paneId, visible, explained = false }: { paneId: stri
   </details>;
 }
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, live = null, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -365,7 +362,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const skillMatcher = useMemo(() => createSkillMatcher(commands, skillSyntax(agent)), [commands, agent]);
   const pageVisible = usePageVisible();
   const visible = paneVisible && pageVisible;
-  const liveShown = useHeldLive(settings.chatMotion ? live : null);
   const canAnnounce = active && visible && !covered && connected && !ended;
   const canAnnounceRef = useRef(canAnnounce);
   const [replyRead, setReplyRead] = useState(false);
@@ -1057,13 +1053,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const measureEndRef = useRef(measureEnd);
   measureEndRef.current = measureEnd;
 
-  const mergedTurns = useMemo(() => {
-    const read = older.length > 0 ? [...older, ...state.turns] : state.turns;
-    return state.source === "conversation" ? withLiveTurn(read, liveShown) : read;
-  }, [older, state.turns, state.source, liveShown]);
-  const revealedTurns = useMemo(() => heldBackTurns(mergedTurns, settings.chatMotion && state.source === "conversation" ? live : null, settings.showThinking), [mergedTurns, settings.chatMotion, state.source, live, settings.showThinking]);
-  const streamingLast = state.source === "conversation" && liveShown !== null;
-  const turns = useMemo(() => withoutEmptyLiveTurn(revealedTurns, streamingLast, settings.showThinking), [revealedTurns, streamingLast, settings.showThinking]);
+  const turns = useMemo(() => older.length > 0 ? [...older, ...state.turns] : state.turns, [older, state.turns]);
   const blank = !ended && chatIsBlank({ loaded, failed: error !== null, transcript: state.source === "conversation", turns: turns.length, older: typeof olderCursor === "string", abandoned: abandoned?.count ?? 0, prompt: prompt !== null, agent });
   const showActivity = connected && loaded && !ended && !blocked && prompt === null && !(greeted && blank);
   const showBackgroundWait = showActivity && settledBackgroundWait;
@@ -1349,7 +1339,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     ?? (goneOut && endsWithTurn(turns, goingCancel.turn) ? goingCancel.turn : null);
   const hiddenSend = restored ?? hiddenTurn?.text ?? null;
   const shownTurns = useMemo(() => hiddenTurn !== null ? turns.slice(0, -1) : turns, [turns, hiddenTurn]);
-  const wordFade = useWordFade(shownTurns, settings.chatMotion, visible, streamingLast || agentStatus === "working");
+  const wordFade = useWordFade(shownTurns, settings.chatMotion, visible, agentStatus === "working");
   heldPage.current = state.turns;
   shownCount.current = shownTurns.length;
   const popRow = popFrom === null ? -1 : shownTurns.findIndex((turn, index) => index >= popFrom && turn.role === "user");
@@ -1405,8 +1395,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useLayoutEffect(() => () => onRead?.(paneId, null), [onRead, paneId]);
 
   const rowSlots = slots.current.rows;
-  // a live message's turn of its own takes the row the transcript's turn will have once it holds it
-  const liveSlot = useMemo(() => appendChatRowSlots(slots.current, 1).rows.at(-1), [rowSlots]);
   const timelineScope = JSON.stringify(slots.current.scope);
   useEffect(() => setViewer(null), [timelineScope]);
   const rowMemories = useMemo(() => new Map<string, ChatRowMemory>(), [timelineScope]);
@@ -1422,7 +1410,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const timelineRows = useMemo((): ChatRow[] => {
     const rows = withOutcomes.map((row): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
-      const slot = rowSlots[row.index] ?? (row.index === rowSlots.length ? liveSlot : undefined);
+      const slot = rowSlots[row.index];
       if (!slot) throw new Error("A loaded chat turn has no row identity");
       return { key: slot.key, turn: shownTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
     });
@@ -1430,7 +1418,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       const next = rows[index + 1];
       return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
     });
-  }, [withOutcomes, shownTurns, rowSlots, liveSlot]);
+  }, [withOutcomes, shownTurns, rowSlots]);
   const placeRow = (list: LegendListRef, node: HTMLDivElement, position: { readonly index: number; readonly offset: number; readonly layoutScroll?: boolean }): void => {
     const { index, offset, layoutScroll } = position;
     stopRestore.current?.();

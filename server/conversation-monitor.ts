@@ -1,14 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, statSync, watch, type FSWatcher } from "node:fs";
-import { basename, dirname } from "node:path";
-import type { ConversationTurn, SessionSnapshot } from "../shared/protocol.ts";
+import { statSync } from "node:fs";
+import type { SessionSnapshot } from "../shared/protocol.ts";
 import { ConversationNotStarted, ConversationUnavailable, paneTranscript, type NativeTranscript } from "./conversation.ts";
 import { agyDatabasePath } from "./agy.ts";
 import { servedStatus } from "./approvals/codex.ts";
 import { rolloutThread } from "./codex.ts";
 import { coreAcp } from "./herdr-core/runtime.ts";
 import { sessionSnapshot } from "./herdr/client.ts";
-import { parseOmpTranscript } from "./transcript-records.ts";
 
 const STAT_INTERVAL_MS = 250;
 const RESOLVE_INTERVAL_MS = 5000;
@@ -18,10 +16,6 @@ interface WatchedConversation {
   transcript: NativeTranscript | null;
   unavailable?: string;
   observed?: string;
-  /** the identity of pi's live-message file (ovis-model writes `<session>.live` while a reply streams) */
-  live?: string;
-  /** pi's session folder, watched so a streamed reply is read when it is written, not at the next stat */
-  watcher?: { path: string; watcher: FSWatcher | null };
   nextResolve: number;
   resolving: boolean;
 }
@@ -33,21 +27,12 @@ function fileIdentity(path: string): string {
   } catch { return "missing"; }
 }
 
-function liveTurn(path: string): ConversationTurn | null {
-  try {
-    const turn = parseOmpTranscript(readFileSync(path, "utf8"), 1).at(-1);
-    return turn?.role === "assistant" ? turn : null;
-  } catch { return null; }
-}
-
 export class ConversationMonitor {
   private readonly panes = new Map<string, WatchedConversation>();
   private readonly salt = randomUUID();
   private timer?: ReturnType<typeof setInterval>;
   private snapshot: Promise<SessionSnapshot> | null = null;
   private stopped = false;
-  /** told pi's live message for a pane whenever it changes: its turn, or null once it is gone */
-  liveChanged?: (paneId: string, turn: ConversationTurn | null) => void;
 
   constructor(
     private readonly changed: (paneId: string, signature: string) => void,
@@ -72,7 +57,6 @@ export class ConversationMonitor {
   }
 
   unwatch(paneId: string): void {
-    this.panes.get(paneId)?.watcher?.watcher?.close();
     this.panes.delete(paneId);
     if (this.panes.size === 0) {
       clearInterval(this.timer);
@@ -82,7 +66,6 @@ export class ConversationMonitor {
 
   stop(): void {
     this.stopped = true;
-    for (const state of this.panes.values()) state.watcher?.watcher?.close();
     this.panes.clear();
     clearInterval(this.timer);
     this.timer = undefined;
@@ -126,43 +109,7 @@ export class ConversationMonitor {
     const observed = `${transcript.source}\0${transcript.path}\0${session}\0${cwd}\0${identity}\0${wal}\0${catalogIdentity}\0${settings}`;
     if (identity === "missing" && observed !== state.observed) state.nextResolve = 0;
     this.publish(paneId, state, observed);
-    if (transcript.source === "pi-transcript") {
-      this.watchFolder(paneId, state, transcript.path);
-      this.readLive(paneId, state, `${transcript.path}.live`);
-    } else if (state.watcher) {
-      state.watcher.watcher?.close();
-      state.watcher = undefined;
-    }
     return identity !== "missing";
-  }
-
-  /**
-   * Read a pi pane again as soon as its session or live file changes: the stat loop alone leaves a
-   * streamed reply up to its interval behind and in steps of it. Where the folder cannot be watched
-   * (out of watches, a gone folder) the stat loop still reads it.
-   */
-  private watchFolder(paneId: string, state: WatchedConversation, path: string): void {
-    if (state.watcher?.path === path) return;
-    state.watcher?.watcher?.close();
-    const names = new Set([basename(path), `${basename(path)}.live`]);
-    let watcher: FSWatcher | null = null;
-    try {
-      watcher = watch(dirname(path), { persistent: false }, (_event, name) => {
-        if (name !== null && names.has(name) && this.panes.get(paneId) === state) this.read(paneId, state);
-      });
-      watcher.on("error", () => watcher?.close());
-    } catch { watcher = null; }
-    state.watcher = { path, watcher };
-  }
-
-  private readLive(paneId: string, state: WatchedConversation, path: string): void {
-    const identity = fileIdentity(path);
-    if (identity === state.live) return;
-    // a pane first watched with no reply under way has nothing to clear
-    const first = state.live === undefined;
-    state.live = identity;
-    if (identity === "missing" && first) return;
-    this.liveChanged?.(paneId, identity === "missing" ? null : liveTurn(path));
   }
 
   private poll(): void {

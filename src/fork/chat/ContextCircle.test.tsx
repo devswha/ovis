@@ -24,7 +24,7 @@ afterEach(async () => {
 function Pill({ role = "interact" }: { role?: string }) {
   return <Composer paneId="pi-test" agent="pi" role={role === "observe" ? "observe" : "interact"}
     connected agentStatus="idle" autoFocus={false}
-    metadata={{ model: "custom", provider: "openai-codex", reasoning_effort: "high", context: { used: 25000, window: 100000 }, models: [{ id: "provider/custom", name: "Provider model", window: 100000, levels: ["low", "high"], current: true }] }}
+    metadata={{ model: "custom", provider: "openai-codex", reasoning_effort: "high", context: { used: 25000, window: 100000 } }}
     onSend={() => true} onAbort={() => {}} onUploadImage={async () => ""} />;
 }
 
