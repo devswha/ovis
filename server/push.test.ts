@@ -300,18 +300,21 @@ describe("push delivery", () => {
   it("names a pane by the window it is in, when herdr was given a name for that window", async () => {
     const push = subscribed();
     const { terminal_title: _untitled, ...untitled } = pane("w1:p1", "working", "");
-    push.seed([{ ...untitled, cwd: "/home/u/projects/distark_config" }, { ...pane("w1:p2", "working", ""), tab_id: "t2", cwd: "/home/u/projects/distark_config" }], "local", undefined, undefined, {
-      tabs: [{ tab_id: "t1", label: "ovis", number: 7 }, { tab_id: "t2", label: "2", number: 2 }],
+    const folder = { cwd: "/home/u/projects/distark_config" };
+    push.seed([{ ...untitled, ...folder }, { ...pane("w1:p2", "working", ""), ...folder, tab_id: "t2" }, { ...pane("w1:p3", "working", ""), ...folder, tab_id: "t3" }], "local", undefined, undefined, {
+      // the tab before t2 and t3 closed: herdr relabelled them by their new places, and they keep their numbers
+      tabs: [{ tab_id: "t1", workspace_id: "w1", label: "ovis", number: 7 }, { tab_id: "t2", workspace_id: "w1", label: "2", number: 3 }, { tab_id: "t3", workspace_id: "w1", label: "3", number: 4 }],
     });
     await push.onStatus("w1:p1", "blocked");
     await push.onStatus("w1:p2", "blocked");
-    expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis", "distark_config"]);
+    await push.onStatus("w1:p3", "blocked");
+    expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis", "distark_config", "distark_config"]);
   });
 
   it("names the window on a fresh lookup of the pane, not only from the seeded title", async () => {
     const push = subscribed({ lookupPane: async () => ({ title: "distark_config" }) });
     push.seed([{ ...pane("w1:p1", "working", ""), cwd: "/home/u/projects/distark_config" }], "local", undefined, undefined, {
-      tabs: [{ tab_id: "t1", label: "ovis", number: 7 }],
+      tabs: [{ tab_id: "t1", workspace_id: "w1", label: "ovis", number: 7 }],
     });
     await push.onStatus("w1:p1", "blocked");
     expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis"]);

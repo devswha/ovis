@@ -80,7 +80,7 @@ it("names the window a local pane is in, as the browser's own alert does", async
   h.status.push.subscribe(device.subscription);
   const titled = { ...pane, terminal_title: "\u03c0 - distark_config", terminal_title_stripped: "\u03c0 - distark_config" } as HerdrPane;
   h.herdrSays(titled);
-  handlers.onBaseline([titled], undefined, undefined, undefined, [{ tab_id: "w1:t1", label: "ovis", number: 7 }]);
+  handlers.onBaseline([titled], undefined, undefined, undefined, [{ tab_id: "w1:t1", workspace_id: "w1", label: "ovis", number: 7 }]);
   await h.snapshot();
   await h.status.push.onStatus(titled.pane_id, "blocked");
   await h.status.push.settled();
