@@ -73,7 +73,8 @@ so Ovis does not say whether it is installed there.
 On Unix, the interactive shell's PATH is also kept. A regular agent lookup can refresh it when a
 tracked shell profile changes, without regularly rerunning an unchanged profile. The interactive
 shell gets 10 s (the plain login shell 2 s); a run that read no PATH, one that timed out included,
-is run again by a later lookup instead of being kept until the server restarts. For fish this
+is run again in the background by a later lookup, which does not wait for it, instead of being kept
+until the server restarts. For fish this
 includes `config.fish`, `fish_variables`, and additions or removals in the user's `conf.d` directory.
 Use **Check again** after editing an existing `conf.d` script in place, a file sourced indirectly
 by a profile, or a system file such as one in `/etc/paths.d`.

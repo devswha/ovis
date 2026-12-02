@@ -422,21 +422,40 @@ it("an interactive shell that outruns its time leaves the login PATH, is not run
   }
 });
 
-it("reads the interactive shell again after a run that timed out, so a slow first start does not hide its agents until a restart", async () => {
+it("reads the interactive shell again behind a lookup after a run that timed out, so a slow first start does not hide its agents until a restart", async () => {
   // slow on its first run only, as nvm's .zshrc can be while a Mac is still starting its apps
   const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -e "$HOME/warm" ] || { : > "$HOME/warm"; sleep 30; }');
   const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").split("\n").filter(Boolean).length;
   const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  const recovered = Promise.withResolvers<void>();
+  const log = spyOn(console, "log").mockImplementation((line: unknown) => { if (String(line).includes("read after an earlier miss")) recovered.resolve(); });
   try {
     const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300, rereadGapMs: 0 });
-    let clock = 0;
-    const locator = new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe, now: () => clock });
-    expect(await locator.executable("gjc")).toBeNull();
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
     expect(probe.problem()).toContain("timed out after 300 ms");
-    clock += 61_000;
-    expect(await locator.executable("gjc")).toBe(f.gjc);
+    // this lookup gets the miss and starts the next run behind it
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    await within(recovered.promise, 5_000, "the interactive shell was not read again");
+    expect(await once(probe)).toEqual({ path: `${f.rcBin}:${f.loginBin}:/usr/bin:/bin` });
     expect(probe.problem()).toBeNull();
     expect(runs()).toBe(2);
+  } finally {
+    warn.mockRestore();
+    log.mockRestore();
+  }
+});
+
+it("never holds a lookup up while it reads an always slow interactive shell again", async () => {
+  const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -p "$HOME/retried" ] && echo again > "$HOME/retried"; sleep 30');
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 3_000, rereadGapMs: 0 });
+    expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    const retried = fifo(join(f.home, "retried"));
+    // answered well before the 3 s the retry it starts may take
+    expect(await within(once(probe), 1_500, "the lookup waited for the slow shell")).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
+    expect(await retried).toBe("again");
+    expect(await within(once(probe), 1_500, "the lookup waited for the slow shell")).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
   } finally {
     warn.mockRestore();
   }
