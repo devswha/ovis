@@ -80,8 +80,9 @@ async function sourceWindow() {
   });
   const openBody = { pc: { ...target.offer, name: "Account desk" }, public_key: target.device.publicKey };
   const open = (body: unknown = openBody) => request(`${routes}/open`, "POST", body);
-  const signs = async () => {
-    const response = await request(`${routes}/signs`);
+  /** the window's sign stream, for its current sign-in key */
+  const signs = async (publicKey: string = target.device.publicKey) => {
+    const response = await request(`${routes}/signs?public_key=${publicKey}`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/x-ndjson");
     if (!response.body) throw new Error("No sign stream");
@@ -181,10 +182,17 @@ test("only the own window may open and drive a temporary PC; closing the sign st
     const route = `/api/machines/${machine.id}/workspace/rename`;
     const rename = { workspace_id: workspace.workspace_id, label: "Window relay after" };
     const label = async () => (await sessionSnapshot()).workspaces.find(row => row.workspace_id === workspace.workspace_id)?.label;
+    // another device, or another program on this PC, neither drives nor reads the window's PC
     const refused = await ask(phone, route, { method: "POST", body: rename });
-    expect([refused.status, refused.body.error?.code]).toEqual([403, "read_only"]);
+    expect([refused.status, refused.body.error?.code]).toEqual([403, "own_window_only"]);
     const loopback = await request(route, "POST", rename, false);
-    expect([loopback.status, (await loopback.json()).error?.code]).toEqual([403, "read_only"]);
+    expect([loopback.status, (await loopback.json()).error?.code]).toEqual([403, "own_window_only"]);
+    const read = `/api/machines/${machine.id}/session`;
+    const phoneRead = await ask(phone, read);
+    expect([phoneRead.status, phoneRead.body.error?.code]).toEqual([403, "own_window_only"]);
+    const loopbackRead = await request(read, "GET", undefined, false);
+    expect([loopbackRead.status, (await loopbackRead.json()).error?.code]).toEqual([403, "own_window_only"]);
+    expect((await request(read)).status).toBe(200);
     expect(await label()).toBe("Window relay before");
     expect((await request(route, "POST", rename)).status).toBe(200);
     expect(await label()).toBe("Window relay after");
@@ -267,6 +275,15 @@ test("an open with another sign-in key closes what the previous key opened, and 
   const response = await bounded(replacing);
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ machine: { state: "reconnecting" } });
+});
+
+test("a sign stream for another sign-in key closes what the previous key opened, though that key opens nothing", async () => {
+  const { signs, opened, roster, closed } = await sourceWindow();
+  const { machine } = await opened();
+  const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  await signs(await exportAccountKey(keys.publicKey));
+  await bounded(closed.promise);
+  expect(await roster()).not.toContain(machine.id);
 });
 
 test("a window challenge ends before the PC's own setup deadline: a later answer is refused and the machine reconnects", async () => {

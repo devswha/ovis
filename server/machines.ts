@@ -2738,7 +2738,11 @@ export class MachineManager {
     return { offer: { ...offer, name }, name };
   }
 
-  watchWindowSigns(signer: WindowSigner): () => void {
+  watchWindowSigns(signer: WindowSigner, publicKey: string): () => void {
+    // another sign-in in the window: what the previous key opened, and its challenges, end now, whether or not the new
+    // one opens anything
+    if (this.windowPublicKey !== undefined && this.windowPublicKey !== publicKey) this.dropWindowPcs();
+    this.windowPublicKey = publicKey;
     const previous = this.windowSigner;
     this.windowSigner = signer;
     this.cancelWindowExpiry?.();

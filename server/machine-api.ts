@@ -41,11 +41,15 @@ export const ACCOUNT_PC_OWNER_ONLY = "Add PCs of your account on this PC itself,
  */
 const ACCOUNT_PC_PATH = /^machines\/relay\/account\/(?:check|start|pair)$/;
 export const WINDOW_PC_PATH = /^\/api\/machines\/relay\/account\/(open|signs|sign)$/;
+const WINDOW_PUBLIC_KEY = /^[A-Za-z0-9_-]{122}$/;
 export const windowPcOnly = (): Response => fail("own_window_only", "Use account PCs from this PC's own window.", 403);
 
 async function handleWindowPc(request: Request, action: string, manager: MachineManager, onRevoke?: (close: () => void) => () => void): Promise<Response> {
   if (action === "signs") {
     if (request.method !== "GET") return fail("method_not_allowed", "Use GET", 405);
+    // the stream is the window's current sign-in key's: another key ends what the previous one opened
+    const publicKey = new URL(request.url).searchParams.get("public_key");
+    if (publicKey === null || !WINDOW_PUBLIC_KEY.test(publicKey)) return fail("invalid_body", "Expected the window's public sign-in key.", 400);
     const encoder = new TextEncoder();
     let cancel = (): void => {};
     const stream = new ReadableStream<Uint8Array>({
@@ -71,7 +75,7 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
           controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
         };
         line({ ready: true });
-        unwatch = manager.watchWindowSigns({ send: line, close });
+        unwatch = manager.watchWindowSigns({ send: line, close }, publicKey);
         unwatchRevoke = closed ? undefined : onRevoke?.(close);
         if (closed) { unwatch(); unwatchRevoke?.(); }
       },

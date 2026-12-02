@@ -1670,8 +1670,8 @@ export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly dire
 
 export type AccountPcSignLine = { readonly ready: true } | { readonly id: string; readonly server_id: string; readonly nonce: string };
 
-export async function* accountPcSigns(signal: AbortSignal): AsyncGenerator<AccountPcSignLine> {
-  const url = `${ACCOUNT_PC_RELAY}/signs`;
+export async function* accountPcSigns(publicKey: string, signal: AbortSignal): AsyncGenerator<AccountPcSignLine> {
+  const url = `${ACCOUNT_PC_RELAY}/signs?public_key=${encodeURIComponent(publicKey)}`;
   const response = await apiFetch(url, { signal, cache: "no-store" });
   if (!response.ok || response.body === null) throw await errorFrom(url, response);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

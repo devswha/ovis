@@ -203,7 +203,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
           || session?.account !== current.account || session.sign_in_id !== current.sign_in_id ? null : current;
       };
       try {
-        for await (const line of accountPcSigns(signal)) {
+        for await (const line of accountPcSigns(publicKey, signal)) {
           if (signal.aborted) return;
           if ("ready" in line) {
             // Send opens independently: a server can ask for a signature while answering an open.

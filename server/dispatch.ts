@@ -19,7 +19,7 @@ import { handleSeenRequest, type SeenStore } from "./seen.ts";
 import { openTailscaleApp, remoteAccess, serveTailscale, tailscaleBinary, type TailnetNode } from "./tailscale.ts";
 import { handleTailnetNodeRequest, tailnetNodeGate, type TailnetNodes } from "./tailnet-nodes.ts";
 import { TAILSCALE_CONTROLS } from "./dispatch-routes.ts";
-import { badRequest, errorResponse, isJsonObject, jsonResponse, readJsonObject, setRequestRoute, wordedHeaders, wordHerdrFailures } from "./http.ts";
+import { badRequest, errorResponse, jsonResponse, readJsonObject, setRequestRoute, wordedHeaders, wordHerdrFailures } from "./http.ts";
 import { requestOrigin, serveStatic } from "./static.ts";
 import { compressResponse } from "./compress.ts";
 import { handleTasksRequest } from "./tasks-routes.ts";
@@ -240,20 +240,6 @@ function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAg
   return agentModels;
 }
 
-const WINDOW_PC_WATCH_FRAMES: ReadonlySet<string> = new Set([
-  "role", "attach", "detach", "watch", "unwatch", "pty-ack", "ping", "release-size",
-  "conversation-watch", "prompt-watch", "fap-events",
-]);
-
-/** The forwarded socket has the window's drive credential, even when serving a different device. */
-class WindowPcWatchRelay extends MachineRelay {
-  override message(raw: string | Buffer): void {
-    let frame: unknown;
-    try { frame = JSON.parse(String(raw)); } catch { return; }
-    if (isJsonObject(frame) && typeof frame.type === "string" && WINDOW_PC_WATCH_FRAMES.has(frame.type)) super.message(raw);
-  }
-}
-
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {
   const { options, hostname, token, bridgeToken, bootId, devices, preferences, herdrSidebar, identityOf, serveOnly, portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartupResult, portalStartup } = ctx.services;
   const { sidecar, serialize, push, alertWebhook, logPushError, omo, gjc, claudeAgents, opencodeAgents, taskAgents, plans, clientSnapshot, machines, broadcastAll, collector, queueFirstMessage, askFirstMessage } = core;
@@ -276,9 +262,10 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute(pathname);
     return windowPcOnly();
   }
-  if (relayPeer && mutating && machineAsked !== undefined && machines?.ownWindowDrives(machineAsked)) {
-    setRequestRoute("watch-refusal");
-    return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
+  // the account PCs the own window opened are its alone: another device neither drives nor reads them
+  if (relayPeer && machineAsked !== undefined && machines?.ownWindowDrives(machineAsked)) {
+    setRequestRoute("window-pc-refusal");
+    return windowPcOnly();
   }
   const accountRefusal = accountDispatchRefusal(request, ctx);
   if (accountRefusal !== null) return accountRefusal;
@@ -382,6 +369,10 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the desktop app's own window, by the secret it started this server with: any other program on this PC reaches
   // loopback too, so only this opens, signs for, drives and lists the account PCs that window opened
   const windowCredential = ownWindow && windowSecretMatches(request, ctx.services.windowSecret);
+  if (!windowCredential && machineAsked !== undefined && machines?.ownWindowDrives(machineAsked) === true) {
+    setRequestRoute("window-pc-refusal");
+    return windowPcOnly();
+  }
   if (!windowCredential && windowPcAction) {
     setRequestRoute(pathname);
     return windowPcOnly();
@@ -455,8 +446,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   }
   const engineRefusal = options.profile === "machine" && (pathname === "/api/session" || pathname === "/api/machines" || pathname === "/ws") ? await options.machineRefusal?.() : undefined;
 
-  const readOnly = access.level === "full" && access.role === "watch"
-    || !windowCredential && machineAsked !== undefined && machines?.ownWindowDrives(machineAsked) === true;
+  const readOnly = access.level === "full" && access.role === "watch";
   // who started a followed sign-in: only that device (or that signed-in browser) reaches it again
   const loginOwner = access.level === "full" ? (access.device ? `device:${access.device.id}` : `${access.via}:${access.login ?? ""}`) : null;
   if (pathname.startsWith("/api/") && mutating && !sameOrigin(request)) {
@@ -712,6 +702,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     const commandBrowser = browser && RECEIPT_RESUME_ID.test(browser) ? browser : undefined;
     if (machineId && machineId !== "local") {
       if (access.level === "none") return unauthorizedJson(access.reason);
+      if (!windowCredential && machines?.ownWindowDrives(machineId)) return windowPcOnly();
       if (!machines?.endpoint(machineId)) return jsonResponse({ error: { code: "machine_offline", message: "This PC is disconnected" } }, 503);
       // whose receipts these are: the paired device, else the Portal user or Tailscale login the request proved
       const principal = deviceId !== undefined ? JSON.stringify(["device", deviceId])
@@ -719,12 +710,10 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
         : access.login !== undefined ? JSON.stringify(["tailscale", access.login.toLowerCase()]) : undefined;
       let relay: MachineRelay | undefined;
       try {
-        const windowOnly = !windowCredential && machines.ownWindowDrives(machineId);
-        const watch = readOnly || windowOnly;
+        const watch = readOnly;
         // whoever the open LAN or Portal let in takes no agent's browser tab there, as here (server/core/browser-control.ts)
-        const takesTabs = !windowOnly && !(access.level === "full" && access.via === "open") && portalRecheckMs === undefined;
-        const Relay = windowOnly ? WindowPcWatchRelay : MachineRelay;
-        relay = new Relay(machines, machineId, watch, browserSnapshot,
+        const takesTabs = !(access.level === "full" && access.via === "open") && portalRecheckMs === undefined;
+        relay = new MachineRelay(machines, machineId, watch, browserSnapshot,
           (browser) => ctx.services.relayReceiptIds.scope(machineId, principal, browser), commandBrowser, takesTabs);
         await relay.ready;
         const upgraded = ctx.upgrade(request, { headers, data: connectionData({ relay, deviceId, readOnly: watch, ...(access.level === "full" && access.via === "open" ? { open: true } : {}), ...recheck, ...(untilRefused ? { untilLock: untilRefused } : {}) }) });

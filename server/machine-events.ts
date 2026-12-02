@@ -68,8 +68,10 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     sendSidebar(reported);
     if (herdrSidebar) stops.push(herdrSidebar.subscribe((next) => { rows = next; if (roster) sendRoster(roster); else sendSidebar(reported); }));
     if (seen) {
-      tell({ type: "seen", finishes: seen.list() });
-      stops.push(seen.subscribe((finish) => tell({ type: "seen", finishes: [finish] })));
+      // a PC hidden from this caller is told nothing of, its read receipts included
+      const shown = (finish: SeenFinish): boolean => !hidden?.(finish.pc);
+      tell({ type: "seen", finishes: seen.list().filter(shown) });
+      stops.push(seen.subscribe((finish) => { if (shown(finish)) tell({ type: "seen", finishes: [finish] }); }));
     }
     if (pairings) stops.push(pairings.subscribe(tell));
     return stop;

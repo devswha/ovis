@@ -90,6 +90,8 @@ describe("the desktop app's own key to the account's PCs", () => {
 
 const office = { server_id: "b".repeat(32), server_public_key: "pinned-key", relay: "wss://relay.example", name: "Office" };
 const relayApi = "/api/machines/relay/account";
+/** every URL the hook asked for in the current withDesktopLink */
+const requested: string[] = [];
 type Roster = readonly Pick<Machine, "id" | "relay" | "server_id">[];
 
 async function withDesktopLink(answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>, run: (fixture: {
@@ -101,12 +103,16 @@ async function withDesktopLink(answer: (path: string, init: RequestInit | undefi
   readonly setRoster: (roster: Roster) => Promise<void>;
 }) => Promise<void>, initialRoster: Roster = []) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
+  requested.length = 0;
   const page = openPage();
   const checked = Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>();
   let checks = 0;
   const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => { checks++; return checked.promise; } });
-  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) =>
-    answer(String(input), init), { preconnect: globalThis.fetch.preconnect }));
+  // answered by path; the sign stream's query (its key) is kept for the tests that read it
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    requested.push(String(input));
+    return answer(String(input).split("?")[0]!, init);
+  }, { preconnect: globalThis.fetch.preconnect }));
   let hook: DesktopKeyPcs | undefined;
   function Probe({ roster }: { roster: Roster }) {
     hook = useDesktopKeyPcs(true, true, load, roster);
@@ -221,6 +227,8 @@ it("answers a signs-stream challenge with a signature made by the sign-in key", 
     const message = new TextEncoder().encode(`ovis-relay-auth/1${"\t".repeat(32)}${office.server_id}`);
     expect(signed.id).toBe(id);
     expect(await crypto.subtle.verify(algorithm, spki, Uint8Array.from(fromBase64Url(signed.signature)), message)).toBe(true);
+    // the stream names the key it signs for, so the server ends what another key opened
+    expect(requested.filter((url) => url.startsWith(`${relayApi}/signs`))).toEqual([`${relayApi}/signs?public_key=${key.key.public_spki}`]);
   });
 });
 
