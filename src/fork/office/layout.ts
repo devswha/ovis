@@ -126,7 +126,8 @@ export function since(ms: number): string {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-export interface BoardAgent { name: string; status: "blocked" | "done" | string; changedAt?: number }
+/** `helper`: a sub-agent, which the board names when it needs you but never when it finishes (its lead's news is enough) */
+export interface BoardAgent { name: string; status: "blocked" | "done" | string; changedAt?: number; helper?: boolean }
 
 /** what the board rests on: the workspace the office shows and, when known, how many of its pull requests merged today */
 export interface BoardRest { place: string; merged?: number }
@@ -145,7 +146,7 @@ export function boardFrames(agents: readonly BoardAgent[], load: number, width: 
   const fit = Math.max(8, Math.floor((width - 2) / BOARD_CHAR));
   const blocked = agents.filter((a) => a.status === "blocked");
   const needs = blocked.length > 0;
-  const shipped = agents.filter((a) => a.status === "done" && a.changedAt !== undefined && now - a.changedAt < 6 * 3600000)
+  const shipped = agents.filter((a) => a.status === "done" && !a.helper && a.changedAt !== undefined && now - a.changedAt < 6 * 3600000)
     .sort((a, b) => b.changedAt! - a.changedAt!).slice(0, 3);
   const news = [...shipped.map((a) => `${upper(a.name)} SHIPPED ${ago(a.changedAt!)}`), ...(load ? [`${load} HELPER${load > 1 ? "S" : ""} AT WORK`] : [])];
   // the name at the left, the count at the right; a name too long for both gives way

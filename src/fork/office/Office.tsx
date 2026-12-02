@@ -263,7 +263,7 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const lastRow = Math.max(drag?.lastRow ?? 0, ...[...cells.values()].map((k) => Math.floor(k / plan.cols)));
   const needed = (desks.length === 0 ? plan.horizon + 48 : plan.top + (lastRow + 1) * plan.cellH + 4) + foot;
   const height = Math.max(needed, given);
-  const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at }));
+  const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at, helper: row.entry.pane.parent_pane_id !== undefined }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
   const needYou = board.filter((agent) => agent.status === "blocked").length;
   // talk mode lays it over the whole screen, out of the sidebar and out of reach of its transform (a phone's drawer),

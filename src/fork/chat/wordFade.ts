@@ -12,12 +12,12 @@ import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } f
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { MarkdownDraw, MarkdownPieceProps } from "../../components/Markdown.tsx";
 
-/** words 100ms apart, an update's words all started within 1000ms (Streamdown: 40 and 320); the fade's 350ms is in chat.css */
-const STAGGER_MS = 100;
-const MAX_BACKLOG_MS = 1000;
+/** words 60ms apart, an update's words all started within 600ms (Streamdown: 40 and 320); the fade's 250ms is in chat.css */
+const STAGGER_MS = 60;
+const MAX_BACKLOG_MS = 600;
 const MIN_STEP_MS = 4;
 /** the fade's own length (chat.css): a word has faded in this long after its delay */
-const FADE_MS = 350;
+const FADE_MS = 250;
 /** the chat was opened or shown again this recently: the reply is drawn as it stands */
 export const OPEN_GRACE_MS = 1500;
 

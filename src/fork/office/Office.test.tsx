@@ -262,6 +262,8 @@ describe("the office's layout and board", () => {
     // every workspace's office: the news alone, else ALL QUIET
     expect(boardFrames(agents, 2, 260, now).lines).toEqual(["OVIS SHIPPED 14M", "2 HELPERS AT WORK"]);
     expect(boardFrames(idle, 0, 260, now).lines).toEqual(["ALL QUIET"]);
+    // a sub-agent finishing is its lead's news, not the board's
+    expect(boardFrames([{ name: "helper", status: "done", changedAt: now - 60000, helper: true }], 0, 260, now).lines).toEqual(["ALL QUIET"]);
     // a long name scrolls by to its end, and holds still in a short form that fits
     const long = boardFrames([{ name: "Investigate the authentication failure", status: "blocked" }], 0, 90, now);
     expect([long.frames.at(-1)?.endsWith("NEEDS YOU"), long.still]).toEqual([true, "! 1 NEEDS YOU"]);

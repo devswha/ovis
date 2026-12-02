@@ -9,7 +9,7 @@
 }
 @keyframes chat-bubble-pop { from { opacity: 0; transform: translateY(4px) scale(0.92); } }
 /* a streaming reply's new word (src/fork/chat/wordFade.ts): Streamdown's fade; its delay is on the word */
-[data-fork-chat-motion="true"] [data-fork-fade] { animation: fork-word-fade 350ms ease backwards; }
+[data-fork-chat-motion="true"] [data-fork-fade] { animation: fork-word-fade 250ms ease backwards; }
 @keyframes fork-word-fade { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
