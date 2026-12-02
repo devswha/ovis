@@ -1482,6 +1482,7 @@ ol.markdown-list {
   .markdown-code-copy,
   .markdown-code-more,
   .markdown-file,
+  .markdown-image-chip,
   .chat-tool-file-link,
   .chat-new-messages,
   .chat-compact > summary,
@@ -1573,7 +1574,8 @@ ol.markdown-list {
   white-space: nowrap;
 }
 
-.markdown-skill {
+.markdown-skill,
+.markdown-image-chip {
   display: inline-block;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
@@ -1584,6 +1586,17 @@ ol.markdown-list {
   font-size: 0.9em;
   line-height: 1.5;
   white-space: nowrap;
+}
+
+/* an image a user message names, labelled in its place (lib/chatImages.ts); it opens the image */
+button.markdown-image-chip {
+  margin: 0;
+  font-weight: inherit;
+  cursor: zoom-in;
+}
+
+@media (hover: hover) {
+  button.markdown-image-chip:hover { border-color: var(--accent); }
 }
 
 .markdown-skill svg {
@@ -1792,6 +1805,7 @@ ol.markdown-list {
 }
 
 .chat-user-image {
+  position: relative;
   display: block;
   padding: 0;
   overflow: hidden;
@@ -1801,6 +1815,21 @@ ol.markdown-list {
   cursor: zoom-in;
   max-width: 100%;
   min-width: 0;
+}
+
+/* the number the message's chip for this image shows */
+.chat-user-image-number {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  pointer-events: none;
 }
 
 .chat-user-image img {
