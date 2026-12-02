@@ -14,7 +14,7 @@ import { fullHeightOffice } from "../settings/settings.ts";
 import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
 import { SOLO_PANE_QUERY } from "../../lib/paneCanvas.ts";
 import { useFocusTrap } from "../../lib/useFocusTrap.ts";
-import { useSpeaksReplies } from "../voice/speakReplies.tsx";
+import { SpeakEveryoneButton, useSpeaksReplies } from "../voice/speakReplies.tsx";
 import { useSpeaking } from "../voice/speech.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
 import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
@@ -305,7 +305,7 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
         })}
       </ul>}
     </TalkContext.Provider>
-    {settings.readAloud && <TalkButton talk={talk} />}
+    {settings.readAloud && <><SpeakEveryoneButton /><TalkButton talk={talk} /></>}
     {talk.open && talk.note !== null && <p className="fork-office-talk-note" role="status">{talk.note}</p>}
     {talk.open && <TalkUnsent talk={talk} />}
   </div>;

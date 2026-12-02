@@ -140,6 +140,28 @@ it("drops only the queued replies of an agent that is not being read", async () 
   expect(asked).toEqual(["Agent b first.", "Agent c after."]);
 });
 
+it("opens a reply with its agent's intro, but not one right after the same agent's, nor where nobody needs it", async () => {
+  const intro = (words: string | null) => () => words;
+  queueSpeech("pc:a", "a:10", "First reply.", "alba", intro("Hey, it's pi from ovis."));
+  queueSpeech("pc:b", "b:10", "Second reply.", "alba", intro("Hey, it's Codex from web."));
+  queueSpeech("pc:b", "b:11", "Third reply.", "alba", intro("Hey, it's Codex from web."));
+  queueSpeech("pc:a", "a:11", "Fourth reply.", "alba", intro(null));
+  await starts(1);
+  expect(asked).toEqual(["Hey, it's pi from ovis.", "First reply."]);
+  // a reply is over once its last stretch has played
+  (await starts(1)).onended!();
+  await starts(3);
+  expect(asked.slice(2)).toEqual(["Hey, it's Codex from web.", "Second reply."]);
+  await ends(3, true);
+  await ends(4, true);
+  await ends(5, false);
+  expect(asked.slice(4)).toEqual(["Third reply.", "Fourth reply."]);
+  // the queue ran dry, but the reply just before was still this agent's
+  queueSpeech("pc:a", "a:12", "Fifth reply.", "alba", intro("Hey, it's pi from ovis."));
+  await starts(6);
+  expect(asked.slice(6)).toEqual(["Fifth reply."]);
+});
+
 it("keeps a reply paused while its later words arrive, the next one waiting", async () => {
   const reply = "Opening words of a long reply. Then its second sentence. And its third one.";
   const [, second] = speechChunks(reply);

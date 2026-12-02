@@ -110,10 +110,12 @@ function keptAudio(id: string, voice: SpeechVoice, text: string): Arriving[] {
 }
 
 let playback: Playback = { id: "", status: "idle" };
-/** The agent (its sidebar key) whose reply is being read by itself; "" for a tapped one. */
+/** The agent (its sidebar key) whose reply is or was last read by itself; "" for a tapped one or after a Stop. */
 let owner = "";
 /** Replies of agents that speak their replies (voice/speakReplies.ts) that ended while another was read. */
-let queue: { owner: string; id: string; markdown: string; voice: SpeechVoice }[] = [];
+let queue: { owner: string; id: string; markdown: string; voice: SpeechVoice; intro?: Intro }[] = [];
+/** Who speaks, said before a reply when the listener cannot see it; null when they can. Asked as the reply starts. */
+export type Intro = () => string | null;
 let session = 0;
 let context: AudioContext | null = null;
 const sources = new Set<AudioBufferSourceNode>();
@@ -150,6 +152,8 @@ export const speechBusy = (): boolean => playback.status === "loading" || playba
 
 export function stopSpeech(): void {
   queue = [];
+  // after a Stop the next reply says again who speaks
+  owner = "";
   halt();
   rest();
 }
@@ -157,18 +161,24 @@ export function stopSpeech(): void {
 /** Reads the next queued reply, or lets the audio rest when none waits. */
 function next(): void {
   const item = queue.shift();
-  if (item) play(item.id, item.markdown, item.voice, item.owner);
+  // the reply just before was the same agent's: the listener knows who goes on
+  if (item) play(item.id, introduced(item.owner === owner ? undefined : item.intro, item.markdown), item.voice, item.owner);
   else rest();
 }
+
+const introduced = (intro: Intro | undefined, markdown: string): string => {
+  const words = intro?.() ?? null;
+  return words === null ? markdown : `${words}\n\n${markdown}`;
+};
 
 /**
  * Reads reply `id` of agent `from` when the reply being read ends, at once when none is. Nothing taps for it, so a
  * browser that keeps audio for a gesture may refuse it: it then shows as failed, quietly, and the next one is tried.
  */
-export function queueSpeech(from: string, id: string, markdown: string, voice: SpeechVoice): void {
+export function queueSpeech(from: string, id: string, markdown: string, voice: SpeechVoice, intro?: Intro): void {
   if ((playback.id === id && playback.status !== "failed") || queue.some((item) => item.id === id)) return;
-  if (playback.status === "idle" || playback.status === "failed") play(id, markdown, voice, from);
-  else queue.push({ owner: from, id, markdown, voice });
+  if (playback.status === "idle" || playback.status === "failed") play(id, introduced(from === owner ? undefined : intro, markdown), voice, from);
+  else queue.push({ owner: from, id, markdown, voice, ...(intro ? { intro } : {}) });
 }
 
 /** Stops the reply agent `from` is speaking and drops its queued ones: it works again, or speaks no more. */
@@ -177,6 +187,11 @@ export function dropSpeech(from: string): void {
   if (owner !== from || playback.status === "idle") return;
   halt();
   next();
+}
+
+/** Drops the replies of every agent `keep` turns away: it speaks no more. A tapped reply stays. */
+export function dropSpeechUnless(keep: (from: string) => boolean): void {
+  for (const from of new Set([owner, ...queue.map((item) => item.owner)])) if (from !== "" && !keep(from)) dropSpeech(from);
 }
 
 /** The one audio context, made at the engine's rate where the browser allows it. */

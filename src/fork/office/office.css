@@ -353,7 +353,8 @@
 /* it takes the focus as it opens (Office.tsx), as the phone drawer's dialog does: no ring around the whole screen */
 .fork-office.is-talking:focus { outline: none; }
 
-.fork-office-talk-toggle {
+.fork-office-talk-toggle,
+.fork-office-speak-everyone {
   position: absolute;
   top: calc(var(--space-1) + env(safe-area-inset-top));
   right: calc(var(--space-1) + env(safe-area-inset-right));
@@ -369,8 +370,13 @@
   color: var(--text-dim);
   cursor: pointer;
 }
-.fork-office-talk-toggle > svg { width: 16px; height: 16px; }
-.fork-office-talk-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fork-office-talk-toggle > svg,
+.fork-office-speak-everyone > svg { width: 16px; height: 16px; }
+.fork-office-talk-toggle:focus-visible,
+.fork-office-speak-everyone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* left of the talk mode toggle */
+.fork-office-speak-everyone { right: calc(var(--space-1) * 2 + 28px + env(safe-area-inset-right)); }
+.fork-office-speak-everyone[aria-pressed="true"] { color: var(--accent); }
 
 .fork-office-talk-note {
   position: fixed;
