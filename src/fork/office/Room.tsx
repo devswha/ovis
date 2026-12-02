@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { BoardAgent, BoardRest } from "./layout.ts";
-import { boardFrames } from "./layout.ts";
+import { BOARD_LINE, boardFrames } from "./layout.ts";
+import { BOARD_H } from "./scene.ts";
 import { BOARD } from "./palette.ts";
 import { swing, useLoop } from "./loop.ts";
 import { lifted, scene, sceneLayout, type Px, type SceneOptions } from "./scene.ts";
@@ -41,7 +42,7 @@ export const OfficeRoom = memo(function OfficeRoom({ width, height, minute, ...o
 function BoardFrames({ frames }: { frames: readonly string[] }) {
   const held = frames.every((frame) => frame === frames[0]);
   const [at] = useState(() => Date.now() % (frames.length * 250));
-  const ref = useLoop<HTMLSpanElement>(held ? null : { keyframes: [{ transform: "translateY(0)" }, { transform: `translateY(${-frames.length * 10}px)` }],
+  const ref = useLoop<HTMLSpanElement>(held ? null : { keyframes: [{ transform: "translateY(0)" }, { transform: `translateY(${-frames.length * BOARD_LINE}px)` }],
     duration: frames.length * 250, easing: `steps(${frames.length})`, at });
   // one panel that fits is one line, held: nothing to step through
   if (held) return <span className="fork-office-board-frames is-held"><span>{frames[0]}</span></span>;
@@ -83,7 +84,7 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
     return () => window.removeEventListener("pointerdown", away, true);
   }, [open]);
   const scene = sceneLayout(width, room, room);
-  const B = scene.board ?? (places ? { x: 12, y: scene.base - 24, w: width - 24, h: 16 } : null);
+  const B = scene.board ?? (places ? { x: 12, y: scene.base - BOARD_H - 8, w: width - 24, h: BOARD_H } : null);
   if (B === null) return null;
   const { needs, frames, still, lines } = boardFrames(agents, load, B.w - 8, now, rest);
   const panel = { maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: BOARD.face, borderColor: needs ? BOARD.edgeNeeds : BOARD.edge, color: needs ? BOARD.needs : BOARD.text };
@@ -103,7 +104,7 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
       <svg width={B.w + 4} height={B.h + 8} viewBox={`${-2} ${-6} ${B.w + 4} ${B.h + 8}`} shapeRendering="crispEdges" aria-hidden="true" focusable="false">
         <rect x={-2} y={-2} width={B.w + 4} height={B.h + 4} fill={BOARD.bezel} />
         <rect x={0.5} y={0.5} width={B.w - 1} height={B.h - 1} fill={BOARD.face} stroke={needs ? BOARD.edgeNeeds : BOARD.edge} />
-        {[4, 8, 12].map((y) => <rect key={y} x={1} y={y} width={B.w - 2} height={1} fill={BOARD.scan} />)}
+        {[4, 8, 12, 16].map((y) => <rect key={y} x={1} y={y} width={B.w - 2} height={1} fill={BOARD.scan} />)}
         <rect x={1} y={-5} width={2} height={2} fill={BOARD.stud} />
         <rect x={B.w - 3} y={-5} width={2} height={2} fill={BOARD.stud} />
       </svg>

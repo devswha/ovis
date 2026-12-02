@@ -94,7 +94,7 @@ export function SpeakEveryoneButton() {
   const t = useT();
   const { settings: { speakEveryone }, update } = useSettings();
   const label = speakEveryone ? t("Stop speaking everyone's replies") : t("Speak everyone's replies");
-  return <button type="button" className="fork-office-speak-everyone" aria-label={label} title={label} aria-pressed={speakEveryone} onClick={() => {
+  return <button type="button" className="icon-button fork-office-speak-everyone" aria-label={label} title={label} aria-pressed={speakEveryone} onClick={() => {
     // the tap is what lets later replies play with none (iOS)
     if (!speakEveryone) unlockSpeech();
     update({ speakEveryone: !speakEveryone });

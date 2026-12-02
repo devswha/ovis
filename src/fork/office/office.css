@@ -133,15 +133,15 @@
   -webkit-text-size-adjust: none;
   text-size-adjust: none;
   position: absolute;
-  top: 3px;
+  top: 4px;
   left: 5px;
   right: 3px;
-  height: 10px;
+  height: 12px;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-size: 9px;
   font-weight: 700;
-  line-height: 10px;
+  line-height: 12px;
   white-space: pre;
 }
 
@@ -152,7 +152,7 @@
 }
 
 /* each frame exactly one step tall, whatever size a phone's text boosting gives the letters: the steps land on frames */
-.fork-office-board-frames > span { flex: none; height: 10px; overflow: hidden; }
+.fork-office-board-frames > span { flex: none; height: 12px; overflow: hidden; }
 
 .fork-office-board-still { display: none; }
 
@@ -345,29 +345,17 @@
 /* it takes the focus as it opens (Office.tsx), as the phone drawer's dialog does: no ring around the whole screen */
 .fork-office.is-talking:focus { outline: none; }
 
-.fork-office-talk-toggle,
-.fork-office-speak-everyone {
+/* Speak everyone and talk mode, plain icon buttons as the header's: at the office's top right corner, or in the header's
+   sidebar row where the logo stands when the office is full height (headerSlot.tsx) */
+.fork-office-controls {
   position: absolute;
   top: calc(var(--space-1) + env(safe-area-inset-top));
   right: calc(var(--space-1) + env(safe-area-inset-right));
   z-index: 3;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
-  color: var(--text-dim);
-  cursor: pointer;
+  display: flex;
+  gap: var(--space-1);
 }
-.fork-office-talk-toggle > svg,
-.fork-office-speak-everyone > svg { width: 16px; height: 16px; }
-.fork-office-talk-toggle:focus-visible,
-.fork-office-speak-everyone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* left of the talk mode toggle */
-.fork-office-speak-everyone { right: calc(var(--space-1) * 2 + 28px + env(safe-area-inset-right)); }
+.fork-office-header-controls { display: flex; gap: var(--space-1); margin-right: auto; }
 .fork-office-speak-everyone[aria-pressed="true"] { color: var(--accent); }
 
 .fork-office-talk-note {

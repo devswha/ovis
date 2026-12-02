@@ -686,7 +686,7 @@ Net upstream-file footprint vs `211b76579`, including deletions and existing hoo
 
 | File | Lines added/removed | Fork integration |
 | --- | --- | --- |
-| `src/App.tsx` | +84/-81 | Fork app, hidden selection, inbox and rail mounts, sidebar and drawer hooks |
+| `src/App.tsx` | +84/-81 | Fork app, hidden selection, inbox and rail mounts, sidebar and drawer hooks; the full-height office's header slot (`ForkOfficeHeaderSlot`) in the logo's place |
 | `src/components/InboxList.tsx` | +36/-16 | Fork inbox rows, places, pictures, hold/menu hooks |
 | `src/components/InboxRail.tsx` | +5/-2 | Back and place mounts |
 | `src/components/Sidebar.tsx` | +39/-22 | Workspace tree helper rows and friend marks |

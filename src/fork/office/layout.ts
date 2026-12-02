@@ -11,6 +11,9 @@ export const HORIZON = yHorizon(OFFICE_HEIGHT);
 const LEAST_WALL = 440;
 /** duck.js's pet: 250 units of body behind 118 of room to its left, 240 tall */
 export const petWidth = (height: number): number => Math.round((height * 368) / 240);
+/** the board's line and the width of one of its letters, the mono 9px of office.css's .fork-office-board-text */
+export const BOARD_LINE = 12;
+export const BOARD_CHAR = 5.46;
 export const PET_CENTER = (118 + 125) / 368;
 
 export interface DeskPlan {
@@ -139,7 +142,7 @@ export interface BoardRest { place: string; merged?: number }
 export function boardFrames(agents: readonly BoardAgent[], load: number, width: number, now: number, rest?: BoardRest): { needs: boolean; frames: string[]; still: string; lines: string[] } {
   const ago = (at: number): string => { const m = Math.max(0, Math.round((now - at) / 60000)); return m < 1 ? "NOW" : m < 60 ? `${m}M` : `${Math.floor(m / 60)}H`; };
   const upper = (name: string): string => name.replace(/\s+/g, " ").trim().toUpperCase();
-  const fit = Math.max(8, Math.floor((width - 2) / 4.55));
+  const fit = Math.max(8, Math.floor((width - 2) / BOARD_CHAR));
   const blocked = agents.filter((a) => a.status === "blocked");
   const needs = blocked.length > 0;
   const shipped = agents.filter((a) => a.status === "done" && a.changedAt !== undefined && now - a.changedAt < 6 * 3600000)

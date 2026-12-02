@@ -15,6 +15,7 @@ import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
 import { SOLO_PANE_QUERY } from "../../lib/paneCanvas.ts";
 import { useFocusTrap } from "../../lib/useFocusTrap.ts";
 import { SpeakEveryoneButton, useSpeaksReplies } from "../voice/speakReplies.tsx";
+import { useOfficeHeaderSlot } from "./headerSlot.tsx";
 import { useSpeaking } from "../voice/speech.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
 import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
@@ -232,12 +233,16 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
     talked.current = talk.open;
     if (!left || node === null || (active !== null && active !== document.body && !node.contains(active))) return;
     const phone = window.matchMedia(SOLO_PANE_QUERY).matches && node.closest("#workspace-drawer:not(.is-open)") !== null;
-    const back = phone ? document.getElementById("drawer-toggle") : node.querySelector<HTMLElement>(".fork-office-talk-toggle");
+    // the toggle may stand in the header's row (headerSlot.tsx), out of the office
+    const back = phone ? document.getElementById("drawer-toggle") : document.querySelector<HTMLElement>(".fork-office-talk-toggle");
     back?.focus({ preventScroll: true });
   }, [talk.open, office]);
   // a phone's Back leaves it, as it closes the app's other surfaces
   usePhoneSheetBack(() => talk.setOpen(false), talk.open);
+  // the full-height office's buttons stand in the header's row; talk mode keeps its own over the whole screen
+  const slot = useOfficeHeaderSlot();
   if (!on) return <>{children}</>;
+  const controls = settings.readAloud ? <><SpeakEveryoneButton /><TalkButton talk={talk} /></> : null;
   const shown = followWorkspace || workspace !== null
     ? rows.filter(({ machine, entry }) => machine.id === workspace?.machineId && entry.pane.workspace_id === workspace.id)
     : rows;
@@ -305,7 +310,7 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
         })}
       </ul>}
     </TalkContext.Provider>
-    {settings.readAloud && <><SpeakEveryoneButton /><TalkButton talk={talk} /></>}
+    {controls !== null && (slot !== null && !talk.open ? createPortal(controls, slot) : <div className="fork-office-controls">{controls}</div>)}
     {talk.open && talk.note !== null && <p className="fork-office-talk-note" role="status">{talk.note}</p>}
     {talk.open && <TalkUnsent talk={talk} />}
   </div>;

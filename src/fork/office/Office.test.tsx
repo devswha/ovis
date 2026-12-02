@@ -267,7 +267,7 @@ describe("the office's layout and board", () => {
     expect([long.frames.at(-1)?.endsWith("NEEDS YOU"), long.still]).toEqual([true, "! 1 NEEDS YOU"]);
     // a narrow board gives the name way to the count
     const narrow = boardFrames(idle, 0, 90, now, { place: "a-very-long-workspace-name", merged: 12 });
-    expect([narrow.frames[0]!.length, narrow.frames[0]!.endsWith("12 PRS SHIPPED")]).toEqual([19, true]);
+    expect([narrow.frames[0]!.length, narrow.frames[0]!.endsWith("12 PRS SHIPPED")]).toEqual([16, true]);
   });
 
   it("gives the board's whole lines to a tap, a key or a screen reader, without motion", async () => {

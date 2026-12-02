@@ -163,7 +163,7 @@ export function useTalkMode(shown: boolean, selected: TalkTarget | null, useVoic
 export function TalkButton({ talk }: { talk: Talk }) {
   const t = useT();
   const label = talk.open ? t("Leave talk mode") : t("Talk mode");
-  return <button type="button" className="fork-office-talk-toggle" aria-label={label} title={label} aria-pressed={talk.open} onClick={() => {
+  return <button type="button" className="icon-button fork-office-talk-toggle" aria-label={label} title={label} aria-pressed={talk.open} onClick={() => {
     // on a phone the office opens from the drawer: put it away first (App.tsx's own close control), or it stays over the office
     if (!talk.open) document.querySelector<HTMLButtonElement>("#workspace-drawer.is-open .drawer-close")?.click();
     talk.setOpen(!talk.open);
