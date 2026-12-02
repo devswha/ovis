@@ -253,7 +253,8 @@ export function Composer({
   if (wasConnected.current !== connected) { if (!connected) drops.current++; wasConnected.current = connected; }
   // the box's own writes: its upload places (below) move with them, so they are no replacement
   const setText = useCallback((value: string | ((previous: string) => string), how?: BoxEdit) => composerDrafts.set(draftKey, (previous) => {
-    const from = boxed(previous);
+    // a field's text has the field's LF lines, and so has its edit: its labels are followed in them
+    const from = boxed(typeof value === "string" ? fieldText(previous) : previous);
     return drafted(typeof value === "string" ? value : value(from), from, how);
   }, "box"), [boxed, draftKey, drafted]);
   const commentsKey = replyCommentsKey(paneStorageId(machineId, paneId));
