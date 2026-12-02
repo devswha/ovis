@@ -120,14 +120,15 @@ export class MachineRelay {
     try { message = JSON.parse(raw) as ServerMessage; } catch { return raw; }
     if (tabs) {
       if (message.type === "browser-control" || message.type === "browser-file-chooser" || message.type === "browser-copied") return null;
-      if (message.type === "features") message = { ...message, features: message.features.filter((feature) => feature !== "browser-control") };
+      // the features frame and a snapshot both list what the PC offers
+      if ((message.type === "features" || message.type === "snapshot") && message.features?.includes("browser-control")) message = { ...message, features: message.features.filter((feature) => feature !== "browser-control") };
       if (!pasteDir && message.type === "features") return JSON.stringify(message);
     }
     // a watch-only browser is not told the PC's upload folder (server/core/socket.ts), whatever its bridge says
     if (message.type === "features" && pasteDir) { const { paste_dir: _folder, ...features } = message; return JSON.stringify(features); }
     if (message.type !== "snapshot") return raw;
     const snapshot = this.browserSnapshot(message.snapshot);
-    return snapshot === message.snapshot ? raw : JSON.stringify({ ...message, snapshot });
+    return snapshot === message.snapshot && !tabs ? raw : JSON.stringify({ ...message, snapshot });
   }
   tick(now = Date.now()): void {
     if (this.closed) return;

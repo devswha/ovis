@@ -249,13 +249,14 @@ describe("MachineRelay snapshot frames", () => {
   test("keeps whoever the open LAN or Portal let in from that PC's agent tabs: not told of them, nor let take one", async () => {
     const features = JSON.stringify({ type: "features", features: ["submit", "server-browser", "browser-control"], connection: "c1" });
     const held = JSON.stringify({ type: "browser-control", tab: "T1", holder: "other" });
+    const snapshot = JSON.stringify({ type: "snapshot", snapshot: { workspaces: [], tabs: [], panes: [], agents: [] }, features: ["submit", "browser-control"], connection: "c1" });
     const last = JSON.stringify({ type: "pong" });
     const reached: string[] = [];
     let heard = (_raw: string) => {};
     const upstream = Bun.serve({
       port: 0, hostname: "127.0.0.1",
       fetch(request, server) { return server.upgrade(request) ? undefined : new Response("no", { status: 400 }); },
-      websocket: { open(socket) { socket.send(features); socket.send(held); socket.send(last); }, message(_socket, raw) { reached.push(String(raw)); heard(String(raw)); } },
+      websocket: { open(socket) { socket.send(features); socket.send(held); socket.send(snapshot); socket.send(last); }, message(_socket, raw) { reached.push(String(raw)); heard(String(raw)); } },
     });
     const manager = { endpoint: () => ({ url: `http://127.0.0.1:${upstream.port}`, token: "test" }), trackTerminal: () => () => {} } as unknown as MachineManager;
     try {
@@ -269,8 +270,8 @@ describe("MachineRelay snapshot frames", () => {
           await relay.ready;
           relay.bind({ getBufferedAmount: () => 0, send: (raw: string) => { frames.push(raw); if (raw === last) done.resolve(); return raw.length; }, close: () => {} } as unknown as ServerWebSocket<unknown>);
           await done.promise;
-          if (takesTabs) expect(frames).toEqual([features, held, last]);
-          else expect(frames.map((frame) => JSON.parse(frame))).toEqual([{ type: "features", features: ["submit", "server-browser"], connection: "c1" }, JSON.parse(last)]);
+          if (takesTabs) expect(frames).toEqual([features, held, snapshot, last]);
+          else expect(frames.map((frame) => JSON.parse(frame))).toEqual([{ type: "features", features: ["submit", "server-browser"], connection: "c1" }, { ...JSON.parse(snapshot), features: ["submit"] }, JSON.parse(last)]);
           frames.length = 0;
           relay.message(JSON.stringify({ type: "browser-control", tab: "T1", action: "take" }));
           relay.message(JSON.stringify({ type: "browser-input", tab: "T1", input: { kind: "copy" } }));
