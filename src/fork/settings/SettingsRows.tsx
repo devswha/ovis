@@ -5,7 +5,7 @@ import { useContext, useEffect, useState } from "react";
 
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BadgeCheck, BellOff, Building2, CircleGauge, GitPullRequest, ListCollapse, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BadgeCheck, BellOff, Building2, GitPullRequest, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
@@ -42,12 +42,8 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
     </SettingsGroup>}
     {shows("fork-chat") && <SettingsGroup title={t("Chat")} section="fork-chat">
       {toggle("chatMotion", t("Animated replies"), Sparkles, t("A reply's new words fade in as the agent writes them."))}
-      <SettingsRow icon={ListCollapse} label={t("Open work while the agent runs")} description={t("Off, a running turn shows only its Working… row until tapped")} reset={["openLiveWork"]}>
-        <Toggle label={t("Open work while the agent runs")} checked={settings.openLiveWork} onChange={(openLiveWork) => update({ openLiveWork })} />
-      </SettingsRow>
       {toggle("readAloud", t("Read aloud"), Volume2, t("A speaker button under a reply reads it aloud."))}
       {settings.readAloud && <ReadAloudVoiceRow />}
-      {toggle("contextCircle", t("Context circle"), CircleGauge, t("A ring beside the model shows how full its context is. Tap it for the numbers."))}
       {toggle("piLiveVoice", t("Pi live voice"), AudioLines, t("A call button in a Pi pane, to talk with it live."))}
       {settings.piLiveVoice && <LiveVoiceRow />}
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}

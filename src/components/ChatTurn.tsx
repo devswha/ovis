@@ -236,12 +236,8 @@ interface TurnProps {
   /** the user's message just sent from here: its bubble comes out of the composer (.chat-turn-new) */
   fresh?: boolean;
   live: boolean;
-  /** the last turn while a reply streams into it (pi's live message): its new words fade in */
-  streaming?: boolean;
   waiting: boolean;
   showThinking: boolean;
-  /** the live turn's work block opens by itself (settings.openLiveWork) */
-  openLiveWork?: boolean;
   expandThinking?: boolean;
   foldWork?: boolean;
   requestDetails?: boolean;
@@ -370,7 +366,7 @@ function GoalWaitRow({ wait }: { wait: GoalWait }) {
   return <p className="chat-goal-wait"><span><Hourglass aria-hidden="true" />{t("Goal waits on {what} · continues around {time}", { what, time })}</span></p>;
 }
 
-export const Turn = memo(function Turn({ paneId, turn, rowKey, fresh = false, live, streaming = false, waiting, showThinking, openLiveWork = true, expandThinking = false, foldWork = false, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null }: TurnProps) {
+export const Turn = memo(function Turn({ paneId, turn, rowKey, fresh = false, live, waiting, showThinking, expandThinking = false, foldWork = false, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null }: TurnProps) {
   const t = useT();
   const { settings: fork } = useSettings();
   const memory = useContext(ChatRowMemoryContext);
@@ -466,8 +462,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, fresh = false, li
     const key = run === null ? `work:${turn.parts.length}` : names[runs.indexOf(run)]!;
     return <WorkBlockView key={key} paneId={paneId} parts={run?.parts ?? []} work={work} memoryKey={key}
       duration={isHead ? formatWorkDuration(turn.ts, turn.end_ts ?? null) : null} startedAt={isHead ? turn.ts : null} live={live && isHead} waiting={waiting && isHead}
-      defaultOpen={!foldWork && (live || streaming) && isHead ? openLiveWork
-        : workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
+      defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
       showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
   };
   return <article className="chat-turn chat-turn-agent" {...metaTap}>

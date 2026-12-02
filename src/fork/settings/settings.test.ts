@@ -29,15 +29,25 @@ describe("fork settings compatibility", () => {
   });
 
   it("preserves implicit fork defaults without changing storage while loading", () => {
-    const raw = JSON.stringify({ contextCircle: true, speechVoice: "george", openLiveWork: true });
+    const raw = JSON.stringify({ contextCircle: true, speechVoice: "george" });
     records.set("ovis:settings", raw);
-    expect(loadSettings()).toMatchObject({ phoneTabs: "header",
+    expect(loadSettings()).toMatchObject({ phoneTabs: "row",
       squareCorners: true, moreViewToggle: true, agentsView: "friends", friendBadge: true, foldSubAgents: true, hideBrand: true,
       chatMotion: true, piLiveVoice: true,
       computerView: true, pullRequests: true, readAloud: true });
     expect(loadSettings().keyBarItems).toContainEqual({ type: "modifier", modifier: "super" });
     expect(records.get("ovis:settings")).toBe(raw);
     expect(records.size).toBe(1);
+  });
+
+  it("gives a migrated device upstream's phone tabs and keeps one it chose", () => {
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "george" }));
+    expect(loadSettings()).toMatchObject({ phoneTabs: "row", squareCorners: true });
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "george", phoneTabs: "header" }));
+    expect(loadSettings().phoneTabs).toBe("header");
+    records.set("ovis:settings", JSON.stringify({ speechVoice: "george" }));
+    records.set(PHONE_TABS_STORAGE_KEY, JSON.stringify("header"));
+    expect(loadSettings().phoneTabs).toBe("header");
   });
 
   it("keeps a stored Pocket TTS voice and replaces a retired Kokoro id with the default", () => {
@@ -74,11 +84,12 @@ describe("fork settings compatibility", () => {
     expect(loadSettings().navigation).toBe("rail");
   });
 
-  it("ignores a saved Pi model picker or Composer extras choice and keeps the rest", () => {
+  it("ignores a saved Pi model picker, Composer extras or Context circle choice and keeps the rest", () => {
     records.set("ovis:settings", JSON.stringify({ language: "en", contextCircle: false, chatMotion: true, piModelPicker: true, composerExtras: true }));
     records.set("ovis:fork-settings", JSON.stringify({ piModelPicker: true, composerExtras: false, readAloud: true }));
     const settings = loadSettings();
-    expect(settings).toMatchObject({ contextCircle: false, chatMotion: true, readAloud: true });
+    expect(settings).toMatchObject({ chatMotion: true, readAloud: true });
+    expect(Object.hasOwn(settings, "contextCircle")).toBe(false);
     expect(Object.hasOwn(settings, "piModelPicker")).toBe(false);
     expect(Object.hasOwn(settings, "composerExtras")).toBe(false);
   });
@@ -102,17 +113,17 @@ describe("fork settings compatibility", () => {
   });
 
   it("keeps explicit choices through saving, reload and reset", () => {
-    records.set("ovis:settings", JSON.stringify({ contextCircle: false, phoneTabs: "header", squareCorners: false }));
+    records.set("ovis:settings", JSON.stringify({ contextCircle: false, phoneTabs: "header", squareCorners: false, chatMotion: false }));
     records.set(PHONE_TABS_STORAGE_KEY, JSON.stringify("row"));
     const settings = loadSettings();
-    expect(settings).toMatchObject({ phoneTabs: "row", contextCircle: false, squareCorners: false, moreViewToggle: true });
+    expect(settings).toMatchObject({ phoneTabs: "row", chatMotion: false, squareCorners: false, moreViewToggle: true });
     expect(saveSettings(settings)).toBe(true);
     records.set("ovis:settings", JSON.stringify({ language: "en" }));
-    expect(loadSettings().contextCircle).toBe(false);
+    expect(loadSettings()).toMatchObject({ chatMotion: false, moreViewToggle: true });
     expect(saveSettings(settings)).toBe(true);
     expect(loadSettings()).toEqual(settings);
     expect(saveSettings(DEFAULT_SETTINGS)).toBe(true);
-    expect(loadSettings()).toMatchObject({ phoneTabs: "row", contextCircle: true, squareCorners: false, moreViewToggle: false });
+    expect(loadSettings()).toMatchObject({ phoneTabs: "row", chatMotion: false, squareCorners: false, moreViewToggle: false });
   });
 
   it("starts every agent silent and keeps the agents chosen to speak their replies, once each", () => {

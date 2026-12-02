@@ -20,7 +20,6 @@ const legacyKeyBarItems: KeyBarItem[] = KEY_BAR_FULL_ITEMS.filter((item) => item
 /** Fork choices. New devices keep upstream's behavior. */
 export interface ForkSettings {
   followOmarchy: boolean;
-  openLiveWork: boolean;
   speechVoice: SpeechVoice;
   liveVoice: PiVoice | "pi";
   squareCorners: boolean;
@@ -28,7 +27,6 @@ export interface ForkSettings {
   friendBadge: boolean;
   foldSubAgents: boolean;
   hideBrand: boolean;
-  contextCircle: boolean;
   chatMotion: boolean;
   piLiveVoice: boolean;
   computerView: boolean;
@@ -48,11 +46,11 @@ export interface ForkSettings {
 }
 
 export const FORK_DEFAULTS: ForkSettings = {
-  followOmarchy: false, openLiveWork: true,
+  followOmarchy: false,
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  contextCircle: true, chatMotion: false, piLiveVoice: false,
+  chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   speakEveryone: false, mutedAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
@@ -109,7 +107,7 @@ export function migrateForkSettings(raw: unknown): unknown {
   const keyBarDefaults = Object.hasOwn(record, "keyBarItems") || Object.hasOwn(record, "keyBarExtras")
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
-  return { phoneTabs: "header", ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
+  return { ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
     agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }

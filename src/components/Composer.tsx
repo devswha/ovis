@@ -1434,7 +1434,7 @@ export function Composer({
     ? [failedReason === null ? t("{name} could not be attached", { name: note.attachment.file.name }) : t("{name} could not be attached: {reason}", { name: note.attachment.file.name, reason: failedReason }), note.attachment.leftOut].filter((part) => part !== null).join(" ")
     : note.note;
   useLayoutEffect(fitStatus, [fitStatus, agent, shownModel, shownEffort, paneModel.state !== null, metadata?.permission_mode,
-    settings.contextCircle, metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
+    metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;
   const menuClose = (
@@ -1813,7 +1813,7 @@ export function Composer({
                 : <span className="composer-mode is-text">
                   <span className="composer-reasoning-dot" aria-hidden="true">·</span>{t("Plan mode")}
                 </span>)}
-              {settings.contextCircle && metadata?.context && <ContextRing context={metadata.context} pressable={mobile} />}
+              {metadata?.context && <ContextRing context={metadata.context} pressable={mobile} />}
               {usage !== undefined && isCurrent(usage) && usageLimit !== undefined && <span
                 className={`composer-usage${usageLimit.used_percent >= HIGH_PERCENT ? " is-high" : ""}${usage.recorded ? " is-recorded" : ""}`}
                 title={`${usageName(usage)}${usageRecorded ? `\n${usageRecorded.join("\n")}` : ""}\n${usageDetail}`}

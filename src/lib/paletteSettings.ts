@@ -32,7 +32,7 @@ export function settingsPageEntries(t: Translate): SettingsPageEntry[] {
     { id: "runtime", label: t("Runtime"), aliases: [t("Terminal runtime"), t("In use")].join(" ") },
     { id: "environments", label: t("PCs & devices"), aliases: [t("Connect devices"), t("Other PCs"), t("Add PC"), t("Show in sidebar"), t("phone install keep screen on app")].join(" ") },
     { id: "experimental", label: t("Experimental"), aliases: `${t("Start a replaced server again")} ${t("Named agent groups")} ${t("Lock pinned agents")} ${t("Codex panes: let Codex select and scroll")} ${t("OMP: side conversations chip")} ${t("Memory|notes")}` },
-    { id: "fork", label: forkPageLabel(t), aliases: [t("Navigation|fork"), t("Pull requests"), t("Notes"), t("Animated replies"), t("Read aloud"), t("Context circle"), t("Pi live voice"), t("Agent friends"), t("Harness badge"), t("Repository friends"), t("Pixel office"), t("Only this workspace"), t("Fold sub-agents"), t("Mute sub-agents"), t("Square corners"), t("Hide logo"), t("Computer view")].join(" ") },
+    { id: "fork", label: forkPageLabel(t), aliases: [t("Navigation|fork"), t("Pull requests"), t("Notes"), t("Animated replies"), t("Read aloud"), t("Pi live voice"), t("Agent friends"), t("Harness badge"), t("Repository friends"), t("Pixel office"), t("Only this workspace"), t("Fold sub-agents"), t("Mute sub-agents"), t("Square corners"), t("Hide logo"), t("Computer view")].join(" ") },
     { id: "about", label: t("About"), aliases: t("version update release herdr") },
     { id: "chat", section: "voice", label: t("Voice input"), aliases: t("dictation microphone speech openai") },
     { id: "chat", section: "voice-more", label: t("Dictation language"), aliases: "" },

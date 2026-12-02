@@ -20,6 +20,4 @@ export const FORK_JA: Record<string, string> = {
   "The speaker button under a reply reads it on this device. Pocket TTS speaks on the server, free and offline; the first time it takes a few minutes to set up.": "返信の下のスピーカーボタンで、このデバイスで読み上げます。音声はサーバー上の Pocket TTS が無料・オフラインで作ります。初回は準備に数分かかります。",
   "Same as Pi": "Piと同じ",
   "The voice of a live call with a Pi pane, from the next call on. Same as Pi uses the voice set in Pi's /openai-settings.": "Piペインとのライブ通話の声です。次の通話から使われます。「Piと同じ」はPiの/openai-settingsで設定した声を使います。",
-  "Open work while the agent runs": "作業中は作業を開く",
-  "Off, a running turn shows only its Working… row until tapped": "オフにすると、実行中のターンはタップするまで「作業中…」の行だけを表示します",
 };

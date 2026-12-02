@@ -46,9 +46,9 @@ async function draw(saved: Record<string, unknown>, props: { role?: string } = {
   return page.container.innerHTML;
 }
 
-it("shows upstream's context ring by default and honors a saved choice to hide it", async () => {
+it("shows upstream's context ring whatever an old Context circle choice saved", async () => {
   expect(await draw({})).toContain('class="composer-context');
-  expect(await draw({ contextCircle: false })).not.toContain('class="composer-context');
+  expect(await draw({ contextCircle: false })).toContain('class="composer-context');
 });
 
 it("keeps upstream's pill on a pi pane whatever an old picker setting saved", async () => {

@@ -42,7 +42,7 @@ Upstream's root lockfile is unchanged from the merge base. Bun validated the ret
 | `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx` | Keep the office, helper folds and Computer button with upstream's resting-row focus and PC menus. |
 | `src/components/Sidebar.tsx`, `src/components/TabStrip.tsx` | Keep checkout actions, job tabs and hidden-pane actions alongside upstream fold controls and rename cleanup. Deduplicate actions only for the selected pane's own single-pane tab. |
 | `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx` | Keep live replies, sent motion, friend marks and Pi edit diffs alongside touch metadata, background wait and Antigravity details. |
-| `src/components/Composer.tsx`, `src/components/PaneTerminal.tsx` | Use upstream's model pill and context ring, with the fork's visibility switch. Keep Pi voice and custom terminal drags with upstream interrupt support. |
+| `src/components/Composer.tsx`, `src/components/PaneTerminal.tsx` | Use upstream's model pill and context ring. Keep Pi voice and custom terminal drags with upstream interrupt support. |
 | `src/components/KeyBar.tsx`, `src/components/KeyBarSettings.tsx`, `src/lib/keyBar.ts` | Preserve Super and saved modifier chords. The settings wrapper follows upstream, with the Computer view option carried into `KeyBarNewKey.tsx` and `KeyBarPalette.tsx`. `KeyBarEditor.tsx` recognizes Super for reordering. |
 | `src/components/SettingsDialog.tsx`, `src/lib/paletteSettings.ts` | Keep the Fork page, search aliases and assistant settings in upstream's grouped Settings. |
 | `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Preserve existing fork migrations, including Return, alongside upstream's dedicated key bar records and old-client fixtures. |
@@ -441,15 +441,12 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 
 | Preference | New device | Migrated fork device | Control |
 | --- | --- | --- | --- |
-| Phone tabs | Row | Header, unless explicitly chosen otherwise | Existing Phone tabs setting |
 | Angular boxes | Rounded | Square | Square corners |
 | Lens control | Header buttons | Toggle in More | View toggle in More |
 | Sidebar pictures | Agent marks | Friend pictures | Agents section (Default, Friends, Pixel office) |
 | Chat previews and send-follow | Upstream transcript/follow rules | Live preview, word fade, pop animation and immediate follow | Animated replies |
 | Extra views/actions | Absent | Pi voice, Computer, PRs and read-aloud available | Their individual feature switches |
 | Terminal key bar | Upstream layout without Super | Existing saved layout, or the old fork layout including Super | The editor offers Super with Computer view. `src/fork/computer/fork-key-bar.test.tsx` checks custom chord creation and storage. |
-| Context ring visibility | Visible, as upstream | Existing `contextCircle` choice in `ovis:fork-settings` or the legacy main record | Settings → Fork → Chat → Context circle. `Composer.tsx` gates the upstream ring. Fork composer and settings tests cover rendering, migration and reset. |
-| Running work starts open | Open, as upstream | Existing choice | Existing Open work while the agent runs control |
 
 ### Installation-specific code (pile C)
 
@@ -469,13 +466,13 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 
 ### Dropped fork features
 
-Branch in the header, Collapse offline PCs, Taller prompt cards, Compact tab menus and Sidebar pane actions were deleted, with no setting left behind: those screens behave as upstream's do. The tailnet presence pipeline (`server/tailnet.ts`, `tailnet_offline`) went with Collapse offline PCs: the fork no longer polls Tailscale presence. Upstream's own `server/tailscale.ts` (the `/api/access` reads) is untouched. A migrated device's stored values for those keys are ignored and dropped on the next save. The validation appendix below is a record of the earlier refactor and still names them.
+Branch in the header, Collapse offline PCs, Taller prompt cards, Compact tab menus, Sidebar pane actions, Context circle and Open work while the agent runs were deleted, with no setting left behind: those screens behave as upstream's do (upstream's Collapse work alone folds running work). The tailnet presence pipeline (`server/tailnet.ts`, `tailnet_offline`) went with Collapse offline PCs: the fork no longer polls Tailscale presence. Upstream's own `server/tailscale.ts` (the `/api/access` reads) is untouched. A migrated device's stored values for those keys are ignored and dropped on the next save. The validation appendix below is a record of the earlier refactor and still names them.
 
 ## Settings and migration
 
 `src/fork/settings/settings.ts` owns fork settings, sanitization, migration, scopes, storage and root data attributes. `src/fork/settings/SettingsRows.tsx` owns the translated controls, rendered through a small Settings-panel insertion. Upstream settings extend `ForkSettings` and spread the defaults/scope/sanitizer rather than duplicating each field.
 
-The migration follows the existing legacy-settings approach. Only a main record containing a historical fork-only field (`contextCircle`, `speechVoice`, `liveVoice`, `followOmarchy` or `enterKey`) receives the old fork defaults. An upstream-only record, an absent record and an empty record do not. Explicit values always win, including `false`, a customized key bar, and `phoneTabs: "row"`. Existing dedicated storage keys take precedence over old values in the main record.
+The migration follows the existing legacy-settings approach. Only a main record containing a historical fork-only field (`contextCircle`, `speechVoice`, `liveVoice`, `followOmarchy` or `enterKey`) receives the old fork defaults. An upstream-only record, an absent record and an empty record do not. Explicit values always win, including `false` and a customized key bar. Phone tabs get upstream's default there too; a stored choice stays. Existing dedicated storage keys take precedence over old values in the main record.
 
 Fork choices also live in `ovis:fork-settings`. This protects them when an older upstream tab saves a main settings record that does not know these fields. Reads do not write storage. Reset and subsequent explicit changes persist in the fork key, so reloading cannot reapply an old default over a new choice. No server env default was added: device-local migration preserves each phone/desktop's choices without changing another install's behavior. A device with no surviving settings record cannot be identified as an old fork device; it correctly receives upstream defaults.
 
