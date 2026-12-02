@@ -1,5 +1,6 @@
 import type { AgentStatus } from "../../../shared/protocol.ts";
 import { AgentMark } from "../../components/AgentMark.tsx";
+import { agentGroup } from "../../lib/agentRoster.ts";
 import { useSettings } from "../../lib/settings.ts";
 import type { KnownStatus } from "../../lib/status.ts";
 import { moodOf, Pet, speciesOf } from "./Pet.tsx";
@@ -10,14 +11,15 @@ import "./office.css";
 export const useOfficeFaces = (): boolean => useSettings().settings.agentsView === "office";
 
 /**
- * A running agent's whole pet on its plate, as Pixel HQ's avatars draw it, in its mood: it fills a friend's slot (AgentFriend.css), so a
- * row, a tab or the droplet keeps its geometry, on whole pixels (office.css). Its harness colors are its own and its species
- * names the harness, so it wears no Harness badge (that is the friends'), as Pixel HQ's pets wear none; an offline row dims
- * it as it does a friend.
+ * A running agent's pet as at its desk, laptop or mug included, in the mood its desk shows (Office.tsx), as Pixel HQ's rows
+ * draw duckMood: across a friend's slot (AgentFriend.css), so a row, a tab or the droplet keeps its geometry (office.css).
+ * Its species names the harness, so it wears no Harness badge; resting it keeps still, so an idle list runs no animation,
+ * and an offline row dims it as it does a friend.
  */
 export function PetFace({ agent, status }: { agent: string; status?: KnownStatus | AgentStatus }) {
+  const mood = moodOf(agentGroup(status));
   return <span className="agent-friend is-pet">
-    <Pet species={speciesOf(agent)} mood={moodOf(status === "waiting" ? "working" : status)} avatar />
+    <Pet species={speciesOf(agent)} mood={mood} still={mood === "content"} />
   </span>;
 }
 

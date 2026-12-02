@@ -107,8 +107,9 @@ MacBook, pet at full size, nameplate and branch line, its grid and shrink to fit
 whose `parent_pane_id` is the agent's) sit at the front of its desk as small pets, three then +N,
 each its own button. Rectangles and colours are the original's, pulled toward the theme's
 `--bg-elevated`; motions step with the Web Animations API and stay still under reduced motion. Under Pixel office every
-agent face (inbox, sidebar, tabs, droplet) is the whole harness pet in its mood, framed as Pixel HQ's
-`pets/*.svg` on their dark plate and with no Harness badge (`PetFace.tsx`, `AgentFace`); push alerts keep their harness icons (pets there would need server work). Helper bots
+agent face (inbox, sidebar, droplet) is its desk's harness pet with its laptop or mug, in its desk's mood, as Pixel HQ's
+rows draw `duckMood`, with no Harness badge (`PetFace.tsx`, `AgentFace`); tabs and the inbox's chat header keep upstream's
+harness marks, and push alerts keep their harness icons (pets there would need server work). Helper bots
 are left out: Ovis does not know a pane's shell jobs. Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
 While Speak replies reads an agent's reply, its pet shows a pixel speech bubble over its head and
 its desk label says Speaking. A speaking desk, and a speaking sub-agent's seat, paint above their
@@ -517,7 +518,6 @@ Historical counts from the PR #84 extraction; `+/-` means insertions/deletions. 
 | `src/App.tsx` | +65/−57 | +43/−62 | One `useForkApp` import/call; Computer/voice mounts and selection/header guards; existing HeaderLens and AgentAvatar mounts remain |
 | `src/components/Composer.tsx` | +101/−39 | +31/−63 | One `useForkComposer` import/call plus `renderPill` mount; model/effort fit dependencies; existing voice/send integration remains |
 | `src/components/InboxList.tsx` | +5/−5 | +2/−1 | One import plus `<ForkInboxAvatar row={row} />`; original InboxAvatar restored |
-| `src/components/InboxMode.tsx` | +3/−2 | +3/−3 | Same avatar import and one-line mounts for phone thread title and wide thread chip |
 | `src/lib/api.ts` | +30/−7 | +7/−17 | Fork API compatibility re-export, delta-reader import/call, exported shared JSON helpers and delta-size cache guard |
 | `src/lib/notifications.ts` | +27/−12 | +9/−3 | Fork import, native permission hooks, one `forkAlert` call and friend-icon lookup; upstream signatures restored |
 | `src/lib/useNotifications.ts` | +12/−3 | +3/−2 | Native permission-source predicate only; upstream signature restored, auto-request owned by useForkApp |

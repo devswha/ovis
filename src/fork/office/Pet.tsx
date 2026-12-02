@@ -100,14 +100,6 @@ const ROOM = 118;
 const WIDTH = ROOM + 250;
 const HEIGHT = 240;
 
-/**
- * Pixel HQ's avatar of a pet (pets/*.svg): the whole pet, its claws, legs and lanyard badge, on no plate (the row is its
- * background), without the desk's props: as there, its own pose
- * and motion show its mood (the row's status mark says blocked or idle). Their 296 by 280
- * frame, made a 275-unit square about the body: 12.5 units a pixel in a 22px slot, with the body's edges on whole pixels (office.css).
- */
-const AVATAR = "-12.5 -25 275 275";
-
 const boxes = (list: readonly Box[]): ReactNode => list.map(([x, y, w, h, fill], i) => <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />);
 /**
  * What moves in a pet: duck.js's .loop("top"), moved between two offsets from where it is drawn, and .loop("opacity"),
@@ -169,10 +161,10 @@ function speechBubble({ width, height }: { width: number; height: number }): Par
 }
 
 /**
- * One pet at its desk in one mood, `height` pixels tall (its width follows, duck.js's duckWidth). As an `avatar` it is
- * the pet alone, without the desk's props, framed as Pixel HQ's pets/*.svg in a square that fills its slot (PetFace.tsx).
+ * One pet at its desk in one mood, its props with it (the laptop, the mug), as duck.js's duckMood draws it: `height` pixels
+ * tall, its width following (duckWidth); without a height it takes its box's size (PetFace.tsx). A `still` pet holds its pose.
  */
-export function Pet({ species, mood, height, avatar = false, pace = 1, speaking = false }: { species: Species; mood: Mood; height?: number; avatar?: boolean; pace?: number; speaking?: boolean }) {
+export function Pet({ species, mood, height, still = false, pace = 1, speaking = false }: { species: Species; mood: Mood; height?: number; still?: boolean; pace?: number; speaking?: boolean }) {
   const sp = SPECIES[species];
   // duck.js's `pace`, 1 to 2: typing speeds up with every sub-agent at the desk
   const fast = (ms: number): number => Math.round(ms / Math.max(1, Math.min(2, pace)));
@@ -243,10 +235,9 @@ export function Pet({ species, mood, height, avatar = false, pace = 1, speaking 
       : <g key={i}>{boxes([[x, 200, sp.legW ?? 22, 40, SHADE]])}</g>);
 
   const bob = cheer ? { from: 0, to: -18, ms: 300 } : typing ? { from: 0, to: 3, ms: fast(480) } : { from: 0, to: 7, ms: 1200 };
-  const viewBox = avatar ? AVATAR : `${-ROOM} 0 ${WIDTH} ${HEIGHT}`;
-  const size = avatar ? undefined : { width: Math.round(((height ?? HEIGHT) * WIDTH) / HEIGHT), height: height ?? HEIGHT };
-  const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...(avatar ? [] : props), ...(speaking && size ? speechBubble(size) : []))];
-  return <span className={`office-pet${avatar ? " is-avatar" : ""}`} data-species={species} data-mood={mood} style={size} aria-hidden="true">
-    <Layers parts={parts} viewBox={viewBox} units={avatar ? 275 : HEIGHT} still={avatar && rest} />
+  const size = height === undefined ? undefined : { width: Math.round((height * WIDTH) / HEIGHT), height };
+  const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...props, ...(speaking && size ? speechBubble(size) : []))];
+  return <span className="office-pet" data-species={species} data-mood={mood} style={size} aria-hidden="true">
+    <Layers parts={parts} viewBox={`${-ROOM} 0 ${WIDTH} ${HEIGHT}`} units={HEIGHT} still={still} />
   </span>;
 }

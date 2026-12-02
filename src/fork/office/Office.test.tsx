@@ -358,14 +358,14 @@ describe("one identity with Pixel office", () => {
     expect(all(".inbox-avatar-face .agent-mark, .tab-mark")).toHaveLength(2);
   });
 
-  it("draws the whole pet as Pixel HQ's avatars frame it, with no harness badge even when Harness badge is on", async () => {
+  it("draws the desk's pet with its laptop, as Pixel HQ's rows draw duckMood, with no harness badge even when Harness badge is on", async () => {
     await face("office", true);
     const pets = all(".agent-friend.is-pet > .office-pet");
-    // pets/*.svg's frame, its body's origin at 0,0: claws, legs and lanyard badge in, the desk's props out
-    expect(pets.map((pet) => pet.querySelector("svg")?.getAttribute("viewBox"))).toEqual(["-12.5 -25 275 275"]);
+    // the desk pet's own frame, room for its props to the left
+    expect(pets.map((pet) => pet.querySelector("svg")?.getAttribute("viewBox"))).toEqual(["-118 0 368 240"]);
     expect(all(".agent-friend-badge, .agent-friend .agent-mark")).toEqual([]);
-    // typing, as pets/*.svg it shows its mood by its own pose: no laptop, '!' or coffee of the desk's
-    expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 0]);
+    // typing behind its laptop, whose screen light and lid glow blink as at the desk
+    expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 2]);
     await page.render(null);
   });
 

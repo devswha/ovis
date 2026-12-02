@@ -14,7 +14,7 @@ import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { useSettings } from "../lib/settings.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { agentRowTitle, inboxRowTopic } from "./AgentSidebar.tsx";
-import { ForkInboxAvatar } from "../fork/inbox/InboxAvatar.tsx";
+import { InboxAvatar } from "./InboxList.tsx";
 import { InboxRailBlank } from "./InboxRail.tsx";
 import { displayPaneTitle } from "./Sidebar.tsx";
 import "./InboxMode.css";
@@ -55,7 +55,7 @@ export function ThreadTitle(props: ThreadProps) {
   const { name, kind, mark, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t, autoLabels), [machines, activity, machineId, pane, connection, watching, severalPcs, t, autoLabels]);
   return (
     <div className="thread-title" title={name}>
-      <ForkInboxAvatar row={{ mark, pane, machine: { id: machineId } }} />
+      <InboxAvatar mark={mark} />
       <div className="thread-title-words">
         <span className="thread-name">{kind && <span className="visually-hidden">{agentName(kind)}: </span>}{name}</span>
         <span className={`thread-state${connection === null ? "" : ` is-${connection}`}`}>{said}</span>
@@ -73,7 +73,7 @@ function ThreadChip(props: ThreadProps) {
   const { name, kind, mark, said } = useMemo(() => threadFacts({ machines, activity, machineId, pane, connection, watching, severalPcs }, t, autoLabels), [machines, activity, machineId, pane, connection, watching, severalPcs, t, autoLabels]);
   return (
     <div className="thread-chip" title={name}>
-      <ForkInboxAvatar row={{ mark, pane, machine: { id: machineId } }} />
+      <InboxAvatar mark={mark} />
       <span className="thread-chip-name">{kind && <span className="visually-hidden">{agentName(kind)}: </span>}{name}</span>
       <span className={`thread-chip-state${connection === null ? "" : ` is-${connection}`}`}>{said}</span>
     </div>
