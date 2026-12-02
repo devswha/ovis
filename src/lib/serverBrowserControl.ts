@@ -38,6 +38,8 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
   const [problem, setProblem] = useState<BrowserControlProblem | null>(null);
   const held = useRef(false);
   held.current = holder === "you";
+  // a take asked for and not answered yet: leaving meanwhile still gives the tab back once the PC grants it
+  const taking = useRef(false);
 
   useEffect(() => {
     if (socket === null) return;
@@ -45,11 +47,13 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
       switch (message.type) {
         // a new connection holds nothing: the PC gave the tab back when the old one ended
         case "features":
+          taking.current = false;
           setHolder(null);
           setChooser(null);
           return;
         case "browser-control":
           if (message.tab !== tab) return;
+          taking.current = false;
           setHolder(message.holder);
           if (message.holder !== "you") setChooser(null);
           return;
@@ -60,6 +64,7 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
           if (message.tab === tab) setChooser({ ticket: message.ticket, multiple: message.multiple });
           return;
         case "error":
+          if (message.code in PROBLEMS) taking.current = false;
           if (message.code === "browser_not_held") setHolder(null);
           else if (message.code in PROBLEMS) setProblem(PROBLEMS[message.code]!);
           return;
@@ -68,12 +73,14 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
     // leaving the tab's view gives it back to its agent
     return () => {
       off();
-      if (held.current) socket.browserControl(tab, "give");
+      if (held.current || taking.current) socket.browserControl(tab, "give");
+      taking.current = false;
     };
   }, [socket, tab]);
 
   const take = useCallback(() => {
     setProblem(null);
+    taking.current = socket !== null;
     socket?.browserControl(tab, "take");
   }, [socket, tab]);
   const give = useCallback(() => socket?.browserControl(tab, "give"), [socket, tab]);

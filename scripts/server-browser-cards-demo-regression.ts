@@ -131,6 +131,29 @@ async function phone({ newContext, baseUrl, evidence }: DemoBrowserSession, pict
   }
 }
 
+/** a PC that has a browser for its agents but lists no tabs (its setting off): the sheet still opens, says what to do, and closes */
+async function phoneUnlisted({ newContext, baseUrl }: DemoBrowserSession): Promise<{ said: string; closed: boolean }> {
+  const context = await newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "ko-KR", colorScheme: "light" });
+  await context.addInitScript(() => {
+    localStorage.setItem("ovis:settings", JSON.stringify({ language: "ko", theme: "light" }));
+    localStorage.setItem("ovis:test-server-browser", "1");
+  });
+  const page = await context.newPage();
+  try {
+    await page.goto(baseUrl);
+    await page.locator(".conn-live").waitFor();
+    await page.getByRole("button", { name: /^더 보기/ }).first().tap();
+    await page.getByRole("dialog", { name: "더 보기", exact: true }).getByRole("button", { name: "브라우저", exact: true }).tap();
+    const sheet = page.getByRole("dialog", { name: "브라우저", exact: true });
+    const said = await sheet.locator("#browser-side-tabs ~ .browser-side-empty").textContent() ?? "";
+    await sheet.getByRole("button", { name: "닫기", exact: true }).tap();
+    await sheet.waitFor({ state: "detached" });
+    return { said, closed: await page.getByRole("dialog").count() === 0 };
+  } finally {
+    await context.close();
+  }
+}
+
 await withDemoBrowser({ tempPrefix: "ovis-server-browser-cards-demo-", prefix: "/", afterTransport: `\n<script>(${serverBrowserFeature.toString()})();(${serverBrowserTabs.toString()})()</script>` }, async (session) => {
   // a real JPEG of a page, as the server's browser takes them (server/browser-host/host.ts picture)
   const { newContext } = session;
@@ -154,5 +177,8 @@ await withDemoBrowser({ tempPrefix: "ovis-server-browser-cards-demo-", prefix: "
   assert.ok(onPhone.live, "a card opens its tab over the whole screen, drawn from the PC's live pictures");
   assert.ok(onPhone.take, "a phone can take control of the tab");
   assert.ok(onPhone.closed, "closing the tab goes back to the pane, no sheet left over");
+  const unlisted = await phoneUnlisted(session);
+  assert.match(unlisted.said, /설정/, "a PC that lists no tabs still opens the sheet, which says where to turn its browser on");
+  assert.ok(unlisted.closed, "that sheet closes like any other");
 });
 console.log("server browser cards demo regression passed");

@@ -252,6 +252,15 @@ test("moves the mouse over the page with no button down, a while apart, so a hov
   expect(pc.sent.slice(left).map((input) => (input as { type: string }).type)).toEqual(["pressed"]);
 });
 
+test("gives the tab back when its view closes while Take control is still unanswered, so the agent does not wait for nobody", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await act(async () => { holderButton().click(); });
+  expect(pc.sent).toEqual([{ take: "T1" }]);
+  await page.render(createElement("div"));
+  expect(pc.sent).toEqual([{ take: "T1" }, { give: "T1" }]);
+});
+
 test("opens this device's picker once for a page's chooser: drawing the tab again or hiding the page for the picker opens no second one", async () => {
   const pc = pcSocket();
   const opened = spyOn(page.window.HTMLInputElement.prototype, "click");

@@ -76,7 +76,7 @@ export function ServerBrowserLive({ machineId, pcName, tab, onClose, panelStart,
       {holding && <ServerBrowserInput picture={picture} onInput={control.input} />}
     </div>
   </>;
-  if (!docked) return <BrowserPopup label={title} whole className="browser-panel-popup" onClose={onClose}>{content}</BrowserPopup>;
+  if (!docked) return <BrowserPopup label={title} whole className="browser-panel-popup" keysToPage={holding} onClose={onClose}>{content}</BrowserPopup>;
   return (
     <div className="file-panel web-panel browser-panel">
       {panelStart}

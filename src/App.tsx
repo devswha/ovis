@@ -114,7 +114,7 @@ import { FileViewer } from "./components/FileViewer.tsx";
 import { WebPanel } from "./components/WebPanel.tsx";
 import { BrowserSidePanel } from "./components/BrowserSidePanel.tsx";
 import { ServerBrowserLive } from "./components/ServerBrowserLive.tsx";
-import { useBrowserLinkTabs, useDesktopBrowser, useHostsBrowser, useShownBrowserTab } from "./lib/desktopBrowser.ts";
+import { useBrowserLinkTabs, useDesktopBrowser, useShownBrowserTab } from "./lib/desktopBrowser.ts";
 import { attachPickedElement } from "./lib/browserPick.ts";
 import { useServerBrowserPanel } from "./lib/serverBrowser.ts";
 import { BrowserPanel } from "./components/BrowserPanel.tsx";
@@ -523,14 +523,8 @@ export function App() {
   const selectedAgent = selectedPane?.agent ?? null;
   const desktopBrowser = useDesktopBrowser();
   // the browser the selected PC's server runs for its agents (server/browser-host/host.ts), where it runs one
-  // read only while the panel can show (a wide window, or a narrow one's sheet of it from More; not the inbox)
-  const hostsServerBrowser = useHostsBrowser(selectedMachineId, machineSessions);
-  const [phoneBrowser, setPhoneBrowser] = useState<"cards" | "live" | null>(null);
-  const { tabs: serverBrowserTabs, results: serverBrowserResults, live: liveTab, open: openServerTab, close: closeServerTab } = useServerBrowserPanel(!inMode && (filePanelAvailable || phoneBrowser !== null) ? selectedMachineId : null, machineSessions);
-  // a narrow window shows the tab opened from the sheet over the whole screen, and the sheet again once its tab is gone
-  const phoneBrowserShown = !filePanelAvailable && !inMode && phoneBrowser !== null;
-  const phoneLiveShown = phoneBrowserShown && phoneBrowser === "live" && liveTab !== null;
-  const phoneCardsShown = phoneBrowserShown && !phoneLiveShown && serverBrowserTabs !== null;
+  // beside the pane on a wide window, from More as a sheet on a narrow one; not in the inbox
+  const { tabs: serverBrowserTabs, results: serverBrowserResults, live: liveTab, open: openServerTab, close: closeServerTab, offered: serverBrowserOffered, sheet: serverBrowserSheet, openSheet: openServerBrowserSheet } = useServerBrowserPanel(inMode ? null : selectedMachineId, filePanelAvailable, machineSessions);
   // a herdr not heard from yet (or a server that predates the flag) counts as attach-capable; a failed
   // health read keeps this PC's last answer (lib/healthPresentation.ts)
   const terminalAttach = targetHerdr?.terminal_attach !== false || targetHerdr?.terminal_mirror === true;
@@ -558,9 +552,9 @@ export function App() {
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
     && !(filesOpen && !filesDocked) && !machineDialog && !paletteOpen && !diffViewing && !(viewing && !fileDocked)
-    && !phoneBrowserShown && !dialogCover && !paneCovered() && !inbox.shown) ? "covered"
+    && serverBrowserSheet === null && !dialogCover && !paneCovered() && !inbox.shown) ? "covered"
     : contentReady && paneContentPresented(contentKey) ? "front" : "loading",
-  [locked, linkLanded, inbox.shown, drawerOpen, settingsOpen, newSessionOpen, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, phoneBrowserShown, dialogCover, contentReady, contentKey]);
+  [locked, linkLanded, inbox.shown, drawerOpen, settingsOpen, newSessionOpen, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, serverBrowserSheet, dialogCover, contentReady, contentKey]);
   const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen);
   useAgentStateStamping(machines, activity);
 
@@ -894,7 +888,7 @@ export function App() {
     ...(foldFind && more ? [{ id: "find-group", label: t("Find…"), icon: TextSearch, run: () => openMoreGroup("find", more.anchor) }] : findInTerminal),
     ...(selectedPane && (!wideScreen || inMode) ? [{ id: "files", label: t("Browse files"), icon: FolderOpen, run: moreFilesRun(actions.counted, () => setFilesOpen(true)) }] : []),
     // a narrow window's way to the agents' tabs of the PC's own browser, which a wide one shows beside the pane
-    ...(hostsServerBrowser && !filePanelAvailable ? [{ id: "browser", label: t("Browser"), icon: Globe, run: () => setPhoneBrowser("cards") }] : []),
+    ...(serverBrowserOffered ? [{ id: "browser", label: t("Browser"), icon: Globe, run: openServerBrowserSheet }] : []),
     { id: "copy-link", label: t("Copy link"), icon: Link, run: () => void copyText(window.location.href).then((ok) => { if (ok) setHeaderNote("copied"); }) },
     { id: "alerts", label: t("Alerts"), hint: bell.state, checked: bell.on, title: bell.title, icon: Bell, run: () => void bell.run() },
     ...paneMoreItems.filter((item) => !(foldFind && item.id === "search-conversation") && (!foldPane || item.id.startsWith("pane:")))
@@ -1012,17 +1006,16 @@ export function App() {
     if (filesBeside) setFilesOpen(false);
     else { actions.counted?.("files", "button"); revealFiles(); }
   };
-  // the agents' tabs beside the pane, or a narrow window's sheet of them (`onClose`)
-  const browserSidePanel = (onClose?: () => void): ReactNode => <MachineContext.Provider value={selectedMachineId}>
-    <BrowserSidePanel browser={desktopBrowser} server={serverBrowserTabs === null ? null : { machineId: selectedMachineId, name: selectedMachineId === "local" ? null : selectedMachine?.name ?? null, tabs: serverBrowserTabs, results: serverBrowserResults }} pane={selectedPane ? { id: selectedPane.pane_id, agent: selectedAgent, status: selectedPane.agent_status } : null}
+  // the agents' tabs beside the pane, or a narrow window's sheet of the PC's own (none yet while its list is on its way)
+  const browserSidePanel = (sheet: boolean): ReactNode => <MachineContext.Provider value={selectedMachineId}>
+    <BrowserSidePanel browser={sheet ? null : desktopBrowser} server={serverBrowserTabs === null && !sheet ? null : { machineId: selectedMachineId, name: selectedMachineId === "local" ? null : selectedMachine?.name ?? null, tabs: serverBrowserTabs ?? [], results: serverBrowserResults }} pane={selectedPane ? { id: selectedPane.pane_id, agent: selectedAgent, status: selectedPane.agent_status } : null}
       agentOf={(paneId) => machines.find((machine) => machine.id === "local")?.snapshot?.panes.find((pane) => pane.pane_id === paneId)?.agent ?? null}
       onOpen={openBrowserTab} onOpenServer={(id) => {
         // as a tab of the app's own: a web page or a docked file there gives way to it
         if (webPage !== null) closeWebPage(true);
         if (viewing !== null && fileDocked) closeFile();
         openServerTab(id);
-        if (onClose) setPhoneBrowser("live");
-      }} {...(onClose ? { onClose } : {})} />
+      }} {...(sheet ? { onClose: closeServerTab } : {})} />
   </MachineContext.Provider>;
   const filesDialog = (docked: boolean): ReactNode => selectedPane && (
     <FilesDialog docked={docked} covered={docked && filesCovered} panelStart={docked ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined}
@@ -1451,7 +1444,7 @@ export function App() {
         {webPage !== null && !(viewing !== null && fileDocked) &&
           <WebPanel key={webPage} url={webPage} docked={filePanelAvailable} covered={webDialogCover} onClose={closeWebPage} panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />}
         {/* a tab open beside the pane takes the right panel's place: both would squeeze the conversation */}
-        {(desktopBrowser !== null || serverBrowserTabs !== null) && filePanelAvailable && !inMode && !browserShown && !liveShown && browserSidePanel()}
+        {(desktopBrowser !== null || serverBrowserTabs !== null) && filePanelAvailable && !inMode && !browserShown && !liveShown && browserSidePanel(false)}
         {liveShown && liveTab !== null && <ServerBrowserLive key={`${selectedMachineId}:${liveTab.id}`} machineId={selectedMachineId} pcName={selectedMachineId === "local" ? null : selectedMachine?.name ?? null}
           tab={liveTab} onClose={closeServerTab} panelStart={<FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} />} />}
         {browserShown && <BrowserPanel tab={shownBrowserTab} covered={dialogCover || webDialogCover} onOpened={setOpeningTab} onClose={() => setBrowserTab(null)}
@@ -1519,11 +1512,11 @@ export function App() {
         setFilesOpen(false);
         selectTargetRef.current(machineId, paneId);
       }} />
-      <SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={closeSettings} onUsageLogin={(paneId) => { closeSettings(); selectTarget("local", paneId, "terminal"); void load(); }} onOpenPane={(machineId, paneId) => { closeSettings(); selectTarget(machineId, paneId, "terminal"); void load(); }} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={(viewing !== null && !fileDocked) || diffViewing !== null || (webPage !== null && !filePanelAvailable)} projectFolder={selectedMachineId === "local" ? selectedPane?.cwd ?? null : null} />
+      <SettingsDialog opensAll={() => ownWindowHere(health?.auth) && machineSessions.peek("local")?.socket?.accountOpensAll() === true} withdrawn={() => machineSessions.peek("local")?.socket?.accountReleaseWithdrawn() === true} machines={machines} auth={auth} picturesByDefault={picturesByDefault} herdrVersion={shownHealth?.herdr?.version ?? null} herdrRuntime={shownHealth?.herdr ? shownHealth.herdr.runtime ?? "herdr" : null} herdrCore={shownHealth?.herdr_core ?? null} herdrRuntimeFacts={shownHealth?.herdr_runtime ?? null} bootId={shownHealth?.web_ui?.boot_id ?? null} onServerRestarted={() => { void readLocalHealth(); void readBridgeHealth(); void load(); }} security={security} open={settingsOpen} section={settingsSection} linkPage={settingsLinkPage} linkSection={settingsLinkSection} onPage={onSettingsPage} onClose={closeSettings} onUsageLogin={(paneId) => { closeSettings(); selectTarget("local", paneId, "terminal"); void load(); }} onOpenPane={(machineId, paneId) => { closeSettings(); selectTarget(machineId, paneId, "terminal"); void load(); }} actions={actions} updates={updates} onEnableNotifications={enableNotifications} saveError={settingsSaveError} savePaused={settingsSavePaused} saveRetrying={settingsSaveRetrying} onRetrySave={retrySettingsSave} overPreview={(viewing !== null && !fileDocked) || diffViewing !== null || (webPage !== null && !filePanelAvailable) || serverBrowserSheet !== null} projectFolder={selectedMachineId === "local" ? selectedPane?.cwd ?? null : null} />
       {filesOpen && !filesDocked && filesDialog(false)}
-      {phoneCardsShown && browserSidePanel(() => setPhoneBrowser(null))}
-      {phoneLiveShown && liveTab !== null && <ServerBrowserLive key={`${selectedMachineId}:${liveTab.id}`} machineId={selectedMachineId} pcName={selectedMachineId === "local" ? null : selectedMachine?.name ?? null}
-        tab={liveTab} docked={false} onClose={() => { closeServerTab(); setPhoneBrowser(null); }} />}
+      {serverBrowserSheet === "cards" && browserSidePanel(true)}
+      {serverBrowserSheet === "live" && liveTab !== null && <ServerBrowserLive key={`${selectedMachineId}:${liveTab.id}`} machineId={selectedMachineId} pcName={selectedMachineId === "local" ? null : selectedMachine?.name ?? null}
+        tab={liveTab} docked={false} onClose={closeServerTab} />}
       {diffViewing !== null && <MachineContext.Provider value={diffViewing.machineId}>
         <RepoDiffViewer key={`${diffViewing.scope}:${diffViewing.path}`} target={diffViewing} onClose={closeDiff} onOpenFile={async (path) => {
           try {

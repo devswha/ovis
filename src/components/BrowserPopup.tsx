@@ -8,13 +8,14 @@ import { focusInOtherModal, nativeModalOver, useFocusTrap } from "../lib/useFocu
  * A narrow window's way to the browser a PC's server runs for its agents, which a wide one shows beside the pane:
  * its panel (BrowserSidePanel.tsx) as a sheet, or one of its tabs (ServerBrowserLive.tsx) over the whole screen, as
  * Browse files and a web page are presented there (FilesDialog.tsx, WebPanel.tsx). Back, Escape, a swipe down and a
- * press outside close it.
+ * press outside close it; Settings opened over it leaves it up. While a person holds the tab (`keysToPage`), Tab and
+ * Escape are the page's: the popup keeps neither.
  */
-export function BrowserPopup({ label, whole = false, className = "", onClose, children }: { label: string; whole?: boolean; className?: string; onClose: () => void; children: ReactNode }) {
+export function BrowserPopup({ label, whole = false, className = "", keysToPage = false, onClose, children }: { label: string; whole?: boolean; className?: string; keysToPage?: boolean; onClose: () => void; children: ReactNode }) {
   // the surface, not the tab's address: a phone's keyboard stays down
-  const surface = useFocusTrap<HTMLElement>(true, { startOnSurface: true });
+  const surface = useFocusTrap<HTMLElement>(true, { startOnSurface: true, paused: keysToPage });
   useSheetSwipe(surface, onClose);
-  usePhoneSheetBack(onClose);
+  usePhoneSheetBack(onClose, true, true);
   const onKey = useEffectEvent((event: KeyboardEvent): void => {
     if (event.key !== "Escape" || event.defaultPrevented || focusInOtherModal(surface.current) || nativeModalOver(surface.current)) return;
     event.preventDefault();
