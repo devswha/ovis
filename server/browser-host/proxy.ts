@@ -56,14 +56,13 @@ export async function reach(address: string, rules: ProxyRules): Promise<Reached
   return { host: bare, addresses: resolved, port };
 }
 
-/** how a connection reaches `reached`: its host looked up only as the addresses checked, each tried in turn */
-function dial(reached: Reached): { host: string; port: number; autoSelectFamily: true; lookup: LookupFunction } {
-  const addresses = reached.addresses.map((address) => ({ address, family: isIP(address) }));
-  const lookup: LookupFunction = (_host, options, done) => {
+/** a connection's lookup of its host that answers only the addresses checked, which it tries in turn (an http request's agent does by itself) */
+function pinned(checked: readonly string[]): LookupFunction {
+  const addresses = checked.map((address) => ({ address, family: isIP(address) }));
+  return (_host, options, done) => {
     if (options.all) done(null, addresses);
     else done(null, addresses[0]!.address, addresses[0]!.family);
   };
-  return { host: reached.host, port: reached.port, autoSelectFamily: true, lookup };
 }
 
 /** request headers that are the proxy's own, not the site's */
@@ -113,7 +112,7 @@ export class PolicyProxy {
       socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
       return;
     }
-    const upstream = connect(dial(reached), () => {
+    const upstream = connect({ host: reached.host, port: reached.port, lookup: pinned(reached.addresses), autoSelectFamily: true }, () => {
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) upstream.write(head);
       upstream.pipe(socket);
@@ -138,7 +137,7 @@ export class PolicyProxy {
     const url = new URL(address);
     const headers: Record<string, string | string[]> = {};
     for (const [name, value] of Object.entries(request.headers)) if (value !== undefined && !HOP.has(name)) headers[name] = value;
-    const upstream = httpRequest({ ...dial(reached), method: request.method, path: `${url.pathname}${url.search}`, headers, agent: false }, (answer) => {
+    const upstream = httpRequest({ host: reached.host, port: reached.port, lookup: pinned(reached.addresses), method: request.method, path: `${url.pathname}${url.search}`, headers, agent: false }, (answer) => {
       const kept: Record<string, string | string[]> = {};
       for (const [name, value] of Object.entries(answer.headers)) if (value !== undefined && !HOP.has(name)) kept[name] = value;
       response.writeHead(answer.statusCode ?? 502, kept);
