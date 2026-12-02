@@ -243,6 +243,8 @@ class Running {
       if (kept === undefined) return;
       const total = Number(params["totalBytes"]) || 0, received = Number(params["receivedBytes"]) || 0;
       if (params["state"] === "inProgress" && Math.max(total, received) > this.maxDownloadBytes) return cancel();
+      // one past the largest that arrives fast can finish before the browser hears the cancel: told cancelled, and gone, all the same
+      if (params["state"] === "completed" && Math.max(total, received) > this.maxDownloadBytes) params = { ...params, state: "canceled" };
       if (params["state"] === "completed") {
         Object.assign(kept, { done: true, bytes: received });
         for (const client of this.clients) if (client.grant.grant === kept.grant) client.received(join(this.downloadDir, guid), guid);
