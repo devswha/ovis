@@ -60,7 +60,8 @@ async function checkTree(page: Page, touch: boolean): Promise<void> {
 
   // each PC's + opens a new workspace on it: a pointer shows it on the row it is over, a touch screen always
   const plusOpacity = (name: string) => pcGroup(page, name).locator(".machine-header > button.machine-new").evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).opacity));
-  if (!touch) await pcGroup(page, onlinePcs[0].name).locator(".machine-header").hover();
+  const firstHeader = pcGroup(page, onlinePcs[0].name).locator(".machine-header");
+  if (!touch && await firstHeader.count() === 1) await firstHeader.hover();
   for (const [index, pc] of onlinePcs.entries()) {
     const shown = await plusOpacity(pc.name);
     const expected = touch || index === 0 ? "1" : "0";
