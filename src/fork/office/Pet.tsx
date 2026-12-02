@@ -119,7 +119,7 @@ const Blink = (from: number, to: number, ms: number, ...parts: Part[]): Loop => 
  * every svg has the pet's whole frame, so they lie exactly over one another. A move is in units of the frame, made a share
  * of the layer's height (the frame's), rounded to whole pixels as the svg's crisp edges drew them.
  */
-function Layers({ parts, viewBox, units, still }: { parts: readonly Part[]; viewBox: string; units: number; still: boolean }): ReactNode {
+function Layers({ parts, viewBox, units }: { parts: readonly Part[]; viewBox: string; units: number }): ReactNode {
   const out: ReactNode[] = [];
   let run: ReactNode[] = [];
   const flush = (): void => {
@@ -130,18 +130,18 @@ function Layers({ parts, viewBox, units, still }: { parts: readonly Part[]; view
   for (const part of parts) {
     if (!isLoop(part)) { run.push(<Fragment key={run.length}>{part}</Fragment>); continue; }
     flush();
-    out.push(<LoopPart key={out.length} part={part} units={units} still={still}>
-      <Layers parts={part.parts} viewBox={viewBox} units={units} still={still} />
+    out.push(<LoopPart key={out.length} part={part} units={units}>
+      <Layers parts={part.parts} viewBox={viewBox} units={units} />
     </LoopPart>);
   }
   flush();
   return out;
 }
 
-/** a moving part's layer, its loop on the GPU (loop.ts); a still pet's holds where it is drawn */
-function LoopPart({ part, units, still, children }: { part: Loop; units: number; still: boolean; children: ReactNode }) {
+/** a moving part's layer, its loop on the GPU (loop.ts) */
+function LoopPart({ part, units, children }: { part: Loop; units: number; children: ReactNode }) {
   const at = (v: number): string | number => part.loop !== "move" ? v : `translateY(round(nearest, ${((v / units) * 100).toFixed(4)}%, 1px))`;
-  const ref = useLoop<HTMLSpanElement>(still ? null : part.loop === "pop" ? pop(part.share, part.ms) : swing(part.loop === "move" ? "transform" : "opacity", at(part.from), at(part.to), part.ms));
+  const ref = useLoop<HTMLSpanElement>(part.loop === "pop" ? pop(part.share, part.ms) : swing(part.loop === "move" ? "transform" : "opacity", at(part.from), at(part.to), part.ms));
   return <span ref={ref} className={`office-pet-part office-${part.loop}`}>{children}</span>;
 }
 
@@ -162,9 +162,9 @@ function speechBubble({ width, height }: { width: number; height: number }): Par
 
 /**
  * One pet at its desk in one mood, its props with it (the laptop, the mug), as duck.js's duckMood draws it: `height` pixels
- * tall, its width following (duckWidth); without a height it takes its box's size (PetFace.tsx). A `still` pet holds its pose.
+ * tall, its width following (duckWidth); without a height it takes its box's size (PetFace.tsx).
  */
-export function Pet({ species, mood, height, still = false, pace = 1, speaking = false }: { species: Species; mood: Mood; height?: number; still?: boolean; pace?: number; speaking?: boolean }) {
+export function Pet({ species, mood, height, pace = 1, speaking = false }: { species: Species; mood: Mood; height?: number; pace?: number; speaking?: boolean }) {
   const sp = SPECIES[species];
   // duck.js's `pace`, 1 to 2: typing speeds up with every sub-agent at the desk
   const fast = (ms: number): number => Math.round(ms / Math.max(1, Math.min(2, pace)));
@@ -238,6 +238,6 @@ export function Pet({ species, mood, height, still = false, pace = 1, speaking =
   const size = height === undefined ? undefined : { width: Math.round((height * WIDTH) / HEIGHT), height };
   const parts: Part[] = [...legs, Move(bob.from, bob.to, bob.ms, ...claws, body, ...helmet, ...[eyes].flat(), badge, ...props, ...(speaking && size ? speechBubble(size) : []))];
   return <span className="office-pet" data-species={species} data-mood={mood} style={size} aria-hidden="true">
-    <Layers parts={parts} viewBox={`${-ROOM} 0 ${WIDTH} ${HEIGHT}`} units={HEIGHT} still={still} />
+    <Layers parts={parts} viewBox={`${-ROOM} 0 ${WIDTH} ${HEIGHT}`} units={HEIGHT} />
   </span>;
 }

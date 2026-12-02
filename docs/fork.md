@@ -107,8 +107,8 @@ MacBook, pet at full size, nameplate and branch line, its grid and shrink to fit
 whose `parent_pane_id` is the agent's) sit at the front of its desk as small pets, three then +N,
 each its own button. Rectangles and colours are the original's, pulled toward the theme's
 `--bg-elevated`; motions step with the Web Animations API and stay still under reduced motion. Under Pixel office every
-agent face (inbox, sidebar, droplet) is its desk's harness pet with its laptop or mug, in its desk's mood, as Pixel HQ's
-rows draw `duckMood`, with no Harness badge (`PetFace.tsx`, `AgentFace`); tabs and the inbox's chat header keep upstream's
+agent face (inbox, sidebar, droplet) is its desk's harness pet with its laptop or mug, in its desk's mood and moving as
+there, resting too (each loop off screen or on a hidden page holds still), as Pixel HQ's rows draw `duckMood`, with no Harness badge (`PetFace.tsx`, `AgentFace`); tabs and the inbox's chat header keep upstream's
 harness marks, and push alerts keep their harness icons (pets there would need server work). Helper bots
 are left out: Ovis does not know a pane's shell jobs. Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
 While Speak replies reads an agent's reply, its pet shows a pixel speech bubble over its head and

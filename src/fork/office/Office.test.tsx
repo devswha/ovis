@@ -16,6 +16,8 @@ import { boardFrames, deskPlan } from "./layout.ts";
 import { phaseOf, sceneLayout } from "./scene.ts";
 import { seatRows } from "./Office.tsx";
 import { OfficeBoard } from "./Room.tsx";
+import { Pet } from "./Pet.tsx";
+import { PetFace } from "./PetFace.tsx";
 import { HORIZON, OFFICE_HEIGHT } from "./layout.ts";
 import { dropSpeech, queueSpeech, stopSpeech, toggleSpeechPause } from "../voice/speech.ts";
 import { fakeBuffer, silentWav } from "../voice/speech.fixture.ts";
@@ -369,6 +371,24 @@ describe("one identity with Pixel office", () => {
     // typing behind its laptop, whose screen light and lid glow blink as at the desk
     expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 2]);
     await page.render(null);
+  });
+
+  it("moves a resting face as its desk pet moves: the bob and the mug's steam", async () => {
+    const proto = page.window.Element.prototype as unknown as { animate?: unknown };
+    const moved: string[] = [];
+    proto.animate = function (this: Element) {
+      moved.push(this.className);
+      return { finished: new Promise(() => {}), cancel() {}, play() {}, pause() {} };
+    };
+    try {
+      await page.render(<><PetFace agent="claude" status="idle" /><Pet species="crab" mood="content" height={96} /></>);
+      const [face, desk] = all(".office-pet");
+      expect([face!.dataset["mood"], desk!.dataset["mood"]]).toEqual(["content", "content"]);
+      expect(moved).toEqual(Array<string[]>(2).fill(["office-pet-part office-blink", "office-pet-part office-move"]).flat());
+    } finally {
+      delete proto.animate;
+      await page.render(null);
+    }
   });
 
   it("keeps a split tab's marks with the office even when the server has told a friend for one", async () => {

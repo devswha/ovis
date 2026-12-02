@@ -13,13 +13,12 @@ export const useOfficeFaces = (): boolean => useSettings().settings.agentsView =
 /**
  * A running agent's pet as at its desk, laptop or mug included, in the mood its desk shows (Office.tsx), as Pixel HQ's rows
  * draw duckMood: across a friend's slot (AgentFriend.css), so a row, a tab or the droplet keeps its geometry (office.css).
- * Its species names the harness, so it wears no Harness badge; resting it keeps still, so an idle list runs no animation,
- * and an offline row dims it as it does a friend.
+ * Its species names the harness, so it wears no Harness badge; it moves as at its desk in every mood, resting too, each
+ * loop held still off screen (loop.ts), and an offline row dims it as it does a friend.
  */
 export function PetFace({ agent, status }: { agent: string; status?: KnownStatus | AgentStatus }) {
-  const mood = moodOf(agentGroup(status));
   return <span className="agent-friend is-pet">
-    <Pet species={speciesOf(agent)} mood={mood} still={mood === "content"} />
+    <Pet species={speciesOf(agent)} mood={moodOf(agentGroup(status))} />
   </span>;
 }
 
