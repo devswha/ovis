@@ -74,6 +74,17 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(again[again.indexOf("--mcp-config") + 1]!)).toBe(false);
   });
 
+  it("leaves out a tool npx would start where this PC has no npx, rather than giving the agent one that cannot start", () => {
+    host(true);
+    const path = process.env["PATH"];
+    process.env["PATH"] = mkdtempSync(join(tmpdir(), "no-npx-"));
+    dirs.push(process.env["PATH"]);
+    try {
+      expect(give("claude", ["--model", "opus"], "p9")).toEqual(["--model", "opus"]);
+      expect(withBrowserTool("codex", [], "linux")).toEqual([]);
+    } finally { process.env["PATH"] = path; }
+  });
+
   it("passes Codex the same as -c settings", () => {
     const { tokensDir } = host(true);
     const args = give("codex", ["--", "do it"], "p8")!;
@@ -194,10 +205,16 @@ describe("the built-in browser as an agent's browser tool", () => {
     const launched = tokenOf(give("claude", [], "p1")!);
     const reused = browserGrantForPane("claude", "p1");
     expect(typeof reused === "object" && reused.token).toBe(readFileSync(launched, "utf8"));
-    // a process of the pane itself never takes the launch's grant (it may be an earlier pane's at this address), nor ends it
-    const ownGrant = browserGrantForPane("terminal", "p1", { born: 7 });
+    // a process of the pane itself takes the grant this server gave the agent it started there, so both drive the same tabs
+    expect(browserGrantForPane("terminal", "p1", { born: 7 })).toEqual(reused);
+    // but never one left from before this server ran: it may be an earlier pane's at this address
+    const { tokensDir } = host(true);
+    mkdirSync(tokensDir, { recursive: true });
+    writeFileSync(join(tokensDir, `claude-${"b".repeat(32)}.token`), "t".repeat(43));
+    writeFileSync(join(tokensDir, `claude-${"b".repeat(32)}.pane`), "p8");
+    const ownGrant = browserGrantForPane("terminal", "p8", { born: 7 });
     expect(typeof ownGrant === "object" && ownGrant.key).toMatch(/^terminal-/);
-    expect(existsSync(launched)).toBe(true);
+    expect(existsSync(join(tokensDir, `claude-${"b".repeat(32)}.token`))).toBe(true);
     const shell = browserGrantForPane("terminal", "p2");
     if (typeof shell !== "object") throw new Error(`no grant: ${shell}`);
     expect(shell).toMatchObject({ url: ENDPOINT, key: expect.stringMatching(/^terminal-[0-9a-f]{32}$/) });
