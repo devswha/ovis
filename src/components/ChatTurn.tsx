@@ -452,7 +452,8 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const names = runNames(runs, work.at, memory?.runs ?? new Map(), drawn, memory?.dormant ?? new Map());
   const partNames = (shown: boolean) => new Map(runs.flatMap((run, index) => drawn(run) === shown ? run.parts.map((part) => [work.at.get(part)!, names[index]!] as const) : []));
   named.current = { runs: partNames(true), dormant: partNames(false) };
-  // the words still arriving: a running turn's last part, not one waiting on the user (its words have stopped)
+  // the words still arriving: a running turn's last part, not one waiting on the user (its words have stopped).
+  // Narration is left alone: Codex commentary, the only kind, is recorded whole
   const streaming = live && !waiting ? turn.parts.at(-1) : undefined;
   const block = (run: WorkSegment | null) => {
     const isHead = run === null || run === head;
@@ -460,7 +461,7 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
     return <WorkBlockView key={key} paneId={paneId} parts={run?.parts ?? []} work={work} memoryKey={key}
       duration={isHead ? formatWorkDuration(turn.ts, turn.end_ts ?? null) : null} startedAt={isHead ? turn.ts : null} live={live && isHead} waiting={waiting && isHead}
       defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
-      showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} streaming={streaming} />;
+      showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
   };
   return <article className="chat-turn chat-turn-agent" {...metaTap}>
     <SkillActivityList parts={turn.parts} />

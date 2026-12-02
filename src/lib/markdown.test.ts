@@ -1042,6 +1042,21 @@ describe("a reply still streaming", () => {
       expect(healStreamingMarkdown(source)).toBe(source);
     }
     expect(healStreamingMarkdown("```\ncode\n```\n**after")).toBe("```\ncode\n```\n**after**");
+    // a fence or formula as parseMarkdown reads it: a no-break space after `>`, `\r` line ends, a quote that ended, a formula's own closer
+    for (const source of [">\u00a0```js\n> // **bold", "Intro\r```js\rconst x = `1", "$$\na \\]\ny = **z", "Product: \\(a *", "See <https://example.com/a*"]) {
+      expect(healStreamingMarkdown(source)).toBe(source.replace(/\r/g, "\n"));
+    }
+    expect(healStreamingMarkdown("> ```js\n> a\n**result")).toBe("> ```js\n> a\n**result**");
+    expect(healStreamingMarkdown("$$\nx^2\n$$\n**result")).toBe("$$\nx^2\n$$\n**result**");
+  });
+
+  it("heals bold after a letter or onto a quote, and a link whose words would read as more than words as a link to nowhere", () => {
+    expect(healStreamingMarkdown("이것은**중요")).toBe("이것은**중요**");
+    expect(healStreamingMarkdown('**"quoted')).toBe('**"quoted**');
+    expect(healStreamingMarkdown("2**10 and")).toBe("2**10 and");
+    expect(heal("[# Heading](https://exa")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "# Heading" }]] }]);
+    expect(heal("[Site: <https://a.example>](https://b.example/")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "Site: <https://a.example>" }]] }]);
+    expect(heal("See ![diagram")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "See " }]] }]);
   });
 
   it("never shows a mark as text at any point of a reply, and draws the whole reply as it is", () => {
