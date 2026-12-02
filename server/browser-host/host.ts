@@ -48,6 +48,8 @@ interface TargetInfo {
 export const PICTURE_WIDTH = 480;
 /** the narrowest a live picture gets to fit the relay's size */
 const SMALLEST_WIDTH = 480;
+/** the lowest quality a live picture gets to fit the relay's size, once it is at its narrowest */
+const SMALLEST_QUALITY = 10;
 const PICTURE_WAIT_MS = 3000;
 
 /** an agent's tab as the right panel lists it: no query or fragment of its address, which may carry a token */
@@ -423,9 +425,11 @@ class TabCast implements LiveSource {
   }
 
   smaller(): boolean {
-    // the quality first, then the width: a page full of text is over the relay's size at 960 px even at the lowest quality
+    // the quality first, then the width: a page full of text is over the relay's size at 960 px even at quality 20; at
+    // 480 px and quality 20 such a page drawn in a wide face (DejaVu Sans) is still just over it, so the quality goes once more
     if (this.quality > 20) this.restart(this.quality - 10, this.width);
     else if (this.width > SMALLEST_WIDTH) this.restart(this.quality, Math.max(SMALLEST_WIDTH, this.width - 160));
+    else if (this.quality > SMALLEST_QUALITY) this.restart(SMALLEST_QUALITY, this.width);
     else return false;
     return true;
   }
@@ -478,7 +482,7 @@ class TabCast implements LiveSource {
     // a viewer that can take the next one: the browser draws it now; else once one has taken this. One no viewer took
     // (too large) is not acked while the browser starts anew at a smaller size; at the smallest it is, so the viewers
     // see the pictures that are still too large and end the watch
-    const smallest = this.quality <= 20 && this.width <= SMALLEST_WIDTH;
+    const smallest = this.quality <= SMALLEST_QUALITY && this.width <= SMALLEST_WIDTH;
     if (taken ? [...this.viewers].some((viewer) => viewer.waiting) : smallest) this.ready();
   }
 

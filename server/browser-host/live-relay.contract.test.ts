@@ -59,7 +59,12 @@ describe.skipIf(program === null)("watching a server browser's tab through the r
       const enough = Promise.withResolvers<void>();
       const stream = link.mux.openWs({ target: `/api/browser/live?tab=${id}`, headers: [], protocols: [] });
       stream.onMessage = (message) => {
-        if (typeof message === "string") return;
+        // the watch ending (e.g. "large": no picture fits the relay's size) fails at once, not after the wait below
+        if (typeof message === "string") {
+          const said = JSON.parse(message) as { type: string; reason?: string };
+          if (said.type === "ended") enough.reject(new Error(`the watch ended: ${said.reason}`));
+          return;
+        }
         sizes.push(message.byteLength);
         if (sizes.length === 10) enough.resolve();
       };
