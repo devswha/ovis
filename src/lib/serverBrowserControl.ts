@@ -3,7 +3,7 @@
  * PC's `/ws` socket: who holds it, the holder's input, the selected text a copy brings back, and the files a file
  * chooser of its page asks for while held, sent in chunks (server/browser-host/routes.ts).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
 import { machinePath } from "../../shared/machines.ts";
 import { apiFetch } from "./api-request-id.ts";
@@ -111,7 +111,7 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
     }
   }, [chooser, machineId, tab]);
 
-  // one object a chooser: opening the device's picker again for the same one would cut off the picker on screen
-  const shownChooser = useMemo(() => chooser && { multiple: chooser.multiple }, [chooser]);
-  return { available: socket?.controlsBrowser() === true, holder, chooser: shownChooser, sending, problem, take, give, input, send, dismiss };
+  // the chooser as it came, one object until the page opens another: opening the device's picker again for the same
+  // one would cut off the picker on screen
+  return { available: socket?.controlsBrowser() === true, holder, chooser, sending, problem, take, give, input, send, dismiss };
 }
