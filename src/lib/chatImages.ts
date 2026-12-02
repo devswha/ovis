@@ -5,6 +5,7 @@ import type { Translate } from "./i18n.ts";
 import { attachmentFileName, mentionFileName } from "./imageViewer.ts";
 import { folderPattern, pasteFolder } from "./pasteFolders.ts";
 import { toolDisplayName } from "./toolVerbs.ts";
+import { uploadedImageUrl } from "./uploadedImages.ts";
 import type { GalleryImage } from "./imageViewer.ts";
 import type { WorkImage } from "./workImages.ts";
 
@@ -53,6 +54,7 @@ export function userGalleryImages(machineId: string, paneId: string, parts: read
       name: t("Attached image"),
       file: attachmentFileName(part.media_type, index),
     })),
-    ...mentioned.map((path): GalleryImage => ({ src: fileUrl(path, paneId, machineId), name: path, file: mentionFileName(path) })),
+    // an image this page just uploaded draws from its own copy, with no fetch to wait for (lib/uploadedImages.ts)
+    ...mentioned.map((path): GalleryImage => ({ src: uploadedImageUrl(machineId, paneId, path) ?? fileUrl(path, paneId, machineId), name: path, file: mentionFileName(path) })),
   ];
 }
