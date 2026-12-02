@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { ROOM } from "./palette.ts";
-import { scene, sceneLayout } from "./scene.ts";
+import { scene, sceneLayout, type Box } from "./scene.ts";
 
 describe("the pixel office's room", () => {
   it("runs its floor out to the card's own border, with no dark strip along its sides or foot", () => {
@@ -15,5 +15,25 @@ describe("the pixel office's room", () => {
       ...[40, 200, 400].map((x) => at(x, H - 2)),
     ];
     expect(edges.filter((c) => c !== ROOM.floor && c !== ROOM.tile)).toEqual([]);
+  });
+
+  /** whether the board, with its bezel and studs, meets the water cooler or the rack, and whether it ends above the baseboard */
+  const clash = (L: ReturnType<typeof sceneLayout>, B: Box): boolean[] => {
+    const cooler = { x: L.cw, y: L.base - 54, w: 20, h: 54 }, rack = { x: L.rackX - 6, y: 0, w: L.rackW + 6, h: L.base };
+    const meets = (b: Box): boolean => B.x - 2 < b.x + b.w && b.x < B.x + B.w + 2 && B.y - 5 < b.y + b.h && b.y < B.y + B.h + 2;
+    return [meets(cooler), meets(rack), B.y + B.h + 2 > L.base];
+  };
+
+  // a Xiaomi Fold's drawer, 300px wide: its office is shorter than the sidebar's default, so its wall is too
+  it.each([440, 480, 512])("keeps the board between the plant and the water cooler on a %ipx wall, clear of the cooler and the rack", (room) => {
+    const L = sceneLayout(300, room, room);
+    expect(L.board).toEqual(L.boardSpot);
+    expect(clash(L, L.boardSpot)).toEqual([false, false, false]);
+  });
+
+  it("puts the board an office needs on a wall too narrow for it short of the water cooler, never over it or the rack", () => {
+    const L = sceneLayout(200, 480, 480);
+    expect(L.board).toBeNull();
+    expect(clash(L, L.boardSpot)).toEqual([false, false, false]);
   });
 });

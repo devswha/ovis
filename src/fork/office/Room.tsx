@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { BoardAgent, BoardRest } from "./layout.ts";
 import { BOARD_LINE, boardFrames } from "./layout.ts";
-import { BOARD_H } from "./scene.ts";
 import { BOARD } from "./palette.ts";
 import { swing, useLoop } from "./loop.ts";
 import { lifted, scene, sceneLayout, type Px, type SceneOptions } from "./scene.ts";
@@ -84,7 +83,7 @@ export function OfficeBoard({ width, room, office, agents, load, now, rest, plac
     return () => window.removeEventListener("pointerdown", away, true);
   }, [open]);
   const scene = sceneLayout(width, room, room);
-  const B = scene.board ?? (places ? { x: 12, y: scene.base - BOARD_H - 8, w: width - 24, h: BOARD_H } : null);
+  const B = places ? scene.boardSpot : scene.board;
   if (B === null) return null;
   const { needs, frames, still, lines } = boardFrames(agents, load, B.w - 8, now, rest);
   const panel = { maxHeight: Math.max(24, office - (B.y + B.h + 4) - 4), background: BOARD.face, borderColor: needs ? BOARD.edgeNeeds : BOARD.edge, color: needs ? BOARD.needs : BOARD.text };

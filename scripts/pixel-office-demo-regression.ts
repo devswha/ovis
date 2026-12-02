@@ -53,6 +53,8 @@ const OMARCHY = {
 
 const SCREENS = [
   { name: "phone", viewport: { width: 390, height: 844 }, phone: true },
+  // a Xiaomi Fold's inner screen: a wide drawer whose office is shorter than the sidebar's, so its wall is too
+  { name: "fold", viewport: { width: 730, height: 823 }, phone: true },
   { name: "desktop", viewport: { width: 1280, height: 900 }, phone: false },
 ] as const;
 

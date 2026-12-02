@@ -349,11 +349,16 @@
    sidebar row where the logo stands when the office is full height (headerSlot.tsx) */
 .fork-office-controls {
   position: absolute;
-  top: calc(var(--space-1) + env(safe-area-inset-top));
-  right: calc(var(--space-1) + env(safe-area-inset-right));
+  top: var(--space-1);
+  right: var(--space-1);
   z-index: 3;
   display: flex;
   gap: var(--space-1);
+}
+/* the screen's insets only in talk mode, over the whole screen: in the drawer the office starts under the status bar */
+.fork-office.is-talking .fork-office-controls {
+  top: calc(var(--space-1) + env(safe-area-inset-top));
+  right: calc(var(--space-1) + env(safe-area-inset-right));
 }
 .fork-office-header-controls { display: flex; gap: var(--space-1); margin-right: auto; }
 .fork-office-speak-everyone[aria-pressed="true"] { color: var(--accent); }

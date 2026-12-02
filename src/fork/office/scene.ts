@@ -127,7 +127,7 @@ export function lifted(px: readonly Px[]): boolean[] {
 /** where the wall ends and the floor begins */
 export const yHorizon = (H: number): number => snap(snap(H) * 0.3);
 /** the board's height under the windows: one line of its text (layout.ts BOARD_LINE) with its bezel's room */
-export const BOARD_H = 20;
+const BOARD_H = 20;
 
 // The time of day from the local clock: the sky, the city, the sun or the moon and the light on the floor follow it.
 const PHASES = {
@@ -162,10 +162,15 @@ export function sceneLayout(width: number, height: number, room = height) {
   const wins: Window[] = [{ x: x0, w: snap(wA), seed: 1 }, ...(two ? [{ x: x0 + wA + gap, w: snap(wB), seed: 4 }] : [])].map((o) => ({ ...o, y: winY, h: winH }));
   const cx = two ? x0 + wA + Math.floor(gap / 2) : snap(W * 0.5), rr = Math.max(8, Math.min(14, Math.floor(gap / 2) - 2) || 14);
   const sign: Box | null = gap >= 44 && base - 48 >= 88 ? { x: cx - 16, y: 48, w: 32, h: 32 } : null;
-  // the board: a dot-matrix strip under the windows, between the plant and the water cooler, when there is room
+  // the board: a dot-matrix strip between the plant and the water cooler, when it fits between them; under the windows,
+  // or as low as the baseboard lets it on a wall too short for that (the least wall, layout.ts, still fits it under them).
+  // `boardSpot` is where it goes when the office needs it anyway: on a narrow wall it reaches over the plant instead,
+  // never over the cooler or the rack
   const sill = winY + winH + 4, bx = x0 - 2, bw = cw - 8 - bx, bh = BOARD_H;
-  const board: Box | null = base - sill >= BOARD_H + 14 && bw >= 96 ? { x: bx, y: snap(sill + Math.max(6, (base - sill - bh) / 2 - 4)), w: bw, h: bh } : null;
-  return { W, H, yH, base, rackX, rackW, cw, wins, cx, cy: 26, rr, sign, board };
+  const by = snap(Math.min(base - bh - 6, sill + Math.max(6, (base - sill - bh) / 2 - 4)));
+  const board: Box | null = bw >= 96 ? { x: bx, y: by, w: bw, h: bh } : null;
+  const boardSpot: Box = board ?? { x: 8, y: by, w: Math.max(8, cw - 16), h: bh };
+  return { W, H, yH, base, rackX, rackW, cw, wins, cx, cy: 26, rr, sign, board, boardSpot };
 }
 
 export interface SceneOptions {
