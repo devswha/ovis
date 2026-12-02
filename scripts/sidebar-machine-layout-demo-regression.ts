@@ -262,7 +262,7 @@ async function withScenario(browser: Awaited<ReturnType<typeof chromium.launch>>
 
     const host = machineGroup(page, "workstation");
     await host.waitFor({ state: "attached" });
-    assert.deepEqual(await host.locator(".machine-header").locator(":is(button, [role='button'], [tabindex]):not(.visually-hidden)").evaluateAll((controls) => controls.map((control) => control.classList.contains("machine-new") ? "machine-new" : control.classList[0])), ["machine-title", "machine-new"], `${scenario.name} local host's header has no control but its title and its New workspace +`);
+    assert.deepEqual(await host.locator(".machine-header").locator(":is(button, [role='button'], [tabindex]):not(.visually-hidden)").evaluateAll((controls) => controls.map((control) => control.classList[0])), ["machine-title", "machine-new"], `${scenario.name} local host's header has no control but its title and its New workspace +`);
     assert.ok((await host.locator(".machine-kind").textContent() ?? "").trim().length > 0, `${scenario.name} local host has a localized kind label`);
     const hostTitle = await openMenu(page, host, scenario);
     assert.deepEqual(await pcMenuItems(surface(page)), ["new"], `${scenario.name} local host's menu holds New workspace alone`);
