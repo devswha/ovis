@@ -13,6 +13,8 @@ describe("where the server browser's proxy connects", () => {
   it("connects to the addresses it checked, never ones resolved again", async () => {
     expect(await reach("https://site.example/", rules({ "site.example": ["93.184.216.34", "10.0.0.1"] }))).toEqual({ host: "site.example", addresses: ["93.184.216.34", "10.0.0.1"], port: 443 });
     expect(await reach("http://localhost:5173/", rules({}))).toEqual({ host: "127.0.0.1", addresses: ["127.0.0.1"], port: 5173 });
+    // a link-local answer keeps its zone to be dialed, and is checked without it
+    expect(await reach("https://printer.example/", rules({ "printer.example": ["fe80::1%en0", "192.0.2.30"] }))).toEqual({ host: "printer.example", addresses: ["fe80::1%en0", "192.0.2.30"], port: 443 });
   });
 
   it("refuses a name that resolves to this PC's own address or to an Ovis server, whatever the name", async () => {
