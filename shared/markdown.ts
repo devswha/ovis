@@ -561,23 +561,22 @@ export function healStreamingMarkdown(source: string): string {
     while ((labels.at(-1) ?? -1) >= length) labels.pop();
   };
   const word = /[\p{L}\p{N}\p{M}_]/u;
-  const address = /https?:\/\/|www\.|file:\/\/\//y;
-  const space = /\s/g;
+  // what may follow a mark that opens: words, or another mark (`**[docs]`, `*(see)*`); not a glob's `*.ts`
+  const opensOnto = /[\p{L}\p{N}\p{M}[`(_*~$\\]/u;
+  // what the parser already reads whole (code, a formula, a link, an address, closed emphasis): its marks are spent
+  const whole = inlineMarks(line);
+  let next = whole.next();
   for (let index = 0; index < line.length; index += 1) {
     const char = line[index]!;
     const top = stack.at(-1);
     if (top?.mark === "`") { if (char === "`") stack.pop(); continue; }
     if (top?.target !== undefined) { if (char === ")") truncate(stack.length - 1); continue; }
+    while (!next.done && next.value.index < index) next = whole.next();
+    if (!next.done && next.value.index === index) { index += next.value[0].length - 1; next = whole.next(); continue; }
     if (char === "\\") { index += 1; continue; }
-    // a bare address keeps its `*` and `_`: they are part of it
-    address.lastIndex = index;
-    if ((char === "h" || char === "w" || char === "f") && address.test(line)) {
-      space.lastIndex = index;
-      index = (space.exec(line)?.index ?? line.length) - 1;
-      continue;
-    }
     if (char === "`") { stack.push({ mark: "`", at: index, image: false }); continue; }
-    if (char === "[") { labels.push(stack.length); stack.push({ mark: "[", at: index, image: line[index - 1] === "!" }); continue; }
+    // `arr[0](x` is an index and a call, not a link's words: a link's `[` follows no word
+    if (char === "[") { if (line[index - 1] === "!" || !word.test(charBefore(line, index))) { labels.push(stack.length); stack.push({ mark: "[", at: index, image: line[index - 1] === "!" }); } continue; }
     if (char === "]") {
       const label = labels.at(-1);
       if (label === undefined) continue;
@@ -596,7 +595,8 @@ export function healStreamingMarkdown(source: string): string {
       const open = marks.get(mark);
       if (open !== undefined) {
         if (char !== "_" || (/\S/.test(line[index - 1] ?? "") && !word.test(after ?? ""))) truncate(open);
-      } else if ((after === undefined || /\S/.test(after)) && (char !== "_" || !word.test(charBefore(line, index)))) {
+      // one at the line's end is held back whatever it follows: it may be half of a closer (`~~old~`)
+      } else if (after === undefined || (opensOnto.test(after) && !word.test(charBefore(line, index)))) {
         marks.set(mark, stack.length);
         stack.push({ mark, at: index, image: false });
       }

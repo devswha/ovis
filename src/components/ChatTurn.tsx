@@ -452,8 +452,8 @@ export const Turn = memo(function Turn({ paneId, turn, rowKey, live, waiting, sh
   const names = runNames(runs, work.at, memory?.runs ?? new Map(), drawn, memory?.dormant ?? new Map());
   const partNames = (shown: boolean) => new Map(runs.flatMap((run, index) => drawn(run) === shown ? run.parts.map((part) => [work.at.get(part)!, names[index]!] as const) : []));
   named.current = { runs: partNames(true), dormant: partNames(false) };
-  // the words still arriving: a running turn's last part
-  const streaming = live ? turn.parts.at(-1) : undefined;
+  // the words still arriving: a running turn's last part, not one waiting on the user (its words have stopped)
+  const streaming = live && !waiting ? turn.parts.at(-1) : undefined;
   const block = (run: WorkSegment | null) => {
     const isHead = run === null || run === head;
     const key = run === null ? `work:${turn.parts.length}` : names[runs.indexOf(run)]!;

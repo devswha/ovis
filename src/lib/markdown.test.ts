@@ -1037,7 +1037,8 @@ describe("a reply still streaming", () => {
   });
 
   it("leaves code, formulas and marks that open nothing as written", () => {
-    for (const source of ["```py\nx = **a", "> ```\n> x = **a", "$$\nx **y", "2 * 3", "snake_case_na", "array[i", "x [a] y", "\\*not", "see https://example.com/_drafts/*", "done **bold** and `c` and [l](https://a.b)."]) {
+    for (const source of ["```py\nx = **a", "> ```\n> x = **a", "$$\nx **y", "2 * 3", "snake_case_na", "array[i", "x [a] y", "\\*not", "see https://example.com/_drafts/*",
+      "the price is $a*b$ and then", "\\(a*b\\) and then", "**https://example.com** and more", "src/*.ts and more", "*.test.ts files", "a*b and c", "call arr[0](args with more", "done **bold** and `c` and [l](https://a.b)."]) {
       expect(healStreamingMarkdown(source)).toBe(source);
     }
     expect(healStreamingMarkdown("```\ncode\n```\n**after")).toBe("```\ncode\n```\n**after**");
