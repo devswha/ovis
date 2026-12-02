@@ -11,7 +11,7 @@
  * Ovis connects to the same server (CodexServers) and subscribes to each thread once it runs (`thread/resume`, which
  * also brings back any request already waiting). Codex sends an approval to every subscribed client, the TUI draws its
  * own dialog for it, and whichever answers first wins: the server tells both with `serverRequest/resolved`, which
- * releases the card's held request, and a later answer is ignored (measured on 0.169.0 and 0.171.0). The held request
+ * releases the card's held request, and a later answer is ignored (measured on 0.169.0, 0.171.0, 0.172.0 and 0.173.0). The held request
  * goes through the approval hub (hub.ts `hold`): its card is the dialog the screen reader finds (dialogs/codex.ts),
  * with the command as Codex runs it, its `/bin/bash -lc` taken off, where the screen may have cut or wrapped it.
  * A turn's end comes from `turn/completed` (servedTurnEnd; ServedTurn for the chat queue), a subagent's aside. What the
@@ -26,20 +26,36 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, readlinkSync, realpathSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { meetsMinVersion } from "../../shared/agent-catalog.ts";
+import { meetsMinVersion, parseVersion } from "../../shared/agent-catalog.ts";
+import { terminalWire } from "../../shared/agent-descriptions.ts";
 import type { PaneContext } from "../../shared/protocol.ts";
+import { codexArgsAt } from "../codex-executable.ts";
 import { shellCommandLine } from "../shell-agent.ts";
 import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThreadSettings } from "./codex-status.ts";
 import { modelPage, type CodexModel } from "./codex-models.ts";
 import type { PaneModelState } from "../../shared/pane-model.ts";
 import type { ApprovalDecision, ApprovalHub, ApprovalRequest, ApprovalSource } from "./hub.ts";
 
-/** The Codex versions measured with a TUI on its own server; any other runs as before. */
-export const CODEX_SERVER_MIN_VERSION = "0.169.0";
-export const CODEX_SERVER_BELOW_VERSION = "0.172.0";
+/** The Codex versions measured with a TUI on its own server: its description's `tested.sdk` (shared/agents/codex.json). */
+const MEASURED = terminalWire("codex")!.tested.sdk!;
 
+/**
+ * Whether `version` is one measured, read as the server's `initialize` names it (its first dotted number): a suffix such
+ * as `-alpha.1` or `+vendor` neither lets a version through at launch that the server's own answer then refuses, nor
+ * keeps one out.
+ */
 export function supportsCodexServer(version: string): boolean {
-  return meetsMinVersion(version, CODEX_SERVER_MIN_VERSION) && !meetsMinVersion(version, CODEX_SERVER_BELOW_VERSION);
+  const numeric = parseVersion(version);
+  return numeric !== null && meetsMinVersion(numeric, MEASURED.from) && !meetsMinVersion(numeric, MEASURED.below);
+}
+
+const toldOutside = new Set<string>();
+
+/** Says once per version, in the server's log, that a Codex not measured runs as before, on the screen reader. */
+function tellOutside(version: string): void {
+  if (toldOutside.has(version)) return;
+  toldOutside.add(version);
+  console.warn(`codex server: Codex ${version} is outside the versions measured (${MEASURED.from} up to ${MEASURED.below}); its approvals and turn ends are read from the screen`);
 }
 
 /** How long the server may take to come up before Ovis stops waiting for it (the launcher waits 8 s). */
@@ -226,6 +242,38 @@ export function serverArgs(args: readonly string[]): { server: string[]; tui: st
     if (SHARED_FLAGS.has(flag)) server.push(flag, value);
   }
   return { server, tui: [...args] };
+}
+
+/** What `codex resume` picks a session by, besides its id. */
+const RESUME_PICKS = new Set(["--last", "--all", "--include-non-interactive"]);
+const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The command that brings a running Codex TUI back on `thread`: `codex resume [flags] <thread>`, its flags the ones
+ * `codex resume` takes as the launch gave them (0.171.0's `codex resume --help`). Its server address goes: that server
+ * ends with the terminal, and the plain TUI is what the launcher falls back to too. A prompt after `--` was the first
+ * message, sent once. Null for arguments read any other way (a subcommand, a flag not known here), which then resume
+ * as before: not at all.
+ */
+export function codexResumeArgv(argv: readonly string[], thread: string): string[] | null {
+  const at = codexArgsAt(argv);
+  if (at === null || !THREAD_ID.test(thread)) return null;
+  // a Codex resumed before: what it picked (an id, `--last`) and a prompt with it go, `thread` is what it shows now
+  const resumed = argv[at] === "resume";
+  const args = argv.slice(resumed ? at + 1 : at);
+  const kept: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === "--") break;
+    if (resumed && (!arg.startsWith("-") || RESUME_PICKS.has(arg))) continue;
+    const [flag, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
+    if (flag === "--remote") { if (inline === undefined) index++; continue; }
+    if (!SHARED_FLAGS.has(flag) && !TUI_FLAGS.has(flag)) return null;
+    const value = inline ?? args[++index];
+    if (value === undefined) return null;
+    kept.push(flag, value);
+  }
+  return ["codex", "resume", ...kept, thread.toLowerCase()];
 }
 
 /** The launcher the pane runs: the server, then the real TUI on it, or plain `codex` when the server does not come up. */
@@ -665,7 +713,10 @@ class Connection {
     const agent = isObject(answer["result"]) ? answer["result"]["userAgent"] : undefined;
     const version = typeof agent === "string" ? /\/(\d+\.\d+\.\d+)/.exec(agent)?.[1] : undefined;
     // a server of a version not measured is left to the TUI and the screen reader
-    if (version === undefined || !supportsCodexServer(version)) return this.close();
+    if (version === undefined || !supportsCodexServer(version)) {
+      if (version !== undefined) tellOutside(version);
+      return this.close();
+    }
     this.send({ method: "initialized" });
     const loaded = await this.call("thread/loaded/list", {});
     const ids = isObject(loaded["result"]) && Array.isArray(loaded["result"]["data"]) ? loaded["result"]["data"] : [];
@@ -1201,7 +1252,11 @@ export class CodexServers {
    */
   launch(paneId: string, args: readonly string[] | undefined, version: string | null): string | null {
     this.forget(paneId);
-    if (this.stopped || version === null || !supportsCodexServer(version)) return null;
+    if (this.stopped || version === null) return null;
+    if (!supportsCodexServer(version)) {
+      tellOutside(parseVersion(version) ?? version);
+      return null;
+    }
     const split = serverArgs(args ?? []);
     if (split === null) return null;
     // the pane runs the launcher by its path: a folder another account may rename entries in is no place for it. The

@@ -296,7 +296,8 @@ export const SETTINGS_KO: Record<string, string> = {
   "Ovis restarts and shows the Herdr app's terminals instead of herdr TUI's; this page reconnects by itself. herdr's panes keep running.": "Ovis가 다시 시작해 herdr TUI 대신 Herdr 앱의 터미널을 보여 주고, 이 페이지는 저절로 다시 연결됩니다. herdr의 패널은 계속 실행됩니다.",
   "Ovis restarts and shows herdr TUI's terminals instead of the Herdr app's; this page reconnects by itself. The app's terminals keep running.": "Ovis가 다시 시작해 Herdr 앱 대신 herdr TUI의 터미널을 보여 주고, 이 페이지는 저절로 다시 연결됩니다. 앱의 터미널은 계속 실행됩니다.",
   "Switch and restart": "전환하고 다시 시작",
-  "Ovis has not answered since the restart. Reload this page in a moment; if it stays away, start Ovis again on this PC.": "다시 시작한 뒤로 Ovis가 응답하지 않습니다. 잠시 뒤 이 페이지를 새로 고치고, 그래도 응답이 없으면 이 PC에서 Ovis를 다시 실행하세요.",
+  "Ovis is responding, but the restart could not be confirmed. Reload this page to check which runtime is in use.": "Ovis는 응답하지만 다시 시작됐는지 확인하지 못했습니다. 이 페이지를 새로 고쳐 사용 중인 런타임을 확인하세요.",
+  "Ovis is not responding. Reload this page in a moment; if it stays away, start Ovis again on this PC.": "Ovis가 응답하지 않습니다. 잠시 뒤 이 페이지를 새로 고치고, 그래도 응답이 없으면 이 PC에서 Ovis를 다시 실행하세요.",
   "Within a state": "같은 상태 안에서",
   "Longest wait": "오래 기다린 순",
   "Also send to": "외부 앱으로 알림 보내기",
@@ -357,4 +358,6 @@ export const SETTINGS_KO: Record<string, string> = {
   "Press Enter after it": "입력 뒤 Enter 누르기",
   "Text key": "글 키",
   "Text to type": "입력할 글",
+  "Keep the last screen": "마지막 화면 남기기",
+  "When a crash stops the terminals, each comes back as a shell under what it showed. The Herdr app's setting too.": "터미널이 갑자기 멈추면 새 셸 위에 직전 화면을 남겨 둡니다. Herdr 앱에도 적용됩니다.",
 };
