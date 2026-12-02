@@ -1024,3 +1024,32 @@ it("keeps a label typed by hand as text through an undo and a redo of that typin
   await act(async () => { button("Send message").click(); });
   expect(sent).toEqual([`look @${path("shot")} `]);
 });
+
+it("keeps a restored send's image paths in the draft and sends them again", async () => {
+  const sent: string[] = [];
+  const restored = `look @${path("shot")} please`;
+  await open(restored, (message) => { sent.push(message); return true; });
+  expect(box().value).toBe("look [Image #1] please");
+  expect(draft()).toBe(restored);
+  await act(async () => { button("Send message").click(); });
+  expect(sent).toEqual([restored]);
+});
+
+it("withdraws a restored send's untouched fill that shows an image's label", async () => {
+  await open(`look @${path("shot")} please`);
+  await page.render(<Composer {...props} restored={null} />);
+  expect(box().value).toBe("");
+  expect(draft()).toBe("");
+});
+
+it("keeps an image's label through an edit of a CRLF draft", async () => {
+  const sent: string[] = [];
+  composerDrafts.set(draftKey, `one\r\n@${path("shot")} two`, "replace");
+  await open(null, (message) => { sent.push(message); return true; });
+  // happy-dom does not normalize a textarea's value to LF as browsers do.
+  box().value = "one\n[Image #1] two";
+  await type("one\n[Image #1] two!");
+  expect(draft()).toBe(`one\n@${path("shot")} two!`);
+  await act(async () => { button("Send message").click(); });
+  expect(sent).toEqual([`one\n@${path("shot")} two!`]);
+});
