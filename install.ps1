@@ -1229,7 +1229,9 @@ function Restore-CoreAfterSourceFailure([bool]$StoppedCore, [bool]$WasRunning) {
         try { Invoke-HandoffOvis 'stop' | Out-Null }
         catch { Write-Warning "Ovis: could not stop the new plugin server during rollback: $($_.Exception.Message)" }
     }
-    if ($newInstall) {
+    # only a plugin this run registered is taken back
+    $registeredHere = $newInstall
+    if ($registeredHere) {
         try { Run-Tool herdr @('plugin', 'uninstall', $pluginId) | Out-Null }
         catch { Write-Warning "Ovis: could not unregister the new plugin during rollback: $($_.Exception.Message)" }
     }
