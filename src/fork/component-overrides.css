@@ -99,6 +99,9 @@
 :is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.25); }
 :is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox:not(.is-wide) .inbox-row { min-height: calc(var(--touch-target) + var(--inbox-gutter) * 2); }
 :is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.375); }
+/* a pet is drawn no smaller than Pixel HQ's rows draw it, 30px tall across its 368 by 240 frame (PetFace.tsx), where its
+   thinnest strokes, a resting pet's eyes, are a whole pixel and never drop out */
+[data-fork-agents-view="office"] .mode-inbox.is-wide { --inbox-avatar: max(calc(var(--avatar-size) * 1.375), calc(30px * 368 / 240)); }
 :is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide .inbox-item:not([data-depth]) .inbox-avatar { margin-block: calc(var(--space-1) * -1); }
 
 /* a helper reads under its agent as in the sidebar: one line, its mark and title, stepped in past the sidebar's own
