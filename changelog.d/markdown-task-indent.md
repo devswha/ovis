@@ -1,2 +1,2 @@
 ### Fixed
-- A Markdown task list's checkboxes in the chat are whole: the left edge of each box was cut off.
+- A Markdown task list's checkboxes in the chat are no longer cut off on the left.

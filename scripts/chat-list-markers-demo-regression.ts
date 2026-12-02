@@ -35,8 +35,8 @@ const CASES = [
 
 interface Marker { list: number; text: string; width: number; indent: number; font: string }
 /**
- * Every marker of the transcript's lists (a task draws its box instead): the text the browser draws for it, as its accessibility
- * tree names the marker (so an item's own `value`, or the count from the list's `start`, is read as
+ * Every marker of the transcript's lists (a task draws its box instead): the text the browser draws
+ * for it, as its accessibility tree names the marker (so an item's own `value`, or the count from the list's `start`, is read as
  * drawn, not worked out here), its width in its own font, and its list's indent.
  */
 async function markers(page: Page, scope: Locator): Promise<Marker[]> {
