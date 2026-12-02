@@ -71,6 +71,24 @@ it.skipIf(process.platform === "win32").each([
   expect(existsSync(connected)).toBe(true);
 });
 
+it("times the hello and the calls from when the transport is ready, so a core started first is not cut short", async () => {
+  const core = new FakeHcCore();
+  const { promise: ready, resolve: open } = Promise.withResolvers<void>();
+  // a Windows line starts its core before hc connect runs (hc-connect.ts): nothing reaches the core until then
+  const hc = new HcConnection(() => {
+    const line = core.transport();
+    return { ...line, ready, write: (bytes: Uint8Array) => void ready.then(() => line.write(bytes)) };
+  }, { timeoutMs: 40 });
+  const listed = hc.call("terminal.list", {}, 40);
+  setTimeout(open, 150);
+  try {
+    expect((await hc.hello()).core.id).toBe("fake0000");
+    expect(await listed).toHaveProperty("terminals");
+  } finally {
+    hc.close();
+  }
+});
+
 it("ends a line whole though its onEnd throws: the call waiting on it is refused and the transport killed, then the error reaches the caller", async () => {
   const core = new FakeHcCore();
   let kills = 0;

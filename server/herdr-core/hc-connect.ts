@@ -84,8 +84,12 @@ function afterStart(opening: Promise<HcTransport>): HcTransport {
   }, (error: unknown) => {
     void writable.abort(error instanceof HcError ? error : new HcError("closed", error instanceof Error ? error.message : String(error))).catch(() => {});
   });
+  // the core's start is bounded by startWindowsCore's own deadline: the hello's starts after it (connection.ts)
+  const ready = opening.then(() => undefined);
+  ready.catch(() => {});
   return {
     readable,
+    ready,
     write: (bytes) => {
       if (open) open.write(bytes);
       else if (!killed) waiting.push(bytes);

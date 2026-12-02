@@ -202,6 +202,16 @@ function builtInLaunch(host: BuiltInBrowserHost, kind: string, paneId: string | 
  */
 const builtInGrantedAt = new Map<string, number>();
 const builtInPending = new Set<string>();
+
+/** While its agent starts, a launch's token is no snapshot's to take back (keepBuiltInBrowserTokens). */
+export function holdBuiltInBrowserLaunch(key: string): void {
+  builtInPending.add(key);
+}
+
+/** Its agent started: a snapshot asked while the start was under way cannot revoke the token, a later one can. */
+export function releaseBuiltInBrowserLaunch(key: string): void {
+  if (builtInPending.delete(key)) builtInGrantedAt.set(key, Date.now());
+}
 /** the keys whose agent a snapshot has shown in its pane: past its startup */
 const builtInSeen = new Set<string>();
 
@@ -400,7 +410,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       const builtIn = builtInBrowserFor(kind, paneId);
       if (builtIn !== null) {
         browserLaunch.grant = builtIn;
-        builtInPending.add(builtIn.key);
+        holdBuiltInBrowserLaunch(builtIn.key);
       }
       tool = kind === "dsh-tui" ? null : launchHarnessTool(paneId, kind, { args, platform, browsers: browserTools?.read(), builtIn: () => builtIn });
       // with the agent tools off there is no launch extension to carry it: one of its own does
@@ -425,7 +435,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
         const grant = builtInBrowserFor(kind, paneId);
         if (grant !== null) {
           browserLaunch.grant = grant;
-          builtInPending.add(grant.key);
+          holdBuiltInBrowserLaunch(grant.key);
         }
         return grant;
       };
@@ -470,10 +480,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     }
     forgetLocalRun(paneId, tool?.id);
     launchedAgents.launched(paneId, kind);
-    if (browserLaunch.grant && builtInPending.delete(browserLaunch.grant.key)) {
-      // A snapshot asked while the shell was still starting the agent cannot revoke its grant.
-      builtInGrantedAt.set(browserLaunch.grant.key, Date.now());
-    }
+    if (browserLaunch.grant) releaseBuiltInBrowserLaunch(browserLaunch.grant.key);
     return { agent_started: true };
   } catch (error) {
     browserLaunch.grant?.revoke();

@@ -1530,15 +1530,27 @@ $newInstall = $false
 if ($leavingCore) {
     $handoffState = Join-Path $herdrState "plugins\$pluginId"
 }
+# the compiled plugin a source install replaces: linked and started again when that install fails, rather than
+# leaving no Ovis at all (herdr holds one plugin per id, so the old one goes before the new one is fetched)
+$replacedCompiled = $null
 if ($plugin -and -not (Test-WindowsPlugin $plugin)) {
     if (Test-CompiledPlugin $plugin) {
         $handoffState = Join-Path $herdrState "plugins\$pluginId"
         $handoffConfig = Run-Tool herdr @('plugin', 'config-dir', $pluginId)
         Stop-CompiledOvis $handoffConfig $handoffState
+        $replacedCompiled = $plugin.plugin_root
         Write-Host 'Ovis: replacing the compiled plugin with a source install'
     } else { Write-Host 'Ovis: replacing an installed copy that has no Windows support' }
     Run-Tool herdr @('plugin', 'uninstall', $pluginId) | Out-Null
     $plugin = $null
+}
+function Restore-ReplacedCompiled {
+    if (-not $replacedCompiled -or (Find-Plugin $pluginId)) { return }
+    try {
+        Run-Tool herdr @('plugin', 'link', $replacedCompiled) | Out-Null
+        Run-Tool herdr @('plugin', 'action', 'invoke', "$pluginId.start-windows") | Out-Null
+        Write-Host 'Ovis: the source install failed, so the compiled plugin it was to replace runs again'
+    } catch { Write-Warning "Ovis: the compiled plugin could not be put back: $($_.Exception.Message). herdr plugin link $replacedCompiled restores it." }
 }
 if (-not $plugin) {
     if (-not $Ref) { $Ref = Get-LatestRef }
@@ -1549,6 +1561,7 @@ if (-not $plugin) {
     $givenSource = $env:OVIS_FROM_SOURCE
     if ($Ref -cnotmatch '^v\d+\.\d+\.\d+$') { $env:OVIS_FROM_SOURCE = '1' }
     try { Run-Tool herdr @('plugin', 'install', 'devswha/ovis', '--ref', $Ref, '--yes') }
+    catch { Restore-ReplacedCompiled; throw }
     finally { $env:OVIS_FROM_SOURCE = $givenSource }
     $newInstall = $true
     $plugin = Find-Plugin $pluginId

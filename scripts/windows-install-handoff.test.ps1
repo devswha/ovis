@@ -19,8 +19,10 @@ function herdr {
         'plugin config-dir devswha.ovis' { $config }
         'plugin uninstall devswha.ovis' { $state.plugin = $null }
         'status server --json' { '{"running":true}' }
+        { $_ -eq "plugin link $compiledRoot" } { $state.plugin = $compiledRoot }
         'plugin action invoke devswha.ovis.start-windows' {
             $state.startAttempted = $true
+            if ($state.plugin -eq $compiledRoot) { $state.old = $true; return }
             if ($case -eq 'wrong birth') {
                 $state.births[4303] = [DateTime]::UtcNow
                 (Get-Item (Join-Path $pluginState 'server.pid')).LastWriteTimeUtc = $state.births[4303]
@@ -178,12 +180,12 @@ set "HERDR_PLUGIN_STATE_DIR=%USERPROFILE%\.local\state\ovis"
 "%~dp0..\bin\ovis-server.exe" plugin %*
 '@
     $failures = @(foreach ($case in 'compiled plugin', 'standalone core', 'custom shim', 'foreign listener', 'stale record', 'wrong birth',
-        'refused stop', 'build fails', 'start fails', 'unhealthy start', 'beta channel', 'beta build', 'active beta', 'inactive beta',
+        'refused stop', 'build fails', 'compiled build fails', 'start fails', 'unhealthy start', 'beta channel', 'beta build', 'active beta', 'inactive beta',
         'plugin no service', 'core no service', 'shell stable', 'shell beta', 'newer compiled release') {
         Remove-Item -LiteralPath $marker, $releaseManifest, $betaBuild, (Join-Path $appState 'update-channel'),
             (Join-Path $config 'env'), (Join-Path $pluginState 'server.pid'), (Join-Path $updates 'current.json'), $shim -Force -ErrorAction SilentlyContinue
         $state = @{ old = $true; new = $false; foreign = $case -in 'foreign listener', 'stale record', 'wrong birth', 'start fails'
-            refuseStop = $case -eq 'refused stop'; failBuild = $case -eq 'build fails'; unhealthy = $case -eq 'unhealthy start'
+            refuseStop = $case -eq 'refused stop'; failBuild = $case -in 'build fails', 'compiled build fails'; unhealthy = $case -eq 'unhealthy start'
             plugin = $compiledRoot; births = @{} }
         $oldState = $pluginState
         $env:OVIS_RUNTIME = 'herdr'
@@ -252,6 +254,7 @@ set "HERDR_PLUGIN_STATE_DIR=%USERPROFILE%\.local\state\ovis"
             'foreign listener' { $errorText -and $state.startAttempted -and -not $state.old -and -not $state.new }
             'refused stop' { $errorText -and $state.old -and $state.plugin -eq $compiledRoot -and -not $state.new }
             'build fails' { $errorText -and $state.old -and $state.buildSawOld -and -not $state.startAttempted -and (Test-Path $marker) }
+            'compiled build fails' { $errorText -and $state.old -and $state.plugin -eq $compiledRoot }
             { $_ -in 'start fails', 'unhealthy start', 'stale record', 'wrong birth' } {
                 $errorText -and $state.old -and -not $state.new -and $state.buildSawOld -and $state.startAttempted -and -not $state.plugin -and $state.signIn -and (Test-Path $shim)
             }

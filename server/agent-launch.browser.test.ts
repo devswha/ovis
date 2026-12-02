@@ -215,6 +215,38 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it("keeps a moved agent's browser grant through the source runtime's snapshots, which never list its pane", async () => {
+    const { dir, tokensDir } = host(true);
+    const destinationToken = () => readdirSync(tokensDir).filter((name) => name.endsWith(".pane")).map((name) => readFileSync(join(tokensDir, name), "utf8"));
+    // a snapshot of the source runtime, asked after the grant: the destination pane is in none of them
+    const sourceSnapshot = () => keepBuiltInBrowserTokens(new Set(["source"]), Date.now() + 1, new Set(["source"]), new Set(["source"]));
+    const spies = [
+      spyOn(discovery, "findHc").mockResolvedValue({ bin: "unused", version: "test" }),
+      spyOn(terminalEnv, "userTerminalEnv").mockResolvedValue({}),
+      spyOn(HcConnection.prototype, "call").mockResolvedValue({
+        address: "destination", argv: [], cols: 80, created_ms: 0, cwd: dir, labels: {}, rows: 24, screen: "", state: "live",
+      }),
+      spyOn(adapter, "startHerdrCoreAdapter").mockImplementation(async (_hc, socketPath) => {
+        writeFileSync(socketPath, "");
+        return { socketPath, stop: () => {} };
+      }),
+      spyOn(herdr, "sessionSnapshot").mockResolvedValue({ agents: [], layouts: [], panes: [], protocol: 1, tabs: [], version: "test", workspaces: [] }),
+      spyOn(herdr, "agentStart").mockImplementation(async () => { sourceSnapshot(); return {}; }),
+    ];
+    try {
+      const destination = await coreDestination(dir, "move-test");
+      try {
+        await destination.start("destination", ["claude", "--resume", "session"]);
+        sourceSnapshot();
+        expect(destinationToken()).toEqual(["destination"]);
+      } finally {
+        destination.close();
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
   it("takes back only the destination's browser grant when a move cannot start its agent", async () => {
     const { dir, tokensDir } = host(true);
     give("claude", [], "source");
