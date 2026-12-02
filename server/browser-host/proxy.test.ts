@@ -19,6 +19,9 @@ describe("where the server browser's proxy connects", () => {
     expect(await reach("https://rebind.example/", rules({ "rebind.example": ["192.168.1.20"] }))).toBe("ovis");
     expect(await reach("https://rebind.example/", rules({ "rebind.example": ["8.8.8.8", "100.64.0.9"] }))).toBe("ovis");
     expect(await reach("http://rebind.example:7420/", rules({ "rebind.example": ["127.0.0.1"] }))).toBe("ovis");
+    // an IPv4-mapped answer in its dotted form, behind one that cannot be reached: the next tried is checked as the IPv4 it is
+    expect(await reach("https://rebind.example/", rules({ "rebind.example": ["203.0.113.1", "::ffff:192.168.1.20"] }))).toBe("ovis");
+    expect(await reach("http://rebind.example:7420/", rules({ "rebind.example": ["203.0.113.1", "::ffff:127.0.0.1"] }))).toBe("ovis");
     expect(await reach("http://192.168.1.20:3000/", rules({}))).toBe("ovis");
     expect(await reach("http://localhost:7420/", rules({}))).toBe("ovis");
   });

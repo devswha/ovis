@@ -5,7 +5,8 @@ import { getTransport, setTransport, type Transport, type WebSocketLike } from "
 import { SettingsProvider } from "../lib/settings.ts";
 import { MachineSessionsProvider } from "../lib/machineSessionContext.tsx";
 import type { MachineSessionRegistry } from "../lib/machineSession.ts";
-import { MAX_INSERT_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
+import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
+import { LIMITS_V1 } from "../../shared/relay-mux.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
 import { ServerBrowserLive } from "./ServerBrowserLive.tsx";
 
@@ -171,7 +172,7 @@ test("takes the tab with Take control, sends a press at its place on the picture
   expect(pc.sent.at(-1)).toEqual({ give: "T1" });
 });
 
-test("pastes this device's text into the tab, and says so instead of sending a paste past what the PC takes", async () => {
+test("pastes this device's text into the tab, and says so instead of sending a paste whose message is past what the relay carries", async () => {
   const pc = pcSocket();
   await renderControlled(pc);
   await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
@@ -179,13 +180,19 @@ test("pastes this device's text into the tab, and says so instead of sending a p
   const paste = (text: string) => act(async () => {
     keys.dispatchEvent(Object.defineProperty(new page.window.Event("paste", { bubbles: true, cancelable: true }), "clipboardData", { value: { getData: () => text } }) as unknown as Event);
   });
-  await paste("x".repeat(MAX_INSERT_BYTES));
-  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: "x".repeat(MAX_INSERT_BYTES) });
+  const fits = "x".repeat(LIMITS_V1.max_ws_message_bytes - 100);
+  await paste(fits);
+  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: fits });
   expect(page.container.querySelector('[role="alert"]')).toBeNull();
   const sent = pc.sent.length;
-  await paste("x".repeat(MAX_INSERT_BYTES + 1));
+  // well under the limit as text, over it as the message: each quote mark is escaped
+  await paste('"'.repeat(LIMITS_V1.max_ws_message_bytes * 0.6));
   expect(pc.sent.length).toBe(sent);
   expect(page.container.querySelector('[role="alert"]')).not.toBeNull();
+  // the next paste that goes takes the notice away
+  await paste("short");
+  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: "short" });
+  expect(page.container.querySelector('[role="alert"]')).toBeNull();
 });
 
 test("lets go where the pointer left the picture, and scrolls the page for a finger that swipes while a tap still clicks", async () => {

@@ -72,9 +72,9 @@ export function canonicalHost(hostname: string): string {
   return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
-/** an address as a URL's hostname holds it: an IPv6 one in brackets, canonical */
+/** an address as a URL's hostname holds it: an IPv6 one in brackets, canonical (`::ffff:192.0.2.1` is the IPv4 it maps) */
 export function hostForm(address: string): string {
-  return canonicalHost(address.includes(":") ? `[${address}]` : address);
+  return canonicalHost(address.includes(":") ? new URL(`http://[${address}]/`).hostname : address);
 }
 
 /** this PC's own addresses outside loopback, as `os.networkInterfaces()` lists them, in the host form the policy compares */

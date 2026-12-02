@@ -4,8 +4,9 @@
  * chooser of its page asks for while held, sent in chunks (server/browser-host/routes.ts).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_INSERT_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
+import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
 import { machinePath } from "../../shared/machines.ts";
+import { LIMITS_V1 } from "../../shared/relay-mux.ts";
 import { apiFetch } from "./api-request-id.ts";
 import { useMachineSessions } from "./machineSessionContext.tsx";
 
@@ -78,8 +79,13 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
   }, [socket, tab]);
   const give = useCallback(() => socket?.browserControl(tab, "give"), [socket, tab]);
   const input = useCallback((each: BrowserInput) => {
-    // text past what the PC takes at once (a paste) is said here: the PC would drop it unseen
-    if (each.kind === "insert" && new TextEncoder().encode(each.text).length > MAX_INSERT_BYTES) return setProblem("paste_too_large");
+    if (each.kind === "insert") {
+      // text whose message, its JSON escapes included, is past what the relay carries in one (a paste) is said here: sent,
+      // it would close the connection there, and the PC takes no more at once anyway
+      const message = JSON.stringify({ type: "browser-input", tab, input: each });
+      if (new TextEncoder().encode(message).length > LIMITS_V1.max_ws_message_bytes) return setProblem("paste_too_large");
+      setProblem((was) => was === "paste_too_large" ? null : was);
+    }
     socket?.browserInput(tab, each);
   }, [socket, tab]);
   const dismiss = useCallback(() => setChooser(null), []);
