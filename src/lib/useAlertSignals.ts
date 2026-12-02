@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
-import type { AgentStatus, HerdrPane, ServerMessage } from "../../shared/protocol.ts";
-import type { AlertPrefs } from "../../shared/notify-policy.ts";
+import type { AgentStatus, HerdrPane, HerdrTab, ServerMessage } from "../../shared/protocol.ts";
+import { type AlertPrefs, withWindowName } from "../../shared/notify-policy.ts";
 import { paneStorageId, pcAlertKey, type Machine } from "../../shared/machines.ts";
 import { keyedAlertPcs, readAlertFilters, updateAlertFilters } from "./alertFilters.ts";
 import { alertPaneTitle } from "../components/Sidebar.tsx";
@@ -22,6 +22,11 @@ const alerting = (list: Machine[]) => list.map((machine) => ({
   id: machine.id,
   snapshot: machine.snapshot && { panes: machine.snapshot.panes.map((pane) => ({ pane_id: pane.pane_id, agent_status: alertStatus(pane.agent_status, (pane as HerdrPane).background_wait) })) },
 }));
+
+/** The window holding a pane (its tab), as the PC's roster lists it: an alert names a pane by it when it has a name. */
+function windowOf(machine: Machine, pane: HerdrPane): HerdrTab | null {
+  return machine.snapshot?.tabs.find((tab) => tab.tab_id === pane.tab_id) ?? null;
+}
 
 export interface AlertSignalsParams {
   settings: Settings;
@@ -49,7 +54,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
       machineId: machine.id,
       paneId: pane.pane_id,
       agent: pane.agent ?? null,
-      title: alertPaneTitle(pane),
+      title: withWindowName(alertPaneTitle(pane), windowOf(machine, pane)),
       machine: machinesRef.current.length > 1 ? machine.name : null,
       kind,
     });
@@ -107,7 +112,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
       dropIn(machine, pane, kind);
       chime(machine, pane, kind);
     }
-    if (pane && !muted && shouldNotifyStatus(previous, status) && alertsOnRef.current && !pushOnRef.current && alertsAllow(alertsRef.current, status, pane.agent_kind)) showPaneStatusNotification(message.pane_id, `${machine.name} · ${alertPaneTitle(pane)}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id);
+    if (pane && !muted && shouldNotifyStatus(previous, status) && alertsOnRef.current && !pushOnRef.current && alertsAllow(alertsRef.current, status, pane.agent_kind)) showPaneStatusNotification(message.pane_id, `${machine.name} · ${withWindowName(alertPaneTitle(pane), windowOf(machine, pane))}`, status, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id);
   }, []);
   const onPaneExited = useCallback((machine: Machine, message: PaneExitedMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
@@ -119,7 +124,7 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     }
     if (message.type === "pane-exited" && alertsOnRef.current && !pushOnRef.current && alertsRef.current.done !== "off" && !paneAlertsMuted(currentPaneMutes(), machine.id, message.pane_id)) {
       const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
-      if (pane) showPaneEndedNotification(message.pane_id, `${machine.name} · ${alertPaneTitle(pane)}`, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id);
+      if (pane) showPaneEndedNotification(message.pane_id, `${machine.name} · ${withWindowName(alertPaneTitle(pane), windowOf(machine, pane))}`, () => takeNotificationTargetRef.current({ machine_id: machine.id, pane_id: message.pane_id, view: "chat", workspace_id: pane.workspace_id }), machine.id, pane.workspace_id);
     }
   }, []);
   return { dropIn, chime, onRoster, onPaneStatus, onPaneExited };

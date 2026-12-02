@@ -297,6 +297,26 @@ describe("push delivery", () => {
     expect(fake.received.map((received) => received.payload.title)).toEqual(["api", "site", "vim /etc/hosts", "web", "cli", "billing", "w1:p7"]);
   });
 
+  it("names a pane by the window it is in, when herdr was given a name for that window", async () => {
+    const push = subscribed();
+    const { terminal_title: _untitled, ...untitled } = pane("w1:p1", "working", "");
+    push.seed([{ ...untitled, cwd: "/home/u/projects/distark_config" }, { ...pane("w1:p2", "working", ""), tab_id: "t2", cwd: "/home/u/projects/distark_config" }], "local", undefined, undefined, {
+      tabs: [{ tab_id: "t1", label: "ovis", number: 7 }, { tab_id: "t2", label: "2", number: 2 }],
+    });
+    await push.onStatus("w1:p1", "blocked");
+    await push.onStatus("w1:p2", "blocked");
+    expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis", "distark_config"]);
+  });
+
+  it("names the window on a fresh lookup of the pane, not only from the seeded title", async () => {
+    const push = subscribed({ lookupPane: async () => ({ title: "distark_config" }) });
+    push.seed([{ ...pane("w1:p1", "working", ""), cwd: "/home/u/projects/distark_config" }], "local", undefined, undefined, {
+      tabs: [{ tab_id: "t1", label: "ovis", number: 7 }],
+    });
+    await push.onStatus("w1:p1", "blocked");
+    expect(fake.received.map((received) => received.payload.title)).toEqual(["distark_config · ovis"]);
+  });
+
   it("tells the device a pane's terminal ended, under its last known title", async () => {
     const push = subscribed();
     push.seed([pane("w1:p1", "working", "vim notes.md")]);

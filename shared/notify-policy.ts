@@ -1,4 +1,4 @@
-import type { AgentStatus, PaneInfo } from "./herdr-api.generated.ts";
+import type { AgentStatus, PaneInfo, TabInfo } from "./herdr-api.generated.ts";
 import { paneStorageId } from "./machines.ts";
 import { shortPathTitle, stripPaneChrome } from "./pane-title.ts";
 
@@ -20,6 +20,21 @@ export function paneTitle(pane: Pick<PaneInfo, "pane_id" | "cwd" | "terminal_tit
 
 export function pushPaneTitle(pane: Parameters<typeof paneTitle>[0] & Pick<PaneInfo, "agent" | "label">): string {
   return pane.label?.trim() || shortPathTitle(stripPaneChrome(paneTitle(pane), pane.agent, true)) || pane.pane_id;
+}
+
+/**
+ * The name the window holding a pane was given, or null while herdr only numbers it: an alert that
+ * names no window leaves two sessions of one project sending the same one.
+ */
+export function windowName(tab: Pick<TabInfo, "label" | "number"> | null | undefined): string | null {
+  const label = tab?.label.trim() ?? "";
+  return label === "" || label === String(tab?.number) ? null : label;
+}
+
+/** A pane's name in an alert, with the window's own name when it has one: "distark_config · ovis". */
+export function withWindowName(name: string, tab: Pick<TabInfo, "label" | "number"> | null | undefined): string {
+  const window = windowName(tab);
+  return window === null || window === name ? name : `${name} · ${window}`;
 }
 
 const STATUS_BODY: Readonly<Record<string, string>> = {

@@ -63,7 +63,7 @@ import { dirname, join } from "node:path";
 import webpush from "web-push";
 
 import { paneStorageId } from "../shared/machines.ts";
-import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus } from "../shared/protocol.ts";
+import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus, TabInfo } from "../shared/protocol.ts";
 import {
   type AlertKind,
   type AlertPrefs,
@@ -79,6 +79,7 @@ import {
   parseAlerts,
   shouldNotifyStatus,
   statusNotificationBody,
+  withWindowName,
 } from "../shared/notify-policy.ts";
 import { cleanLine, isDivider, parsedByPublicPrompt } from "./dialogs/shared.ts";
 import { badRequest, jsonResponse, setRequestRoute } from "./http.ts";
@@ -93,6 +94,12 @@ const PROMPT_LOOKUP_MS = 3_000;
 const FOCUSED_ALERT_WAIT_MS = 5 * 60_000;
 /** The longest option label an alert's button carries: a longer one is cut by the platform, so its alert opens the pane. */
 const ACTION_LABEL_MAX = 24;
+
+/** What a roster gives `seed` beside its panes: whether a refresh raced the observer, and the windows (tabs) they are in. */
+export interface SeedOptions {
+  reconcileDeferrals?: boolean;
+  tabs?: readonly Pick<TabInfo, "tab_id" | "label" | "number">[];
+}
 /** The most of a prompt an alert with buttons shows whole: the lines of its body, and its length in all. A longer one gets no buttons. */
 const PROMPT_SUMMARY_LINES = 4;
 const PROMPT_SUMMARY_MAX = 300;
@@ -188,7 +195,11 @@ export interface PushService {
    * token, local or Tailscale sign-in pairing itself, or a device pairing again. Resolves once delivered.
    */
   devicePaired(event: DevicePairedEvent, origin?: readonly string[]): Promise<void>;
-  seed(panes: readonly HerdrPane[], machineId?: string, machineName?: string, serverId?: string, options?: { reconcileDeferrals: boolean }): void;
+  /**
+   * What a PC's roster holds, so an alert can name a pane before the change it carries: `tabs` are
+   * the windows those panes are in, whose own names the alerts add (shared/notify-policy.ts).
+   */
+  seed(panes: readonly HerdrPane[], machineId?: string, machineName?: string, serverId?: string, options?: SeedOptions): void;
   resync(panes: readonly HerdrPane[], newer: ReadonlySet<string>, machineId?: string): void;
   /**
    * A status the pane already had, where nothing was heard of it yet: nothing is announced, and the change after it (a
@@ -397,6 +408,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   let stale = false;
   const lastStatus = new Map<string, AgentStatus>();
   const titles = new Map<string, string>();
+  /** The window each seeded pane is in, by pane key: the name an alert adds to the pane's own (withWindowName). */
+  const windows = new Map<string, Pick<TabInfo, "label" | "number">>();
   // the workspace a pane was last seen in: an alert names it, so the tap of an ended pane can open
   // its workspace (src/lib/deepLink.ts resolveLink) once herdr has dropped the pane
   const workspaces = new Map<string, string>();
@@ -738,11 +751,11 @@ export function createPushService(options: PushServiceOptions): PushService {
     if (machineId === "local") {
       try {
         const fresh = await options.lookupPane?.(paneId);
-        if (fresh?.title) return { title: fresh.title, agentKind: fresh.agent_kind };
+        if (fresh?.title) return { title: withWindowName(fresh.title, windows.get(key)), agentKind: fresh.agent_kind };
       } catch {
       }
     }
-    return { title: titles.get(key) ?? paneId, agentKind: kinds.get(key) };
+    return { title: withWindowName(titles.get(key) ?? paneId, windows.get(key)), agentKind: kinds.get(key) };
   }
 
   async function readActions(paneId: string): Promise<{ promptId: string; body: string; actions: PushAction[] } | null> {
@@ -1065,9 +1078,12 @@ export function createPushService(options: PushServiceOptions): PushService {
     seed(panes, machineId = "local", machineName, serverId, seedOptions) {
       if (machineName) pcNames.set(machineId, machineName);
       if (serverId) pcIds.set(machineId, serverId);
+      const byTab = new Map((seedOptions?.tabs ?? []).map((tab) => [tab.tab_id, tab]));
       for (const pane of panes) {
         const key = paneStorageId(machineId, pane.pane_id);
         titles.set(key, `${machineName ? machineName + " · " : ""}${pushPaneTitle(pane)}`);
+        const window = byTab.get(pane.tab_id);
+        if (window) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
         if (!lastStatus.has(key)) lastStatus.set(key, pane.agent_status);
@@ -1163,7 +1179,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         return;
       }
       forget(after);
-      for (const state of [lastStatus, turnStart, changes, titles, workspaces, kinds] as Map<string, unknown>[]) {
+      for (const state of [lastStatus, turnStart, changes, titles, windows, workspaces, kinds] as Map<string, unknown>[]) {
         if (!state.has(before)) continue;
         state.set(after, state.get(before));
         state.delete(before);
@@ -1236,7 +1252,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const hook = options.webhook?.wants("ended") === true;
       if ((to.length === 0 && !hook) || options.inUse?.()) return;
       // the pane may already be gone from herdr: the seeded title is what is left
-      const message = endedMessage(paneId, titles.get(key) ?? paneId);
+      const message = endedMessage(paneId, withWindowName(titles.get(key) ?? paneId, windows.get(key)));
       if (hook) tellWebhook(key, machineId, paneId, message);
       if (to.length === 0) return;
       await broadcast({ ...message, ...where(key, machineId), tag: paneNotificationTag(paneId, machineId) }, "normal", to);
