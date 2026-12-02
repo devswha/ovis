@@ -23,22 +23,33 @@ const unshared = (form: string): boolean => {
 export class NamedOvis {
   /** where each Ovis server saved by its name last resolved: kept while a lookup of it fails for a moment (MagicDNS) */
   private namedAt = new Map<string, string[]>();
+  /** the lookup each kept answer came from: a slower, older one never replaces a newer one */
+  private answered = new Map<string, number>();
+  private asked = 0;
 
-  constructor(private policy: () => BrowserPolicy) {}
+  /**
+   * `everyAddress`: a public address of a PC saved by name is refused too (the server's own browser, whose proxy
+   * already refused it so); without it only a PC's own kind of address is (`unshared`), as the desktop app decides.
+   */
+  constructor(private policy: () => BrowserPolicy, private everyAddress = false) {}
 
   /**
    * Whether one of `addresses` (in the host form the policy compares) at `port` is where an Ovis server of the policy
-   * saved by its name resolves now, `resolve` answering a name's addresses in host form: only an address of a PC's own
-   * (`unshared`), and where the name last resolved while a lookup of it fails.
+   * saved by its name resolves now, `resolve` answering a name's addresses in host form; where the name last resolved
+   * while a lookup of it fails.
    */
   async at(addresses: readonly string[], port: number, resolve: (name: string) => Promise<string[]>): Promise<boolean> {
-    const wanted = new Set(addresses.filter(unshared));
+    const wanted = new Set(this.everyAddress ? addresses : addresses.filter(unshared));
     if (wanted.size === 0) return false;
     const names = this.names(port);
     const found = await Promise.all([...names].map(async (name) => {
+      const order = ++this.asked;
       try {
         const at = await resolve(name);
-        this.namedAt.set(name, at);
+        if ((this.answered.get(name) ?? 0) < order) {
+          this.namedAt.set(name, at);
+          this.answered.set(name, order);
+        }
         return at;
       } catch {
         return this.namedAt.get(name) ?? [];

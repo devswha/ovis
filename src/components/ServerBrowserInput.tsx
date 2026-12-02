@@ -151,7 +151,11 @@ export function ServerBrowserInput({ picture, onInput }: { picture: RefObject<HT
     }
     // a mouse over the page with no button down moves there too (a hover menu opens), only while over the picture
     const point = at(event.clientX, event.clientY, down.current);
-    if (!point) return;
+    if (!point) {
+      // off the picture: a hover move still waiting there is not sent after the mouse left
+      move.current = null;
+      return;
+    }
     move.current = { ...point, modifiers: modifiers(event) };
     soon();
   };

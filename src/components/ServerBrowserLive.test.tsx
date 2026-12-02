@@ -229,8 +229,8 @@ test("moves the mouse over the page with no button down, a while apart, so a hov
   // the last place of the moves made within one wait goes, once
   expect(await moved).toEqual({ kind: "mouse", type: "moved", x: 0.5, y: 0.5, button: "none", clicks: 0, modifiers: 0 });
   expect(pc.sent.length).toBe(before + 1);
-  // a move still waiting when a button goes down is sent before the press, as a move with no button
   layer.setPointerCapture = () => {};
+  // a move still waiting when a button goes down is sent before the press, as a move with no button
   const pressed = pc.sent.length;
   await act(async () => {
     hover(160, 100);
@@ -240,6 +240,16 @@ test("moves the mouse over the page with no button down, a while apart, so a hov
     { kind: "mouse", type: "moved", x: 0.25, y: 0.25, button: "none", clicks: 0, modifiers: 0 },
     { kind: "mouse", type: "pressed", x: 0.5, y: 0.25, button: "left", clicks: 1, modifiers: 0 },
   ]);
+  // a move left behind when the mouse goes off the picture is never sent
+  const up = (type: string) => layer.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true, clientX: 320, clientY: 100, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 1, pointerType: "mouse" }) as unknown as Event);
+  await act(async () => { up("pointerup"); });
+  const left = pc.sent.length;
+  await act(async () => {
+    hover(160, 100);
+    hover(320, 500);
+    up("pointerdown");
+  });
+  expect(pc.sent.slice(left).map((input) => (input as { type: string }).type)).toEqual(["pressed"]);
 });
 
 test("sends the files a page's chooser asks for in chunks under its ticket, and refuses more than 200 MB before sending any", async () => {
