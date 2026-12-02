@@ -70,10 +70,12 @@ test("shows no start command an agent typed in a terminal could copy: Ovis fills
     const document = page.window.document;
     expect(document.querySelectorAll("select").length).toBeGreaterThan(0);
     expect(document.querySelector("code")).toBeNull();
-    // the line in its place says which agents get the tool, naming the agent's own command
+    // the line in its place says who gets the tool: the built-in browser points a terminal's agent to `ovis browser`,
+    // an MCP tool names the agent's own command, which gets nothing typed in a terminal
     const rows = [...document.querySelectorAll(".settings-row")] as unknown as HTMLElement[];
-    const claude = rows.find((each) => each.querySelector("#settings-claude-browser-tool") !== null);
-    expect(claude?.querySelector(".settings-condition")?.textContent).toContain("claude");
+    const line = (agent: string) => rows.find((each) => each.querySelector(`#settings-${agent}-browser-tool`) !== null)?.querySelector(".settings-condition")?.textContent;
+    expect(line("claude")).toContain("ovis browser");
+    expect(line("codex")).toContain("codex");
   }, { features: ["server-browser"], settings: { builtInBrowser: true, agentBrowserTools: { claude: "ovis", codex: "playwright" } } }));
 
 test("says why a download did not start, and offers it again", () =>

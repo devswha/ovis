@@ -33,7 +33,7 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
     const description = await select.evaluate((element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent);
     assert.match(description ?? "", /에이전트가 이 PC가 돌리는 브라우저에서 자기 탭을 다룹니다\./);
     const claudeRow = dialog.locator(".settings-row").filter({ has: page.locator("#settings-claude-browser-tool") });
-    assert.match(await claudeRow.locator(".settings-condition").first().textContent() ?? "", /\bclaude\b/, "the row says the agent's own command typed in a terminal gets no browser");
+    assert.match(await claudeRow.locator(".settings-condition").first().textContent() ?? "", /ovis browser/, "the built-in browser's row points an agent typed in a terminal to `ovis browser`");
     assert.equal(await dialog.locator("code").count(), 0, "no start command is shown: Ovis fills its endpoint and token in at launch, so a copy cannot work");
     if (evidence !== null) await page.screenshot({ path: join(evidence, shot) });
     // the Built-in browser switch itself, on the same page, with this PC's browser's description
@@ -46,7 +46,7 @@ async function row({ newContext, baseUrl: origin, evidence }: DemoBrowserSession
     const description = await select.evaluate((element) => document.getElementById(element.getAttribute("aria-describedby") ?? "")?.textContent);
     assert.match(description ?? "", /에이전트가 이 앱의 내장 브라우저에서 자기 탭을 조종합니다\./);
     const claudeRow = dialog.locator(".settings-row").filter({ has: page.locator("#settings-claude-browser-tool") });
-    assert.match(await claudeRow.locator(".settings-condition").first().textContent() ?? "", /\bclaude\b/, "the row says the agent's own command typed in a terminal gets no browser");
+    assert.match(await claudeRow.locator(".settings-condition").first().textContent() ?? "", /ovis browser/, "the built-in browser's row points an agent typed in a terminal to `ovis browser`");
     assert.equal(await dialog.locator("code").count(), 0, "no start command is shown for the built-in browser or Playwright MCP");
     // a Codex holding it is not counted for Claude Code
     await page.getByText("지금 이 브라우저를 받아 실행 중: 1", { exact: true }).waitFor();

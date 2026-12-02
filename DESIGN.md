@@ -3630,9 +3630,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Settings → Browser, an agent's browser tool row shows no start command: Ovis adds the tool only to an agent
   it starts (the built-in browser's with an endpoint and token it fills in then), so a copied command did
   nothing, and a person who pasted one into an agent typed in a terminal was misled. One `.settings-condition`
-  line takes its place: agents Ovis starts (**+**, **New worktree**) get the tool, and the agent's own command
-  (`claude`, `codex`) typed in a terminal does not; nothing can add it there without changing the agent's own
-  settings, which Ovis never does.
+  line takes its place. For the built-in browser: agents Ovis starts get it as tools, and one typed in a terminal
+  uses the `ovis browser` command. For Playwright MCP or Chrome DevTools MCP: agents Ovis starts (**+**,
+  **New worktree**) get the tool, and the agent's own command (`claude`, `codex`) typed in a terminal does not;
+  nothing can add an MCP server there without changing the agent's own settings, which Ovis never does.
 - With **Ovis built-in browser** chosen, a second `.settings-condition` line says how many of that agent's
   running launches hold the browser now
   (read from main when the row opens and when the window comes back to the front, never polled), or
