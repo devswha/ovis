@@ -215,6 +215,18 @@ describe("Manage account's devices and PCs", () => {
     expect(calls).toEqual([`remove ${"b".repeat(32)}`]);
   });
 
+  it("tells two PCs of one name apart by the start of their relay IDs, in their rows and in Remove's confirm", async () => {
+    pcs = [
+      { server_id: `0105${"a".repeat(28)}`, label: "Desk", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(2) },
+      { server_id: `29c6${"b".repeat(28)}`, label: "Desk", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(30) },
+      { server_id: "c".repeat(32), label: "Laptop", public_key: null, relay: null, added_at: ago(60), last_seen_at: ago(2) },
+    ] as Service.DirectoryPc[];
+    const root = await mount();
+    expect(rows(root, "account-pcs")).toEqual(["OnlineDesk · 0105", "OfflineDesk · 29c6Remove", "OnlineLaptop"]);
+    await act(async () => { action(root, "remove-pc").click(); });
+    expect(textOf(dialog(root))).toContain("Remove Desk · 29c6 from your account?");
+  });
+
   it("keeps the confirm up with a retry line when the removal fails", async () => {
     deleteFails = true;
     const root = await mount();

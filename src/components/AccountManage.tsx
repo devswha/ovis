@@ -10,10 +10,11 @@ import { fetchDevices } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { loadRelayShell } from "../lib/relay.ts";
 import { indexedDeviceStore } from "../lib/relay/device.ts";
+import { nameTails } from "../lib/pcNames.ts";
 import { serverIdOfPath } from "../lib/shellMode.ts";
 import { getTransport } from "../lib/transport.ts";
 import { DEVICES_CHANGED_EVENT, inRelayShell } from "../lib/useRelay.ts";
-import { signInOfAccount } from "./AccountPcs.tsx";
+import { NameTail, signInOfAccount } from "./AccountPcs.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { RegisteredDevices } from "./RegisteredDevices.tsx";
 import type { Shown } from "../lib/account/hostedSignIn.ts";
@@ -200,6 +201,9 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
     return () => { window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed); };
   }, [read]);
   const now = Date.now();
+  // two PCs of one name are told apart by the start of their relay IDs (lib/pcNames.ts), in their rows and in Remove's confirm
+  const tails = nameTails((Array.isArray(pcs) ? [...pcs, ...unconfirmed] : []).map((pc) => ({ key: pc.server_id, name: accountLabel(pc.label), serverId: pc.server_id })));
+  const named = (pc: DirectoryPc, label = pc.label): string => tails.has(pc.server_id) ? `${label} · ${tails.get(pc.server_id)}` : label;
   return (
     <section className="account-manage-part" aria-label={t("PCs")}>
       <h3 className="account-manage-h">{t("PCs")}</h3>
@@ -212,7 +216,7 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
               <li key={pc.server_id} className="account-manage-row" data-pc-id={pc.server_id}>
                 <StatusDot state={off ? "offline" : "ready"} />
                 <span className="visually-hidden">{off ? t("Offline") : t("Online")}</span>
-                <span className="account-manage-name">{pc.label}</span>
+                <span className="account-manage-name">{pc.label}<NameTail tail={tails.get(pc.server_id)} /></span>
                 {/* a PC in use lists itself again on its next pull: only an offline one is offered, whatever its age */}
                 {off && !watching && !settling && <button type="button" className="btn account-head-btn" data-action="remove-pc" onClick={() => setAsked(pc)}>{t("Remove")}</button>}
               </li>
@@ -221,7 +225,7 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
         {Array.isArray(pcs) && unconfirmed.map((pc) => (
           <li key={pc.server_id} className="account-manage-row" data-pc-id={pc.server_id} data-unconfirmed-pc-row="">
             <StatusDot state="needs-you" />
-            <span className="account-manage-name">{accountLabel(pc.label)}<span className="settings-hint" data-pc-note=""> · {t("Not added: listed with a sign-in code")}</span></span>
+            <span className="account-manage-name">{accountLabel(pc.label)}<NameTail tail={tails.get(pc.server_id)} /><span className="settings-hint" data-pc-note=""> · {t("Not added: listed with a sign-in code")}</span></span>
             {/* removed by its listing's ID only, so a listing replaced or added meanwhile is never the one removed */}
             {!watching && typeof pc.listing_id === "string" && <button type="button" className="btn account-head-btn" data-action="remove-pc" onClick={() => setAsked(pc)}>{t("Remove")}</button>}
           </li>
@@ -229,10 +233,10 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
       </ul>
       {removal.prompt !== null && <p className="settings-condition">{removal.prompt}</p>}
       {asked !== null && (
-        <ConfirmDialog title={t("Remove {name} from your account?", { name: asked.label })}
+        <ConfirmDialog title={t("Remove {name} from your account?", { name: named(asked) })}
           body={asked.unconfirmed === true
-            ? t("{name} was listed in your account with a sign-in code and never added. It leaves your account; to add it later, start again on {name}.", { name: accountLabel(asked.label) })
-            : t("{name} leaves your account's PCs on every device. Once {name} is online again it leaves your account too: your account's devices no longer open it, and a device paired with {name} itself still does. To use it with your account again, add it on {name}.", { name: asked.label })}
+            ? t("{name} was listed in your account with a sign-in code and never added. It leaves your account; to add it later, start again on {name}.", { name: named(asked, accountLabel(asked.label)) })
+            : t("{name} leaves your account's PCs on every device. Once {name} is online again it leaves your account too: your account's devices no longer open it, and a device paired with {name} itself still does. To use it with your account again, add it on {name}.", { name: named(asked) })}
           confirmLabel={t("Remove")} onClose={() => setAsked(null)}
           onConfirm={async () => {
             // a removal that wants a fresh sign-in first closes the question: its Sign in again, below the list, removes it
@@ -241,7 +245,7 @@ function AccountPcs({ account, watching, settling }: { readonly account: string;
             if (listing !== undefined) listingRemovals.current.add(asked.server_id);
             try { await removal.remove(await signInOfAccount(service, account), asked.server_id, listing); } catch (error) {
               console.warn("Ovis: the PC was not removed from the account", error instanceof Error ? error.name : error);
-              throw new Error(pcRemovalFailure(error, t, t("{name} could not be removed. Try again.", { name: asked.label })));
+              throw new Error(pcRemovalFailure(error, t, t("{name} could not be removed. Try again.", { name: named(asked) })));
             }
             setAsked(null);
           }} />
