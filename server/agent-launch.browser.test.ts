@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { grantedPanes, tokenOwner } from "../shared/browser-cdp-door.ts";
 import * as herdr from "./herdr/client.ts";
+import { HERDR_CORE, serveRuntime } from "./runtime/capabilities.ts";
 import * as shellAgent from "./shell-agent.ts";
 import { agentLaunch, browserGrantForPane, builtInBrowserFor, dropBuiltInBrowserLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
 import * as discovery from "./herdr-core/discovery.ts";
@@ -79,10 +80,14 @@ describe("the built-in browser as an agent's browser tool", () => {
     const path = process.env["PATH"];
     process.env["PATH"] = mkdtempSync(join(tmpdir(), "no-npx-"));
     dirs.push(process.env["PATH"]);
+    serveRuntime(HERDR_CORE);
     try {
       expect(give("claude", ["--model", "opus"], "p9")).toEqual(["--model", "opus"]);
       expect(withBrowserTool("codex", [], "linux")).toEqual([]);
-    } finally { process.env["PATH"] = path; }
+      // on the herdr runtime, whose terminals' PATH this server does not read, the tool is still given
+      serveRuntime(null);
+      expect(give("codex", [], "p10")?.[0]).toBe("-c");
+    } finally { process.env["PATH"] = path; serveRuntime(null); }
   });
 
   it("passes Codex the same as -c settings", () => {

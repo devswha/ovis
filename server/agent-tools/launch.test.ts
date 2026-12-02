@@ -81,7 +81,7 @@ it.skipIf(process.platform === "win32")("the built-in browser comes through the 
   } finally { useAgentToolHub(null); serveRuntime(null); hub.close(); rmSync(dir,{recursive:true,force:true}); }
 });
 
-it.skipIf(process.platform === "win32")("with the agent tools off, an agent given the built-in browser gets a door of its pane with the browser calls alone, and no run token", async () => {
+it.skipIf(!paneProofOffered())("with the agent tools off, an agent given the built-in browser gets a door of its pane with the browser calls alone, and no run token", async () => {
   const dir = mkdtempSync(join(tmpdir(), "at-launch-"));
   const hub = new AgentToolHub({ dir, acp: new AcpChildren(join(dir, "acp")), setting: () => ({ level: "off", depth: 1, harnesses: [] }) });
   serveRuntime(HERDR_CORE); useAgentToolHub(hub);

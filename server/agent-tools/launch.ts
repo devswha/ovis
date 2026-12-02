@@ -131,6 +131,8 @@ export function launchHarnessTool(pane: string, kind: string, options: { args?: 
  * finds `npx.cmd` through PATHEXT, as `cmd /c npx` does.
  */
 export function npxFound(): boolean {
+  // the herdr runtime's terminals take their PATH from herdr, which this server does not read: the tool is given, as before
+  if (capabilities().attach !== "hc") return true;
   return [process.env["PATH"], terminalPath()].some((path) => path !== undefined && path !== "" && Bun.which("npx", { PATH: path }) !== null);
 }
 
