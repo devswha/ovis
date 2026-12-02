@@ -394,12 +394,14 @@ export function Composer({
     placesText.current = current;
   }, [draftKey, dropPlaces, settleOrphans]);
   /** the box's text replaced whole by this composer: a restored send's fill of a blank box, and the clear of that fill untouched */
-  const replaceText = useCallback((next: string) => {
+  /** `saved`: the draft to keep, when `next` shows its images as labels the box has no edit history for */
+  const replaceText = useCallback((next: string, saved?: string) => {
     syncPlaces(textRef.current);
     dropPlaces(next, next === "");
-    setText(next);
+    if (saved === undefined) setText(next);
+    else composerDrafts.set(draftKey, saved, "box");
     textRef.current = next;
-  }, [dropPlaces, setText, syncPlaces]);
+  }, [draftKey, dropPlaces, setText, syncPlaces]);
   /** the restored text the box was filled with: only that fill is ever cleared, never the user's own typing */
   const filledFrom = useRef<string | null>(null);
   const commands = usePaneCommands(paneId, agent);
@@ -445,7 +447,7 @@ export function Composer({
       if (restored === filledFrom.current || textRef.current.trim() !== "" || sending) return;
       if (holdsQuoteLine(restored)) composerDrafts.markAgentOnly(draftKey);
       const fill = boxed(restored);
-      replaceText(fill);
+      replaceText(fill, restored);
       caretRef.current = fill.length;
       setCaret(fill.length);
       filledFrom.current = restored;
