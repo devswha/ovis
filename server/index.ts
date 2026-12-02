@@ -26,7 +26,7 @@ import { DeviceStore, folderTombstones, markBeforeMove, mergeAccountTombstones, 
 import { syncDirectory } from "./private-state.ts";
 import { PreferenceStore } from "./preferences.ts";
 import { readOmpHeldFilesSetting } from "./omp.ts";
-import { builtInBrowserFor, dropBuiltInBrowserLaunch, readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { browserCallsRefusal, browserGrantForPane, builtInBrowserFor, dropBuiltInBrowserLaunch, readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
 import { BROWSER_TOKENS_DIR } from "../shared/browser-tools.ts";
 import { addressPcEndpoints, browserBlockedSites, ownAddresses } from "../shared/browser-policy.ts";
 import { chromeProgram } from "./browser-host/chrome.ts";
@@ -35,6 +35,7 @@ import { ServerBrowser } from "./browser-host/host.ts";
 import { entryCommand } from "./entries.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { AgentToolHub } from "./agent-tools/hub.ts";
+import { BrowserCalls } from "./agent-tools/browser-calls.ts";
 import { useAgentToolHub } from "./agent-tools/launch.ts";
 import { harnessToolSetting } from "../shared/harness-tool.ts";
 
@@ -51,8 +52,8 @@ import { agentCatalogFor } from "./agent-catalog-routes.ts";
 import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { AgentInstaller } from "./agent-catalog-install.ts";
 import { type BackgroundAgentDeps } from "./background-agent.ts";
-import { herdrSocketPath, ping } from "./herdr/client.ts";
-import { coreAcp, coreConnection, coreSeenMarker, hcBin, hcMachine, NoAltRuntimeError, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
+import { herdrSocketPath, ping, sessionSnapshot } from "./herdr/client.ts";
+import { coreAcp, coreConnection, coreEnvironmentSettled, coreRestoreScreen, coreSeenMarker, hcBin, hcMachine, NoAltRuntimeError, NoHerdrCoreError, runtime, setRuntime, startRuntime } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { chooseRuntime, runtimeService, type RuntimeChoice, type RuntimeService } from "./herdr-core/runtime-choice.ts";
 import { moveService, type HcInstaller } from "./runtime-move-service.ts";
@@ -61,7 +62,7 @@ import { bridgePins } from "./herdr-core/pin-label.ts";
 import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "./user-home.ts";
-import { type HerdrCoreFacts, LOCAL_MACHINE } from "../shared/machines.ts";
+import { type HerdrCoreFacts, LOCAL_MACHINE, WINDOW_SECRET_ENV } from "../shared/machines.ts";
 import { type AlertTiming, defaultStateDir } from "./push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./state-merge.ts";
 import { mergeTailnetNodes, TailnetNodes } from "./tailnet-nodes.ts";
@@ -224,6 +225,8 @@ export function createServer(
     portal?: PortalService;
     relay?: RelayService | (() => RelayService);
     accountService?: { url: string; fetch?: (request: Request) => Promise<Response> };
+    /** the desktop app's per-launch secret for its own window; unset, OVIS_WINDOW_SECRET (shared/machines.ts) */
+    windowSecret?: string;
     telemetry?: Telemetry;
     usage?: UsageService;
     system?: SystemSampler | null;
@@ -309,6 +312,9 @@ export function createServer(
   const ipv6Loopback = (options.ipv6Loopback ?? process.env["OVIS_IPV6_LOOPBACK"] === "1") && hostname === "127.0.0.1";
   /** Empty token = gate disabled; every route then behaves exactly as it did before auth existed. */
   const token = options.token ?? process.env["OVIS_TOKEN"] ?? "";
+  const windowSecret = options.windowSecret ?? process.env[WINDOW_SECRET_ENV] ?? "";
+  // nothing this server starts (a shell, an agent, an SSH session) is handed the window's secret
+  delete process.env[WINDOW_SECRET_ENV];
   // A folder of another relay identity is another PC, not a source of rows, account state or pairings, Step 2 on or
   // off (P12, T48): asked before its pin counts for anything, so another PC's folder changes nothing for a PC that
   // follows no list
@@ -502,6 +508,20 @@ export function createServer(
   };
   followBrowserSetting();
   const stopFollowingBrowserSetting = preferences.subscribe(followBrowserSetting);
+  // hc's settings file is the person's own too: it takes only the choice they made here, never a default
+  let restoreLostScreen = preferences.get().settings.restoreLostScreen;
+  const writeRestoreScreen = (on: unknown): void => {
+    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
+  };
+  // a choice made once is kept in hc's file: written again at each start (nothing when it says so already), so a write
+  // that failed, or an hc updated to take the key since, ends up as the switch shows
+  writeRestoreScreen(restoreLostScreen);
+  preferences.subscribe((next) => {
+    const on = next.settings.restoreLostScreen;
+    if (on === restoreLostScreen) return;
+    restoreLostScreen = on;
+    writeRestoreScreen(on);
+  });
   const browserDoor = desktopApp ? process.env["OVIS_BROWSER_CDP"] || null : serverBrowser?.portFile ?? null;
   readBrowserToolSetting(() => preferences.get().settings.agentBrowserTools, join(stateDir, "browser tools"), {
     door: browserDoor,
@@ -523,10 +543,10 @@ export function createServer(
   // the agents this server drives over ACP run under keepers in this PC's own herdr-core; the ones an earlier run
   // started are taken up again, as their keepers outlive the server
   const acp = coreAcp();
-  const acpReady = acp?.restore().then(() => true, (error: unknown) => {
+  const acpReady = acp ? coreEnvironmentSettled().then(() => acp.restore()).then(() => true, (error: unknown) => {
     console.warn(`acp: could not take up the earlier run's children: ${error instanceof Error ? error.message : String(error)}`);
     return false;
-  });
+  }) : undefined;
   // on herdr-core an agent pinned here is pinned in the Herdr app and its other clients too
   const stopPinBridge = capabilities().pins ? bridgePins(coreConnection(), preferences, LOCAL_MACHINE, stateDir) : null;
   try {
@@ -848,7 +868,7 @@ export function createServer(
       switchRuntime: () => { const answer = options.runtimeService!.request("herdr-core"); return answer.ok ? null : answer.message; },
       ...(options.herdrCoreInstaller ? { installer: options.herdrCoreInstaller } : {}),
     }) : null,
-    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), hostname, token, bridgeToken, bootId, devices, joins, accountMailbox, accountIntroductions: new AccountIntroductions(Date.now, join(stateDir, "account-introductions.json")), accountHolds, safetyLog, catchUp, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), voice, memory, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup, recoveryReleases, lockSignal,
+    options, relay: ovisRelay, relayReceiptIds: new RelayReceiptIds(), hostname, token, windowSecret, bridgeToken, bootId, devices, joins, accountMailbox, accountIntroductions: new AccountIntroductions(Date.now, join(stateDir, "account-introductions.json")), accountHolds, safetyLog, catchUp, accountRows, preferences, herdrSidebar, identityOf, serveOnly, tailnetNodes, whoisNode: (address: string) => tailnet.node(address), portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, usageAccounts, systemSampler, fontsDir: join(stateDir, "fonts"), voice, memory, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartup, recoveryReleases, lockSignal,
     accountMove,
     serverBrowser,
     chromeDownload: chromeDownload === null ? null : {
@@ -933,7 +953,9 @@ export function createServer(
   // No deferred listener from a failed HTTP/LAN bind may replace a running server's hub.
   if (acp && process.platform !== "win32" && hcMachine() === null) {
     try {
-      agentTools = new AgentToolHub({ dir: join(stateDir, "agent-tools"), acp, sidebar: core.sidebarTurns, detector: agentDetector, machines: () => machines?.list() ?? [], reach: id => machines?.endpoint(id), hasHook: kind => approvals.answers(kind), approvals, freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType), inputEmpty: (pane, kind) => core.inputEmpty(pane, kind),
+      agentTools = new AgentToolHub({ dir: join(stateDir, "agent-tools"), acp, sidebar: core.sidebarTurns, detector: agentDetector,
+        // the account PCs the desktop window opened are that window's alone: no agent lists or reaches them
+        machines: () => machines?.list().filter((pc) => !machines.ownWindowDrives(pc.id)) ?? [], reach: id => machines?.ownWindowDrives(id) ? undefined : machines?.endpoint(id), hasHook: kind => approvals.answers(kind), approvals, freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType), inputEmpty: (pane, kind) => core.inputEmpty(pane, kind),
         servedBy: (pane, kind) => {
           const sdk = terminalWire(kind)?.sdk;
           return sdk === "codex-server" ? servedStatus(pane) !== null : sdk === "opencode-service" ? openCodeNativeState().panes.includes(pane) : false;
@@ -944,7 +966,9 @@ export function createServer(
           lastEnd: pane => { const end = servedTurnEnd(pane); return end === "answered" || end === "failed" ? end : null; },
           startTurn: async (pane, input, clientId, mayWrite, outputSchema) => { const thread = servedStatus(pane)?.threadId; return thread ? servedTurn(pane, thread, input, clientId, mayWrite, outputSchema) : "unsent"; },
         } }, setting: () => harnessToolSetting(preferences.get().settings.agentHarnessTool), paneRunEpoch: () => preferences.paneRunEpoch,
-        browser: { issue: kind => builtInBrowserFor(kind, null), drop: dropBuiltInBrowserLaunch } });
+        browser: { issue: kind => builtInBrowserFor(kind, null), drop: dropBuiltInBrowserLaunch },
+        browserCalls: new BrowserCalls({ grant: caller => browserGrantForPane(caller.kind, caller.pane, { ...(caller.born !== undefined && { born: caller.born }), ...(caller.agent && { agent: caller.agent }) }), refusal: browserCallsRefusal, shots: join(stateDir, "agent-tools", "browser-shots") }),
+        paneAgent: async pane => (await sessionSnapshot()).panes.find(each => each.pane_id === pane)?.agent ?? null });
       const hub = agentTools;
       void acpReady?.then(async restored => {
         if (!restored) throw new Error("ACP restore incomplete.");
@@ -957,7 +981,10 @@ export function createServer(
         useAgentToolHub(hub);
         // a message a person sends from the chat is their input too: a FAP terminal child there becomes theirs (G9)
         onChatSubmitted(pane => agentTools?.personTyped(pane));
-      }).catch(() => { hub.close(); if (agentTools === hub) agentTools = null; });
+      }).catch((error: unknown) => {
+        console.warn(`Agent tools are off: ${error instanceof Error ? error.message : String(error)}`);
+        hub.close(); if (agentTools === hub) agentTools = null;
+      });
       preferences.subscribe(() => agentTools?.settingsChanged());
     } catch { console.warn("Agent tools unavailable for this state directory."); }
   }

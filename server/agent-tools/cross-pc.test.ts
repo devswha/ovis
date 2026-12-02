@@ -336,6 +336,9 @@ it("what the other PC opened for a pc run stays a leaf when its depth limit is r
   const opened = await b.device({ contract: FAP_CONTRACT, verb: "open", args: { harness: "claude", cwd: tmpdir(), key: "fap-on.y" }, caller: { run: "r1" } }, { id: A_AT_B, role: "drive" }, new AbortController().signal) as Record<string, any>;
   expect(opened).toMatchObject({ kind: "session" });
   settingB = { ...settingB, depth: 3 };
+  // its row says where it came from, which outlives its run when agent tools are turned off (no browser of this PC)
+  const rows = [...readFileSync(join(dir, "b", "children.json"), "utf8").matchAll(/"fromPeer":true/g)];
+  expect(rows).toHaveLength(1);
   const child = JSON.parse(readFileSync(join(dir, "b", "runs.json"), "utf8")).find((row: { run: { self: string } }) => row.run.self === "t21");
   b.listen();
   const scope = await lineCall(b.address, { id: 1, contract: FAP_CONTRACT, token: readFileSync(join(dir, "b", "tokens", `${child.run.id}.token`), "utf8"), verb: "scope", args: {} }, 5_000) as { verbs: string[] };
@@ -419,9 +422,17 @@ it("only the owner takes a pair back over HTTP", () => {
 
 it("a keeper started for another PC's run, with no parent, is its own again after a restart", async () => {
   const ledger = Object.assign(Object.create(Ledger.prototype), { children: new Map(), launches: new Map([["r", { run: "r", parent: "", starter: "pc", harness: "claude", created: 1 }]]), save: () => {}, saveLaunches: () => {}, audit: () => ({}) }) as unknown as Ledger;
-  const acp = { terminals: async () => [{ address: "t1", parent: null, state: "live", labels: { "ovis.run": "r", "ovis.acp": "k" } }], forPane: () => ({ id: "k", harness: "claude" }) };
+  const acp = { terminals: async () => [{ address: "t1", parent: null, state: "live", labels: { "ovis.run": "r", "ovis.acp": "k" } }], forPane: () => ({ id: "k", harness: "claude" }), runsKeeper: () => true };
   await ledger.reconcile(acp as never);
   expect(ledger.children.get("t1")).toMatchObject({ id: "k", parent: "" });
+});
+
+it("a keeper's terminal a lost holder brought back as a shell is no keeper, and no reason to refuse the rest", async () => {
+  const ledger = Object.assign(Object.create(Ledger.prototype), { children: new Map(), launches: new Map(), save: () => {}, saveLaunches: () => {}, audit: () => ({}) }) as unknown as Ledger;
+  const shell = { address: "t1", parent: "t0", state: "live", argv: ["/bin/bash"], labels: { "ovis.run": "r", "ovis.acp": "k" } };
+  const acp = { terminals: async () => [shell], forPane: () => undefined, runsKeeper: (terminal: typeof shell) => terminal.argv[0] !== "/bin/bash" };
+  expect(await ledger.reconcile(acp as never)).toEqual([shell] as never);
+  expect(ledger.children.size).toBe(0);
 });
 
 it("an Always allow taken back while a start on a PC with no Ovis is being made stops it before its task goes", async () => {

@@ -75,6 +75,8 @@ const VERSION_RETRY_MS = 60 * 60_000;
  * 3 s, and its alert waits for push's short wait (10 s) after that anyway, so a faster read would only cost requests.
  */
 const CARD_READ_MS = 1000;
+/** one lost holder reports every terminal it held in one burst: reports this soon after are the same loss, later ones another */
+const HOLDER_LOST_QUIET_MS = 5_000;
 const CARD_UNWATCHED_EVERY = 3;
 
 export function createStatusHub<Owner, Lease>({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, usage, usageLogin }: {
@@ -860,7 +862,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       cards.forget(paneId);
       const last = lastPanes?.get(paneId);
       if (ran || last?.agent) {
-        if (!replay) forgetBuiltInBrowserToken(paneId);
+        if (!replay) forgetBuiltInBrowserToken(paneId, true);
         agentExited.set(paneId, opencodeAgents.beginRead());
       }
       if (last?.agent) lastPanes!.set(paneId, { ...last, agent: null });
@@ -1286,6 +1288,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     bridgeAgents?.ended(paneId);
   }
   let alertRoster = new Map<string, string | null>();
+  let holderLostAt = -Infinity;
   const collector = startStatusCollector({
     onStatus,
     herdrLive: { identity: () => finishes.herdrIdentity(), onChange: (identity) => { liveHerdr = identity; } },
@@ -1301,7 +1304,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map()) => {
       // A pane can still be there after its agent has exited. Newer events and launches in flight
       // win over a snapshot that only saw the shell.
-      keepBuiltInBrowserTokens(new Set(panes.filter((pane) => pane.agent != null || newer.has(pane.pane_id)).map((pane) => pane.pane_id)), askedAt);
+      const withAgent = new Set(panes.filter((pane) => pane.agent != null).map((pane) => pane.pane_id));
+      keepBuiltInBrowserTokens(new Set([...withAgent, ...panes.filter((pane) => newer.has(pane.pane_id)).map((pane) => pane.pane_id)]), askedAt, new Set(panes.map((pane) => pane.pane_id)), withAgent);
       const projected = panes.map((pane) => ({ ...pane, agent_status: resting(pane.pane_id, pane.agent, pane.agent_status) }));
       for (const pane of projected) if (pane.agent === "claude" || pane.agent === "opencode" || holdsTaskTurn(pane.agent)) waits.seed(pane.pane_id, pane.agent_status);
       const alerted = projected.map((pane) => ({ ...pane, agent_status: cards.status(pane.pane_id, alertStatus(pane.agent_status, waitingOn(pane.pane_id))) }));
@@ -1380,6 +1384,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       forgetBuiltInBrowserToken(paneId);
       options.paneVacated?.(paneId);
       push.closed(paneId);
+    },
+    onHolderLost: () => {
+      // one lost holder is told once per terminal it held, in one burst: the PC hears of it once
+      const at = Date.now();
+      if (at - holderLostAt < HOLDER_LOST_QUIET_MS) return;
+      holderLostAt = at;
+      broadcastAll({ type: "terminals-lost" });
+      push.onTerminalsLost().catch(logPushError);
     },
     onPaneMoved: (from, to, status) => {
       moveBuiltInBrowserToken(from, to);
