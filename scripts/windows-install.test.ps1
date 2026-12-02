@@ -105,6 +105,7 @@ function bun {
     # the release's server on herdr-core: down until a start in the desktop ($state.coreDown), and its stop, with the state
     # dir it was told
     elseif ($args[0] -like '*\bin\ovis-server.exe' -and $args[-1] -eq 'status' -and $state.coreDown) { 'down http://127.0.0.1:7317' }
+    elseif ($args[0] -like '*\bin\ovis-server.exe' -and $args[-1] -eq 'status' -and $state.corePidBirth) { 'running http://127.0.0.1:7317 (pid 2100000042)' }
     elseif ($args[0] -like '*\bin\ovis-server.exe' -and $args[-1] -eq 'stop') { $state.coreStops += "$env:HERDR_PLUGIN_STATE_DIR"; 'stopped Ovis (pid 1234)' }
     elseif ($args[-1] -eq 'status') { 'running http://127.0.0.1:7317 (pid 1234)'; 'config: none' }
     elseif ($args[-1] -eq 'stop' -and $args[0] -like '*legacy root*') {
@@ -219,15 +220,24 @@ function Start-ScheduledTask {
     $state.herdrStarts += 'desktop'
     $state.coreDown = $false
     if ($TaskName -like 'Ovis Ovis start *') {
+        $state.corePidBirth = [DateTimeOffset]::UtcNow
         New-Item -ItemType Directory -Force -Path $env:HERDR_PLUGIN_STATE_DIR | Out-Null
-        Set-Content -LiteralPath (Join-Path $env:HERDR_PLUGIN_STATE_DIR 'server.pid') -Value '1234'
+        @{ pid = 2100000042; birth = @{ platform = 'win32'; value = $state.corePidBirth.ToUnixTimeMilliseconds() } } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $env:HERDR_PLUGIN_STATE_DIR 'server.owner')
+        Set-Content -LiteralPath (Join-Path $env:HERDR_PLUGIN_STATE_DIR 'server.pid') -Value '2100000042'
     }
     if (-not $state.herdrDies) { $state.running = $true }
 }
 function Unregister-ScheduledTask { [CmdletBinding()] param($TaskName, [switch]$Confirm) $state.tasks = @($state.tasks | Where-Object { $_ -ne $TaskName }) }
+function Get-Process {
+    [CmdletBinding()] param([int]$Id)
+    if ($Id -eq 2100000042 -and $state.corePidBirth) { return @{ Id = $Id } }
+    Microsoft.PowerShell.Management\Get-Process -Id $Id
+}
 function Get-CimInstance {
     [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Filter)
     if ("$Filter" -eq 'SessionId <> 0') { return @([pscustomobject]@{ Name = 'svchost.exe'; SessionId = 1; Owner = 'S-1-5-18' }, [pscustomobject]@{ Name = 'explorer.exe'; SessionId = 1; Owner = $state.explorerOwner }) }
+    if ($Filter -eq 'ProcessId=2100000042' -and $state.corePidBirth) { return @{ CreationDate = $state.corePidBirth.UtcDateTime } }
     CimCmdlets\Get-CimInstance -ClassName $ClassName -Filter $Filter
 }
 function Invoke-CimMethod {
@@ -1522,7 +1532,7 @@ public static class HcStandIn {
 }
 '@
     $env:OVIS_FROM_SOURCE = ''; $env:OVIS_RELEASES_URL = ([Uri]$releaseDir).AbsoluteUri; $env:OVIS_HC_BIN = $hcExe
-    $coreRun = { param([string]$Name) $env:LOCALAPPDATA = Join-Path $binaryScratch "$Name app data"; $env:USERPROFILE = Join-Path $binaryScratch "$Name profile"; $state.coreStops = @(); $state.herdrStarts = @(); $state.coreDown = $true; $state.coreRunValue = $null }
+    $coreRun = { param([string]$Name) $env:LOCALAPPDATA = Join-Path $binaryScratch "$Name app data"; $env:USERPROFILE = Join-Path $binaryScratch "$Name profile"; $state.coreStops = @(); $state.herdrStarts = @(); $state.coreDown = $true; $state.coreRunValue = $null; $state.corePidBirth = $null }
     & $coreRun 'core'
     $env:OVIS_RUNTIME = 'herdr-core'; $state.installed = $false; $state.linkedRoot = ''; $state.runValue = $null
     $said = & $copy -Ref 'v1.2.3' 6>&1 | Out-String
