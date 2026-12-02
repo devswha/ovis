@@ -404,12 +404,12 @@ it("reads an edit that arrives while the interactive shell is still running (#37
   expect((await second).path?.split(":")).toContain("/new");
 });
 
-it("an interactive shell that outruns its time leaves the login PATH, is not run again for the next lookups, and says why, once", async () => {
+it("an interactive shell that outruns its time leaves the login PATH, is not run again within the gap, and says why, once", async () => {
   const f = rcFixture('echo x >> "$HOME/rc-runs"; sleep 30');
   const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").split("\n").filter(Boolean).length;
   const warn = spyOn(console, "warn").mockImplementation(() => undefined);
   try {
-    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300 });
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300, rereadGapMs: 60_000 });
     expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
     expect(probe.problem()).toContain("timed out after 300 ms");
     expect(await once(probe)).toEqual({ path: `${f.loginBin}:/usr/bin:/bin` });
@@ -421,6 +421,31 @@ it("an interactive shell that outruns its time leaves the login PATH, is not run
     warn.mockRestore();
   }
 });
+
+it("reads the interactive shell again after a run that timed out, so a slow first start does not hide its agents until a restart", async () => {
+  // slow on its first run only, as nvm's .zshrc can be while a Mac is still starting its apps
+  const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -e "$HOME/warm" ] || { : > "$HOME/warm"; sleep 30; }');
+  const runs = () => readFileSync(join(f.home, "rc-runs"), "utf8").split("\n").filter(Boolean).length;
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const probe = agentPathProbe({ shell: f.shell, env: f.env, timeoutMs: 300, rereadGapMs: 0 });
+    let clock = 0;
+    const locator = new ShellAgentLocator({ platform: "linux", servicePath: f.servicePath, probe, now: () => clock });
+    expect(await locator.executable("gjc")).toBeNull();
+    expect(probe.problem()).toContain("timed out after 300 ms");
+    clock += 61_000;
+    expect(await locator.executable("gjc")).toBe(f.gjc);
+    expect(probe.problem()).toBeNull();
+    expect(runs()).toBe(2);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("waits longer for the interactive shell than for the plain login shell's 2 s", async () => {
+  const f = rcFixture("sleep 2.5");
+  expect(await once(agentPathProbe({ shell: f.shell, env: f.env }))).toEqual({ path: `${f.rcBin}:${f.loginBin}:/usr/bin:/bin` });
+}, 20_000);
 
 it("a reread asked for while a run is out gets a run that starts after it, and rereads within the gap share one", async () => {
   const f = rcFixture('echo x >> "$HOME/rc-runs"; [ -e "$HOME/added" ] || return 0 2>/dev/null || exit 0');
