@@ -13,7 +13,11 @@ interface HasId { id: string }
  * (docs/development.md, Stored-format changes).
  */
 export const MACHINE_ORDER_KEY = "ovis:pc-order";
-export const MACHINE_ORDER_MAX = 64;
+/**
+ * Room for every PC a roster can hold (the account directory takes 100, plus PCs added over SSH):
+ * a cut-off order would lose a move past its end. The cap only bounds a damaged stored value.
+ */
+export const MACHINE_ORDER_MAX = 256;
 
 export function parseMachineOrder(raw: string | null): string[] {
   let value: unknown;

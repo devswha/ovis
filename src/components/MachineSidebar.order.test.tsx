@@ -124,6 +124,12 @@ it("drops a dragged PC's header before or after the PC under the pointer, and ta
   await fire(group("Desk"), "onDrop");
   expect(stored()).toEqual(["home", "local", "lab"]);
   expect(group("Desk").hasAttribute("data-drop")).toBe(false);
+  // dropped on the lower half of Desk, the PC right above it, Lab stays where it is
+  await fire(group("Lab").querySelector(".machine-header")!, "onDragStart");
+  await fire(group("Desk"), "onDragOver", 130);
+  expect(group("Desk").hasAttribute("data-drop")).toBe(false);
+  await fire(group("Desk"), "onDrop", 130);
+  expect(stored()).toEqual(["home", "local", "lab"]);
   // a workspace dragged over a PC is not a PC's move
   data.clear();
   transfer.types = ["application/x-herdr-workspace"];

@@ -296,9 +296,7 @@ export function MachineSidebar(props: Props) {
       if (pcDrag === null || !event.dataTransfer.types.includes(PC_DRAG_TYPE)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
-      const box = event.currentTarget.getBoundingClientRect();
-      // the upper half of a PC's group puts the dragged one before it, the lower half after it
-      const side = event.clientY < box.top + box.height / 2 ? "before" : "after";
+      const side = pcDropSide(event);
       // no line where the drop would change nothing (the PC itself, or the edge it already sits at)
       const over = machineOrderDropped(roster, machineOrder, pcDrag.source, id, side) === null ? null : id;
       if (pcDrag.over !== over || pcDrag.side !== side) setPcDrag({ ...pcDrag, over, side });
@@ -312,7 +310,8 @@ export function MachineSidebar(props: Props) {
       const source = event.dataTransfer.getData(PC_DRAG_TYPE) || pcDrag?.source;
       if (!source) return;
       event.preventDefault();
-      const side = pcDrag?.over === id ? pcDrag.side : "before";
+      // from the pointer, not the line: a drop where no line shows must still change nothing
+      const side = pcDropSide(event);
       setPcDrag(null);
       const next = machineOrderDropped(roster, machineOrder, source, id, side);
       if (next !== null) setMachineOrder(next);
@@ -429,6 +428,12 @@ export function manageActions(machine: Pick<Machine, "kind" | "herdr_profile_id"
 
 /** the drag type of a PC's header: only another PC's group takes it */
 const PC_DRAG_TYPE = "application/x-ovis-pc";
+
+/** The upper half of a PC's group puts the dragged PC before it, the lower half after it. */
+function pcDropSide(event: DragEvent<HTMLElement>): "before" | "after" {
+  const box = event.currentTarget.getBoundingClientRect();
+  return event.clientY < box.top + box.height / 2 ? "before" : "after";
+}
 
 interface PcArrange {
   drop: "before" | "after" | undefined;

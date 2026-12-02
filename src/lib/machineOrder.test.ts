@@ -10,7 +10,7 @@ describe("the PC order kept on this device", () => {
     expect(parseMachineOrder("{")).toEqual([]);
     expect(parseMachineOrder(JSON.stringify({ a: 1 }))).toEqual([]);
     expect(parseMachineOrder(JSON.stringify(["work", 3, "", "work", "local"]))).toEqual(["work", "local"]);
-    expect(parseMachineOrder(JSON.stringify(Array.from({ length: 100 }, (_, index) => `pc-${index}`)))).toHaveLength(MACHINE_ORDER_MAX);
+    expect(parseMachineOrder(JSON.stringify(Array.from({ length: MACHINE_ORDER_MAX + 50 }, (_, index) => `pc-${index}`)))).toHaveLength(MACHINE_ORDER_MAX);
   });
 
   it("keeps the roster's order when none is stored", () => {
