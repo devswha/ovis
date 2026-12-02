@@ -223,6 +223,38 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
       await all.click();
       assert.equal(await desks.count(), initial);
 
+      // a desk dragged half a cell over and a row and a half under the lowest lands there, on whole pixels, over no other
+      // desk, and stays there once the page is opened again (office/layout.ts's half steps)
+      const spots = () => drawer.locator(".fork-office").evaluate((node) => [...node.querySelectorAll<HTMLElement>(".fork-office-desk")]
+        .map((desk) => ({ pane: desk.dataset["pane"]!, x: desk.offsetLeft, y: desk.offsetTop, left: desk.style.left, top: desk.style.top })));
+      const laid = await spots();
+      const xs = [...new Set(laid.map(({ x }) => x))].sort((a, b) => a - b), ys = [...new Set(laid.map(({ y }) => y))].sort((a, b) => a - b);
+      assert.ok(xs.length >= 2 && ys.length >= 2, `${screen.name}: desks on two columns and two rows: ${JSON.stringify(laid)}`);
+      const across = xs[1]! - xs[0]!, down = ys[1]! - ys[0]!, moved = laid.at(-1)!;
+      const target = { x: Math.round(xs[0]! + across / 2), y: ys.at(-1)! + Math.round(down * 1.5) };
+      const seat = drawer.locator(`.fork-office-desk[data-pane="${moved.pane}"] .fork-office-seat`);
+      const grip = (await seat.boundingBox())!;
+      const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 10, from.y + 10, { steps: 3 });
+      await page.mouse.move(from.x + target.x - moved.x + 3, from.y + target.y - moved.y - 4, { steps: 8 });
+      await page.mouse.up();
+      const placed = async () => {
+        const now = await spots(), desk = now.find(({ pane }) => pane === moved.pane)!;
+        // half a cell across from the first column, which its edge's margin may move a few pixels in
+        assert.ok(desk.x > xs[0]! + 2 && desk.x < xs[1]! - 2 && Math.abs(desk.y - target.y) <= 1, `${screen.name}: the desk lands on the half step: ${JSON.stringify({ desk, target, laid })}`);
+        for (const each of now) assert.ok(/^\d+px$/.test(each.left) && /^\d+px$/.test(each.top), `${screen.name}: on whole pixels: ${JSON.stringify(each)}`);
+        for (const [i, one] of now.entries()) for (const other of now.slice(i + 1)) {
+          assert.ok(Math.abs(one.x - other.x) >= across - 1 || Math.abs(one.y - other.y) >= down - 1, `${screen.name}: no desk over another: ${JSON.stringify([one, other])}`);
+        }
+      };
+      await placed();
+      if (evidence) await page.screenshot({ path: join(evidence, `office-${screen.name}-half-step.png`) });
+      await visit();
+      await drawer.locator(".fork-office-desk").first().waitFor();
+      await placed();
+
       // Full height keeps Settings → Fork → Navigation's Rail: its places stay on the rail, beside the office, not over it
       if (!screen.phone) {
         await page.evaluate(() => {

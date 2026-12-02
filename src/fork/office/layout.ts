@@ -36,8 +36,16 @@ export interface DeskPlan {
   horizon: number;
   /** a nameplate's width, wider than its desk: it hangs out over both sides */
   plateW: number;
-  /** the top left corner of the k-th desk, row by row */
+  /**
+   * the spots a desk can stand at are half a cell apart, across and down: `across` of them a row, 2 × cols - 1, so a desk
+   * (two half cells by two) never hangs out of the office. Spot k's top left corner, on whole pixels
+   */
+  across: number;
   at(k: number): [number, number];
+  /** spot k's row of desks, half rows too */
+  row(k: number): number;
+  /** how many spots `rows` rows of floor hold, a half row too */
+  spots(rows: number): number;
 }
 
 const SCALES = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.42];
@@ -51,19 +59,23 @@ export function deskPlan(width: number, desks: number, withBranch: boolean, room
   const plan = (scale: number) => {
     const pet = Math.round(46 * scale), petW = petWidth(pet), cellW = Math.max(petW + Math.round(24 * scale), 76);
     const cellH = pet + Math.round(28 * scale) + 26 + (withBranch ? 15 : 0);
-    return { scale, pet, petW, cellW, cellH, cols: Math.max(1, Math.floor((width - 8) / cellW)), rows: Math.max(1, Math.floor((shows - FIELD_TOP - 4) / cellH)) };
+    const floor = Math.floor((2 * (shows - FIELD_TOP - 4)) / cellH) / 2;
+    return { scale, pet, petW, cellW, cellH, cols: Math.max(1, Math.floor((width - 8) / cellW)), rows: Math.max(1, Math.floor(floor)), floor };
   };
   const plans = SCALES.map(plan);
-  // the rows desks were put on by hand count too, so a desk put on a new row under the others shows whole
-  const fitting = plans.find((p) => p.cols * p.rows >= desks && p.rows >= rowsUsed), pick = fitting ?? plans.at(-1)!;
+  // the rows desks were put on by hand count too, half rows as well, so a desk put on a new row under the others shows whole
+  const fitting = plans.find((p) => p.cols * p.rows >= desks && p.floor >= rowsUsed), pick = fitting ?? plans.at(-1)!;
   const { scale, pet, petW, cellW, cellH, cols } = pick, rows = Math.max(pick.rows, Math.ceil(desks / cols));
   const kk = (v: number): number => Math.round(v * scale);
-  const plateW = Math.max(petW + 22, cellW - 4), overhang = Math.ceil((plateW - petW) / 2) + 2;
+  const plateW = Math.max(petW + 22, cellW - 4), overhang = Math.ceil((plateW - petW) / 2) + 2, across = 2 * cols - 1;
+  // room for the cubicle panels and the nameplate either side, so an edge desk shows them whole
+  const xs = Array.from({ length: across }, (_, i) => Math.round(Math.max(kk(10), overhang, Math.min(width - petW - Math.max(kk(12), overhang), (i / 2 + 0.5) * (width / cols) - petW / 2))));
   return {
-    scale, pet, petW, cellW, cellH, cols, rows, fits: fitting !== undefined, top: FIELD_TOP, plateW, wall, horizon,
+    scale, pet, petW, cellW, cellH, cols, rows, fits: fitting !== undefined, top: FIELD_TOP, plateW, wall, horizon, across,
     height: FIELD_TOP + Math.max(1, Math.ceil(desks / cols)) * cellH + 4,
-    // room for the cubicle panels and the nameplate either side, so an edge desk shows them whole
-    at: (k) => [Math.max(kk(10), overhang, Math.min(width - petW - Math.max(kk(12), overhang), ((k % cols) + 0.5) * (width / cols) - petW / 2)), FIELD_TOP + Math.floor(k / cols) * cellH],
+    at: (k) => [xs[k % across]!, FIELD_TOP + Math.round((Math.floor(k / across) * cellH) / 2)],
+    row: (k) => Math.floor(k / across) / 2,
+    spots: (n) => across * (2 * n - 1),
   };
 }
 
@@ -71,29 +83,40 @@ export function deskPlan(width: number, desks: number, withBranch: boolean, room
 export type Seat = readonly [number, number];
 
 /**
- * main.js's desktop grid: each desk at a cell. A desk put by hand takes the free cell nearest where it was put; the
- * others fill the free cells left to right, top to bottom, in their order. `held` is the desk being dragged: it has no cell.
- * `rows` is the grid's: every row of floor the office shows, and the rows desks were put on when they show too.
+ * main.js's desktop grid, on half steps: each desk at a spot (DeskPlan's at), none over another's. A desk put by hand takes
+ * the free spot nearest where it was put; the others fill the free whole cells left to right, top to bottom, in their order.
+ * `held` is the desk being dragged: it has no spot. `rows` is the grid's: every row of floor the office shows, and the rows
+ * desks were put on when they show too.
  */
 export function seatDesks(keys: readonly string[], plan: DeskPlan, width: number, seats: Readonly<Record<string, Seat>>, held?: string, rows = plan.rows): Map<string, number> {
-  const cells = plan.cols * Math.max(plan.rows, rows);
-  const taken = new Set<number>(), cellOf = new Map<string, number>();
-  const claim = (key: string, k: number): void => { taken.add(k); cellOf.set(key, k); };
+  const grid = Math.max(plan.rows, rows), spots = plan.spots(grid);
+  const taken = new Set<number>(), spotOf = new Map<string, number>();
+  const claim = (key: string, k: number): void => { taken.add(k); spotOf.set(key, k); };
   // the seats on the grid's rows first, so one on a row it does not show takes what is left and moves no other desk
-  const onGrid = (seat: Seat): boolean => Math.round(seat[1]) < cells / plan.cols;
+  const onGrid = (seat: Seat): boolean => Math.round(seat[1] * 2) <= 2 * grid - 2;
   for (const inside of [true, false]) for (const key of keys) {
     const seat = seats[key];
     if (seat === undefined || key === held || onGrid(seat) !== inside) continue;
-    const k = nearestCell(plan, seatPoint(plan, width, seat), taken, cells);
+    const k = nearestCell(plan, seatPoint(plan, width, seat), taken, spots);
     if (k >= 0) claim(key, k);
   }
+  // the n-th whole cell's spot
+  const cell = (n: number): number => 2 * Math.floor(n / plan.cols) * plan.across + 2 * (n % plan.cols);
   let next = 0;
   for (const key of keys) {
-    if (cellOf.has(key) || key === held) continue;
-    while (taken.has(next)) next++;
-    claim(key, next);
+    if (spotOf.has(key) || key === held) continue;
+    while (blocked(plan, taken, cell(next))) next++;
+    claim(key, cell(next));
   }
-  return cellOf;
+  return spotOf;
+}
+
+/** whether a desk at spot k would meet one at a `taken` spot: they meet less than a whole cell apart, across and down */
+function blocked({ across }: DeskPlan, taken: ReadonlySet<number>, k: number): boolean {
+  if (taken.size === 0) return false;
+  const i = k % across, j = Math.floor(k / across);
+  for (let y = Math.max(0, j - 1); y <= j + 1; y++) for (let x = Math.max(0, i - 1); x <= Math.min(across - 1, i + 1); x++) if (taken.has(y * across + x)) return true;
+  return false;
 }
 
 /** the top left corner a seat stands for */
@@ -106,15 +129,41 @@ export function seatAt(plan: DeskPlan, width: number, [x, y]: readonly [number, 
   return [(x + plan.petW / 2) / Math.max(1, width), (y - plan.top) / plan.cellH];
 }
 
-/** the free cell nearest [x, y], among the first `cells`; -1 when none is free */
-export function nearestCell(plan: DeskPlan, [x, y]: readonly [number, number], taken: ReadonlySet<number>, cells: number): number {
+/**
+ * The free spot nearest [x, y], among the first `spots`, none of whose desk meets one at a `taken` spot; -1 when none is.
+ * It runs for every desk put by hand on each move of a drag: rows farther than the nearest free spot so far are skipped.
+ */
+export function nearestCell(plan: DeskPlan, [x, y]: readonly [number, number], taken: ReadonlySet<number>, spots: number): number {
   let best = -1, far = Infinity;
-  for (let k = 0; k < cells; k++) {
-    if (taken.has(k)) continue;
-    const [cx, cy] = plan.at(k), d = (cx - x) ** 2 + (cy - y) ** 2;
-    if (d < far) { far = d; best = k; }
+  for (let row = 0; row * plan.across < spots; row++) {
+    const top = plan.at(row * plan.across)[1], dy = (top - y) ** 2;
+    if (dy >= far) { if (top > y) break; continue; }
+    for (let k = row * plan.across; k < Math.min(spots, (row + 1) * plan.across); k++) {
+      const d = (plan.at(k)[0] - x) ** 2 + dy;
+      if (d < far && !blocked(plan, taken, k)) { far = d; best = k; }
+    }
   }
   return best;
+}
+
+/**
+ * The rows of floor a dragged desk can be let go on, `lastRow` being the lowest desk's: a new row under it when the desks can
+ * still shrink to show it, else half a row when they can, else none. `room` and `rowsUsed` are deskPlan's.
+ */
+export function dropRows(width: number, desks: number, room: number | undefined, rowsUsed: number, lastRow: number): number {
+  return [lastRow + 2, lastRow + 1.5].find((rows) => deskPlan(width, desks, true, room, Math.max(rowsUsed, rows)).fits) ?? lastRow + 1;
+}
+
+/**
+ * Where a dragged desk let go at [x, y] goes, `cells` being the other desks' spots and `from` the one it left: on another
+ * desk's spot the two swap; else the free spot nearest, `from` when none is.
+ */
+export function dropSpot(plan: DeskPlan, at: readonly [number, number], cells: ReadonlyMap<string, number>, from: number, spots: number): { spot: number; swap?: string } {
+  const k = nearestCell(plan, at, new Set(), spots);
+  const swap = [...cells].find(([, cell]) => cell === k)?.[0];
+  if (swap !== undefined) return { spot: k, swap };
+  const free = nearestCell(plan, at, new Set(cells.values()), spots);
+  return { spot: free < 0 ? from : free };
 }
 
 /** main.js's duration(): how long ago, in the nameplate */

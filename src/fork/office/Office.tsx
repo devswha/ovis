@@ -18,7 +18,7 @@ import { SpeakEveryoneButton, useSpeaksReplies } from "../voice/speakReplies.tsx
 import { useOfficeHeaderSlot } from "./headerSlot.tsx";
 import { useSpeaking } from "../voice/speech.ts";
 import { OfficeDesk, type Intern } from "./Desk.tsx";
-import { deskPlan, nearestCell, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
+import { deskPlan, dropRows, dropSpot, seatAt, seatDesks, since, type DeskPlan, type Seat as DeskSeat } from "./layout.ts";
 import { moodOf, speciesOf } from "./Pet.tsx";
 import { OfficeBoard, OfficeRoom, type BoardPlace } from "./Room.tsx";
 import { lastViewedPane } from "../../lib/lastViewedPane.ts";
@@ -250,18 +250,19 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
   const groupOf = (row: AgentRow): AgentGroup => row.machine.state === "connected" ? agentGroup(status(row)) : "idle";
   const places = openWorkspaces(machines, rows, groupOf, workspace, followWorkspace, onSelect, setFilter);
   if (!followWorkspace) places.unshift({ key: "all", label: t("All workspaces"), note: "", current: workspace === null, onOpen: () => setFilter(null) });
-  const rowsUsed = Math.max(0, ...desks.map(({ lead }) => { const seat = seats[keyOf(lead)]; return seat === undefined ? 0 : Math.round(seat[1]) + 1; }));
+  // the rows the desks put by hand reach, half rows too
+  const rowsUsed = Math.max(0, ...desks.map(({ lead }) => { const seat = seats[keyOf(lead)]; return seat === undefined ? 0 : Math.round(seat[1] * 2) / 2 + 1; }));
   // the rows desks were put on count, so a desk on a new row under the others shows whole; when no scale shows them all,
   // the desks keep to the rows the office shows, each put-by-hand desk at the free cell nearest its own
   const seated = deskPlan(width, desks.length, true, room ?? undefined, rowsUsed);
   const plan = seated.fits ? seated : deskPlan(width, desks.length, true, room ?? undefined);
-  // the grid takes every row of floor the office shows, but the strip the sidebar's foot lies over
-  const gridRows = Math.max(plan.rows, Math.floor((given - foot - plan.top - 4) / plan.cellH));
+  // the grid takes every row of floor the office shows, half a row too, but the strip the sidebar's foot lies over
+  const gridRows = Math.max(plan.rows, Math.floor((2 * (given - foot - plan.top - 4)) / plan.cellH) / 2);
   const cells = seatDesks(desks.map(({ lead }) => keyOf(lead)), plan, width, seats, drag?.key, Math.max(gridRows, seated.fits ? rowsUsed : 0));
   // the desks' rows (the one a dragged desk left too) and the foot's room under them at least; more when the section has
   // more to give, the floor reaching its bottom
-  const lastRow = Math.max(drag?.lastRow ?? 0, ...[...cells.values()].map((k) => Math.floor(k / plan.cols)));
-  const needed = (desks.length === 0 ? plan.horizon + 48 : plan.top + (lastRow + 1) * plan.cellH + 4) + foot;
+  const lastRow = Math.max(drag?.lastRow ?? 0, ...[...cells.values()].map(plan.row));
+  const needed = (desks.length === 0 ? plan.horizon + 48 : plan.top + Math.round(lastRow * plan.cellH) + plan.cellH + 4) + foot;
   const height = Math.max(needed, given);
   const board = shown.map((row) => ({ name: title(row), status: groupOf(row), changedAt: row.entry.pane.changed_at, helper: row.entry.pane.parent_pane_id !== undefined }));
   const load = desks.reduce((n, { interns }) => n + interns.filter((row) => groupOf(row) === "working").length, 0);
@@ -291,16 +292,15 @@ export function ForkAgentsOffice({ rows, machines, title, status, selected, onSe
                 setDrag({ key, grab: [from.x - box.left - x, from.y - box.top - y], at: [x, y], lastRow, cell: k });
               },
               move: (to) => setDrag((was) => was === null ? null : { ...was, at: dropAt(office.current, was, to, plan, width, height) }),
-              // into the cell nearest where it was let go, a new row under the last one too; a desk there takes the cell it
-              // left, the two swap. Kept for this device; agents that are gone lose theirs
+              // onto the half step nearest where it was let go, a new row under the last one too; on another desk's spot the
+              // two swap, else it takes the free spot nearest. Kept for this device; agents that are gone lose theirs
               drop: (to) => {
                 if (drag === null) return;
-                // a new row only when the desks can still shrink to show it: else the bottom row's desk swaps
-                const grows = deskPlan(width, desks.length, true, room ?? undefined, Math.max(rowsUsed, lastRow + 2)).fits;
-                const k = nearestCell(plan, dropAt(office.current, drag, to, plan, width, height), new Set(), plan.cols * Math.max(gridRows, lastRow + (grows ? 2 : 1)));
-                const there = [...cells].find(([other, cell]) => other !== key && cell === k)?.[0];
+                // a new row, or half of one, only when the desks can still shrink to show it: else the bottom row's desk swaps
+                const reach = dropRows(width, desks.length, room ?? undefined, rowsUsed, lastRow);
+                const { spot, swap: there } = dropSpot(plan, dropAt(office.current, drag, to, plan, width, height), cells, drag.cell, plan.spots(Math.max(gridRows, reach)));
                 const known = new Set(rows.map(keyOf));
-                const moved = { ...seats, [key]: seatAt(plan, width, plan.at(k)), ...(there === undefined ? {} : { [there]: seatAt(plan, width, plan.at(drag.cell)) }) };
+                const moved = { ...seats, [key]: seatAt(plan, width, plan.at(spot)), ...(there === undefined ? {} : { [there]: seatAt(plan, width, plan.at(drag.cell)) }) };
                 const next = Object.fromEntries(Object.entries(moved).filter(([other]) => known.has(other)));
                 setSeats(next, true);
                 setDrag(null);
