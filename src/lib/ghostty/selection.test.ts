@@ -30,6 +30,26 @@ test("a word is cut at xterm's separators and follows a wrap onto the next row",
   expect(ghostty).toEqual({ inParens: { start: 4, length: 4 }, wrapped: { start: 0, length: 30 }, blank: undefined, lines: { first: 1, last: 2 } });
 });
 
+test("a double click on Chinese or Japanese takes one word of the run, as the browser segments it; Korean and Latin keep the run", async () => {
+  const stream = "中文分词测试很好用\r\n日本語のテキスト\r\n한글단어 파일을\r\nsrc/文件.ts cat\r\n" + "x".repeat(18) + "测试成功\r\n";
+  const words = await readSelection(20, 8, stream, (rows) => ({
+    chinese: wordAt(rows, 20, SEPARATORS, [4, 0], false),
+    secondHalf: wordAt(rows, 20, SEPARATORS, [5, 0], false),
+    katakana: wordAt(rows, 20, SEPARATORS, [8, 1], false),
+    particle: wordAt(rows, 20, SEPARATORS, [6, 1], false),
+    korean: wordAt(rows, 20, SEPARATORS, [2, 2], false),
+    path: wordAt(rows, 20, SEPARATORS, [0, 3], false),
+    inPath: wordAt(rows, 20, SEPARATORS, [4, 3], false),
+    wrapped: wordAt(rows, 20, SEPARATORS, [0, 5], false),
+  }));
+  // 分词 is columns 4-7; テキスト 8-15 and の 6-7; 한글단어 0-7; the path 0-10 and its 文件 4-7; 测试 wraps from columns 18-19 of row 4
+  expect(words).toEqual({
+    chinese: { start: 4, length: 4 }, secondHalf: { start: 4, length: 4 }, katakana: { start: 8, length: 8 },
+    particle: { start: 6, length: 2 }, korean: { start: 0, length: 8 }, path: { start: 0, length: 11 },
+    inPath: { start: 4, length: 4 }, wrapped: { start: -2, length: 4 },
+  });
+});
+
 test("a triple click and a copy join soft wraps but retain hard breaks", async () => {
   const read = (rows: ScreenRows) => ({
     ranges: [0, 1, 2, 3, 4, 5, 6].map((y) => wrappedRange(rows, y)),
@@ -47,7 +67,8 @@ test("a triple click and a copy join soft wraps but retain hard breaks", async (
 });
 
 test("a wide glyph's second column is taken as xterm takes it: in a double click, a copy that starts there and a column copy", async () => {
-  const ghostty = await readSelection(4, 4, "界 cat\r\na界BC\r\n0123\r\na界B\r\n0123", (rows) => ({
+  // the wrapped word's wide glyph is a fullwidth Latin letter: on a Han one the double click takes just that word
+  const ghostty = await readSelection(4, 4, "界 cat\r\naＷBC\r\n0123\r\na界B\r\n0123", (rows) => ({
     rightHalf: wordAt(rows, 4, SEPARATORS, [1, 0], false),
     wrapped: wordAt(rows, 4, SEPARATORS, [2, 2], false),
     fromSecondHalf: selectionText(rows, [1, 0], [5, 0], false, "\n"),
