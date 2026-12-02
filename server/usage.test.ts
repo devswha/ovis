@@ -998,6 +998,17 @@ describe("providers", () => {
     expect(commandCalls).toEqual([AGY_VERSION, AGY_USAGE]);
   });
 
+  it("does not ask for quota when the CLI was switched to a Gemini API key while its version was read", async () => {
+    agyData();
+    const ctx: UsageContext = { ...context(), run: async (argv) => {
+      commandCalls.push(argv);
+      write(join(home, ".gemini", "antigravity-cli", "settings.json"), { modelProvider: "gemini" });
+      return "1.5.22";
+    } };
+    expect((await new UsageService(ctx, only("antigravity")).report()).providers).toEqual([]);
+    expect(commandCalls).toEqual([AGY_VERSION]);
+  });
+
   it("does not ask Antigravity's CLI when it uses a Gemini API key", async () => {
     write(join(home, ".gemini", "antigravity-cli", "settings.json"), { modelProvider: "gemini" });
     commands.set(AGY_USAGE.join(" "), agyUsage([{ id: "gemini-weekly", remaining_fraction: 0.5 }]));

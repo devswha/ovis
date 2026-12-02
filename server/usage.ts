@@ -753,6 +753,8 @@ const ANTIGRAVITY_USAGE_TIMEOUT_MS = 23_000;
 
 async function runAntigravityUsage(ctx: UsageContext): Promise<string | null> {
   const reported = await ctx.run(["agy", "--version"], ANTIGRAVITY_VERSION_TIMEOUT_MS);
+  // switched to a Gemini API key while the version was read: no quota to ask for
+  if (await antigravityUsesApiKey(ctx)) return null;
   const version = reported === null ? null : parseVersion(reported);
   // Choose before asking for quota: either version gets one read, even when signed out or timed out.
   const argv = version !== null && meetsMinVersion(version, ANTIGRAVITY_USAGE_MIN_VERSION)
