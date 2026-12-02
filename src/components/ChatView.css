@@ -657,6 +657,12 @@ ol.markdown-list {
   list-style: none;
 }
 
+/* a task's box hangs in the indent, 1em and the gap after it: wider than the 20px a bullet needs, so a list of tasks
+   is indented enough for it, or the box's left edge hangs past the chat's and is cut off */
+.markdown-list:has(> .markdown-task) {
+  padding-left: max(var(--space-5), calc(1em + var(--space-2)));
+}
+
 .markdown-task-box {
   display: inline-flex;
   align-items: center;
