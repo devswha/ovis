@@ -428,8 +428,9 @@ export class AgentToolHub {
     try {
       const proof = await provePane(peer, hint, this.options.panes ?? hcPanes);
       if (!proof || !stillIn(peer, proof.key)) return outside;
-      // what another PC's agent opened here reaches no browser of this PC, by its token or as its pane
-      if (this.runs.tokenRuns(proof.key.pane).some(run => this.browserCaller(run) === null)) return fail("unsupported", `Ovis does not offer ${verb} to this agent here.`, "Do not retry.", { op: verb });
+      // what another PC's agent opened here reaches no browser of this PC, by its token or as its pane, also once agent
+      // tools are off and its run is gone (its row says so)
+      if (this.ledger.children.get(proof.key.pane)?.fromPeer || this.runs.tokenRuns(proof.key.pane).some(run => this.browserCaller(run) === null)) return fail("unsupported", `Ovis does not offer ${verb} to this agent here.`, "Do not retry.", { op: verb });
       // the pane's agent decides whose Browser tool choice applies: not knowing it is no answer
       let agent: string | null;
       try { agent = await this.options.paneAgent?.(proof.key.pane) ?? null; }
@@ -1404,6 +1405,7 @@ export class AgentToolHub {
     const row = opened;
     // the thread's schema, kept with it: every send to it carries it
     if (isRecord(args.json_schema)) { row.schema = args.json_schema; this.ledger.save(); }
+    if (this.browserCaller(run) === null || this.ledger.children.get(run.self)?.fromPeer) { row.fromPeer = true; this.ledger.save(); }
     const receipt = receiptOf(this.ledger.audit(row, legacy ? "start" : "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
     if (!allowed() || !this.granted(kind, driver === this.fap && lead) || run.depth >= this.setting.depth || !leadHolds()) {
       key.cancel();

@@ -252,6 +252,14 @@ describe.skipIf(process.platform === "win32")("who calls the browser, as the hub
       expect(asked).toEqual([]);
     });
 
+    it("refuses a pane another PC's agent's child runs in after agent tools are turned off and its run is gone", async () => {
+      setting = { level: "off", depth: 1, harnesses: [] };
+      hub.settingsChanged();
+      (hub as unknown as { ledger: { children: Map<string, Record<string, unknown>> } }).ledger.children.set("t4", { id: "c4", terminal: "t4", harness: "claude", parent: "", starter: "gone", run: "gone", created: 0, held: false, fromPeer: true });
+      expect((await inPane("t4", ["call", "ovis_browser_snapshot", "--params", "{}"])).reply).toMatchObject({ error: { code: "unsupported" } });
+      expect(asked).toEqual([]);
+    });
+
     it("refuses a process in no pane before the browser hears of it", async () => {
       const { reply } = await outside(["call", "ovis_browser_snapshot", "--params", "{}"]);
       expect(reply).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_granted" } } });
