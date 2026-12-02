@@ -5,6 +5,7 @@ import { ChevronRight, type LucideIcon } from "lucide-react";
 
 import { useT, type Translate } from "../lib/i18n.ts";
 import { callNative, hasNativeMethod, hasNativePlugin } from "../lib/nativeApp.ts";
+import { accountServiceOf } from "../lib/account/service.ts";
 import { ACCOUNT_PROVIDERS } from "../lib/account/store.ts";
 import { isLoopbackHost, tailnetHost } from "../lib/phone.ts";
 import { serverIdOfPath, serverScopePath } from "../lib/shellMode.ts";
@@ -327,6 +328,8 @@ export function useAddressOpen(view = "page") {
       else setError(t("That is not an http or https address."));
       return;
     }
+    // the account service's page: the QR code a PC shows while it signs in, which a phone's camera opens, never a PC
+    if (url.origin === accountServiceOf(document)) { setError(t("That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app.")); return; }
     if (offer) { setError(t("This pairing link is not this app's. Scan the QR code your PC shows.")); return; }
     if (publicHttp(url) && warned.current !== url.href) {
       warned.current = url.href;

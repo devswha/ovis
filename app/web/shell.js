@@ -297,10 +297,13 @@ const SIGN_IN = /^#sign-in=[a-z]{1,32}$/;
  * shows) or with neither (a PC saved before), is `{ url, scope, name }`: the address to open, the
  * fragment kept, the scope the app saves the PC under, and its label from the offer.
  * Anything else is `{ error }`: "foreign-offer" for an offer on another origin, which only the app's
- * origin may take, "bad-offer" for an offer that does not name this scope's PC, and "not-a-pc" for
- * another page of the app's origin. The hosted shell checks the offer in full before it pairs.
+ * origin may take, "bad-offer" for an offer that does not name this scope's PC, "not-a-pc" for
+ * another page of the app's origin, and "sign-in-code" for a page of the account service (the QR
+ * code a PC shows while it signs in, which a phone's camera opens). The hosted shell checks the offer
+ * in full before it pairs.
  */
 export function relayLink(url, appOrigin = APP_ORIGIN) {
+  if (url.origin === new URL(ACCOUNT_SERVICE).origin) return { error: "sign-in-code" };
   if (url.origin !== new URL(appOrigin).origin) return url.hash.startsWith(OFFER) ? { error: "foreign-offer" } : null;
   const serverId = SCOPE.exec(url.pathname)?.[1];
   if (serverId === undefined) return { error: "not-a-pc" };

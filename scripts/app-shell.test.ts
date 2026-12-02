@@ -258,6 +258,12 @@ describe("relay pairing links", () => {
     ]) expect([text, link(text)]).toEqual([text, { error: "foreign-offer" }]);
   });
 
+  it("says a page of the account service, the QR code a PC shows while it signs in, is no PC", () => {
+    for (const text of ["https://account.ovis.sh/link?code=ABCD-EFGH", "https://account.ovis.sh/", `https://account.ovis.sh/s/${SERVER_ID}/#offer=abc`]) {
+      expect([text, link(text)]).toEqual([text, { error: "sign-in-code" }]);
+    }
+  });
+
   it("refuses an offer that is malformed or names another PC, and the app's other pages", () => {
     const fragment = encodeOffer(offer, APP_ORIGIN).split("#")[1];
     const other = "fedcba9876543210fedcba9876543210";
