@@ -51,11 +51,13 @@ const holdsInput = ({ machineId, paneId }: TalkTarget): boolean => {
 const typing = (target: EventTarget | null): boolean => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName));
 
 /**
- * Whether agent `key`, done, celebrates no more: in talk mode its reply is what it was done for, so once it has spoken
- * it, it rests until it works again. Out of talk mode it celebrates as ever.
+ * Whether agent `key`, done, celebrates no more: in talk mode, or while every agent speaks its replies (the office's
+ * Speak everyone), its reply is what it was done for, so once it has spoken it, it rests until it works again.
+ * Otherwise it celebrates as ever.
  */
 export function useSpokeDone(key: string, done: boolean): boolean {
-  const talking = useTalk() !== null, speaking = useSpeaking(key);
+  const { settings } = useSettings();
+  const talking = useTalk() !== null || (settings.readAloud && settings.speakEveryone), speaking = useSpeaking(key);
   const [spoke, setSpoke] = useState(false);
   const was = useRef(false);
   useEffect(() => {
