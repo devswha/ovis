@@ -96,7 +96,8 @@ export function launchHarnessTool(pane: string, kind: string, options: { args?: 
     const browser = isBrowserToolAgent(kind) ? browserToolChoices(options.browsers)[kind] : undefined;
     // the built-in browser comes through this door's own browser calls; its grant is issued for the agent's environment
     if (browser === BUILT_IN_BROWSER_TOOL) options.builtIn?.();
-    else if (browser !== undefined && browser !== "none" && npxFound()) {
+    else if (browser !== undefined && browser !== "none" && !npxFound()) console.warn(`browser tool: not added to ${kind}: it is started with npx, which neither this server nor its terminals find (install Node.js)`);
+    else if (browser !== undefined && browser !== "none") {
       const [command, ...rest] = browserToolCommand(browser, options.platform);
       tools.push({ name: BROWSER_TOOL_SERVER, command, args: rest });
     }
@@ -131,8 +132,9 @@ export function launchHarnessTool(pane: string, kind: string, options: { args?: 
  * finds `npx.cmd` through PATHEXT, as `cmd /c npx` does.
  */
 export function npxFound(): boolean {
-  // the herdr runtime's terminals take their PATH from herdr, which this server does not read: the tool is given, as before
-  if (capabilities().attach !== "hc") return true;
+  // the herdr runtime's terminals take their PATH from herdr, and another machine's from that machine, neither of which
+  // this server reads: the tool is given there, as before
+  if (capabilities().attach !== "hc" || hcMachine() !== null) return true;
   return [process.env["PATH"], terminalPath()].some((path) => path !== undefined && path !== "" && Bun.which("npx", { PATH: path }) !== null);
 }
 

@@ -103,7 +103,8 @@ export async function mcpMessage(door: ToolDoor | PaneDoor, input: unknown) {
       // Ovis's earlier tool names stay callable for one release, answered as before: fap/1's agent_open, agent_send, ...
       // and ovis-harness/0's agent_start, agent_wait, ...
       const asToken = fapCallName(name) ? await callHarness(door, name, params.arguments ?? {}, FAP_FACE) : null;
-      const value = asToken && browserCall(name) && (toolsOff(asToken) || !existsSync(door.tokenFile)) ? await callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Record<string, unknown>
+      // only a refusal before the call ran (agent tools off) goes again as the pane: a call that ran is never repeated
+      const value = asToken && browserCall(name) && toolsOff(asToken) ? await callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Record<string, unknown>
         : asToken ? asToken
         : harnessVerb(verb) ? await callHarness(door, verb, params.arguments ?? {})
         : legacyVerb(verb) ? await callHarness(door, verb, params.arguments ?? {}, LEGACY_CONTRACT)
