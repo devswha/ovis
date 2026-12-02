@@ -98,25 +98,25 @@ const refused = (message: string, code = -32000) => new CdpError(message, code);
 /** one process of a table of them: its id, its parent's, and its resident memory in bytes */
 export type ProcessRow = [pid: number, parent: number, bytes: number];
 
-/** the memory of `root` and every process below it in `rows`; null when `root` is not among them */
-export function treeMemory(root: number, rows: ProcessRow[]): number | null {
+/** `root` and every process below it in `rows` (each a pid and its parent's first); null when `root` is not among them */
+function processTree(root: number, rows: readonly (readonly [pid: number, parent: number, ...rest: number[]])[]): number[] | null {
   if (!rows.some(([pid]) => pid === root)) return null;
   const children = new Map<number, number[]>();
-  const bytes = new Map<number, number>();
-  for (const [pid, parent, used] of rows) {
-    children.set(parent, [...(children.get(parent) ?? []), pid]);
-    bytes.set(pid, used);
-  }
-  let total = 0;
+  for (const [pid, parent] of rows) children.set(parent, [...(children.get(parent) ?? []), pid]);
   const seen = new Set<number>();
   for (const pending = [root]; pending.length > 0;) {
     const pid = pending.pop()!;
     if (seen.has(pid)) continue;
     seen.add(pid);
-    total += bytes.get(pid) ?? 0;
     pending.push(...(children.get(pid) ?? []));
   }
-  return total;
+  return [...seen];
+}
+
+/** the memory of `root` and every process below it in `rows`; null when `root` is not among them */
+export function treeMemory(root: number, rows: ProcessRow[]): number | null {
+  const bytes = new Map(rows.map(([pid, , used]) => [pid, used]));
+  return processTree(root, rows)?.reduce((total, pid) => total + (bytes.get(pid) ?? 0), 0) ?? null;
 }
 
 /** rows of "pid parent amount" lines, the amount times `unit` bytes (a Mac's ps in KiB, Windows' CIM in bytes) */
@@ -127,20 +127,31 @@ export function processRows(table: string, unit: number): ProcessRow[] {
   });
 }
 
-/** each process's parent and resident memory from its `status`, which counts it in kB whatever the kernel's page size */
-function linuxRows(proc: string): ProcessRow[] {
-  return readdirSync(proc).flatMap((name): ProcessRow[] => {
+/** each process and its parent, from its `status` */
+function linuxParents(proc: string): [pid: number, parent: number][] {
+  return readdirSync(proc).flatMap((name): [number, number][] => {
     if (!/^\d+$/.test(name)) return [];
     try {
-      const status = readFileSync(join(proc, name, "status"), "utf8");
-      const parent = Number(/^PPid:\s+(\d+)/m.exec(status)?.[1]);
-      // a kernel thread has no resident memory of its own
-      const kib = Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0);
-      return Number.isSafeInteger(parent) ? [[Number(name), parent, kib * 1024]] : [];
+      const parent = Number(/^PPid:\s+(\d+)/m.exec(readFileSync(join(proc, name, "status"), "utf8"))?.[1]);
+      return Number.isSafeInteger(parent) ? [[Number(name), parent]] : [];
     } catch {
       return [];
     }
   });
+}
+
+/**
+ * A process's share of the memory it uses (`Pss` of its `smaps_rollup`, in kB whatever the kernel's page size): a page
+ * the browser's processes share, its program's own above all, counts once among them. Their resident memory counts it
+ * in each, and a page of many sites (one process each) seemed to use several times what it does.
+ */
+function linuxShare(proc: string, pid: number): number {
+  try {
+    // a kernel thread has none of its own
+    return Number(/^Pss:\s+(\d+) kB/m.exec(readFileSync(join(proc, String(pid), "smaps_rollup"), "utf8"))?.[1] ?? 0) * 1024;
+  } catch {
+    return 0;
+  }
 }
 
 const run = promisify(execFile);
@@ -149,7 +160,10 @@ const WINDOWS_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { \"$(
 /** the resident memory of `root` and every process below it: from /proc on Linux, ps on a Mac, the process list on Windows; null where it cannot be read */
 export async function processTreeMemory(root: number, platform: string = process.platform, proc = "/proc"): Promise<number | null> {
   try {
-    if (platform === "linux") return existsSync(join(proc, String(root))) ? treeMemory(root, linuxRows(proc)) : null;
+    if (platform === "linux") {
+      const tree = existsSync(join(proc, String(root))) ? processTree(root, linuxParents(proc)) : null;
+      return tree?.reduce((total, pid) => total + linuxShare(proc, pid), 0) ?? null;
+    }
     if (platform === "darwin") return treeMemory(root, processRows((await run("/bin/ps", ["-A", "-o", "pid=,ppid=,rss="])).stdout, 1024));
     if (platform === "win32") return treeMemory(root, processRows((await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROCESSES], { windowsHide: true })).stdout, 1));
   } catch {}
@@ -1086,10 +1100,10 @@ export class ServerBrowser {
     else if (now - running.idleSince >= IDLE_MS) return this.close();
     const pid = running.pipe.pid;
     const used = pid === undefined ? null : await (this.options.memory ?? processTreeMemory)(pid);
-    if (used !== null && used > MEMORY_CAP) await this.closeHeaviest(running);
+    if (used !== null && used > MEMORY_CAP) await this.closeHeaviest(running, used);
   }
 
-  private async closeHeaviest(running: Running): Promise<void> {
+  private async closeHeaviest(running: Running, used: number): Promise<void> {
     let heaviest: { targetId: string; used: number } | null = null;
     for (const targetId of running.owners.keys()) {
       try {
@@ -1099,6 +1113,9 @@ export class ServerBrowser {
         if (heaviest === null || usedSize > heaviest.used) heaviest = { targetId, used: usedSize };
       } catch {}
     }
-    if (heaviest) await running.pipe.send("Target.closeTarget", { targetId: heaviest.targetId }).catch(() => {});
+    if (heaviest === null) return;
+    // its agent finds the tab gone: what closed it is said here
+    console.warn(`The server's browser uses ${(used / 1024 ** 3).toFixed(1)} GiB, over its ${MEMORY_CAP / 1024 ** 3} GiB cap: it closes its heaviest tab`);
+    await running.pipe.send("Target.closeTarget", { targetId: heaviest.targetId }).catch(() => {});
   }
 }

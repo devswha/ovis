@@ -5,7 +5,7 @@ import { getTransport, setTransport, type Transport, type WebSocketLike } from "
 import { SettingsProvider } from "../lib/settings.ts";
 import { MachineSessionsProvider } from "../lib/machineSessionContext.tsx";
 import type { MachineSessionRegistry } from "../lib/machineSession.ts";
-import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
+import { MAX_INSERT_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
 import { ServerBrowserLive } from "./ServerBrowserLive.tsx";
 
@@ -169,6 +169,23 @@ test("takes the tab with Take control, sends a press at its place on the picture
   ]);
   await act(async () => { holderButton().click(); });
   expect(pc.sent.at(-1)).toEqual({ give: "T1" });
+});
+
+test("pastes this device's text into the tab, and says so instead of sending a paste past what the PC takes", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+  const keys = page.one<HTMLTextAreaElement>(".browser-panel-keys");
+  const paste = (text: string) => act(async () => {
+    keys.dispatchEvent(Object.defineProperty(new page.window.Event("paste", { bubbles: true, cancelable: true }), "clipboardData", { value: { getData: () => text } }) as unknown as Event);
+  });
+  await paste("x".repeat(MAX_INSERT_BYTES));
+  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: "x".repeat(MAX_INSERT_BYTES) });
+  expect(page.container.querySelector('[role="alert"]')).toBeNull();
+  const sent = pc.sent.length;
+  await paste("x".repeat(MAX_INSERT_BYTES + 1));
+  expect(pc.sent.length).toBe(sent);
+  expect(page.container.querySelector('[role="alert"]')).not.toBeNull();
 });
 
 test("lets go where the pointer left the picture, and scrolls the page for a finger that swipes while a tap still clicks", async () => {

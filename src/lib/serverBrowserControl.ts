@@ -4,12 +4,12 @@
  * chooser of its page asks for while held, sent in chunks (server/browser-host/routes.ts).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
+import { MAX_INSERT_BYTES, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
 import { machinePath } from "../../shared/machines.ts";
 import { apiFetch } from "./api-request-id.ts";
 import { useMachineSessions } from "./machineSessionContext.tsx";
 
-export type BrowserControlProblem = "busy" | "gone" | "refused" | "copy" | "too_large" | "not_sent";
+export type BrowserControlProblem = "busy" | "gone" | "refused" | "copy" | "too_large" | "paste_too_large" | "not_sent";
 
 export interface ServerBrowserControl {
   /** the PC lets this connection take its browser's tabs */
@@ -77,7 +77,11 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
     socket?.browserControl(tab, "take");
   }, [socket, tab]);
   const give = useCallback(() => socket?.browserControl(tab, "give"), [socket, tab]);
-  const input = useCallback((each: BrowserInput) => socket?.browserInput(tab, each), [socket, tab]);
+  const input = useCallback((each: BrowserInput) => {
+    // text past what the PC takes at once (a paste) is said here: the PC would drop it unseen
+    if (each.kind === "insert" && new TextEncoder().encode(each.text).length > MAX_INSERT_BYTES) return setProblem("paste_too_large");
+    socket?.browserInput(tab, each);
+  }, [socket, tab]);
   const dismiss = useCallback(() => setChooser(null), []);
 
   const send = useCallback(async (files: readonly File[]) => {

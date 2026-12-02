@@ -51,12 +51,14 @@ await ChromePipe.start({ program: "/bin/false", profile: "/no/such/profile", pro
 });
 
 describe("the memory of a browser's processes", () => {
-  it("sums a Linux tree in kB as /proc tells it, whatever the kernel's page size", async () => {
+  it("sums a Linux tree's share of memory in kB as /proc tells it, a page its processes share counted once", async () => {
     const proc = mkdtempSync(join(tmpdir(), "ovis-proc-"));
     try {
-      const status = (pid: number, parent: number, rss: string | null) => {
+      // each process's resident memory counts the program's pages they all share (80 MB here) in each
+      const status = (pid: number, parent: number, share: string | null) => {
         mkdirSync(join(proc, String(pid)));
-        writeFileSync(join(proc, String(pid), "status"), `Name:\tchrome\nPid:\t${pid}\nPPid:\t${parent}\n${rss === null ? "" : `VmRSS:\t${rss} kB\n`}`);
+        writeFileSync(join(proc, String(pid), "status"), `Name:\tchrome\nPid:\t${pid}\nPPid:\t${parent}\n${share === null ? "" : "VmRSS:\t81920 kB\n"}`);
+        writeFileSync(join(proc, String(pid), "smaps_rollup"), share === null ? "" : `00400000-7fff0000 ---p 00000000 00:00 0 [rollup]\nRss:\t81920 kB\nPss:\t${share} kB\n`);
       };
       status(100, 1, "4096");
       status(101, 100, "1024");
