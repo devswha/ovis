@@ -291,6 +291,9 @@ describe.skipIf(process.platform === "win32")("who calls the browser, as the hub
     const listed = ((await mcpMessage({ socket: hub.address, tokenFile: run.tokenFile }, { method: "tools/list", id: 1 }))?.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
     expect(listed.every((name) => name.startsWith("ovis_browser_"))).toBe(true);
     expect(listed).toContain("ovis_browser_open");
+    // and a call of it goes as the pane, not refused for the token it no longer has
+    const called = (await mcpMessage({ socket: hub.address, tokenFile: run.tokenFile }, { method: "tools/call", id: 2, params: { name: "ovis_browser_snapshot", arguments: {} } }))?.result as { structuredContent: { error?: { message?: string } } };
+    expect(called.structuredContent.error?.message).not.toContain("no current token");
   });
 
   it("gives what another PC's agent opened here no browser of this PC", async () => {

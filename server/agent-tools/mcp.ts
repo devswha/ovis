@@ -102,9 +102,13 @@ export async function mcpMessage(door: ToolDoor | PaneDoor, input: unknown) {
       const verb = name.startsWith("agent_") ? name.slice(6) : "";
       // Ovis's earlier tool names stay callable for one release, answered as before: fap/1's agent_open, agent_send, ...
       // and ovis-harness/0's agent_start, agent_wait, ...
-      const asToken = fapCallName(name) ? await callHarness(door, name, params.arguments ?? {}, FAP_FACE) : null;
-      // only a refusal before the call ran (agent tools off) goes again as the pane: a call that ran is never repeated
-      const value = asToken && browserCall(name) && toolsOff(asToken) ? await callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Record<string, unknown>
+      // a browser call goes as the pane when its token is gone (taken back with agent tools: nothing was sent with it), or
+      // when the hub refused it before it ran (agent tools off); a call the hub ran is never made again
+      const asPane = () => callAsPane(door.socket, name, params.arguments ?? {}, process.env["HC_TERMINAL_ID"], FAP_FACE) as Promise<Record<string, unknown>>;
+      const tokenless = browserCall(name) && !existsSync(door.tokenFile);
+      const asToken = fapCallName(name) && !tokenless ? await callHarness(door, name, params.arguments ?? {}, FAP_FACE) : null;
+      const value = tokenless ? await asPane()
+        : asToken && browserCall(name) && toolsOff(asToken) ? await asPane()
         : asToken ? asToken
         : harnessVerb(verb) ? await callHarness(door, verb, params.arguments ?? {})
         : legacyVerb(verb) ? await callHarness(door, verb, params.arguments ?? {}, LEGACY_CONTRACT)
