@@ -220,6 +220,27 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
       await board.click();
       await all.click();
       assert.equal(await desks.count(), initial);
+
+      // Full height keeps Settings → Fork → Navigation's Rail: its places stay on the rail, beside the office, not over it
+      if (!screen.phone) {
+        await page.evaluate(() => {
+          const settings = JSON.parse(localStorage.getItem("ovis:fork-settings")!);
+          localStorage.setItem("ovis:fork-settings", JSON.stringify({ ...settings, navigation: "rail", pullRequests: true, notes: true }));
+        });
+        await visit();
+        await drawer.locator(".fork-office-desk").first().waitFor();
+        const rail = drawer.locator(":scope > .inbox-rail");
+        assert.equal(await rail.count(), 1, "the rail stays beside the full-height office");
+        for (const name of ["Pull requests", "Notes"]) assert.equal(await rail.getByRole("button", { name, exact: true }).count(), 1, name);
+        assert.equal(await drawer.locator(".sidebar-footer-inbox").count(), 0, "no Inbox beside the gear under Rail");
+        const sides = await drawer.evaluate((node) => {
+          const box = (selector: string) => node.querySelector(selector)!.getBoundingClientRect();
+          const header = document.querySelector(".header-side")!.getBoundingClientRect();
+          return { rail: box(":scope > .inbox-rail").right, office: box(".fork-office").left, officeRight: box(".fork-office").right, drawer: node.getBoundingClientRect().right, header: header.left };
+        });
+        assert.ok(sides.office >= sides.rail - 1 && sides.officeRight <= sides.drawer + 1 && sides.header >= sides.rail - 1, JSON.stringify(sides));
+        if (evidence) await page.screenshot({ path: join(evidence, "office-desktop-rail.png") });
+      }
     } finally {
       await context.close();
     }
