@@ -53,7 +53,10 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   opened it to agents from `chrome://inspect/#remote-debugging`: each agent tab is then a window of
   its own in it, every request of the tab, its frames, workers and popups is screened by the same
   rules, a socket to a refused address closes the tab, and turning it off closes only the agents'
-  windows. A chosen browser that is closed or did not let Ovis in answers `browser_unreachable`
+  windows. A debugger cannot hold a socket before it connects, so such a socket's handshake may already have gone
+  when the tab closes; WebRTC traffic and a name the browser resolves again after Ovis checked it are not screened:
+  a page an agent opens there reaches what any page the person opens in that browser reaches. Where that is too
+  much, the Ovis browser (its proxy screens every connection) is the one to choose. A chosen browser that is closed or did not let Ovis in answers `browser_unreachable`
   with the step to take; Ovis never falls back to another browser. The calls drive it for the pane the caller runs in: Ovis
   connects to the browser's own endpoint with that pane's grant, the one a browser tool of the
   agent's would use, so the caller sees and drives only its own tabs, they show under its pane in the

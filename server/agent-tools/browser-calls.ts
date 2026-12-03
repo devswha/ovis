@@ -436,7 +436,8 @@ export class BrowserCalls {
     }
     let kept = this.kept.get(grant.key);
     if (!kept || kept.url !== grant.url) {
-      kept = { url: grant.url, current: null, nextRef: 1, refs: new Map() };
+      // refs are never given twice for a grant: the other browser's go on being stale here, never another element
+      kept = { url: grant.url, current: null, nextRef: kept?.nextRef ?? 1, refs: new Map() };
       this.kept.set(grant.key, kept);
     }
     const driver = new Driver(client, grant.token, kept, grant.url);
