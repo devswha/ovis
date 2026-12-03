@@ -47,7 +47,7 @@ afterEach(async () => {
 });
 
 const props = (card: string | null, result: ReturnType<ComposerProps["onSend"]>): ComposerProps =>
-  ({ paneId: pane, agent: "claude", agentStatus: "blocked", connected: true, autoFocus: false, answerHint: card === null ? null : CARD, cardId: card, onSend: () => result, onAbort() {}, onUploadImage: async () => "" });
+  ({ paneId: pane, agent: "claude", agentStatus: "blocked", connected: true, autoFocus: false, answerHint: card === null ? null : CARD, card: card === null ? null : { id: card, refusal: REFUSAL }, onSend: () => result, onAbort() {}, onUploadImage: async () => "" });
 const shownNote = () => page.container.querySelector(".composer-note-text")?.textContent ?? null;
 
 async function send(value: string): Promise<void> {
@@ -82,6 +82,24 @@ it("keeps a refusal that is not the card's own, and its Send it, when the card i
   await page.render(<Composer {...props(null, held)} />);
   expect(shownNote()).toBe(held.note);
   expect(page.container.querySelector(".composer-note-action")?.textContent).toBe("Send it");
+});
+
+it("keeps another word of a send while a card was open, such as an answer the agent did not confirm", async () => {
+  const unconfirmed = "OpenCode did not confirm the answer. Check the question before sending again.";
+  await page.render(<Composer {...props("card-1", unconfirmed)} />);
+  await send("1");
+  await page.render(<Composer {...props(null, unconfirmed)} />);
+  expect(shownNote()).toBe(unconfirmed);
+});
+
+it("shows no refusal that comes back after its card was answered", async () => {
+  let answer: (result: string) => void = () => {};
+  const later = new Promise<string>((done) => { answer = done; });
+  await page.render(<Composer {...props("card-1", later)} />);
+  await send("maybe");
+  await page.render(<Composer {...props(null, later)} />);
+  await act(async () => { answer(REFUSAL); await later; });
+  expect(shownNote()).toBeNull();
 });
 
 it("keeps a note that was there before the card opened when the card goes", async () => {
