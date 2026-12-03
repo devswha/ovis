@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import { openPage, type Page } from "./page.fixture.ts";
 
-import { useAgentTabReveal } from "./agentTabReveal.ts";
+import { agentTabRoom, useAgentTabReveal } from "./agentTabReveal.ts";
 
 type Tab = { id: number; owner: string | null };
 
@@ -33,6 +33,20 @@ test("leaves another pane's tab, a person's own and one opened while the place i
   await render([{ id: 3, owner: "t9" }, { id: 4, owner: null }, { id: 5, owner: "t2" }], "t2", false);
   await render([{ id: 3, owner: "t9" }, { id: 4, owner: null }, { id: 5, owner: "t2" }], "t2", true);
   expect(shown).toEqual([]);
+});
+
+test("leaves a tab seen while the place was taken a card after a late answer from before it came", async () => {
+  await render([]);
+  await render([{ id: 7, owner: "t2" }], "t2", false);
+  await render([], "t2", false);
+  await render([{ id: 7, owner: "t2" }], "t2", true);
+  expect(shown).toEqual([]);
+});
+
+test("finds room only where the cards are alone: not over a docked file or web page, nor beside the docked Files browser", () => {
+  const alone = { cardsShown: true, webPage: false, fileDocked: false, filesDocked: false };
+  expect(agentTabRoom(alone)).toBe(true);
+  for (const taken of [{ cardsShown: false }, { webPage: true }, { fileDocked: true }, { filesDocked: true }]) expect(agentTabRoom({ ...alone, ...taken })).toBe(false);
 });
 
 test("takes a browser turned on again as a first list", async () => {

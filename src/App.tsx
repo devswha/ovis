@@ -120,7 +120,7 @@ import { useBrowserLinkTabs, useDesktopBrowser, useShownBrowserTab } from "./lib
 import { attachPickedElement } from "./lib/browserPick.ts";
 import { useServerBrowserPanel } from "./lib/serverBrowser.ts";
 import { BrowserPanel } from "./components/BrowserPanel.tsx";
-import { useAgentTabReveal } from "./lib/agentTabReveal.ts";
+import { agentTabRoom, useAgentTabReveal } from "./lib/agentTabReveal.ts";
 import { BrowserTabsGroup } from "./components/BrowserTabsGroup.tsx";
 import { WebPanelContext } from "./lib/webPanel.ts";
 import { RepoDiffViewer } from "./components/RepoDiffViewer.tsx";
@@ -559,9 +559,9 @@ export function App() {
   const liveShown = liveTab !== null && filePanelAvailable && !inMode && !browserShown && webPage === null && !(viewing !== null && fileDocked);
   // the right panel's cards of the agents' tabs; a tab the selected pane's agent opens takes their place while nothing else is there
   const browserCardsShown = (desktopBrowser !== null || serverBrowserTabs !== null) && filePanelAvailable && !inMode && !browserShown && !liveShown;
-  const agentTabRoom = browserCardsShown && webPage === null && !(viewing !== null && fileDocked);
-  useAgentTabReveal(browserTabs, selectedMachineId === "local" ? selectedPane?.pane_id ?? null : null, agentTabRoom && serverBrowserTabs === null, openBrowserTab);
-  useAgentTabReveal(serverBrowserTabs, selectedPane?.pane_id ?? null, agentTabRoom, openServerTab);
+  const roomForAgentTab = agentTabRoom({ cardsShown: browserCardsShown, webPage: webPage !== null, fileDocked: viewing !== null && fileDocked, filesDocked: filesOpen && filesDocked });
+  useAgentTabReveal(browserTabs, selectedMachineId === "local" ? selectedPane?.pane_id ?? null : null, roomForAgentTab && serverBrowserTabs === null, openBrowserTab);
+  useAgentTabReveal(serverBrowserTabs, selectedPane?.pane_id ?? null, roomForAgentTab, openServerTab);
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
     && !(filesOpen && !filesDocked) && !machineDialog && !paletteOpen && !diffViewing && !(viewing && !fileDocked)

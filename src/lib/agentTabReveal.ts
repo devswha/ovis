@@ -1,6 +1,14 @@
 import { useEffect, useRef } from "react";
 
 /**
+ * Whether the right panel's place holds the agents' tab cards alone, so a tab may take it: not over a docked file or
+ * web page, and not beside the docked Files browser, where a tab's wider panel would leave the conversation no room.
+ */
+export function agentTabRoom(place: { cardsShown: boolean; webPage: boolean; fileDocked: boolean; filesDocked: boolean }): boolean {
+  return place.cardsShown && !place.webPage && !place.fileDocked && !place.filesDocked;
+}
+
+/**
  * Shows the tab the selected pane's agent just opened in the right panel's place, as T3 Code's browser panel shows the
  * page its agent opens: an agent with no Ovis tools (one typed in a terminal, `ovis browser`) left the person a small
  * card to find. `tabs` is one browser's list (the desktop app's own, or the selected PC's server browser), `pane` the
@@ -14,10 +22,15 @@ export function useAgentTabReveal<Id>(tabs: readonly { readonly id: Id; readonly
   latest.current = show;
   useEffect(() => {
     if (tabs === null) { seen.current = null; return; }
-    const before = seen.current;
-    seen.current = new Set(tabs.map((tab) => tab.id));
-    if (before === null || !room || pane === null) return;
-    const opened = tabs.filter((tab) => tab.owner === pane && !before.has(tab.id)).at(-1);
-    if (opened !== undefined) latest.current(opened.id);
+    const first = seen.current === null;
+    // every id once listed stays seen: a tab's id is never given again, and a late answer from before a tab came must
+    // not make it new on the next list
+    const known = seen.current ?? new Set<Id>();
+    seen.current = known;
+    const opened = tabs.filter((tab) => !known.has(tab.id));
+    for (const tab of opened) known.add(tab.id);
+    if (first || !room || pane === null) return;
+    const mine = opened.filter((tab) => tab.owner === pane).at(-1);
+    if (mine !== undefined) latest.current(mine.id);
   }, [tabs, pane, room]);
 }
