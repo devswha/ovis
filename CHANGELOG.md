@@ -982,6 +982,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   before an `ovis` of another install, and a one-line install's terminals name the installer's
   `~/.local/bin/ovis`.
   ([#5219](https://github.com/devswha/ovis/pull/5219))
+- A PC that reaches other PCs' terminals through herdr-core (`hc machine add`) over a slow link (high
+  latency, lost packets) no longer floods it with refreshes and status checks and no longer keeps
+  reconnecting after timeouts: Ovis groups the refreshes, checks less often and waits longer for an answer.
+  ([#5227](https://github.com/devswha/ovis/pull/5227) by @jstillwa)
 
 ## [0.5.13] - 2026-11-28
 
