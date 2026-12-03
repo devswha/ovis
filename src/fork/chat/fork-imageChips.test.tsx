@@ -13,8 +13,11 @@ it("keeps a fresh device on upstream's default after its first connection", asyn
   const page = openPage();
   try {
     expect(loadSettings().typedImageChips).toBe(false);
-    page.window.localStorage.setItem("ovis:pi-receipt-resume", "d8e53d4d-4819-4a3e-a049-ada6b5289c35");
+    expect(page.window.localStorage.length).toBe(0);
+    const receipt: typeof import("../../lib/receiptResume.ts") = await import(`../../lib/receiptResume.ts?fork-image-chips`);
+    expect(receipt.receiptResumeId()).toBe(page.window.localStorage.getItem("ovis:pi-receipt-resume")!);
     expect(loadSettings().typedImageChips).toBe(false);
+    expect(page.window.localStorage.getItem("ovis:fork-settings")).toBeNull();
   } finally {
     await page.close();
   }
