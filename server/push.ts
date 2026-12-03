@@ -752,15 +752,16 @@ export function createPushService(options: PushServiceOptions): PushService {
     return { ...(machineId === "local" ? {} : { machine_id: machineId }), ...(workspace ? { workspace_id: workspace } : {}) };
   }
 
-  async function lookUp(key: string, machineId: string, paneId: string): Promise<{ title: string; agentKind: string | undefined }> {
+  /** `pane` is the alert's own record: a move while the pane is read rekeys it, and its window is under the new key. */
+  async function lookUp(pane: { readonly key: string; readonly paneId: string }, machineId: string): Promise<{ title: string; agentKind: string | undefined }> {
     if (machineId === "local") {
       try {
-        const fresh = await options.lookupPane?.(paneId);
-        if (fresh?.title) return { title: withWindowName(fresh.title, windows.get(key) ?? null), agentKind: fresh.agent_kind };
+        const fresh = await options.lookupPane?.(pane.paneId);
+        if (fresh?.title) return { title: withWindowName(fresh.title, windows.get(pane.key) ?? null), agentKind: fresh.agent_kind };
       } catch {
       }
     }
-    return { title: withWindowName(titles.get(key) ?? paneId, windows.get(key) ?? null), agentKind: kinds.get(key) };
+    return { title: titles.get(pane.key) ?? pane.paneId, agentKind: kinds.get(pane.key) };
   }
 
   async function readActions(paneId: string): Promise<{ promptId: string; body: string; actions: PushAction[] } | null> {
@@ -973,7 +974,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (muted(machineId, pane.paneId) || (ignorePresence && changes.get(pane.key) !== statusAt)) return;
       // only this PC's prompts are read here, and only a question's alert carries buttons
       const reading = status === "blocked" && machineId === "local" ? readActions(pane.paneId) : Promise.resolve(null);
-      const [{ title, agentKind }, answer] = await Promise.all([lookUp(pane.key, machineId, pane.paneId), reading]);
+      const [{ title, agentKind }, answer] = await Promise.all([lookUp(pane, machineId), reading]);
       if (silenced() || muted(machineId, pane.paneId)) return;
       // a question whose pane changed while its prompt was read: the next asking's alert, under the same tag, holds what
       // the pane asks now, and this one's buttons must not replace it. A finish already under way still goes out
@@ -1085,8 +1086,9 @@ export function createPushService(options: PushServiceOptions): PushService {
       if (serverId) pcIds.set(machineId, serverId);
       for (const pane of panes) {
         const key = paneStorageId(machineId, pane.pane_id);
-        titles.set(key, `${machineName ? machineName + " · " : ""}${pushPaneTitle(pane)}`);
         const window = paneWindowName(pane, seedOptions?.tabs ?? []);
+        // the window goes with the pane's own name, so a pane named as its window says it once after the PC's name
+        titles.set(key, `${machineName ? machineName + " · " : ""}${withWindowName(pushPaneTitle(pane), window)}`);
         if (window !== null) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
@@ -1225,7 +1227,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const hookAt = options.webhook?.generation();
       schedule(key, machineId, paneId, new Map([[timing.short, to]]), async (group, silenced, _delay, pane) => {
         if (options.inUse?.() || muted(machineId, pane.paneId)) return;
-        const { title } = await lookUp(pane.key, machineId, pane.paneId);
+        const { title } = await lookUp(pane, machineId);
         if (options.inUse?.() || silenced() || muted(machineId, pane.paneId)) return;
         const live = group.flatMap((subscription) => {
           const current = store().get(subscription.endpoint);
@@ -1256,7 +1258,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const hook = options.webhook?.wants("ended") === true;
       if ((to.length === 0 && !hook) || options.inUse?.()) return;
       // the pane may already be gone from herdr: the seeded title is what is left
-      const message = endedMessage(paneId, withWindowName(titles.get(key) ?? paneId, windows.get(key) ?? null));
+      const message = endedMessage(paneId, titles.get(key) ?? paneId);
       if (hook) tellWebhook(key, machineId, paneId, message);
       if (to.length === 0) return;
       await broadcast({ ...message, ...where(key, machineId), tag: paneNotificationTag(paneId, machineId) }, "normal", to);
