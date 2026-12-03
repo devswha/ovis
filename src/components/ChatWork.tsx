@@ -10,6 +10,7 @@ import { useWholeOutput as useScopedOutput } from "../lib/useWholeOutput.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
+import { labelsUpload } from "../lib/imageLabels.ts";
 import { formatWorkDuration, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
@@ -246,8 +247,10 @@ export function useUserImages(paneId: string, parts: readonly ConversationPart[]
   const uploads = useSyncExternalStore(uploadedImagesChanged, uploadedImagesRevision, uploadedImagesRevision);
   return useMemo(() => {
     const { images, mentions, words } = userMessageImages(machineId, paneId, parts, text, t);
-    const tokens = imageMentionTokens(text, mentions);
-    return { images, words, inline: tokens === null ? null : { ...tokens, text, open: (mention) => openViewer(images, mention.n - 1) } };
+    // only an upload, which the box showed as its label, becomes a chip: a path the user typed stays as typed
+    const chips = mentions.filter((mention) => labelsUpload(machineId, mention.path));
+    const tokens = imageMentionTokens(text, chips);
+    return { images, words: words || chips.length < mentions.length, inline: tokens === null ? null : { ...tokens, text, open: (mention) => openViewer(images, mention.n - 1) } };
   }, [machineId, paneId, parts, text, t, openViewer, uploads]);
 }
 

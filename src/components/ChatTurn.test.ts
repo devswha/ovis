@@ -373,6 +373,13 @@ describe("a user message's images", () => {
     expect(bubble(html)).toBe("[Image #1] why does this differ from [Image #2] in @src/app.ts?");
   });
 
+  it("keeps an image path the user typed as typed, beside its thumbnail: only an upload becomes a chip", () => {
+    const html = render([text(`compare @/home/me/new.png with ${imageMention(shot)}please`)], { live: false }, "user");
+    expect(numbers(html)).toEqual(["[Image #1]", "[Image #2]"]);
+    expect(chips(html)).toEqual(["[Image #2]"]);
+    expect(bubble(html)).toBe("compare @/home/me/new.png with [Image #2] please");
+  });
+
   it("numbers the images the words name after the message's attachments", () => {
     const html = render([{ kind: "image", ref: "r", media_type: "image/png" }, text(`see ${imageMention(shot)}`)], { live: false }, "user");
     expect(numbers(html)).toEqual(["[Image #1]", "[Image #2]"]);
