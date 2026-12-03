@@ -95,7 +95,8 @@ export function windowsFirewallScript(port: number, program: string): string {
     "if ($rules | Where-Object { $_.Action -eq 'Block' }) { 'blocked'; exit }",
     "if (-not (Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { $_.Enabled -eq 'True' -and $_.DefaultInboundAction -ne 'Allow' -and ($active.Count -eq 0 -or $active -contains \"$($_.Name)\") })) { 'open'; exit }",
     "if ($rules | Where-Object { $_.Action -eq 'Allow' }) { 'open'; exit }",
-    `try { if (Get-NetFirewallPortFilter -Protocol TCP | Where-Object { @($_.LocalPort) -contains '${port}' } | Get-NetFirewallRule | Where-Object $inbound | Where-Object { $_.Action -eq 'Allow' }) { 'open'; exit } } catch {}`,
+    // a port rule opens it for this program only when it names no other program
+    `try { if (Get-NetFirewallPortFilter -Protocol TCP | Where-Object { @($_.LocalPort) -contains '${port}' } | Get-NetFirewallRule | Where-Object $inbound | Where-Object { $_.Action -eq 'Allow' -and @('Any', $program) -contains "$(($_ | Get-NetFirewallApplicationFilter).Program)" }) { 'open'; exit } } catch {}`,
     "'maybe'",
   ].join("\n");
 }
