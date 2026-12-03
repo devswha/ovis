@@ -92,7 +92,7 @@ function gjcAsksAfter(open: OmoAsks, entry: GjcEntry): OmoAsks {
   if (entry.type !== "message") return open;
   const message = entry.message;
   // a new prompt means the question is no longer on screen: an ask the session left unanswered
-  // (an interrupt, a restart) writes no result, and would otherwise read INPUT for good
+  // (a kill, a restart) writes no result, and would otherwise read INPUT for good
   if (message?.role === "user") return open.length > 0 ? [] : open;
   if (message?.role === "assistant" && message.stopReason === "toolUse") {
     const calls = (Array.isArray(message.content) ? message.content as Record<string, unknown>[] : [])
