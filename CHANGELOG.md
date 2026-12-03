@@ -10,6 +10,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 ## [0.5.15] - 2026-12-04
 
 ### Added
+- Agents can browse in your own browser: Chrome, Edge, Brave, ego lite, Vivaldi or Chromium, signed in as you. Pick it
+  under Settings → Browser → Browser agents use and allow it once from `chrome://inspect/#remote-debugging`. Each agent
+  works in a window of its own and never sees your tabs, your blocked sites stay blocked, and the right panel's card
+  brings an agent's window to the front. The built-in browser stays off unless you turn it on.
+  ([#5236](https://github.com/devswha/ovis/pull/5236))
 - Attach an ACP v1 agent by adding a driver spec. Its permission requests still go to a person.
   ([#5232](https://github.com/devswha/ovis/pull/5232))
 - When this PC's firewall keeps phones off the direct connection's port, **Direct connection** in
@@ -55,6 +60,8 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5234](https://github.com/devswha/ovis/pull/5234))
 
 ### Fixed
+- Antigravity background tasks leave the active count when Ovis reads their completion notices.
+  ([#5259](https://github.com/devswha/ovis/pull/5259) by @ITCJ)
 - A message sent to Agy with a terminal prompt's icons pasted in (Nerd Font private-use characters,
   which Agy leaves out of what it records) no longer stays under the chat as still waiting.
   ([#5240](https://github.com/devswha/ovis/pull/5240) by @Yoonwoo-Ha)
