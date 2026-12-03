@@ -212,6 +212,13 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   later (Linux, macOS): a terminal that comes back after a crash shows what it showed before, under its new
   shell. It is the Herdr app's own `restore_screen` setting, so its terminals do the same. Off by default.
   ([#5191](https://github.com/devswha/ovis/pull/5191))
+- An agent row's menu in the sidebar (its ⋯ or a right-click) now also offers the actions of the tab
+  the agent sits in: **Move to workspace…**, **New tab with agent…**, **Rename tab** and **Close tab**,
+  so an agent can be moved, renamed or closed without opening it first. A split tab's Close says how
+  many panes it closes, and a tab holding a locked agent still offers no Close. Rows listed under
+  their workspace (Settings → Appearance → Agents under workspaces) get the same menu, with the
+  agent's own Pin, Lock, group and Mute alerts items.
+  ([#5125](https://github.com/devswha/ovis/pull/5125) by @bjonathan)
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -446,6 +453,18 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   open to show its workspaces, several can be open at once, and picking one no longer moves the
   whole window to that PC. PCs that are off gather in one small "N PCs off" row.
   ([#5193](https://github.com/devswha/ovis/pull/5193))
+- A tab the selected pane's agent opens in the Ovis browser now shows itself in the right panel, as the
+  live page, when the panel shows only the agents' tab cards; before, it was a small card to find and
+  press. It never covers a file, a web page or another tab open there, and another pane's tab stays a
+  card. The same goes for the browser a PC runs for its agents, on a wide window.
+  ([#5220](https://github.com/devswha/ovis/pull/5220))
+- Plan limits use Antigravity's `agy usage` command on CLI 1.5.22 and later. Older versions still use the CLI's `/usage` command.
+  ([#5217](https://github.com/devswha/ovis/pull/5217))
+- In the phone apps and app.ovis.sh, the other PCs you are paired with are listed in the sidebar
+  like the PC you opened: each folds open to show its workspaces, up to three at once, and picking
+  one no longer moves the whole page to that PC. A folded PC disconnects after two minutes, and
+  every other PC disconnects while the app is in the background, to save data and battery.
+  ([#5226](https://github.com/devswha/ovis/pull/5226))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
@@ -930,6 +949,31 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Rerunning the Windows installer without a release ref no longer replaces a beta or a newer
   installed release with an older stable release.
   ([#5205](https://github.com/devswha/ovis/pull/5205))
+- The desktop app's tree of the account's PCs, and any device signed in to the account, now show the agents' tabs of
+  the browser a PC runs for them: their cards, the live view, Take control and the files a held tab asks for. The PC
+  refused those requests to an account-joined device, so the right panel stayed empty for that PC.
+  ([#5221](https://github.com/devswha/ovis/pull/5221))
+- After updating to a beta, `/api/health`, `ovis --version` and `ovis status` name the beta's own version, as
+  Settings → About does, instead of the release before it (and so do the version told over the relay, to telemetry,
+  and the check that another PC's offered release is not newer than this app).
+  ([#5223](https://github.com/devswha/ovis/pull/5223))
+- Switching models from chat confirms Claude Code's model-switch prompt when a conversation already has history.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Codex 0.172 and 0.173 get approval cards and exact turn ends again: Ovis connected to Codex's own
+  server only up to 0.171 and read newer versions from the screen without a word. A Codex version
+  outside the measured ones is now named in the server's log.
+  ([#5201](https://github.com/devswha/ovis/pull/5201))
+- Chat shows a Stopped divider after an interrupted Codex turn.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Codex approval cards show the whole wrapped command prefix, including the filename.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
+- Coming back to the desktop app after using another app no longer flashes an old screen and then
+  drops you on this PC with "That link's PC is not set up here": the account's PCs open in the
+  sidebar stay connected for 10 minutes while the window is hidden or covered, and after a longer
+  absence the pane you were on waits, marked as reconnecting, until its PC is back.
+  ([#5225](https://github.com/devswha/ovis/pull/5225))
+- A newly started OmO, gjc, DeepSeek Harness or Command Code takes chat messages right away on herdr-core, instead of refusing them for about a minute as text typed in its terminal.
+  ([#5189](https://github.com/devswha/ovis/pull/5189))
 
 ## [0.5.13] - 2026-11-28
 

@@ -5,7 +5,7 @@
         "Agents can use the desktop app's built-in browser.",
         "Watch and take over an agent's browser on a PC from any device.",
         "Ask a side question with /btw and keep the chat going.",
-        "The desktop sidebar lists every PC of your account, each folding open.",
+        "The sidebar lists your other PCs, each folding open, on every device.",
         "Change an agent's model and effort from the message box."
       ],
       "improved": [
@@ -28,7 +28,7 @@
         "에이전트가 데스크톱 앱의 내장 브라우저를 쓸 수 있어요.",
         "PC에서 에이전트가 쓰는 브라우저를 어느 기기에서나 보고 넘겨받을 수 있어요.",
         "/btw로 대화를 멈추지 않고 곁가지 질문을 할 수 있어요.",
-        "데스크톱 사이드바에 계정의 PC가 모두 나오고, 하나씩 펼쳐 볼 수 있어요.",
+        "폰·웹·데스크톱 사이드바에 내 다른 PC가 나오고, 하나씩 펼쳐 볼 수 있어요.",
         "메시지 입력칸에서 에이전트의 모델과 추론 수준을 바꿀 수 있어요."
       ],
       "improved": [
@@ -51,7 +51,7 @@
         "エージェントがデスクトップアプリの内蔵ブラウザを使えます。",
         "PC 上のエージェントのブラウザを、どの端末からでも見て操作を引き継げます。",
         "/btw で会話を止めずに横道の質問ができます。",
-        "デスクトップのサイドバーにアカウントの PC がすべて並び、それぞれ開いて見られます。",
+        "スマホ・Web・デスクトップのサイドバーにほかの PC が並び、開いて見られます。",
         "メッセージ欄からエージェントのモデルと推論レベルを変えられます。"
       ],
       "improved": [
@@ -74,7 +74,7 @@
         "智能体可以使用桌面应用的内置浏览器。",
         "可在任何设备上查看并接管 PC 上智能体的浏览器。",
         "用 /btw 提出旁支问题，对话照常进行。",
-        "桌面侧边栏列出账户中的所有 PC，每台都可展开查看。",
+        "手机、网页和桌面的侧边栏都会列出你的其他 PC，可逐台展开。",
         "在消息框中切换智能体的模型和推理强度。"
       ],
       "improved": [
