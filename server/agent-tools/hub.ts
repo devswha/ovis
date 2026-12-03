@@ -469,7 +469,7 @@ export class AgentToolHub {
     return this.dispatch(run, auth, deny, contract, verb, args, signal, began);
   }
   /** One fap/1 or ovis-harness/0 call, its rate already counted: the face's calls are made of these. */
-  private async dispatch(run: Run, auth: () => unknown, deny: () => Refusal, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
+  private async dispatch(run: Run, auth: () => unknown, deny: () => Refusal, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number, request?: Record<string, unknown>): Promise<object> {
     if (contract === FAP_CONTRACT && verb === "events") {
       if (!validArgs(STREAM_SCHEMAS.events, args)) return refuse("bad_request", "Invalid or unexpected argument.");
       if (!this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id)) return deny();
@@ -480,10 +480,10 @@ export class AgentToolHub {
     if (!isView(String(verb)) && !["stop", "close", "interrupt"].includes(String(verb)) && this.setting.level !== "start") return deny();
     const call = this.parse(contract, verb, args);
     if (!call) return refuse("bad_request", "Invalid or unexpected argument.");
-    return this.perform(run, auth, deny, call, signal, began);
+    return this.perform(run, auth, deny, request ? { ...call, request } : call, signal, began);
   }
   private async perform(run: Run, auth: () => unknown, deny: () => Refusal, call: FapCall, signal: AbortSignal, began: number): Promise<object> {
-    const { verb, args } = call;
+    const { verb, args, request } = call;
     if (verb === "report") return this.serial(run.id, async () => this.report(run, args));
     const drives = () => this.verbs(run).includes("open");
     // a wait, a turn's result, and a fap/1 read of the state or result of one's own child are the owner's read, through
@@ -559,7 +559,8 @@ export class AgentToolHub {
     const driver = this.driverOf(row);
     // a child that ended by itself is still closed by its parent: its row, token and events end with it
     // (an ovis-harness/0 stop answered unknown_session there, and still does)
-    if (!(await driver.ready(row, signal))) return verb === "close" && !call.legacy && mine() ? this.drop(row) : refuse("unknown_session", "The child has ended.");
+    // A request answer must not wait for its runner to reconnect.
+    if (!request && !(await driver.ready(row, signal))) return verb === "close" && !call.legacy && mine() ? this.drop(row) : refuse("unknown_session", "The child has ended.");
     if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
     if (verb === "read") {
       // a queued turn id names the turn it was sent as
@@ -588,12 +589,21 @@ export class AgentToolHub {
     });
     return this.serial(run.id, async () => {
       if (!allowed()) return deny();
-      if (this.ledger.children.get(session) !== row || !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
+      if (this.ledger.children.get(session) !== row || !request && !(await driver.ready(row, signal))) return refuse("unknown_session", "The child has ended.");
       if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
       if (verb === "send" && !allowed()) return deny();
       if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
       if (verb === "send") {
+        if (request && isRecord(args.answer)) {
+          if (row.held) return refuse("taken_over", "A person holds this child.");
+          if (driver === this.acp) return this.acp.answer(row, args.answer, request);
+          const state = await driver.state(row, false).catch(() => null);
+          if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
+          if (state?.on === "approval") return refuse("waiting_human", "Only a person can answer a permission request.", "preset_ceiling");
+          return !state || state.state === "gone" || state.state === "waiting_human" ? refuse("request_unavailable", "Answer the card in Ovis.")
+            : refuse("request_not_found", "No request with that id is known in this thread.");
+        }
         if (args.delivery === "steer" && driver !== this.fap) return refuse("unsupported", "This wire cannot steer a running turn.");
         if (isRecord(args.answer)) return driver.answer(row, args.answer);
         // only a send that asks for it waits (the FAP face always says auto or follow_up); an earlier caller hears busy as before
@@ -878,11 +888,11 @@ export class AgentToolHub {
   /** A child's name in the face: the one its owner gave it, else its harness and the end of its id. */
   private threadName(row: ToolChild): string { return row.name ?? `${row.harness}-${row.id.slice(-8)}`; }
   /** The face's calls for this run: what Ovis knows of its own children, and its fap/1 calls through `exec`. */
-  private facePort(run: Run, exec: (verb: string, args: Record<string, unknown>) => Promise<object>): FacePort {
+  private facePort(run: Run, exec: (verb: string, args: Record<string, unknown>, request?: Record<string, unknown>) => Promise<object>): FacePort {
     const mine = () => [...this.ledger.children.values()].filter(row => row.starter === run.id);
     const own = (session: string) => mine().find(row => row.terminal === session);
     return {
-      exec: async (verb, args) => await exec(verb, args) as Record<string, unknown>,
+      exec: async (verb, args, request) => await exec(verb, args, request) as Record<string, unknown>,
       resolve: thread => this.ledger.children.has(thread) ? thread : mine().find(row => this.threadName(row) === thread)?.terminal ?? thread,
       child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row), queued: pending(row).map(entry => entry.id), ...(row.schema && { structured: true }), ...(row.native && { preset: row.native.preset, model: row.native.model }) } : null; },
       sentAs: (session, turn) => { const row = own(session); return row ? sentAs(row, turn) : null; },
@@ -913,7 +923,7 @@ export class AgentToolHub {
   private async face(run: Run, auth: () => unknown, deny: () => Refusal, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
     const problem = callProblem(verb, args);
     if (problem) return problem;
-    const port = this.facePort(run, (v, a) => this.dispatch(run, auth, deny, FAP_CONTRACT, v, a, signal, began));
+    const port = this.facePort(run, (v, a, request) => this.dispatch(run, auth, deny, FAP_CONTRACT, v, a, signal, began, request));
     if (verb === "events") {
       port.stream = inner => !this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id) ? deny() : this.stream(run, auth, inner);
       return faceEvents(args as Record<string, unknown>, port);
@@ -924,12 +934,16 @@ export class AgentToolHub {
   private async deviceFace(input: Record<string, unknown>, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
     const { verb } = input, args = givenArgs(input.args ?? {});
     const exec = (v: string, a: unknown) => this.device({ contract: FAP_CONTRACT, verb: v, args: a }, who, signal);
-    if (verb === "scope") return faceAnswer(await exec("scope", {}));
+    if (verb === "scope") return faceAnswer(await exec("scope", {}), true);
     if (verb === "events") return fail("unsupported", "Events reach a device on its WebSocket (fap-events).");
     const problem = callProblem(verb, args);
     if (problem) return problem;
     return faceCall(verb as FapCallName, args as Record<string, unknown>, {
-      exec: async (v, a) => await exec(v, a) as Record<string, unknown>,
+      // Device FAP sends do not answer cards. Keep the existing chat/card route as the only way for a person.
+      exec: async (v, a, request) => request
+        ? who.role === "watch" ? refuse("not_granted", "This device only watches.") : refuse("unsupported", "Answer the agent's question in Ovis, where its card is.")
+        : await exec(v, a) as Record<string, unknown>,
+      cards: session => this.view.cards(session, signal),
       resolve: thread => thread, child: () => null, named: () => null, files: () => null, epoch: () => this.events.epoch,
       rename: () => fail("unsupported", "A device names no thread."),
     });

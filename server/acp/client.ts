@@ -408,7 +408,7 @@ export class KeeperClient {
       case "_keeper/resolved": {
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "answered");
         this.answers.acknowledge(id, text(params["by"]), text(params["optionId"]));
         return true;
       }
@@ -419,7 +419,7 @@ export class KeeperClient {
       case "_keeper/auto_answered":
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "cancelled");
         this.answers.settle(id, "gone");
         return true;
       default:

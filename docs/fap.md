@@ -27,6 +27,7 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
 | `harnesses`, `devices` | `harnesses`, `machines` |
 | `thread_create` | `open`, then `model` for `model` and `reasoning` |
 | `thread_send` | `send` |
+| `request_answer` | `send` with a question `answer`, under the same checks |
 | `thread_read` | `read` of the state (with the wait), the result and the transcript |
 | `thread_interrupt`, `thread_close` | `interrupt`, `close` |
 | `thread_rename` | the name kept with the child in Ovis's ledger |
@@ -128,6 +129,29 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   `unsupported`. What the agent still asks goes to a person, as in every mode (G8). A create that names
   no preset gets the ordinary mode, never the spec's default of `full-access` ([Schema][schema], "What
   a host must offer"): a wider mode is always asked for.
+- **Requests** ([Requests][requests]): `thread_create` takes `requests: "wait"` and shows that
+  setting on the thread. Leaving it out does the same, unlike the spec's `preset` default.
+  Neither `"preset"` nor `{ answer_ms }` is offered (`unsupported`, `request_fallback_unsupported`):
+  Ovis sends no fallback answer. It still passes an unanswered parent question to a person as
+  before; that is not an answer and does not set a deadline on the person's card.
+  With event vocabulary 1 there are no `request` or `request_resolved` lines. `events` with
+  `until_idle` wakes on `waiting_parent` or `waiting_human`; read `thread_read` for pending
+  `requests` beside the thread. The parent sees its child's question as an `elicitation`;
+  a device can also see the cards meant for a person, including `permission`. Card ids stay the
+  same as in Ovis, and the agent's words are marked untrusted under `ovis`.
+  `request_answer` takes one listed `option_id` (a zero-based choice as a string), or
+  `answer: { action: "accept", content: { option_ids?, text? } }` for multiple choices or
+  custom text. A text answer can also be sent as a string. Comments and dismissal are not
+  supported; use `thread_send` with a question ID and no choice to pass it to a person.
+  A retry of a known settled question reports `already_answered` with `details.outcome`; Ovis
+  keeps recent outcomes, not a separate request log. Unknown IDs report `not_found` with
+  `details.request_id`; invalid picks report `invalid_arguments`. If nothing can deliver the
+  answer, it reports `approval_unavailable`.
+  An agent can neither allow nor reject a permission request (`scope_denied`, reason
+  `preset_ceiling`, `ovis_code: waiting_human`): Ovis's ceiling for agents is no permission
+  answers. As before, people answer in Ovis's card UI, not through device FAP.
+  `capabilities.ovis_requests` gives the policy and whether the harness has an ACP wire for
+  parent questions; the question must still be offered to this parent.
 - **Closing** ([Thread setup][thread-setup], "Closing"). A plain `thread_close` of a thread whose turn
   runs (or waits on a person) answers `closed: false`, `reason: turn_running`; `force: true` ends the
   turn and drops queued messages; `graceful: true` waits for the turn first, in whole seconds and at
@@ -138,7 +162,8 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   their address (`t12`, or `<pc>/t12` on another PC), or by the name their owner gave them, which is
   never a session's address. A prefix names nothing. `alias` is refused. `thread_list` lists every
   agent session the caller may view and takes `all_scope` without changing that; the calls that act on
-  a thread act only on the caller's own children and do not take `all_scope`. `max_bytes` is accepted and not applied: a read pages the
+  a thread act only on the caller's own children. `request_answer` accepts `all_scope` without
+  widening access. `max_bytes` is accepted and not applied: a read pages the
   transcript its own way. `summary` is accepted and not kept with the turn.
 - **Waits** ([Receipts][receipts], "Waiting instead") last at most 45 seconds per call;
   `wait.ended: false` says to read again.
@@ -178,7 +203,7 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   `thread_create`'s `device` over Ovis's own route, and an answer lost there is `delivery_unknown`
   whether or not the call went out. A harness row's `capabilities` holds
   only what Ovis can say (`steer`, `resume`, `fork`, `presets`, `placement`, `live_reconfigure`,
-  `structured_output`, `strict_schema`); the rest of Ovis's flags are under `ovis.capabilities`.
+  `structured_output`, `strict_schema`, `ovis_requests`); the rest of Ovis's flags are under `ovis.capabilities`.
 - **Files** ([Receipts][receipts], "The result file"): `result_path`, `events_path` and `watch_command` come only for the caller's own children
   on this PC (a child on another PC tells its turns there), and are deleted when the child is closed.
   The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller
@@ -198,6 +223,7 @@ Ovis's earlier calls answer as before for one release: `fap/1` (`open`, `send`, 
 [prompt-turn]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/prompt-turn.mdx
 [steering]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/steering.mdx
 [receipts]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/receipts.mdx
+[requests]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/requests.mdx
 [thread-setup]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/thread-setup.mdx
 [link]: https://github.com/sisyphuslabs/fap/blob/main/docs/protocol/link.mdx
 [spec-files]: https://github.com/sisyphuslabs/fap/blob/main/docs/examples/spec-files.mdx

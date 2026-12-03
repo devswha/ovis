@@ -80,8 +80,28 @@ afterEach(() => { hub.close(); rmSync(dir, { recursive: true, force: true }); })
 const face = (verb: string, args: object = {}) => lineCall(hub.address, { contract: FAP_FACE, id: 1, token, verb, args }, 5000) as Promise<Record<string, any>>;
 
 describe("the calls", () => {
+  it("uses wait as its request policy and never starts a thread with a fallback", async () => {
+    const args = { harness: "omo", wire: "terminal", cwd: dir };
+    for (const requests of ["preset", { answer_ms: 1000 }]) {
+      expect(await face("thread_create", { ...args, requests })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { param: "requests" } } });
+    }
+    expect(terminals.size).toBe(2);
+    expect(await face("thread_create", { ...args, requests: "wait" })).toMatchObject({ kind: "ok", thread: { requests: "wait" } });
+  });
+  it("does not answer terminal permission cards or give devices a new way to answer", async () => {
+    terminals.set("t5", { ...terminals.get("t5")!, status: { state: "blocked", kind: "permission" } });
+    const args = { thread: "t5", request_id: "card-id", option_id: "0", all_scope: true };
+    expect(await face("request_answer", args)).toMatchObject({ error: { code: "scope_denied", details: { reason: "preset_ceiling", ovis_code: "waiting_human" } } });
+    expect(await face("request_answer", { ...args, thread: "t6" })).toMatchObject({ error: { code: "scope_denied", details: { ovis_code: "not_owner" } } });
+    for (const role of ["watch", "drive"] as const) {
+      const device = (verb: string, params: object) => hub.device({ contract: FAP_FACE, verb, args: params }, { id: "phone", role }, new AbortController().signal);
+      expect(await device("scope", {})).not.toMatchObject({ calls: expect.arrayContaining(["request_answer"]) });
+      expect(await device("request_answer", args)).toMatchObject({ error: { code: role === "watch" ? "scope_denied" : "approval_unavailable" } });
+    }
+    expect(sent).toEqual([]);
+  });
   it("lists the spec's calls for what the run may do, and still answers fap/1 in its own envelope", async () => {
-    expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename",
+    expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename", "request_answer",
       "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"], stream: ["events"] });
     expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "scope", args: {} }, 5000)).toMatchObject({ contract: "fap/1", kind: "scope" });
   });

@@ -64,7 +64,10 @@ export class AcpDriver implements SessionDriver {
   ref(row: ToolChild) { return childRef(row, this.live(row)); }
   async state(row: ToolChild, parent: boolean) { return childState(this.live(row), row, parent); }
   send(row: ToolChild, args: Record<string, unknown>) { return this.turns.send(this.live(row), row, args); }
-  answer(row: ToolChild, body: Record<string, unknown>) { return this.turns.answerQuestion(this.live(row), row, body); }
+  answer(row: ToolChild, body: Record<string, unknown>, request?: Record<string, unknown>) {
+    const child = this.child(row);
+    return child ? this.turns.answerQuestion(child, row, body, request) : Promise.resolve(refuse(request ? "request_unavailable" : "unavailable", "The request's runner is not available."));
+  }
   wait(row: ToolChild, ms: number, signal: AbortSignal) { return this.turns.wait(this.live(row), row, ms, signal); }
   async result(row: ToolChild, turn: unknown) { return this.turns.result(this.live(row), row, turn); }
   /**
