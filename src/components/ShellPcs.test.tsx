@@ -54,7 +54,7 @@ describe("the hosted app's other PCs in the sidebar", () => {
   it("keeps a watched PC's link outside the own window, but not beside its desktop driving group", async () => {
     const serverId = "b".repeat(32);
     const pcs = [{ server_id: serverId, name: "Work PC" }];
-    const machine = { id: "work", kind: "relay", server_id: serverId, view_only: true, own_window_drives: true } as Machine;
+    const machine = { id: "work", kind: "relay", server_id: serverId, view_only: true, own_window_drives: true, snapshot: null } as Machine;
     function Links({ drive }: { readonly drive: boolean }) {
       const { machines, setMachines } = useRosterState(drive);
       useEffect(() => { setMachines([machine]); }, [setMachines]);
