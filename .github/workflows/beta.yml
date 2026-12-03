@@ -35,6 +35,7 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       new: ${{ steps.version.outputs.new }}
       android: ${{ steps.android.outputs.android }}
+      android_version_code: ${{ steps.android.outputs.version_code }}
       host: ${{ steps.host.outputs.host }}
       tree: ${{ steps.host.outputs.tree }}
       keeper_tree: ${{ steps.host.outputs.keeper_tree }}
@@ -97,8 +98,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SHA: ${{ steps.version.outputs.sha }}
         run: |
-          if ! git cat-file -e "$SHA:app/android/app/src/nightly" 2>/dev/null; then
-            echo "$SHA has no nightly build type; no APK."
+          if ! git grep -q OVIS_NIGHTLY_VERSION_CODE "$SHA" -- app/android/app/build.gradle; then
+            echo "$SHA does not support the signed Nightly channel; no APK."
             exit 0
           fi
           # published means finished: the title names the commit and its APK is the only one (android-publish's last steps)
@@ -108,6 +109,8 @@ jobs:
              tail -n +2 <<< "$release" | grep -qx "Ovis-android-nightly-[0-9]\{8\}-${SHA:0:9}\.apk"; then
             echo "The nightly APK of $SHA is published."
           else
+            # A strict descendant has more reachable commits. Reruns keep the same code for the same commit.
+            echo "version_code=$(git rev-list --count "$SHA")" >> "$GITHUB_OUTPUT"
             echo "android=build" >> "$GITHUB_OUTPUT"
           fi
       - name: Find the Rust PTY host
@@ -329,8 +332,7 @@ jobs:
             gh release delete-asset desktop-beta "$name" --yes
           done
           echo "Published the desktop app $VERSION to desktop-beta." >> "$GITHUB_STEP_SUMMARY"
-  # The nightly APK: build type nightly (app/android/app/build.gradle), signed with this runner's throwaway debug key,
-  # never the Play upload key, and with the shell built from the commit. It needs no tag or host of the beta.
+  # Build an unsigned Nightly with the shell from the selected commit. It needs no tag or host of the beta.
   android:
     needs: pick
     if: needs.pick.outputs.android == 'build'
@@ -361,6 +363,8 @@ jobs:
         run: bun run build:web && bunx cap sync android
       - name: Build the nightly APK
         working-directory: app/android
+        env:
+          OVIS_NIGHTLY_VERSION_CODE: ${{ needs.pick.outputs.android_version_code }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew --no-daemon :app:assembleNightly
@@ -371,17 +375,66 @@ jobs:
           day=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d "$SHA")
           name="Ovis-android-nightly-$day-${SHA:0:9}.apk"
           mkdir -p "$RUNNER_TEMP/android"
-          cp app/android/app/build/outputs/apk/nightly/app-nightly.apk "$RUNNER_TEMP/android/$name"
-          cd "$RUNNER_TEMP/android" && sha256sum "$name" > "$name.sha256"
+          cp app/android/app/build/outputs/apk/nightly/app-nightly-unsigned.apk "$RUNNER_TEMP/android/$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ovis-android-nightly-unsigned
+          path: ${{ runner.temp }}/android/Ovis-android-nightly-*.apk
+          if-no-files-found: error
+  # No checkout or repository code on the runner that holds the Nightly key. The Play key is never used.
+  android-sign:
+    needs: [pick, android]
+    if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ovis-android-nightly-unsigned
+          path: ${{ runner.temp }}/android-unsigned
+      - name: Sign and verify the Nightly APK
+        env:
+          NIGHTLY_KEYSTORE: ${{ secrets.ANDROID_NIGHTLY_KEYSTORE_BASE64 }}
+          NIGHTLY_PASSWORD: ${{ secrets.ANDROID_NIGHTLY_KEYSTORE_PASSWORD }}
+          NIGHTLY_VERSION_CODE: ${{ needs.pick.outputs.android_version_code }}
+        run: |
+          set -euo pipefail
+          : "${NIGHTLY_KEYSTORE:?Set ANDROID_NIGHTLY_KEYSTORE_BASE64}"
+          : "${NIGHTLY_PASSWORD:?Set ANDROID_NIGHTLY_KEYSTORE_PASSWORD}"
+          umask 077
+          signing=$(mktemp -d "$RUNNER_TEMP/nightly-signing.XXXXXX")
+          trap 'rm -rf "$signing"' EXIT
+          printf '%s' "$NIGHTLY_KEYSTORE" | base64 --decode > "$signing/nightly.p12"
+          unset NIGHTLY_KEYSTORE
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          cd "$RUNNER_TEMP/android-unsigned"
+          shopt -s nullglob
+          apks=(Ovis-android-nightly-*.apk)
+          test "${#apks[@]}" = 1
+          badging=$("$tools/aapt2" dump badging "${apks[0]}")
+          if [[ "$badging" != "package: name='sh.ovis.app.nightly' versionCode='$NIGHTLY_VERSION_CODE' "* ]]; then
+            echo "::error::The unsigned APK has an unexpected package name or version code." >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/android"
+          "$tools/zipalign" -P 16 4 "${apks[0]}" "$signing/aligned.apk"
+          "$tools/apksigner" sign --ks "$signing/nightly.p12" --ks-type PKCS12 --ks-key-alias nightly \
+            --ks-pass env:NIGHTLY_PASSWORD --key-pass env:NIGHTLY_PASSWORD \
+            --out "$RUNNER_TEMP/android/${apks[0]}" "$signing/aligned.apk"
+          cd "$RUNNER_TEMP/android"
+          "$tools/apksigner" verify "${apks[0]}"
+          sha256sum "${apks[0]}" > "${apks[0]}.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ovis-android-nightly
           path: ${{ runner.temp }}/android/Ovis-android-nightly-*
           if-no-files-found: error
-  # the write token runs no repository code: it only uploads what android made, and the APK of the run before goes.
+  # The write token runs no repository code. This job only uploads the signed APK and removes old assets.
   # A rerun of an older run never replaces a newer commit's APK.
   android-publish:
-    needs: [pick, android]
+    needs: [pick, android-sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -410,8 +463,8 @@ jobs:
             "- Built by: $RUN" \
             "" \
             "It installs beside the store app as **Ovis Nightly** (\`sh.ovis.app.nightly\`) and does not update itself." \
-            "Each build is signed with its run's own throwaway debug key, so uninstall the previous nightly before" \
-            "installing a newer one: Android refuses an update signed with another key.")
+            "New Nightly builds use the same Nightly-only signing key; install them over the previous signed Nightly to keep your data." \
+            "If you still have an older debug-signed Nightly, uninstall that Nightly once before switching. Leave the store app installed.")
           if ! gh release view android-nightly >/dev/null 2>&1; then
             gh release create android-nightly --prerelease --latest=false --target "$SHA" --title "Android nightly" --notes "$notes"
           fi
