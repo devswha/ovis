@@ -436,16 +436,18 @@ function createWindow(): void {
   window.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) loadingTo = null; });
   // a page whose renderer died (out of memory, a crash) would leave the window black until the app restarts
   // (the address it was on its way to, when it died while opening one: a plain reload is of the last page it finished)
+  // A load waiting acts on this window only, never on one made after it closed
+  const own = window;
   const gone = rendererGone(() => {
-    if (quitting || !window) return;
+    if (quitting || own.isDestroyed() || window !== own) return;
     const to = loadingTo;
-    if (to === null) window.webContents.reload();
-    else void window.loadURL(to).catch((error: unknown) => console.error(`Opening ${to} failed: ${message(error)}`));
+    if (to === null) own.webContents.reload();
+    else void own.loadURL(to).catch((error: unknown) => console.error(`Opening ${to} failed: ${message(error)}`));
   });
   window.webContents.on("render-process-gone", (_event, details) => {
     if (quitting) return;
     const wait = gone.gone(details);
-    if (wait !== null) updateLog(`The window's page stopped (${details.reason}, exit code ${details.exitCode}): it loads again${wait > 0 ? ` in ${Math.ceil(wait / 1000)} s` : ""}.`);
+    updateLog(`The window's page stopped (${details.reason}, exit code ${details.exitCode}): ${wait === null ? "a load of it already waits" : `it loads again${wait > 0 ? ` in ${Math.ceil(wait / 1000)} s` : ""}`}.`);
   });
   void window.loadFile(connectPage);
 }
