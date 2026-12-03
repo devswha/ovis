@@ -12,6 +12,13 @@ import type { PaneView } from "./actions.ts";
 import type { Translate } from "./i18n.ts";
 import { storedSelection, storeSelection } from "./useSplitView.ts";
 import { pcHeld, usePcNewness } from "./relay/newPcHere.ts";
+import { usePageVisible } from "./visibility.ts";
+
+/**
+ * How long, once the page shows, a PC the desktop window opened may stay out of the roster before its place is given
+ * up: the window opens it again by itself (lib/account/desktopPcs.ts: its check, then the open, each well within this).
+ */
+export const WINDOW_PC_BACK_MS = 20_000;
 
 type SelectionHint = { machine: string; pane: string; workspace: string } | null;
 /** `keepNote`: a selection the user did not make (a link, a tapped notification, a pane moved, the selection restored on load) leaves the header's note to the landings (the service worker names a tapped pane twice, before and after focus, and the second must not take the first's note away) */
@@ -378,14 +385,29 @@ export function useMachineGone({ machines, pendingLink, pendingFile, pendingCrea
   rosterTick: number;
   linkTick: number;
 }) {
+  const shown = usePageVisible();
+  // the PCs the desktop window opened here, and when the one shown must be back by (once the page shows)
+  const windowPcs = useRef(new Set<string>());
+  const backBy = useRef<number | null>(null);
+  const [giveUp, setGiveUp] = useState(0);
   useEffect(() => {
+    for (const machine of machines) if (machine.own_window_drives) windowPcs.current.add(machine.id);
     const linked = pendingLink.current;
     const machineId = linked ? linked.machine : selectedMachineRef.current;
     const since = linked ? linkSince.current : selectionSince.current;
-    if (!machineGone(machines, rosterSeq.current, since, machineId)) return;
+    if (!machineGone(machines, rosterSeq.current, since, machineId)) { backBy.current = null; return; }
+    // The window's PCs leave after it has been away a while (desktopPcs.ts AWAY_KEEP_MS) and come back under the same
+    // id once it shows again: the pane shown there stays selected for that, rather than moving to this PC.
+    if (!linked && windowPcs.current.has(machineId)) {
+      if (!shown) { backBy.current = null; return; }
+      backBy.current ??= Date.now() + WINDOW_PC_BACK_MS;
+      const timer = setTimeout(() => { windowPcs.current.delete(machineId); setGiveUp((count) => count + 1); }, backBy.current - Date.now());
+      return () => clearTimeout(timer);
+    }
+    backBy.current = null;
     pendingLink.current = null; pendingFile.current = null; pendingCreate.current = null;
     setLinkLanded(true);
     selectTargetRef.current("local", null, undefined, true);
     setHeaderNote("machine-missing");
-  }, [machines, rosterTick, linkTick]);
+  }, [machines, rosterTick, linkTick, shown, giveUp]);
 }

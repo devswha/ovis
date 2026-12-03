@@ -7,7 +7,7 @@ import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { ShellPcs } from "../../components/ShellPcs.tsx";
 import { openPage } from "../page.fixture.ts";
 import { SettingsProvider } from "../settings.ts";
-import { readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
+import { AWAY_KEEP_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { AccountService } from "./service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "./signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
@@ -136,10 +136,18 @@ function signs(lines: (tell: (line: object) => void) => void): Response {
 
 const answered = { kind: "answered", route: "relay", rttMs: 1 } as const;
 
-it("closes the signs stream while the window is hidden and re-offers its PC when shown", async () => {
+it("keeps the signs stream through a short trip to another app, closes it once hidden for AWAY_KEEP_MS, and re-offers its PC when shown", async () => {
   const streams: AbortSignal[] = [];
   const offeredOn: number[] = [];
   let hidden = false;
+  // the return window's timers, run by the test; every other timer runs as it would
+  const away: (() => void)[] = [];
+  const original = globalThis.setTimeout;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== AWAY_KEEP_MS) return original(callback, ms, ...rest);
+    away.push(callback);
+    return original(() => {}, 0);
+  }) as typeof setTimeout);
   await withDesktopLink((path, init) => {
     if (path === `${relayApi}/signs` && init?.signal) {
       streams.push(init.signal);
@@ -160,12 +168,19 @@ it("closes the signs stream while the window is hidden and re-offers its PC when
     });
     await act(async () => { checked.resolve(answered); });
     expect(offeredOn).toEqual([1]);
+    // another app over the window, then back: the PCs never closed, so nothing is offered again
     await show(false);
+    await show(true);
+    expect(streams.map((signal) => signal.aborted)).toEqual([false]);
+    expect(offeredOn).toEqual([1]);
+    // hidden for the whole return window: the stream goes, and the PCs with it (the server's 15 s later)
+    await show(false);
+    await act(async () => { away.at(-1)?.(); });
     expect(streams.map((signal) => signal.aborted)).toEqual([true]);
     await show(true);
     expect(streams.map((signal) => signal.aborted)).toEqual([true, false]);
     expect(offeredOn).toEqual([1, 2]);
-  });
+  }).finally(() => timers.mockRestore());
 });
 
 it("opens an answered PC on the window's server, and opens it again after the signs stream reconnects", async () => {
