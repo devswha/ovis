@@ -16,7 +16,8 @@ it("keeps a fresh device on upstream's default after its first connection", asyn
   try {
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.length).toBe(0);
-    const receipt: typeof import("../../lib/receiptResume.ts") = await import(`../../lib/receiptResume.ts?fork-image-chips`);
+    const entry = "../../lib/receiptResume.ts";
+    const receipt: typeof import("../../lib/receiptResume.ts") = await import(`${entry}?fork-image-chips`);
     expect(receipt.receiptResumeId()).toBe(page.window.localStorage.getItem(receipt.RECEIPT_RESUME_STORAGE_KEY)!);
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.getItem("ovis:fork-settings")).toBeNull();
