@@ -544,7 +544,7 @@ export class AgentToolHub {
       // another PC's run opens here with its own PC's card, which shows no schema
       if (args.json_schema !== undefined && run.harness === PEER_RUN) return refuse("unsupported", "A json_schema is for children on the caller's own PC.");
       if (!isRefusal(driver) && args.json_schema !== undefined) {
-        const problem = schemaProblem(args.json_schema) ?? (this.structuredOn(String(args.harness), driver).strict ? strictProblem(args.json_schema) : null);
+        const problem = schemaProblem(args.json_schema) ?? (this.structuredOn(kind, driver, resume).strict ? strictProblem(args.json_schema) : null);
         if (problem) return refuse("bad_request", `json_schema at ${problem.path} needs ${problem.needs}.`);
       }
       if (!isRefusal(driver) && driver.wire === "acp" && args.place !== undefined && !(isRecord(args.place) && args.place.in === "parent")) {
@@ -941,8 +941,8 @@ export class AgentToolHub {
    * How a harness answers a json_schema here (FAP structured_output): Codex on its own server holds its final message to
    * the schema (native, strict); any other is asked for it in the prompt and its last JSON block is checked (prompted).
    */
-  structuredOn(kind: string, driver: SessionDriver): { mode: "native" | "prompted"; strict: boolean } {
-    const native = driver === this.terminal && terminalWire(kind)?.launch.via === "codex-server" && this.options.servers?.codex !== undefined;
+  structuredOn(kind: string, driver: SessionDriver, resume = false): { mode: "native" | "prompted"; strict: boolean } {
+    const native = !resume && driver === this.terminal && terminalWire(kind)?.launch.via === "codex-server" && this.options.servers?.codex !== undefined;
     return native ? { mode: "native", strict: true } : { mode: "prompted", strict: false };
   }
   /** A send to a thread with a schema: a terminal child carries it itself (its server, or its typed prompt); any other has it asked for in the prompt. */
@@ -994,7 +994,7 @@ export class AgentToolHub {
       epoch: () => this.events.epoch,
       wire: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : driver.wire; },
       content: harness => this.harnessContent(harness),
-      structured: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : this.structuredOn(harness, driver); },
+      structured: (harness, wire, resume) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : this.structuredOn(harness, driver, resume); },
       childrenOf: harness => mine().filter(row => row.harness === harness && !row.remote && !row.held).map(row => row.terminal).reverse(),
       sessions: args => {
         const harness = String(args.harness);

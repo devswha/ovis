@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,9 @@ import { AgentDetector } from "../agent-catalog-detect.ts";
 import { lineCall } from "../line-call.ts";
 import { LineStream } from "./connections.ts";
 import { handleSessionResumeRequest } from "../session-history-routes.ts";
+import { handleWorkspaceRequest } from "../workspace-routes.ts";
+import * as herdr from "../herdr/client.ts";
+import { useAgentToolHub } from "./launch.ts";
 import type { FapCore } from "./drivers/core.ts";
 import type { ModelControl } from "./drivers/driver.ts";
 import { callProblem, faceCall, faceEvents, type FacePort, watchCommand } from "./fap-face.ts";
@@ -96,10 +99,11 @@ beforeEach(() => {
   terminals.set("t5", { address: "t5", labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
   const acp = new AcpChildren(join(dir, "acp"));
   acp.versionOutput = async executable => executable === "/bin/claude" ? "2.1.330 (Claude Code)" : "omo 5.1.86 (engine: senpi 2026.11.23)";
-  const which = (binary: string) => ["omo", "claude"].includes(binary) ? `/bin/${binary}` : null;
+  const which = (binary: string) => ["omo", "claude", "codex"].includes(binary) ? `/bin/${binary}` : null;
   const detector = new AgentDetector({ locate: async binary => which(binary), home: dir,
     run: async () => ({ stdout: "5.1.86", stderr: "", exitCode: 0, timedOut: false }) });
   const make = makeHub = () => new AgentToolHub({ dir, setting: () => setting, acp, core, which, detector, resolve: () => null, now: () => now,
+    servers: { codex: { launch: () => null, rebind: () => {}, forget: () => {}, serving: () => false, lastEnd: () => null, startTurn: async () => "unsent" } },
     conversation: async () => [], modelControl: async pane => pane === "t5" ? control : null, resumePanes: async () => resumePanes });
   const seed = make();
   const key = seed.runs.reserve();
@@ -344,6 +348,54 @@ describe("the calls", () => {
     expect(sent).toEqual(["Continue this session"]);
     expect(await face("thread_create", resume)).toMatchObject(busy);
     expect(await face("sessions", { harness: "claude" })).toMatchObject({ kind: "ok", sessions: [] });
+  });
+  it("serializes a person's Earlier sessions launch against another tab and removes the caller's resume grant", async () => {
+    setting = { ...setting, harnesses: ["codex"] };
+    const session = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d78";
+    const child = await face("thread_create", { harness: "codex", wire: "terminal", cwd: dir });
+    expect(child).toMatchObject({ kind: "ok" });
+    resumePanes = [reported(child.thread.thread, "codex", session)];
+    expect(await face("thread_close", { thread: child.thread.thread })).toMatchObject({ kind: "ok", closed: true });
+    resumePanes = [];
+    expect(await face("sessions", { harness: "codex" })).toMatchObject({ sessions: [{ session }] });
+
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const tab = spyOn(herdr, "tabCreate").mockResolvedValue({ tab: { workspace_id: "w1" }, root_pane: { pane_id: "person" } } as never);
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({ agents: [], panes: [] } as never);
+    let launched = 0;
+    const start = spyOn(herdr, "agentStart").mockImplementation(async () => {
+      if (++launched === 1) { started.resolve(); await release.promise; }
+      return {};
+    });
+    useAgentToolHub(hub);
+    const create = () => {
+      const request = new Request("http://localhost/api/tab/create", { method: "POST", body: JSON.stringify({ workspace_id: "w1", agent: { kind: "codex", args: ["resume", session] } }) });
+      return handleWorkspaceRequest(request, new URL(request.url), "/api/tab/create", { timeout: () => {} }, () => {},
+        { ask: () => { throw new Error("No first message"); }, queue: async () => { throw new Error("No first message"); } }, () => ({ order_epoch: "e", moved_seq: 1 }));
+    };
+    const human = create();
+    try {
+      await started.promise;
+      const duplicate = await create();
+      release.resolve();
+      expect(await (await human)?.json()).toMatchObject({ agent_started: true });
+      const adopted = await face("thread_create", { harness: "codex", session });
+      expect({ launched, duplicate: await duplicate?.json(), adopted }).toMatchObject({
+        launched: 1, duplicate: { error: { code: "resume_in_progress" } }, adopted: { error: { code: "scope_denied", details: { ovis_code: "not_owner" } } },
+      });
+    } finally { release.resolve(); await human; useAgentToolHub(null); start.mockRestore(); snapshot.mockRestore(); tab.mockRestore(); }
+  });
+  it("uses a prompted scalar schema when resuming Codex even with an app server configured", async () => {
+    setting = { ...setting, harnesses: ["codex"] };
+    const session = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d79";
+    const child = await face("thread_create", { harness: "codex", wire: "terminal", cwd: dir });
+    expect(child).toMatchObject({ kind: "ok" });
+    resumePanes = [reported(child.thread.thread, "codex", session)];
+    expect(await face("thread_close", { thread: child.thread.thread })).toMatchObject({ kind: "ok", closed: true });
+    resumePanes = [];
+    expect(await face("thread_create", { harness: "codex", session, json_schema: { type: "string" }, prompt: "Say hello" })).toMatchObject({ kind: "ok", prompt: { delivery: "new_turn" } });
+    expect(sent.at(-1)).toContain('{"type":"string"}');
   });
   it("hands a child back as it was when what a person sent never reached it, and never one a person held before", async () => {
     const fork = () => face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, prompt: "start", fork_from: "t5" });

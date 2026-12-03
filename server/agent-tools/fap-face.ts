@@ -43,7 +43,7 @@ export interface FacePort {
   /** the wire a new child of this harness would open on here (`wire` names one), or null */
   wire?(harness: string, wire: unknown): string | null;
   /** how a harness would answer a json_schema on the wire a create names (FAP structured_output), or null where it cannot open */
-  structured?(harness: string, wire: unknown): { mode: "native" | "prompted"; strict: boolean } | null;
+  structured?(harness: string, wire: unknown, resume?: boolean): { mode: "native" | "prompted"; strict: boolean } | null;
   content?(harness: string): readonly string[];
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
@@ -235,7 +235,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (isFailure(forkFrom)) return forkFrom;
       // a schema Ovis cannot hold, or one an agent that enforces it strictly cannot take, is refused as it is: never rewritten
       if (params.json_schema !== undefined) {
-        const strict = !resume && port.structured?.(String(params.harness), wire)?.strict === true;
+        const strict = port.structured?.(String(params.harness), wire, resume !== null)?.strict === true;
         const problem = schemaProblem(params.json_schema) ?? (strict ? strictProblem(params.json_schema) : null);
         if (problem) return fail("invalid_arguments", `json_schema at ${problem.path} needs ${problem.needs}.`, "Change the schema as the details say, then create the thread again.", { path: problem.path, needs: problem.needs });
       }
