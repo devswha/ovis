@@ -542,14 +542,15 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   // the + of another PC not connected yet unfolds it, which connects it, and opens New workspace once it is
   const [newOnceOnline, setNewOnceOnline] = useState(false);
   const onNew = props.onNew;
-  useEffect(() => { if (folded) setNewOnceOnline(false); }, [folded]);
+  useEffect(() => { if (collapsed) setNewOnceOnline(false); }, [collapsed]);
   useEffect(() => {
     if (!newOnceOnline || !online) return;
     setNewOnceOnline(false);
     onNew(machine.id);
   }, [newOnceOnline, online, onNew, machine.id]);
   const newHere = canCreate ? () => props.onNew(machine.id)
-    : otherPc && !props.watching ? () => { if (folded) toggle(); setNewOnceOnline(true); } : undefined;
+    // the PC's own fold, not a filter's view of it: that is what connects it
+    : otherPc && !props.watching ? () => { if (collapsed) toggleCollapsed(); setNewOnceOnline(true); } : undefined;
   const createTitle = props.watching ? `${t("New workspace")} · ${t("View only")}` : t("New workspace");
   const renameField = renaming ? <input
           className="input machine-rename-input"

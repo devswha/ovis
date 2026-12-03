@@ -237,7 +237,6 @@ export class OtherPcs {
     const serverId = otherPcServer(machineId)!;
     const connection: Connection = { abort: new AbortController(), transport: null, stopEvents: null, self: null, live: false, fresh: false, cancelClose: null };
     this.connections.set(machineId, connection);
-    const check = this.candidates.find((candidate) => candidate.server_id === serverId)?.check;
     const failed = (error: unknown, fatal: boolean): void => {
       if (this.connections.get(machineId) !== connection) return;
       this.close(machineId);
@@ -251,8 +250,8 @@ export class OtherPcs {
       }
       this.retries.delete(machineId);
       console.warn("Ovis: another PC could not be opened in the sidebar", error instanceof Error ? error.name : error);
-      // its link row comes back, which opens its own page; a newer check that answers offers the tree again
-      this.failed.set(serverId, check);
+      // its link row comes back, which opens its own page; a check newer than the one current now offers the tree again
+      this.failed.set(serverId, this.candidates.find((candidate) => candidate.server_id === serverId)?.check);
       this.reconcile();
     };
     this.deps.open(serverId, connection.abort.signal, () => failed(new Error("turned away"), true)).then((transport) => {

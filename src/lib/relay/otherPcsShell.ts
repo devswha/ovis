@@ -27,8 +27,11 @@ export function shellOtherPcs({ label, directSocket, directTailnet }: { label: s
     },
     events: (machineId, transport, events) => {
       let self: Machine | undefined;
+      // rosters taken so far: a full read begun before the latest one is older than it, and is dropped
+      let taken = 0;
       const socket = new HerdrSocket(`${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws?machine_id=${encodeURIComponent(machineId)}&surface=${currentSurface()}`);
       const machines = (list: readonly Machine[]): void => {
+        taken += 1;
         self = list.find((machine) => machine.id === "local") ?? self;
         events.machines(list);
       };
@@ -41,8 +44,10 @@ export function shellOtherPcs({ label, directSocket, directTailnet }: { label: s
         previous: (id) => (id === "local" ? self : undefined),
         // a pushed roster this page could not read in full: that PC's own full read takes its place
         unreadable: () => {
+          const begun = taken;
           void transport.fetch("/api/machines").then(async (response) => {
-            if (response.ok) machines(((await response.json()) as { machines: Machine[] }).machines);
+            const read = response.ok ? ((await response.json()) as { machines: Machine[] }).machines : null;
+            if (read !== null && taken === begun) machines(read);
           }).catch(() => undefined);
         },
       }, (callbacks) => keepEventStream("/api/machines/events?compact_agents=1", callbacks, (url) => transport.openEventSource(url)));
