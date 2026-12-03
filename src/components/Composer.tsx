@@ -433,8 +433,9 @@ export function Composer({
     cardNote.current = { note: result, card: askedOf.id };
     return true;
   };
+  // as it is now: its refusal is in the language the page shows now
+  useEffect(() => { openCard.current = card; });
   useEffect(() => {
-    openCard.current = card;
     const kept = cardNote.current;
     if (kept === null || kept.card === card?.id) return;
     cardNote.current = null;
