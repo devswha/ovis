@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { MACHINE_ORDER_MAX, machineOrderDropped, machineOrderMoved, orderMachines, parseMachineOrder } from "./machineOrder.ts";
+import { MACHINE_ORDER_KEY, MACHINE_ORDER_MAX, machineOrderDropped, machineOrderKey, machineOrderMoved, orderMachines, parseMachineOrder } from "./machineOrder.ts";
 
 const pcs = (...ids: string[]) => ids.map((id) => ({ id }));
 const ids = (machines: { id: string }[]) => machines.map((machine) => machine.id);
@@ -57,5 +57,17 @@ describe("dropping a PC on another", () => {
     expect(machineOrderDropped(pcs("a", "b"), [], "a", "a", "after")).toBeNull();
     expect(machineOrderDropped(pcs("a", "b"), [], "a", "b", "before")).toBeNull();
     expect(machineOrderDropped(pcs("a", "b"), [], "gone", "b", "after")).toBeNull();
+  });
+
+  it("keeps the place of a PC the order names that is away now", () => {
+    expect(machineOrderDropped(pcs("a", "c", "d"), ["a", "off", "c", "d"], "d", "a", "before")).toEqual(["d", "a", "off", "c"]);
+  });
+});
+
+describe("the key of the order", () => {
+  it("is one of its own on each PC's hosted page, whose ids are that page's own", () => {
+    const page = (server: string) => ({ relayShell: true, pathname: `/s/${server.repeat(32)}/` });
+    expect(machineOrderKey(page("a"))).not.toBe(machineOrderKey(page("b")));
+    expect(machineOrderKey({ relayShell: false, pathname: "/" })).toBe(MACHINE_ORDER_KEY);
   });
 });

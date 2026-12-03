@@ -4,6 +4,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { serverIdOfPath, shellMode } from "./shellMode.ts";
 
 interface HasId { id: string }
 
@@ -13,6 +14,16 @@ interface HasId { id: string }
  * (docs/development.md, Stored-format changes).
  */
 export const MACHINE_ORDER_KEY = "ovis:pc-order";
+
+/**
+ * The key of this page's order. The ids are the page's own (`local` is the PC whose page is open), so a
+ * page hosted for one PC keeps its order apart from another's on the same origin, as a PC's fold does
+ * (MachineHeader.tsx collapsedKey).
+ */
+export function machineOrderKey(page: { relayShell: boolean; pathname: string } = { relayShell: shellMode() === "relay", pathname: window.location.pathname }): string {
+  const server = page.relayShell ? serverIdOfPath(page.pathname) : null;
+  return server === null ? MACHINE_ORDER_KEY : `${MACHINE_ORDER_KEY}:${server}`;
+}
 /**
  * Room for every PC a roster can hold (the account directory takes 100, plus PCs added over SSH):
  * a cut-off order would lose a move past its end. The cap only bounds a damaged stored value.
@@ -33,7 +44,7 @@ let unsaved: string[] | null = null;
 export function readMachineOrder(): string[] {
   if (unsaved !== null) return unsaved;
   let raw: string | null = null;
-  try { raw = window.localStorage.getItem(MACHINE_ORDER_KEY); } catch {}
+  try { raw = window.localStorage.getItem(machineOrderKey()); } catch {}
   if (raw !== cache.raw) cache = { raw, ids: parseMachineOrder(raw) };
   return cache.ids;
 }
@@ -41,7 +52,7 @@ export function readMachineOrder(): string[] {
 export function setMachineOrder(ids: readonly string[]): void {
   const kept = [...new Set(ids)].slice(0, MACHINE_ORDER_MAX);
   try {
-    window.localStorage.setItem(MACHINE_ORDER_KEY, JSON.stringify(kept));
+    window.localStorage.setItem(machineOrderKey(), JSON.stringify(kept));
     unsaved = null;
   } catch {
     // a full or blocked storage keeps the order for this page until it is reloaded
@@ -53,7 +64,7 @@ export function setMachineOrder(ids: readonly string[]): void {
 export function subscribeMachineOrder(listener: () => void): () => void {
   listeners.add(listener);
   const onStorage = (event: StorageEvent): void => {
-    if (event.key !== MACHINE_ORDER_KEY && event.key !== null) return;
+    if (event.key !== machineOrderKey() && event.key !== null) return;
     unsaved = null;
     listener();
   };
@@ -90,11 +101,16 @@ export function machineOrderMoved(roster: readonly HasId[], order: readonly stri
   return machineOrderDropped(roster, order, id, neighbour, direction === 1 ? "after" : "before");
 }
 
-/** The whole roster's order with one PC placed before or after another; null when nothing moves. */
+/**
+ * The whole order with one PC placed before or after another; null when nothing moves. A PC the order
+ * names that is not in the roster now (an account PC that is off) keeps its place in it.
+ */
 export function machineOrderDropped(roster: readonly HasId[], order: readonly string[], id: string, target: string, side: "before" | "after"): string[] | null {
   if (id === target) return null;
-  const all = orderMachines(roster, order).map((machine) => machine.id);
-  if (!all.includes(id) || !all.includes(target)) return null;
+  const present = orderMachines(roster, order).map((machine) => machine.id);
+  if (!present.includes(id) || !present.includes(target)) return null;
+  const named = new Set(order);
+  const all = [...new Set(order), ...present.filter((other) => !named.has(other))];
   const rest = all.filter((other) => other !== id);
   const at = rest.indexOf(target) + (side === "after" ? 1 : 0);
   const next = [...rest.slice(0, at), id, ...rest.slice(at)];
