@@ -5,7 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
 import type { AppActions } from "../lib/actions.ts";
-import { currentPaneMutes, setPaneMutes } from "../lib/paneMutes.ts";
+import { currentPaneMutes, paneMuteKey, setPaneMutes } from "../lib/paneMutes.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { currentSidebarPins, setSidebarPins, sidebarPinKey } from "../lib/sidebarPins.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
@@ -59,7 +59,7 @@ describe("an agent row's own items under its workspace (#4250)", () => {
     fetched.mockRestore();
     await page.close();
     setSidebarPins(pinsBefore);
-    if (mutesBefore !== null) setPaneMutes(mutesBefore);
+    setPaneMutes(mutesBefore);
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
@@ -77,6 +77,47 @@ describe("an agent row's own items under its workspace (#4250)", () => {
   const items = () => [...page.window.document.body.querySelectorAll("[data-item]")] as unknown as HTMLButtonElement[];
   const item = (id: string) => items().find((node) => node.getAttribute("data-item") === id)!;
   const ids = () => items().map((node) => node.getAttribute("data-item"));
+
+  it.each([
+    [false, false, false], [false, true, false], [true, false, false], [true, true, true],
+  ])("shows or hides the Agents list with tree=%s and hide=%s, in both section orders", async (tree, hide, hidden) => {
+    page.window.localStorage.setItem("ovis:sidebar-agent-tree", JSON.stringify(tree));
+    page.window.localStorage.setItem("ovis:sidebar-hide-agents-list", JSON.stringify(hide));
+    for (const grouped of [false, true]) {
+      page.window.localStorage.setItem("ovis:agent-groups", JSON.stringify(grouped));
+      await mount();
+      expect(page.container.querySelector(".agents-sidebar") === null).toBe(hidden);
+      expect(page.container.querySelector(".sidebar-split") === null).toBe(hidden);
+      expect(page.one(".sidebar-shell").classList.contains("is-agents-list-hidden")).toBe(hidden);
+      expect(page.one(".sidebar-shell").classList.contains("is-agents-first")).toBe(grouped);
+      expect(page.container.querySelector(".pcs-sidebar")).not.toBeNull();
+      await page.render(null);
+    }
+  });
+
+  it("keeps pin, mute and groups in a workspace agent's menu when the separate list is hidden", async () => {
+    page.window.localStorage.setItem("ovis:sidebar-hide-agents-list", "true");
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentNamedGroups: true, agentGroupNames: ["Work"] }));
+    setPaneMutes([]);
+    await mount();
+    expect(page.container.querySelector(".agents-sidebar")).toBeNull();
+    await openMenu("api:claude");
+    expect(ids()).toContain("mute");
+    expect(ids()).toContain("group:Work");
+    await act(async () => item("pin").click());
+    expect(currentSidebarPins()).toContain(sidebarPinKey("local", "api:claude"));
+    await openMenu("api:claude");
+    expect(ids()).toContain("unpin");
+    await act(async () => item("unpin").click());
+    expect(currentSidebarPins()).not.toContain(sidebarPinKey("local", "api:claude"));
+    await openMenu("api:claude");
+    await act(async () => item("mute").click());
+    await openMenu("api:claude");
+    expect(currentPaneMutes()).toContain(paneMuteKey("local", "api:claude"));
+    await act(async () => item("group:Work").click());
+    await openMenu("api:claude");
+    expect(ids()).toContain("ungroup");
+  });
 
   it("leads with the agent's own items, which change the state the Agents list shows", async () => {
     await mount();
