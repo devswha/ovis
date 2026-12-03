@@ -825,7 +825,6 @@ function TailscaleStep({ step, platform, onAccess }: { step: NonNullable<LocalWa
   );
 }
 
-
 /**
  * The move a PC whose account no longer exists makes by itself, into the account its own window is signed in to: the
  * rule and the move are moveFromGoneAccount's, which the window's own look runs too (useOwnWindowPrompts.ts). Null
