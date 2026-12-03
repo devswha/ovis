@@ -84,6 +84,16 @@ describe.skipIf(process.platform === "win32")("an installed binary's updates", (
     expect(readlinkSync(join(home, "bin"))).toBe(before);
   });
 
+  it("keeps the release a rollback would run while an update is on trial", async () => {
+    const { home, releases, key, running } = await installed();
+    const previous = join(home, "releases", "1.2.2-aa");
+    mkdirSync(previous);
+    const onTrial = binaryUpdates({ home, running, rollback: previous, releases: `file://${releases}`, publicKey: key.publicKey, listTags: async () => "" });
+    release(releases, "1.2.4", key.privateKeyPem, client(commit(2)));
+    await onTrial.stage("1.2.4", commit(2), signal);
+    expect(existsSync(previous)).toBe(true);
+  });
+
   it("refuses, and removes, a download whose client was not built from the commit its tag names", async () => {
     const { updates, releases, key, home } = await installed();
     release(releases, "1.2.4", key.privateKeyPem, client(commit(7)));

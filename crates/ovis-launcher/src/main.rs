@@ -195,6 +195,7 @@ fn write_private(path: &Path, contents: &str) -> io::Result<()> {
 
 /// What says which release runs, as it was at some moment: current.json's text (none: the checkout runs), or for an
 /// installed binary the release its link named. An update puts it back when it is taken back.
+#[derive(Clone)]
 enum Record {
     Current(Option<String>),
     Link(Option<PathBuf>),
@@ -387,6 +388,11 @@ impl Launcher {
         match &self.notice {
             Some(notice) => command.env("OVIS_UPDATE_NOTICE", notice),
             None => command.env_remove("OVIS_UPDATE_NOTICE"),
+        };
+        // an installed binary's server keeps the release a rollback would run when it downloads another (server/binary-updates.ts)
+        match self.trial.as_ref().filter(|_| self.plan.binary.is_some()) {
+            Some(trial) => command.env("OVIS_ROLLBACK_RELEASE", &trial.previous.directory),
+            None => command.env_remove("OVIS_ROLLBACK_RELEASE"),
         };
         platform::no_window(&mut command);
         let child = command.spawn().map_err(|error| format!("the server did not start: {error}"))?;
@@ -676,10 +682,18 @@ impl Launcher {
         // an update replaces another still on trial: what is taken back from now on is the release that runs now, and the
         // earlier trial goes on if this update does not start
         let earlier = self.trial.take();
-        let before = self.record_now();
+        let found = self.record_now();
+        // what a rollback puts back names the release that runs now: an installer may have pointed the link elsewhere
+        // since it started, at the very release this update runs
+        let before = match &self.plan.binary {
+            Some(binary) => Record::Link(Some(binary.target(&self.active.directory))),
+            None => found.clone(),
+        };
+        // on trial from its first start: every server started meanwhile is told the release a rollback runs
+        self.trial = Some(Trial { previous: self.active.clone(), before, since: Instant::now(), stops: 0 });
         // an update that is not recorded is not taken: the next start would run the previous release, and the new
         // server's updater would remove the one it runs (the supervisor rolled back when its commit failed)
-        let outcome = self.launch(&next).and_then(|mut started| match self.record(&next, &record, &before) {
+        let outcome = self.launch(&next).and_then(|mut started| match self.record(&next, &record, &found) {
             Ok(()) => Ok(started),
             Err(error) => {
                 self.stop(&mut started);
@@ -700,8 +714,7 @@ impl Launcher {
             Ok(mut started) => {
                 let _ = fs::remove_file(self.plan.state_dir.join("failed.json"));
                 accept(&mut started, &next);
-                let previous = std::mem::replace(&mut self.active, next);
-                self.trial = Some(Trial { previous, before, since: Instant::now(), stops: 0 });
+                self.active = next;
                 // the release before it crashed on its own account: the update's stops alone decide its trial
                 self.crashes.clear();
                 started

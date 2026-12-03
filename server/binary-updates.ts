@@ -47,6 +47,8 @@ export interface BinaryUpdateOptions {
   home: string;
   /** the folder of the release that runs (server/entries.ts ROOT, its real path) */
   running: string;
+  /** the release the launcher would go back to while an update is on trial (OVIS_ROLLBACK_RELEASE): kept by a download */
+  rollback?: string;
   remote?: string;
   releases?: string;
   /** a test's own key; a server passes none, so only RELEASE_PUBLIC_KEY is trusted */
@@ -85,7 +87,7 @@ export function binaryUpdates(options: BinaryUpdateOptions): BinaryUpdates {
     async stage(version, revision, signal) {
       const { installServer } = await import("../scripts/server-install.ts");
       const result = await installServer({ home, version, releases: options.releases, publicKey: options.publicKey, repairKeeper: false,
-        fetchFile: fetchWith(signal), stage: { keep: [basename(running)] } });
+        fetchFile: fetchWith(signal), stage: { keep: [basename(running), ...(options.rollback ? [basename(options.rollback)] : [])] } });
       // the manifest names the binaries' sources, not their commit: the client built with them does
       if (stampedRevision(result.release) !== revision) {
         if (result.installed) rmSync(result.release, { recursive: true, force: true });
@@ -103,5 +105,5 @@ export function binaryUpdates(options: BinaryUpdateOptions): BinaryUpdates {
 export function installedBinaryUpdates(env: Record<string, string | undefined>, compiled = COMPILED, platform: NodeJS.Platform = process.platform, root = ROOT): BinaryUpdates | undefined {
   if (!compiled || platform === "win32" || !(Number(env["OVIS_LAUNCHER_PROTOCOL"]) >= BINARY_LAUNCHER_PROTOCOL)) return undefined;
   const home = installedHome(root);
-  return home === null ? undefined : binaryUpdates({ home, running: realpathSync(root) });
+  return home === null ? undefined : binaryUpdates({ home, running: realpathSync(root), rollback: env["OVIS_ROLLBACK_RELEASE"] || undefined });
 }

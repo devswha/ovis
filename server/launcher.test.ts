@@ -9,7 +9,7 @@ const LAUNCHER = process.env["OVIS_LAUNCHER_BIN"] || (existsSync(launcherPaths()
 const LIMIT_MS = 20_000;
 const REVISION = "a".repeat(40);
 
-type Seen = { what: string; boot?: string; pid?: number; cwd?: string; notice?: string | null };
+type Seen = { what: string; boot?: string; pid?: number; cwd?: string; notice?: string | null; rollback?: string | null };
 
 // A server as the launcher sees one: it talks through the real channel (server/launcher-channel.ts), answers
 // /api/health with its boot id, and logs what happens to it. One that finds `fail-once` (removed) or `fail-always`
@@ -19,7 +19,7 @@ const SERVER = `
 import ${JSON.stringify(join(import.meta.dir, "launcher-channel.ts"))};
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 const boot = process.env.OVIS_BOOT_ID;
-const say = (what) => appendFileSync(process.env.TEST_EVENTS, JSON.stringify({ what, boot, pid: process.pid, cwd: process.cwd(), notice: process.env.OVIS_UPDATE_NOTICE ?? null }) + "\\n");
+const say = (what) => appendFileSync(process.env.TEST_EVENTS, JSON.stringify({ what, boot, pid: process.pid, cwd: process.cwd(), notice: process.env.OVIS_UPDATE_NOTICE ?? null, rollback: process.env.OVIS_ROLLBACK_RELEASE ?? null }) + "\\n");
 if (existsSync("fail-once") || existsSync("fail-always")) {
   rmSync("fail-once", { force: true });
   say("start-failed");
@@ -295,6 +295,9 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     const second = await acceptedAfter(run, first.boot!);
     expect(second.cwd).toBe(good);
     expect(readlinkSync(join(home, "bin"))).toBe(join("releases", "b"));
+    // told, while on trial, the release a rollback runs: its downloads keep that one
+    expect(first.rollback).toBeNull();
+    expect(second.rollback).toBe(join(home, "releases", "a"));
     // an installed binary's update is recorded by its link alone
     expect(existsSync(join(run.state, "current.json"))).toBe(false);
     const bad = binaryRelease(home, "c");
@@ -310,6 +313,20 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     await accepted(run, restored.boot);
     await send(run, { type: "activate", release: { directory: stateRelease, revision: REVISION } });
     await until(() => seen(run).find((event) => event.what === "message:activate-refused" && event.boot === restored.boot), "the refusal");
+  }, LIMIT_MS * 4);
+
+  it.skipIf(process.platform === "win32")("points the link back at the release it ran when an update an installer had linked already keeps stopping", async () => {
+    const run = await launch({ binary: true });
+    const home = join(run.dir, "home");
+    const first = await accepted(run);
+    const bad = binaryRelease(home, "c");
+    writeFileSync(join(bad, "crash-soon"), "");
+    // an installer run since the launcher started put c in place: the in-app update to it reuses that folder
+    rmSync(join(home, "bin"));
+    symlinkSync(join("releases", "c"), join(home, "bin"));
+    await send(run, { type: "activate", release: { directory: bad, revision: "c".repeat(40) } });
+    await until(() => seen(run).find((event) => event.what === "start" && event.cwd === first.cwd && event.boot !== first.boot), "the release it ran, started again", LIMIT_MS * 2);
+    expect(readlinkSync(join(home, "bin"))).toBe(join("releases", "a"));
   }, LIMIT_MS * 4);
 
   it.skipIf(process.platform === "win32")("stops at once on SIGTERM while its launch plan is held up", async () => {
