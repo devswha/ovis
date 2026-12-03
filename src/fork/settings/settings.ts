@@ -4,6 +4,7 @@ import { SPEECH_DEFAULT_VOICE, SPEECH_VOICES, type SpeechVoice } from "../../../
 
 import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
 import { RECEIPT_RESUME_STORAGE_KEY } from "../../lib/receiptResume.ts";
+import { predatesImageChipsSetting } from "./imageChips.ts";
 
 /** How the wide app moves between its places: upstream's inbox rail and sidebar row, or the rail in both. */
 export const NAVIGATIONS = ["upstream", "rail"] as const;
@@ -125,11 +126,8 @@ export function loadForkSettings(fallback: ForkSettings): ForkSettings {
       const raw: unknown = JSON.parse(stored);
       return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
     }
-    // A previously connected browser already has a receipt ID, even if it never saved settings.
-    // Record the choice before a new browser connects and generates its own ID.
-    const typedImageChips = fallback.typedImageChips || RECEIPT_RESUME_ID.test(storage.getItem(RECEIPT_RESUME_STORAGE_KEY) ?? "");
-    try { storage.setItem(STORAGE_KEY, JSON.stringify({ typedImageChips })); } catch { /* use the choice for this page */ }
-    return { ...fallback, typedImageChips };
+    const priorConnection = RECEIPT_RESUME_ID.test(storage.getItem(RECEIPT_RESUME_STORAGE_KEY) ?? "") && predatesImageChipsSetting(storage);
+    return { ...fallback, typedImageChips: fallback.typedImageChips || priorConnection };
   } catch { return fallback; }
 }
 

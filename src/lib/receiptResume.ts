@@ -1,4 +1,5 @@
 import { RECEIPT_RESUME_ID } from "../../shared/receipt-resume.ts";
+import { markNewImageChipsDevice } from "../fork/settings/imageChips.ts";
 
 /** Presentation-only correlation; never a credential, lease, or permission to send input. */
 export const RECEIPT_RESUME_STORAGE_KEY = "ovis:pi-receipt-resume";
@@ -19,6 +20,9 @@ export function receiptResumeId(): string {
     if (saved && RECEIPT_RESUME_ID.test(saved)) return memory = saved;
   } catch {}
   memory = newReceiptId();
-  try { localStorage.setItem(RECEIPT_RESUME_STORAGE_KEY, memory); } catch {}
+  try {
+    markNewImageChipsDevice(localStorage);
+    localStorage.setItem(RECEIPT_RESUME_STORAGE_KEY, memory);
+  } catch {}
   return memory;
 }

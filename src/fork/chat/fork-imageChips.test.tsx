@@ -11,14 +11,18 @@ import { loadSettings, SettingsProvider, useSettings, type Settings } from "../.
 
 it("keeps a fresh device on upstream's default after its first connection", async () => {
   const page = openPage();
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: page.window.localStorage });
   try {
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.length).toBe(0);
     const receipt: typeof import("../../lib/receiptResume.ts") = await import(`../../lib/receiptResume.ts?fork-image-chips`);
-    expect(receipt.receiptResumeId()).toBe(page.window.localStorage.getItem("ovis:pi-receipt-resume")!);
+    expect(receipt.receiptResumeId()).toBe(page.window.localStorage.getItem(receipt.RECEIPT_RESUME_STORAGE_KEY)!);
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.getItem("ovis:fork-settings")).toBeNull();
   } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
     await page.close();
   }
 });
