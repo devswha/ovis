@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { coreEnvFix, coreEnvironment, coreStartEnv, envAfterCommand, fixCoreEnvironment, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withShellHook, withTerminalCommand, writeShellHooks } from "./terminal-env.ts";
@@ -59,6 +59,14 @@ it.skipIf(win)("starts zsh in the hook's ZDOTDIR with the person's own passed on
   expect(withShellHook({ ...env, SHELL: "/usr/bin/fish" }, {}, "/s/zsh")).toEqual({ ...env, SHELL: "/usr/bin/fish" });
   // no command named, no hook
   expect(withShellHook({ PATH: "/usr/bin", SHELL: "/bin/zsh" }, {}, "/s/zsh")).toEqual({ PATH: "/usr/bin", SHELL: "/bin/zsh" });
+});
+
+it.skipIf(win)("writes the shell hooks only as the first terminal opens, never at the server's start", async () => {
+  const hooks = join(mkdtempSync(join(dir, "state-")), "shell");
+  const env = terminalEnvFor({ call: async () => ({}) } as never, {}, { PATH: "/usr/bin", SHELL: "/bin/zsh", OVIS_TERMINAL_COMMAND_DIR: "/app/cli" }, async () => null, hooks);
+  expect(existsSync(hooks)).toBe(false);
+  expect(await env()).toMatchObject({ ZDOTDIR: hooks, OVIS_CLI: "/app/cli/ovis" });
+  expect(existsSync(join(hooks, ".zshenv"))).toBe(true);
 });
 
 /** what an interactive login shell prints for `typed` in a terminal of its own (a PTY), started in `env` */

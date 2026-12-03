@@ -232,15 +232,19 @@ export async function fixCoreEnvironment(hc: Pick<HcConnection, "call" | "hello"
 const RESTART_ENVIRONMENT = "restart_environment";
 
 /**
- * The environment of each terminal Ovis opens. `shellHooks`: the folder writeShellHooks wrote, where zsh and bash get
- * the `ovis` command's folder back (withShellHook); none where the server wrote none.
+ * The environment of each terminal Ovis opens. `shellHooks`: the folder where zsh and bash get the `ovis` command's
+ * folder back (withShellHook), written (writeShellHooks) as the first terminal opens, never before: a server that is
+ * refused writes nothing in its state folder.
  */
 export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment, shellHooks?: string): () => Promise<Env> {
+  let written: string | undefined;
   return async () => {
     const running = await core(hc) ?? starter;
     // a terminal whose login set no PATH keeps the core's, which hc hands it
     const env = withTerminalCommand(forCore(await terminal, running), { ...starter, PATH: running["PATH"] ?? starter["PATH"] });
-    return shellHooks === undefined ? env : withShellHook(env, { ...starter, ...running }, shellHooks);
+    if (shellHooks === undefined || env["OVIS_CLI"] === undefined) return env;
+    written ??= writeShellHooks(shellHooks);
+    return withShellHook(env, { ...starter, ...running }, written);
   };
 }
 
@@ -254,7 +258,7 @@ export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, termina
  */
 export function withShellHook(terminal: Env, pane: SourceEnv, zshDir: string): Env {
   if (!terminal["OVIS_CLI"] || process.platform === "win32") return terminal;
-  const shell = basename(terminal["SHELL"] ?? loginShell(pane) ?? "");
+  const shell = basename(terminal["SHELL"] ?? pane["SHELL"] ?? loginShell(pane) ?? "");
   if (shell === "zsh") {
     const own = terminal["ZDOTDIR"] ?? pane["ZDOTDIR"];
     return { ...terminal, ZDOTDIR: zshDir, ...(own === undefined ? {} : { OVIS_ZDOTDIR: own }) };
