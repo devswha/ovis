@@ -1,11 +1,12 @@
 import { afterEach, expect, spyOn } from "bun:test";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { files, read, stripComments } from "../scripts/source-scan.ts";
 import { FakeAccountService } from "../shared/account-service-fake.ts";
 import { unmanagedUpdateStatus } from "../shared/update.ts";
 import { createServer } from "./index.ts";
+import { forkLocalRouteCases } from "./fork/fork-machine-profile-routes.fake.ts";
 import * as herdr from "./herdr/client.ts";
 import { HerdrError, herdrRpc, paneRead } from "./herdr/client.ts";
 import { cleanup, cookieRow, headers, herdrConfig, it, launch, owner, root, scratch, state, token } from "./machine-profile.test-helpers.ts";
@@ -542,13 +543,13 @@ const reads = (cwd: string): Record<string, () => unknown> => ({
 
 function shippedRoutes(): string[] {
   const paths = new Set<string>();
-  for (const file of files("server/**/*.ts").filter((name) => !/\.test\.ts$|\.fake\.ts$/.test(name))) {
+  for (const file of [...files("server/**/*.ts"), ...files("shared/fork/**/*.ts"), "shared/pi-voice.ts"].filter((name) => !/\.test\.ts$|\.fake\.ts$/.test(name))) {
     for (const match of stripComments(read(file)).matchAll(/["'`](\/api\/[A-Za-z0-9_\-/]+)["'`]/g)) paths.add(match[1]!.replace(/\/$/, ""));
   }
   return [...paths].sort();
 }
 // a side question's close throws away a copy this server keeps (server/side-question.ts): it asks herdr nothing
-const NO_HERDR = /^\/api\/(?:account|relay|devices|push|alerts|auth|telemetry|preferences|seen|system|fonts|updates|voice|memory|agent-tools|cliproxy|access|health|connection-diagnostics|info|event|herdr-ui|usage(?!\/login)|pane\/side-question\/close$)(?:\/|$)/;
+const NO_HERDR = /^\/api\/(?:account|relay|devices|push|alerts|auth|telemetry|preferences|seen|system|fonts|updates|voice|memory|agent-tools|cliproxy|access|health|connection-diagnostics|info|event|herdr-ui|browser|usage(?!\/login)|pane\/side-question\/close$)(?:\/|$)/;
 const ids = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", target: "w1:p1", target_pane_id: "w1:p2", source: "recent", text: "x", keys: "Enter",
   name: "x", label: "x", agent_id: "x", plugin_id: "x", action_id: "x", branch: "x", query: "x", q: "x", ref: "x", id: "x", provider: "claude" };
 const walkQuery = `?${new URLSearchParams({ ...ids, offset: "1", index: "0", start: "0", end: "1" }).toString()}`;
@@ -598,14 +599,24 @@ it.each(["refusing every call", "answering only its snapshot and panes", "not li
     mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
     calls = refusingHerdr(socket, { code: marker, message: `${marker} at ${socket}` }, mode === "refusing every call" ? {} : reads(scratch())).calls;
   }
-  const server = launch(dir, { XDG_CONFIG_HOME: config, HERDR_REMOTE_SOCKET: "", HERDR_REMOTE_SESSION: "a" });
+  const bin = scratch();
+  // The GitHub list can run gh after reading the fixture snapshot. No request leaves the test.
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const server = launch(dir, { XDG_CONFIG_HOME: config, HERDR_REMOTE_SOCKET: "", HERDR_REMOTE_SESSION: "a",
+    PATH: [bin, "/usr/bin", "/bin"].join(delimiter), OVIS_NOTES_DIR: scratch(), OVIS_SCREEN_BRIDGE: "",
+  });
   await bounded(server.ready, 20_000);
   const answers = await walk((path, init) => owner(dir, path, init), calls);
   const shown = answers.filter((answer) => [marker, socket, dirname(socket), realpathSync(dir)].some((text) => answer.text.includes(text) || answer.headers.includes(text)));
   expect(shown.map((answer) => `${answer.route} ${answer.status} ${answer.text.slice(0, 160)}`)).toEqual([]);
   if (mode !== "not listening") {
     if (mode === "refusing every call") {
-      expect(answers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual([]);
+      // Verify local responses by method and path, then apply the original herdr assertion to all other responses.
+      const local = new Map<string, { status: number; code: string | null }>(forkLocalRouteCases.map(([method, path, status, code]) => [`${method} ${path}`, { status, code }]));
+      expect(answers.filter(({ route }) => local.has(route)).map(({ route, status, code, reached }) => ({ route, status, code, reached })))
+        .toEqual([...local].map(([route, expected]) => ({ route, ...expected, reached: false })));
+      const herdrAnswers = answers.filter(({ route }) => !local.has(route));
+      expect(herdrAnswers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual([]);
     }
     // the profile's own answer to the stand-in's refusal, wherever a route answers with it, is never stored
     const worded = answers.filter((each) => each.code === "herdr_error");

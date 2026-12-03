@@ -18,7 +18,8 @@ import { HIDDEN_WORKSPACE_ID } from "../../shared/fork/pane.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { BROWSER_CDP_ENV } from "../../shared/browser-tools.ts";
 import { agentInfoOf, agentOfStatus, agyPlanReview, type CoreHost, coreHost, type FirstTurn, opencodeRecords, type SessionOf, type HcStatus, type HcTerminal, hcKeyName, HERDR_PROTOCOL, isRecord, keyBytes, LAYOUT_DOC, onOtherMachine, OTHER_WORKSPACE_ID, processInfoOf, runsCommandString, SPACE_LABEL, statusTimeSupported, TAB_LABEL, WORKSPACE_NAME_LABEL } from "./snapshot.ts";
-import { type CoreChange, coreModel, type SessionNote } from "./core-model.ts";
+import { type CoreChange, coreModel, type HcEvent, type SessionNote } from "./core-model.ts";
+import { restoreScreenSupported } from "./restore-screen.ts";
 import { EVENT_LINE_BYTES, openEventStream } from "./event-stream.ts";
 import { AdapterError } from "./errors.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "./layout-ops.ts";
@@ -174,6 +175,7 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   // the turn each terminal had when this server first saw it: without `herdr.seen`, a turn that
   // ended since is done, in the snapshot and the events alike (snapshot.ts `shownStatusOf`)
   const firstTurns = new Map<string, number>();
+  const places = new PanePlaces(options.otherMachine ? REMOTE_PANE_READ_SNAPSHOT_MS : null);
   const firstTurn = (terminal: { address: string; turn?: number }): number => {
     if (!firstTurns.has(terminal.address)) firstTurns.set(terminal.address, terminal.turn ?? 0);
     return firstTurns.get(terminal.address)!;
@@ -215,7 +217,7 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   };
   // every events subscription open now, told when the layout changed without an hc event
   const layoutWatchers = new Set<() => void>();
-  const answers = createAnswers(hc, firstTurn, forgetTurns, options, () => { for (const watcher of layoutWatchers) watcher(); }, sessionOf);
+  const answers = createAnswers(hc, firstTurn, forgetTurns, options, () => { for (const watcher of layoutWatchers) watcher(); }, places, sessionOf);
   const listener = Bun.listen<ConnectionState>({
     unix: socketPath,
     socket: {
@@ -232,7 +234,7 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
             first = false;
             const request = parseRequest(line);
             if (!request) { send(socket, `${JSON.stringify({ id: "", error: { code: "bad_frame", message: "not a herdr request" } })}\n`, true); return; }
-            if (request.method === "events.subscribe") { void subscribe(hc, socket, request, firstTurn, coreHost(options.otherMachine, options.platform), layoutWatchers, observeSeen, noteSession, options.acp); return; }
+            if (request.method === "events.subscribe") { void subscribe(hc, socket, request, firstTurn, coreHost(options.otherMachine, options.platform), layoutWatchers, places, observeSeen, noteSession, options.acp); return; }
             void answers(request).then((reply) => send(socket, `${JSON.stringify({ id: request.id, ...reply })}\n`, true));
           }, () => socket.end()),
         };
@@ -495,8 +497,82 @@ export const DRAFT_HOLD_MS = 10_000;
 
 /** How long git's facts for a pane's folder are kept: a snapshot is read on every change in the core. */
 const CHECKOUT_FACTS_MS = 5_000;
+/** Longer TTL on remote cores where each checkout check runs git over SSH (`machine.exec`). */
+const REMOTE_CHECKOUT_FACTS_MS = 30_000;
+/** How long a snapshot's pane metadata may satisfy `pane.read` on a remote core without re-running `terminal.list`. */
+const REMOTE_PANE_READ_SNAPSHOT_MS = 5_000;
+
 /** How long a snapshot waits on git for one folder's facts before drawing it without them. */
 const CHECKOUT_FACTS_WAIT_MS = 2_000;
+
+/** hc events that leave every terminal where it is, live and at its turn */
+const PLACE_KEEPING_EVENTS = new Set(["title", "foreground", "size"]);
+/**
+ * hc events that may count a turn for the terminal they name and change nothing else's place (hc may count one
+ * while it replays a holder's output, telling only the status). Any other may move every place: a label, a
+ * document, and a terminal that starts or ends, beside whose tab its children are placed.
+ */
+const TURN_EVENTS = new Set(["turn", "status"]);
+
+/**
+ * Where each pane of the latest read of the core is (its workspace and tab) and its turn (`revision`), for `pane.read`.
+ * The card reads (server/card-waits.ts) read every working agent's screen every few seconds, and each read of the whole
+ * core costs hc a terminal list, both layout documents and the server's status: with 30 working agents, 42 hc requests
+ * a second for 10 screens. From here a screen costs one `terminal.read`.
+ *
+ * A pane is answered from here only while hc's events would have said otherwise: an events subscription of this adapter
+ * heard the core since before that read began, no turn or status was told for the pane since, and no terminal started
+ * or ended and no label or document changed, which place every pane. On another machine's core a read younger than
+ * REMOTE_PANE_READ_SNAPSHOT_MS is taken as well, events or not (#5227).
+ */
+class PanePlaces {
+  /** subscriptions hearing hc's events now */
+  private hearing = 0;
+  /** counts what was heard: a read of the core is stamped with the count as it begins */
+  private count = 0;
+  /** when every place was last put in doubt */
+  private all = 0;
+  /** when an event last named each terminal */
+  private readonly named = new Map<string, number>();
+  private kept: { from: number; at: number; panes: Map<string, PaneInfo> } | null = null;
+
+  constructor(private readonly recentMs: number | null) {}
+
+  /** a read of the core begins: what it finds is kept with this stamp */
+  begin(): number {
+    return this.count;
+  }
+
+  /** the panes a read begun at `from` found; one begun before the read kept already is older and is not kept */
+  keep(from: number, panes: readonly PaneInfo[]): void {
+    if (this.kept && from < this.kept.from) return;
+    this.kept = { from, at: Date.now(), panes: new Map(panes.map((pane) => [pane.pane_id, pane])) };
+    for (const [terminal, at] of this.named) if (at <= from) this.named.delete(terminal);
+  }
+
+  /** an event a subscription heard from hc */
+  hear(event: HcEvent): void {
+    if (PLACE_KEEPING_EVENTS.has(event.type)) return;
+    this.count++;
+    if (event.terminal !== undefined && TURN_EVENTS.has(event.type)) this.named.set(event.terminal, this.count);
+    else this.all = this.count;
+  }
+
+  /** a subscription began hearing hc's events, once its stream was open, or stopped: no read begun before counts on it */
+  hearingChanged(on: boolean): void {
+    this.hearing += on ? 1 : -1;
+    this.all = ++this.count;
+  }
+
+  /** the pane as the kept read found it, while that still holds; undefined where the core must be read again */
+  pane(paneId: string): PaneInfo | undefined {
+    const kept = this.kept;
+    if (!kept) return undefined;
+    const heard = this.hearing > 0 && this.all <= kept.from && (this.named.get(paneId) ?? 0) <= kept.from;
+    if (!heard && (this.recentMs === null || Date.now() - kept.at >= this.recentMs)) return undefined;
+    return kept.panes.get(paneId);
+  }
+}
 
 function acpChildOf(terminal: HcTerminal, registry: AdapterOptions["acp"]) {
   if (!terminal.labels?.["ovis.acp"]) return undefined;
@@ -504,7 +580,7 @@ function acpChildOf(terminal: HcTerminal, registry: AdapterOptions["acp"]) {
   return child && child.id === terminal.labels?.["ovis.acp"] ? child : undefined;
 }
 
-function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
+function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
   const platform = options.platform ?? process.platform;
   const processTable = options.processTable ?? windowsProcessTable;
   /** A Windows pane's programs are read off this PC's process table, which says nothing of another machine's. */
@@ -544,10 +620,11 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
   type GitAnswer = { facts: WorkspaceWorktreeInfo; gitId: string | null } | null;
   type GitEntry = { until: number; answer: GitAnswer; asking: Promise<GitAnswer> | null; first: Promise<GitAnswer> | null; waitedOut: boolean; used: number };
   const checkoutFacts = new Map<string, GitEntry>();
+  const checkoutFactsMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_MS : CHECKOUT_FACTS_MS;
   const askGit = (folder: string, entry: GitEntry): Promise<GitAnswer> => {
     entry.asking = repositoryOf(folder, gitReads).then((repository) => ({ facts: factsOf(repository, repository.checkout), gitId: options.otherMachine ? null : gitDirIdentity(repository.git_dir) }), () => null).then((answer) => {
       const changed = entry.waitedOut ? answer !== null : entry.until !== 0 && JSON.stringify(answer) !== JSON.stringify(entry.answer);
-      Object.assign(entry, { until: Date.now() + CHECKOUT_FACTS_MS, answer, asking: null, waitedOut: false });
+      Object.assign(entry, { until: Date.now() + checkoutFactsMs, answer, asking: null, waitedOut: false });
       if (changed) layoutChanged();
       return answer;
     });
@@ -581,8 +658,10 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
    * herdr's snapshot of the core, whether Ovis keeps its layout (ownsLayout), from one read of the
    * app's document, and the git folder identity behind each workspace's facts that git gave.
    */
-  const read = async (): Promise<{ shown: SessionSnapshot; own: boolean; gitIds: Map<string, string | null>; started: Map<string, string> }> => {
+  type ReadResult = { shown: SessionSnapshot; own: boolean; gitIds: Map<string, string | null>; started: Map<string, string> };
+  const readOnce = async (): Promise<ReadResult> => {
     const began = Date.now();
+    const stamp = places.begin();
     const { shown, own, terminals: listed } = await readCore(hc, {
       firstTurn, sessionOf, host: coreHost(options.otherMachine, platform),
       shown: (terminals) => {
@@ -635,7 +714,26 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
       const drawn: HerdrWorkspaceWorktree = { ...answer.facts, ...(gitId ? { git_id: gitId } : {}) };
       workspace.worktree = drawn;
     }));
+    places.keep(stamp, shown.panes);
     return { shown, own, gitIds, started };
+  };
+  /**
+   * Calls at once share a read of the core, but never one begun before they asked: a snapshot asked for after
+   * a message's Enter (the pending turn's gate) or after a layout change must be read after it. A call made
+   * during a read waits for the next one, which begins as that read ends and which every call made meanwhile shares.
+   */
+  let reading: Promise<ReadResult> | null = null;
+  let next: Promise<ReadResult> | null = null;
+  const read = (): Promise<ReadResult> => {
+    if (reading !== null) {
+      next ??= reading.then(() => undefined, () => undefined).then(() => { next = null; return read(); });
+      return next;
+    }
+    const running = readOnce();
+    reading = running;
+    const done = () => { if (reading === running) reading = null; };
+    void running.then(done, done);
+    return running;
   };
   const snapshot = async (): Promise<SessionSnapshot> => (await read()).shown;
   /** The read, for a call that changes the layout Ovis keeps in labels: refused where the Herdr app arranges this core. */
@@ -666,6 +764,7 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
     if (!found) throw new AdapterError(missing, `pane ${paneId} not found`);
     return found;
   };
+  const readPanePlace = async (paneId: string): Promise<PaneInfo> => places.pane(paneId) ?? paneOf(paneId);
 
   /**
    * Bytes typed into the terminal, as a person at it would: over an attach at the grid hc says the
@@ -853,7 +952,9 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
       // splits, their ratios, zoom, swap and order live in Ovis's document: only where hc writes one this Ovis may write
       const arrange = own && layoutCalls(hello) && !foreignLayout(ovis.value);
       // a checkout opens as a workspace Ovis places: only where Ovis keeps the layout
-      return { version: hello.version, protocol: HERDR_PROTOCOL, capabilities: { direct_terminal_attach: true, runtime: "herdr-core", layout: { rename: own, split: arrange, move: own, arrange, worktrees: own && !options.otherMachine } } };
+      // hc's `restore_screen` is set in this PC's own settings file (runtime.ts coreRestoreScreen)
+      const restoreScreen = !options.otherMachine && (platform === "linux" || platform === "darwin") && restoreScreenSupported(hello.version);
+      return { version: hello.version, protocol: HERDR_PROTOCOL, capabilities: { direct_terminal_attach: true, runtime: "herdr-core", layout: { rename: own, split: arrange, move: own, arrange, worktrees: own && !options.otherMachine }, ...(restoreScreen ? { restore_screen: true } : {}) } };
     },
     async "session.snapshot"() {
       return { snapshot: await snapshot() };
@@ -867,16 +968,17 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
       return { type: "agent_info", agent: agentInfoOf(pane) };
     },
     async "pane.process_info"(params) {
-      const found = await terminal(paneIdOf(params));
-      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it
-      if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: found.address, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
+      const paneId = paneIdOf(params);
+      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it, nor fetch terminal.get over SSH only to discard it
+      if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: paneId, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
+      const found = await terminal(paneId);
       // a template's program runs below the shell hc names in front: read the rest of that job (#4052)
       const job = runsCommandString(found.foreground) ? await jobProcessesBelow(found.foreground.pid) : null;
       return { type: "pane_process_info", process_info: processInfoOf(found, job) };
     },
     async "pane.read"(params) {
       const paneId = paneIdOf(params);
-      const pane = await paneOf(paneId);
+      const pane = await readPanePlace(paneId);
       const source = typeof params["source"] === "string" ? params["source"] : "visible";
       const format = typeof params["format"] === "string" ? params["format"] : "text";
       const recent = source === "recent" || source === "recent_unwrapped";
@@ -1323,6 +1425,8 @@ const LIFECYCLE = {
   closed: ["pane.closed", "pane_closed"],
   updated: ["pane.updated", "pane_updated"],
   layout: ["layout.updated", "layout_updated"],
+  // herdr has none: herdr-core alone has a holder whose loss ends every terminal at once
+  holder_lost: ["server.holder_lost", "holder_lost"],
 } as const;
 
 /**
@@ -1331,7 +1435,7 @@ const LIFECYCLE = {
  * subscriber that fell behind on hc (`missed`), or a line to hc that ended, ends this connection:
  * the status collector reopens it and reads what it missed from a fresh snapshot.
  */
-async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, request: Request, firstTurn: FirstTurn, host: CoreHost, layoutWatchers: Set<() => void>, observeSeen?: SeenObserver, noteSession?: SessionNote, acp?: AdapterOptions["acp"]): Promise<void> {
+async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, request: Request, firstTurn: FirstTurn, host: CoreHost, layoutWatchers: Set<() => void>, places: PanePlaces, observeSeen?: SeenObserver, noteSession?: SessionNote, acp?: AdapterOptions["acp"]): Promise<void> {
   const subscriptions = Array.isArray(request.params["subscriptions"]) ? request.params["subscriptions"].filter(isRecord) : [];
   const statusPanes = new Set(subscriptions.flatMap((entry) => entry["type"] === STATUS_EVENT && typeof entry["pane_id"] === "string" ? [entry["pane_id"]] : []));
   const structure = subscriptions.some((entry) => typeof entry["type"] === "string" && !NOT_STRUCTURE.has(entry["type"]));
@@ -1378,7 +1482,10 @@ async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, requ
   try {
     timed = statusTimeSupported((await hc.hello()).version);
     const { result, channel } = await openEventStream(hc, {
-      event: (event) => { if (!ended) deliver(model.event(event)); },
+      event: (event) => {
+        places.hear(event);
+        if (!ended) deliver(model.event(event));
+      },
       resync: end,
       tooLong: () => {
         socket.data.unsubscribe?.();
@@ -1400,7 +1507,11 @@ async function subscribe(hc: HcConnection, socket: Socket<ConnectionState>, requ
       layoutChanged();
     });
     if (structure) layoutWatchers.add(layoutChanged);
+    places.hearingChanged(true);
+    let hearing = true;
     socket.data.unsubscribe = () => {
+      if (hearing) places.hearingChanged(false);
+      hearing = false;
       offAcp?.();
       layoutWatchers.delete(layoutChanged);
       void channel.close();

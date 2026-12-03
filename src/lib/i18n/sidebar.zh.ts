@@ -51,7 +51,6 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "No workspaces yet": "暂无工作区",
   "Workspace name": "工作区名称",
   "Reorder workspace {name}": "调整工作区 {name} 的顺序",
-  "Drag to reorder · Alt+↑/↓": "拖动以调整顺序 · Alt+↑/↓",
   "Resize sidebar": "调整侧边栏宽度",
   "Resize PCs and Agents": "调整 PC 与代理的高度",
   "More for {title}": "{title} 的更多操作",
@@ -87,4 +86,5 @@ export const SIDEBAR_ZH: Record<string, string> = {
   "Stopped": "已停止",
   "Stop agents it called ({count})": "停止它调用的全部 Agent（{count}）",
   "Some agents it called were not stopped. Try again.": "部分被调用的 Agent 未能停止。请重试。",
+  "Close tab ({n} panes)": "关闭标签页（{n} 个面板）",
 };

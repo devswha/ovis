@@ -16,7 +16,8 @@ import type { MovePlanResponse, MoveStartRequest, MoveStopAllOffer, MoveStopAllR
 import type { EditableText, PaneDocuments, TextSaved, TextSaveRequest } from "../../shared/files.ts";
 import { parseSystemReport } from "./systemReport.ts";
 import { TAILNET_NODE_ROUTES, type TailnetNodesAnswer } from "../../shared/tailnet-nodes.ts";
-import { machinePath, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../shared/machines.ts";
+import { otherPcServer } from "./relay/otherPcs.ts";
+import { LOCAL_MACHINE, machinePath, type OwnJoinRequest, type BridgeHealth, type HerdrCoreFacts, type HerdrIdentity, type HerdrRuntimeFacts, type Machine, type MachineRoster, type PcInstallJob, type PcInstallRequest, type PendingKey, type RuntimeName, type SetupAction, type SetupJob, type SetupRequest } from "../../shared/machines.ts";
 import type {
   WorkspaceMoved,
   HerdrPane,
@@ -460,9 +461,12 @@ export async function savePreferences(body: PreferencesPut, keepalive = false): 
  * predates `presented` ignores it.
  */
 export async function shareSeen(finish: SeenFinish, presented?: SeenPresentation): Promise<void> {
-  const url = "/api/seen";
+  // another PC the hosted app opens itself (relay/otherPcs.ts) is told on its own session, of its own pane
+  const other = otherPcServer(finish.pc) !== null;
+  const url = other ? machinePath(finish.pc, "seen") : "/api/seen";
+  const told = other ? { ...finish, pc: LOCAL_MACHINE } : finish;
   const response = await apiFetch(url, { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify(presented === undefined ? finish : { ...finish, presented }) });
+    body: JSON.stringify(presented === undefined ? told : { ...told, presented }) });
   if (response.ok || response.status === 404 || response.status === 403) return;
   throw await errorFrom(url, response);
 }
@@ -1650,6 +1654,57 @@ export const findTailnetPcs = () => machineRequest<{ pcs: TailnetPc[] }>("/tailn
 export const addAddressPc = (address: string, code: string) => machineRequest<{ machine: Machine }>("/address", "POST", { address, code });
 /** Another PC of the account as the page read it from the account's directory: its key checked against its id here too. */
 export interface AccountPcEntry { readonly server_id: string; readonly server_public_key: string; readonly relay: string; readonly name: string }
+const ACCOUNT_PC_RELAY = "/api/machines/relay/account";
+
+export function openAccountPc(pc: Omit<AccountPcEntry, "name"> & { readonly direct?: readonly string[]; readonly name?: string }, publicKey: string, signal: AbortSignal): Promise<{ machine: Machine }> {
+  return getJson(`${ACCOUNT_PC_RELAY}/open`, {
+    method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
+    body: JSON.stringify({ pc, public_key: publicKey }), signal,
+  });
+}
+
+export type AccountPcSignLine = { readonly ready: true } | { readonly id: string; readonly server_id: string; readonly nonce: string };
+
+export async function* accountPcSigns(publicKey: string, signal: AbortSignal): AsyncGenerator<AccountPcSignLine> {
+  const url = `${ACCOUNT_PC_RELAY}/signs?public_key=${encodeURIComponent(publicKey)}`;
+  const response = await apiFetch(url, { signal, cache: "no-store" });
+  if (!response.ok || response.body === null) throw await errorFrom(url, response);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const cancel = () => { void reader.cancel().catch(() => { /* the stream already failed */ }); };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    if (signal.aborted) return;
+    let buffer = "";
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      buffer += chunk.value;
+      for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+        const line: unknown = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        if (typeof line !== "object" || line === null) continue;
+        if ("ready" in line && line.ready === true) yield { ready: true };
+        else if ("id" in line && typeof line.id === "string" && "server_id" in line && typeof line.server_id === "string" && "nonce" in line && typeof line.nonce === "string") {
+          yield { id: line.id, server_id: line.server_id, nonce: line.nonce };
+        }
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
+}
+
+export async function answerAccountPcSign(id: string, signature: string, signal: AbortSignal): Promise<void> {
+  const url = `${ACCOUNT_PC_RELAY}/sign`;
+  const response = await apiFetch(url, {
+    method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" },
+    body: JSON.stringify({ id, signature }), signal,
+  });
+  if (!response.ok) throw await errorFrom(url, response);
+}
+
 /** `offline`: the relay said no PC answered; `unreachable`: anything else kept its answer away (server/relay-pc.ts VouchedSupport). */
 export type AccountPcState = "ready" | "outdated" | "offline" | "unreachable";
 export const checkAccountPcs = (pcs: readonly AccountPcEntry[]) => machineRequest<{ pcs: { server_id: string; state: AccountPcState }[] }>("/relay/account/check", "POST", { pcs });

@@ -162,7 +162,9 @@ Settings, or `OVIS_RUNTIME=herdr-core` in its settings) is moved by the next run
 its `env`/`.env` copied to `~\.config\ovis` (refused, changing nothing, where different settings are
 there already), the plugin uninstalled and herdr's sign-in start for it removed. Updates work as for
 the plugin's release: run the installer again.
-`OVIS_REF` selects a branch or tag for testing; otherwise it installs the latest release.
+`OVIS_REF` selects a branch or tag for testing; otherwise it installs the latest stable release.
+A plain rerun leaves a beta install or a newer installed release in place rather than replacing it
+with stable. Use Settings → Updates on a source plugin to keep it current.
 
 Where herdr is not running, the Windows installer starts herdr's server with no window, and the app
 with it, in the user's signed-in desktop: through a one-shot task of the user's own, with ordinary
@@ -428,6 +430,10 @@ The old `HERDR_WEB_*` names still work. The [user guide](docs/guide.md#configura
 - Settings → **About** → **Update and restart** when a new release (`vX.Y.Z`) is out. It works for
   both install methods. The new
   version is built separately and the app restarts only if the build and health check pass.
+  An install of the compiled server on Linux or macOS downloads the new release's checked binary
+  instead of building it (from 0.5.15 on: an older install runs the installer once more to get there). A new version that keeps stopping in its first minutes is replaced by the
+  previous one by itself, and Settings says so.
+- Windows install of the compiled server: run the installer again (`irm https://ovis.sh/install.ps1 | iex`).
 - Plugin alternative: `herdr plugin install devswha/ovis --yes` again. It replaces the
   checkout; restart the plugin afterwards.
 - Source alternative: `git pull` on `main`, then restart `bun run start`. The in-app updater only

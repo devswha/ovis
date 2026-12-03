@@ -14,8 +14,9 @@ import { BrowserResults, type BrowserResult } from "./browserResults.ts";
 import { startElementPick, type ActivePick, type PickedBrowserElement } from "./browserPicker.ts";
 import { stageSupported } from "./browserState.ts";
 import { isIP } from "node:net";
-import { canonicalHost, decide, machineHost, ovisAt, shownAddress, urlPort, type Allowed, type BrowserPolicy } from "../../../shared/browser-policy.ts";
-import { hostForm } from "./browserState.ts";
+import { canonicalHost, decide, hostForm, machineHost, ovisAt, shownAddress, urlPort, type Allowed, type BrowserPolicy } from "../../../shared/browser-policy.ts";
+import type { AgentGrant } from "../../../shared/browser-cdp-door.ts";
+import { NamedOvis } from "../../../shared/browser-named-ovis.ts";
 
 export const BROWSER_PROFILES = ["mine", "agent"] as const;
 export type BrowserProfile = (typeof BROWSER_PROFILES)[number];
@@ -88,11 +89,6 @@ export interface BrowserBounds {
   height: number;
 }
 
-/** an agent the broker answers: its launch's key and the pane that launch runs in now */
-export interface AgentGrant {
-  grant: string;
-  pane: string;
-}
 
 interface Tab {
   id: number;
@@ -120,7 +116,6 @@ const agentPartition = (grant: string | null): string => `ovis-agent-${grant ?? 
 const TAB_HELD = "The user has taken control of this tab: wait until they hand it back.";
 /** what a page of the person's own tabs may use; an agent tab gets nothing it would have to ask for */
 const MINE_PERMISSIONS = new Set(["clipboard-sanitized-write", "fullscreen"]);
-
 export class BrowserTabs {
   private tabs = new Map<number, Tab>();
   private nextId = 1;
@@ -148,6 +143,8 @@ export class BrowserTabs {
   private agentInput = new Map<number, number>();
   /** agent tabs CDP clients work on (browserCdp.ts), with how many: kept painting out of sight (drive) */
   private driven = new Map<number, number>();
+  /** the Ovis servers of the policy saved by their name, at the addresses those resolve to (shared/browser-named-ovis.ts) */
+  private named = new NamedOvis(() => this.policy);
 
   constructor(
     private window: () => BrowserWindow | null,
@@ -208,7 +205,7 @@ export class BrowserTabs {
     if (sameProfile >= MAX_BROWSER_TABS || !this.decide(url, null).allowed) return null;
     const partition = sessions.fromPartition(profile === "mine" ? MINE_PARTITION : agentPartition(grant));
     this.guard(partition, profile);
-    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
+    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true, disableDialogs: profile === "agent" } });
     // a page lays out at its view's size, drawn or not: one no person has placed yet gets a desktop window's
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
     const tab: Tab = { id: this.nextId++, profile, owner: profile === "agent" ? owner : null, grant: profile === "agent" ? grant : null, view, allowed: null, title: "", held: false };
@@ -530,7 +527,7 @@ export class BrowserTabs {
     if ([...this.tabs.values()].filter((tab) => tab.profile === "agent").length >= MAX_BROWSER_TABS) return null;
     const partition = sessions.fromPartition(agentPartition(agent.grant));
     this.guard(partition, "agent");
-    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
+    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true, disableDialogs: true } });
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
     const tab: Tab = { id: this.nextId++, profile: "agent", owner: agent.pane, grant: agent.grant, view, allowed: { allowed: true, url: "about:blank", origin: "about:blank" } as Allowed, title: "", held: false };
     this.tabs.set(tab.id, tab);
@@ -584,9 +581,10 @@ export class BrowserTabs {
   /**
    * Whether an address the policy allowed reaches an Ovis server after all: at any port on one of this PC's own
    * addresses (`tailscale serve` or a proxy may front the server on any port of them), or at a name that resolves,
-   * in the profile's own resolver, to one of those or to an Ovis server of the policy. A loopback name was decided
-   * by the policy, and a dev server is reached under it. A name this PC cannot resolve is let through: the browser
-   * cannot resolve it either, so it reaches no address of this PC except through a proxy, which sees no loopback.
+   * in the profile's own resolver, to one of those or to an Ovis server of the policy; and at an address, or a name
+   * resolving to one, where an Ovis server of the policy saved by its name resolves now (`namedOvis`). A loopback name
+   * was decided by the policy, and a dev server is reached under it. A name this PC cannot resolve is let through: the
+   * browser cannot resolve it either, so it reaches no address of this PC except through a proxy, which sees no loopback.
    */
   private async reachesOvis(partition: Session, address: string): Promise<boolean> {
     let url: URL;
@@ -598,19 +596,24 @@ export class BrowserTabs {
     if (url.protocol === "blob:" || url.protocol === "filesystem:") return false;
     const host = canonicalHost(url.hostname);
     if (this.ownAddresses().includes(host)) return true;
-    if (host === "" || machineHost(host) === "localhost" || isIP(host.replace(/^\[|\]$/g, "")) !== 0) return false;
     const port = urlPort(url);
+    // own addresses read again once the lookups are in: an interface may have come up meanwhile
+    if (isIP(host.replace(/^\[|\]$/g, "")) !== 0) return await this.namedOvis(partition, [host], port) || this.ownAddresses().includes(host);
+    if (host === "" || machineHost(host) === "localhost") return false;
+    let resolved: string[];
     try {
-      const { endpoints } = await partition.resolveHost(host);
-      // read once the answer is in: an interface may have come up while the name resolved
-      const own = new Set(this.ownAddresses());
-      return endpoints.some(({ address: resolved }) => {
-        const form = hostForm(resolved);
-        return own.has(form) || ovisAt(form, port, this.policy);
-      });
+      resolved = (await partition.resolveHost(host)).endpoints.map(({ address: each }) => hostForm(each));
     } catch {
       return false;
     }
+    if (await this.namedOvis(partition, resolved, port)) return true;
+    const own = new Set(this.ownAddresses());
+    return resolved.some((form) => own.has(form) || ovisAt(form, port, this.policy));
+  }
+
+  /** whether one of `addresses` at `port` is where an Ovis server saved by its name resolves, in the profile's own resolver */
+  private namedOvis(partition: Session, addresses: readonly string[], port: number): Promise<boolean> {
+    return this.named.at(addresses, port, async (name) => (await partition.resolveHost(name)).endpoints.map(({ address }) => hostForm(address)));
   }
 
   tell(): void {
@@ -666,7 +669,14 @@ export class BrowserTabs {
 
   private watch(tab: Tab): void {
     const contents: WebContents = tab.view.webContents;
-    if (tab.profile === "agent") contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    if (tab.profile === "agent") {
+      contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+      // its page's dialogs never show (disableDialogs): an alert goes on at once, a confirm is cancelled, never "OK" to a
+      // question like "Delete everything?", as nobody sees a box the agent's commands would wait on. A page that asks
+      // before it is left (beforeunload) is left while its agent drives it (it asked to go); a person holding it keeps
+      // the page's word, as on their own tabs
+      contents.on("will-prevent-unload", (event) => { if (!tab.held) event.preventDefault(); });
+    }
     contents.setWindowOpenHandler(({ url }) => {
       if (!this.tabs.has(tab.id)) return { action: "deny" };
       // a window the page opens is a tab of the same profile and, for an agent's, of the same pane

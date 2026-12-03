@@ -309,7 +309,7 @@ export function watchInbox(push: PushService, options: ConstructorParameters<typ
   const widget = new InboxWidget(push, options);
   const watched: PushService = {
     ...push,
-    seed(panes, machineId, machineName, serverId) { push.seed(panes, machineId, machineName, serverId); widget.panes(panes, machineId); },
+    seed(panes, ...options) { push.seed(panes, ...options); widget.panes(panes, options[0]); },
     resync(panes, newer, machineId) { push.resync(panes, newer, machineId); widget.panes(panes, machineId); },
     onStatus(paneId, status, machineId) { widget.status(paneId, status, machineId); return push.onStatus(paneId, status, machineId); },
     onEnded(paneId, machineId) { widget.ended(paneId, machineId); return push.onEnded(paneId, machineId); },

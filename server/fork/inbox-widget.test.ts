@@ -7,7 +7,7 @@ import type { InboxWidgetRow } from "../../shared/fork/inbox-widget.ts";
 import type { PushPayload } from "../../shared/push.ts";
 import webpush from "web-push";
 import { RELAY_MAX_BODY_BYTES, type PushService } from "../push.ts";
-import { InboxWidget, inboxMessage, inboxOrder, shownWords, type LastWords } from "./inbox-widget.ts";
+import { InboxWidget, inboxMessage, inboxOrder, shownWords, stopInbox, watchInbox, type LastWords } from "./inbox-widget.ts";
 import { FriendStore } from "./friends.ts";
 
 const dirs: string[] = [];
@@ -39,6 +39,18 @@ function setup(lastWords?: LastWords, friendOf?: ConstructorParameters<typeof In
 }
 
 describe("inbox widget", () => {
+  test("keeps the window data passed to the push service when seeding", () => {
+    const { dir } = setup();
+    const seed = jest.fn<PushService["seed"]>();
+    const watched = watchInbox({ seed } as unknown as PushService, { stateDir: dir });
+    const panes = [pane("p1", "idle")];
+    const options = { tabs: [{ tab_id: "t1", workspace_id: "w1", label: "Ovis", number: 1 }] };
+    try {
+      watched.seed(panes, "local", undefined, undefined, options);
+      expect(seed).toHaveBeenCalledWith(panes, "local", undefined, undefined, options);
+    } finally { stopInbox(watched); }
+  });
+
   test("waiting on you first, the longest wait on top; then the latest finished, working and idle", () => {
     const order = inboxOrder([row("idle", "i", 50), row("work", "w", 40), row("done-old", "d", 10), row("wait-new", "b", 30), row("done-new", "d", 20), row("wait-old", "b", 5)]);
     expect(order.map((item) => item.n)).toEqual(["wait-old", "wait-new", "done-new", "done-old", "work", "idle"]);

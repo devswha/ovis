@@ -3,7 +3,8 @@ import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Ey
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import type { AgentModelChoice, AgentModelsMissing } from "../../shared/agent-models.ts";
-import { BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolCommand, browserToolsFor, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolsFor, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
+import { ownBrowser } from "../../shared/browser-own.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../shared/protocol.ts";
 import type { UsageLoginRequest } from "../../shared/usage-login.ts";
 
@@ -18,7 +19,7 @@ import { lastSeen } from "../lib/lastSeen.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { useSettings } from "../lib/settings.ts";
-import { browserHolders, builtInBrowserForAgents, inDesktopApp } from "../lib/desktopBrowser.ts";
+import { browserHolders, builtInBrowserForAgents, inDesktopApp, useServerBrowser } from "../lib/desktopBrowser.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
 import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
@@ -159,22 +160,36 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
     const { [agent]: _was, ...rest } = settings.agentBrowserTools;
     update({ agentBrowserTools: next === undefined ? rest : { ...rest, [agent]: next } });
   };
-  // the desktop app's built-in browser, offered while its setting is on and the app can let agents in (not on Windows yet)
-  const offered = browserToolsFor(agent).filter((known) => known !== BUILT_IN_BROWSER_TOOL || (settings.builtInBrowser && builtInBrowserForAgents()));
+  const serverBrowser = useServerBrowser();
+  // the person's own browser, where they chose it for agents (Settings → Browser → Browser agents use): the tool drives it
+  const own = ownBrowser(settings.agentBrowser);
+  // the desktop app's built-in browser, offered while its setting is on and the app can let agents in (not on Windows
+  // yet), or the browser this PC's server runs for its agents, or the person's own
+  const offered = browserToolsFor(agent).filter((known) => known !== BUILT_IN_BROWSER_TOOL || own !== null || (settings.builtInBrowser && (builtInBrowserForAgents() || serverBrowser)));
   // a choice kept from where it was offered: on another device (a phone, a browser) this page cannot tell what the
   // desktop app's server will do, so it shows it, not to be picked; in a desktop app that cannot let agents in it is none
   const elsewhere = tool === BUILT_IN_BROWSER_TOOL && !offered.includes(tool) && !inDesktopApp();
   const shown = tool !== undefined && tool !== "none" && (offered.includes(tool) || elsewhere) ? tool : undefined;
   const builtIn = shown === BUILT_IN_BROWSER_TOOL;
-  const holders = useBrowserHolders(local && builtIn && !elsewhere, agent);
+  // the desktop app tells which running agents hold its built-in browser; the server, which also drives the person's own, is not asked yet
+  const holders = useBrowserHolders(local && builtIn && own === null && !elsewhere && inDesktopApp(), agent);
   if (!local || (offered.length === 0 && shown === undefined)) return null;
   return (
     <SettingsRow icon={Globe} mark={mark} label={label ?? t("Browser tool")} htmlFor={id} wide resetAlso={{ changed: tool !== undefined, restore: () => choose() }}
-      description={builtIn
+      description={builtIn && own !== null
+        ? t("The agent drives windows of its own in {browser}, signed in as you: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply. Applies from the next start; an agent started from a terminal is not changed.", { browser: own.name })
+        : builtIn && serverBrowser
+        ? t("The agent drives tabs of its own in the browser this PC runs for it: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply. Applies from the next start; an agent started from a terminal is not changed.")
+        : builtIn
         ? t("The agent drives tabs of its own in this app's built-in browser: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply, and its tabs keep cookies apart from yours. Applies from the next start; an agent started from a terminal is not changed.")
         : t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
+      // where the tool's start command was: Ovis adds the tool only to an agent it starts (the built-in browser's with an
+      // endpoint and token it fills in then), so a copied command did nothing; the line says which agents get it instead.
+      // An agent typed in a terminal reaches the built-in browser through the `ovis browser` command.
       condition={shown === undefined ? undefined : <>
-        <code className="settings-integration-command">{browserToolCommand(shown, "").join(" ")}</code>
+        <span className="settings-condition">{builtIn
+          ? t("Agents Ovis starts get it as tools; one typed in a terminal uses ovis browser.")
+          : t("Only agents Ovis starts (+, New worktree) get it: {command} typed in a terminal does not.", { command: agent })}</span>
         {holders !== null && <span className="settings-condition" role="status">{holders > 0
           ? t("Running now with this browser: {count}", { count: holders })
           : t("None running has it yet: start a new one from Ovis.")}</span>}

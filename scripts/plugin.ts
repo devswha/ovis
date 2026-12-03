@@ -31,6 +31,8 @@ import { stateDirRefusal } from "../server/machine-profile.ts";
 import { COMPILED, ENTRIES, entryCommand, ROOT as SERVER_ROOT } from "../server/entries.ts";
 import { launcherPaths, ovisLauncherBin } from "../server/launcher-bin.ts";
 import { compareVersions } from "../server/release-notes.ts";
+import { builtVersion as releaseBuildVersion } from "../server/build-version.ts";
+import { buildVersion } from "../server/app-revision.ts";
 import { version as builtVersion } from "../package.json";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -62,6 +64,7 @@ if (early.kind === "help" && (words[0] === "tui" || words[1] === "tui")) {
   process.exit(0);
 }
 if (early.kind === "run" && early.command === "agent") process.exit(await (await import("./plugin-agent.ts")).runAgent(early.args));
+if (early.kind === "run" && early.command === "browser") process.exit(await (await import("./plugin-browser.ts")).runBrowser(early.args));
 if (early.kind === "run" && early.command === "tui") process.exit(await runTui(early.args));
 if (import.meta.main || COMPILED) {
   const opened = await runBareTui(words);
@@ -1508,11 +1511,10 @@ async function phoneSetup(): Promise<number> {
  * herdr's plugin list names only the checkout's, which keeps the version first installed, so Ovis for Windows reads this line to tell an old server from an updated one.
  */
 function runningVersion(): string | null {
-  if (COMPILED) return builtVersion;
-  try {
-    const version = (JSON.parse(readFileSync(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), "..", "package.json"), "utf8")) as { version?: unknown }).version;
-    return typeof version === "string" ? version : null;
-  } catch { return null; }
+  // the compiled binary's, as its server tells it
+  if (COMPILED) return buildVersion();
+  // the release's build, as its Settings shows it: a beta tag's package.json still names the release before it
+  return releaseBuildVersion(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), ".."));
 }
 
 /** The devices an owner's health answer lists apart (server/devices.ts accountGroups). */
@@ -1743,6 +1745,7 @@ export async function runPlugin(): Promise<void> {
   if (checkout !== null) process.exit(await handOn(join(checkout, "scripts", "plugin.ts"), words, process.env["HERDR_PLUGIN_ROOT"] === undefined ? {} : { HERDR_PLUGIN_ROOT: checkout }));
   switch (command) {
     case "agent": process.exit(await (await import("./plugin-agent.ts")).runAgent(args));
+    case "browser": process.exit(await (await import("./plugin-browser.ts")).runBrowser(args));
     case "start": process.exit(await start());
     case "stop": process.exit(await stop(stopDependencies, { ifDown: args.includes("--if-down") }));
     case "status": process.exit(await status(args));

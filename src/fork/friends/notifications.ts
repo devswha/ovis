@@ -1,7 +1,7 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { friendKey, friendPicturePath } from "../../../shared/friends.ts";
 import type { Machine } from "../../../shared/machines.ts";
-import { paneNotificationTag } from "../../../shared/notify-policy.ts";
+import { paneNotificationTag, pcNotificationTag } from "../../../shared/notify-policy.ts";
 import { nativeAlerts, nativeAlertsState, requestNativeAlerts, showNativeAlert } from "../../lib/nativeApp.ts";
 import type { NotificationState } from "../../lib/notifications.ts";
 import { useSettings } from "../../lib/settings.ts";
@@ -17,16 +17,17 @@ export async function refreshForkNotificationState(): Promise<void> {
 export async function requestForkNotificationPermission(): Promise<NotificationState> {
   return nativeState = await requestNativeAlerts();
 }
-export function forkNotificationIcon(machineId: string, paneId: string): string {
-  const friend = notificationFriend(machineId, paneId);
+export function forkNotificationIcon(machineId: string, paneId: string | null): string {
+  const friend = paneId === null ? undefined : notificationFriend(machineId, paneId);
   return friend ? friendPicturePath(friend) : "/icons/icon-192.png?v=mono1";
 }
 
 /** Native taps return through notificationTarget, just like service-worker taps. */
-export async function forkAlert(paneId: string, title: string, body: string, machineId: string, workspaceId?: string): Promise<boolean> {
+export async function forkAlert(paneId: string | null, title: string, body: string, machineId: string, workspaceId?: string): Promise<boolean> {
   if (!nativeAlerts()) return false;
-  const friend = notificationFriend(machineId, paneId);
-  if (nativeState === "granted" && document.hidden) await showNativeAlert({ title, body, tag: paneNotificationTag(paneId, machineId), pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(friend ? { friend } : {}) }).catch(() => {});
+  const friend = paneId === null ? undefined : notificationFriend(machineId, paneId);
+  const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
+  if (nativeState === "granted" && document.hidden) await showNativeAlert({ title, body, tag, pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(friend ? { friend } : {}) }).catch(() => {});
   return true;
 }
 
