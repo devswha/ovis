@@ -120,6 +120,8 @@ it("answers a browser discovery while the person's browser asks, and stops witho
     const version = await fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`);
     expect(version.status).toBe(503);
     expect(await version.text()).toMatch(/Chrome is asking the person to allow Ovis/);
+    // the right panel's tabs are none meanwhile, not an answer that waits for the person
+    expect(await host.tabs()).toEqual([]);
   } finally {
     // within the test's 10 s, far under the two minutes the asking would go on for
     await host.stop(false);
@@ -160,6 +162,56 @@ it("lets go of a browser still asking when another is chosen, and drives the cho
     await host.stop(false);
     chrome.stop(true);
     edge.stop(true);
+  }
+}, 10_000);
+
+it("lets go of a browser still asking once another is chosen, with no agent calling", async () => {
+  let letGo = false;
+  const chrome = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => new Promise<Response>(() => { request.signal.addEventListener("abort", () => { letGo = true; }); }) });
+  const files = { chrome: join(root, "chrome-port"), edge: join(root, "edge-port") };
+  writeFileSync(files.chrome, `${chrome.port}\n/devtools/browser/abc\n`);
+  writeFileSync(files.edge, "9\n/devtools/browser/abc\n");
+  const tokensDir = join(root, "tokens"), key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
+  mkdirSync(tokensDir, { mode: 0o700 });
+  writeFileSync(join(tokensDir, `${key}.token`), token, { mode: 0o600 });
+  writeFileSync(join(tokensDir, `${key}.pane`), "pa", { mode: 0o600 });
+  let chosen: "chrome" | "edge" = "chrome";
+  const host = new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, attach: () => ({ id: chosen, name: chosen, portFile: files[chosen] }), enabled: () => true, allowWaitMs: 200,
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+  await host.start();
+  try {
+    expect((await fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`)).status).toBe(503);
+    chosen = "edge";
+    await host.sweep();
+    expect(host.started).toBe(false);
+    await new Promise<void>((done, failed) => {
+      const timer = setTimeout(() => failed(new Error("Chrome's ask was not let go of")), 5000);
+      const look = setInterval(() => { if (letGo) { clearInterval(look); clearTimeout(timer); done(); } }, 10);
+    });
+  } finally {
+    await host.stop(false);
+    chrome.stop(true);
+  }
+}, 10_000);
+
+it("refuses a command while the person's browser let Ovis in but does not answer, never running it later", async () => {
+  // a browser that lets Ovis in and then says nothing
+  const browser = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 400 }), websocket: { message() {} } });
+  const portFile = join(root, "DevToolsActivePort"), tokensDir = join(root, "tokens"), key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
+  writeFileSync(portFile, `${browser.port}\n/devtools/browser/abc\n`);
+  mkdirSync(tokensDir, { mode: 0o700 });
+  writeFileSync(join(tokensDir, `${key}.token`), token, { mode: 0o600 });
+  writeFileSync(join(tokensDir, `${key}.pane`), "pa", { mode: 0o600 });
+  const host = new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, attach: () => ({ id: "chrome", name: "Chrome", portFile }), enabled: () => true, allowWaitMs: 200,
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+  await host.start();
+  try {
+    const version = await fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`);
+    expect(version.status).toBe(503);
+    expect(await version.text()).toMatch(/Chrome let Ovis in but has not answered yet/);
+  } finally {
+    await host.stop(false);
+    browser.stop(true);
   }
 }, 10_000);
 

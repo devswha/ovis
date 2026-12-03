@@ -229,7 +229,7 @@ export class ChromeSocket extends CdpLink {
 
   /**
    * Connects to the browser whose DevToolsActivePort file `portFile` is (attachEndpoint); rejects with why it could not,
-   * also once `signal` aborts while it still waits to be let in; `letIn` is told the moment it is
+   * also once `signal` aborts before it answered; `letIn` is told the moment the browser let Ovis in
    */
   static async connect(portFile: string, ms = START_MS, signal?: AbortSignal, letIn?: () => void): Promise<ChromeSocket> {
     const socket = new WebSocket(await attachEndpoint(portFile));
@@ -246,13 +246,19 @@ export class ChromeSocket extends CdpLink {
     const link = new ChromeSocket(socket);
     // one that let Ovis in but never answers is let go of, never waited for
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stop: (() => void) | undefined;
     try {
-      await Promise.race([link.send("Browser.getVersion"), new Promise((_, late) => { timer = setTimeout(() => late(new Error(`The browser did not answer within ${ms / 1000} s.`)), ms); })]);
+      await Promise.race([
+        link.send("Browser.getVersion"),
+        new Promise((_, late) => { timer = setTimeout(() => late(new Error(`The browser did not answer within ${ms / 1000} s.`)), ms); }),
+        new Promise((_, stopped) => { stop = () => stopped(new Error("Ovis stopped waiting for it.")); if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true }); }),
+      ]);
     } catch (error) {
       link.close();
       throw error;
     } finally {
       clearTimeout(timer);
+      if (stop) signal?.removeEventListener("abort", stop);
     }
     return link;
   }
