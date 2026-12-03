@@ -33,7 +33,7 @@ import { provePane, socketPeer, stillIn, type PaneReader } from "./pane-proof.ts
 import { OVIS_AGENT_LAUNCH_LABEL } from "./launch.ts";
 import { AcpDriver } from "./drivers/acp.ts";
 import { NativeFapDriver } from "./drivers/fap.ts";
-import { loadFapSpecs } from "./fap-specs.ts";
+import { acpSpec, loadFapSpecs } from "./fap-specs.ts";
 import { hcFapCore, type FapCore } from "./drivers/core.ts";
 import { ModelChangeFailed, type ModelControl, type Refusal, type SessionDriver } from "./drivers/driver.ts";
 import { paneModelControl } from "../pane-model.ts";
@@ -77,7 +77,6 @@ function callerName(run: Run, row: ToolChild | undefined): string {
 
 interface Options extends ViewOptions {
   readonly sidebar?: SidebarObserver;
-  readonly specsDir?: string;
   readonly acp: AcpChildren;
   readonly dir: string;
   readonly setting: () => HarnessToolSetting;
@@ -178,7 +177,7 @@ export class AgentToolHub {
     this.files = new FapFiles(join(options.dir, "fap"));
     this.fap = new NativeFapDriver({ ledger: this.ledger, runs: this.runs, events: this.events, now: this.now, address: this.address, specsDir: options.specsDir });
     this.view = new HarnessView(options, options.acp, this.ledger, this.fap);
-    this.acp = new AcpDriver({ acp: options.acp, ledger: this.ledger, runs: this.runs, now: this.now, ...(options.resolve && { resolve: options.resolve }),
+    this.acp = new AcpDriver({ acp: options.acp, ledger: this.ledger, runs: this.runs, now: this.now, specsDir: options.specsDir, ...(options.resolve && { resolve: options.resolve }),
       tools: tokenFile => this.command(tokenFile), address: this.address, signInNeeded: this.view.signInNeeded, events: this.events });
     this.terminal = new TerminalDriver({ core: options.core ?? hcFapCore, ledger: this.ledger, runs: this.runs, now: this.now, address: this.address,
       which: options.which ?? (binary => Bun.which(binary, { PATH: process.env["PATH"] })), version: (executable, launch) => options.acp.versionOutput(executable, launch),
@@ -500,15 +499,19 @@ export class AgentToolHub {
     const allowed = () => !!auth() && (verb === "close" || verb === "interrupt" || drives());
     const session = String(args.session ?? "");
     if (verb === "open") {
-      const localSpec = !call.legacy && (args.on === undefined || args.on === "local") && (args.wire === undefined || args.wire === "fap");
-      if (run.depth < this.setting.depth && !this.granted(String(args.harness), localSpec && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
+      const kind = String(args.harness);
+      const localSpec = !call.legacy && (args.on === undefined || args.on === "local") && (args.wire === undefined || args.wire === "fap" || args.wire === "acp");
+      if (run.depth < this.setting.depth && !this.granted(kind, localSpec && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
+      if ((args.mode === "write" || args.permission_preset !== undefined && args.permission_preset !== "read-only") && acpSpec(kind, this.options.specsDir)) {
+        return refuse("unsupported", "An attached ACP harness only offers the read-only preset.");
+      }
       // an ovis-harness/0 caller knows ACP children only
       // a fork opens where a session can be forked: a terminal, when no wire is named
-      const wire = args.wire ?? (args.fork_from !== undefined && this.terminal.opens(String(args.harness)) ? "terminal" : undefined);
-      const driver = !call.legacy ? this.driverFor(String(args.harness), wire, args.permission_preset)
-        : this.acp.opens(String(args.harness)) ? this.acp : refuse("start_failed", "This harness has no supported ACP adapter.");
+      const wire = args.wire ?? (args.fork_from !== undefined && this.terminal.opens(kind) ? "terminal" : undefined);
+      const driver = !call.legacy ? this.driverFor(kind, wire, args.permission_preset)
+        : this.acp.opens(kind) ? this.acp : refuse("start_failed", "This harness has no supported ACP adapter.");
       if (isRefusal(driver) && !call.legacy) return driver;
       if (!isRefusal(driver) && driver.wire === "fap" && args.place !== undefined) return refuse("unsupported", "A native FAP child has no terminal to place.");
       if (!isRefusal(driver) && driver.wire !== "fap" && (args.model !== undefined || args.reasoning !== undefined)) return refuse("unsupported", "This wire does not apply FAP launch settings.");
@@ -595,6 +598,7 @@ export class AgentToolHub {
       if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
       if (verb === "send") {
+        if (row.acpMode !== undefined && !this.granted(row.harness, this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
         if (request && isRecord(args.answer)) {
           if (row.held) return refuse("taken_over", "A person holds this child.");
           if (driver === this.acp) return this.acp.answer(row, args.answer, request);
@@ -830,7 +834,10 @@ export class AgentToolHub {
     // the run that sent it must still be the child's owner and still allowed to send, as a send of its own would be:
     // read here and again at every check the driver makes before the message goes
     const senderMay = () => { if (head.run === undefined) return true; const sender = this.runs.run(head.run); return !!sender && row.starter === head.run && this.verbs(sender).includes("send"); };
-    const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true) && senderMay();
+    const ownerRun = this.runs.run(row.starter);
+    const driver = this.driverOf(row), granted = () => this.ledger.children.get(row.terminal) === row
+      && this.granted(row.harness, row.lead === true || row.acpMode !== undefined && !!ownerRun && this.isLead(ownerRun))
+      && (!row.lead || this.setting.lead === true) && senderMay();
     if (!senderMay()) return this.refuseQueued(row, head, "The run that sent this message may no longer send to this thread.");
     const args = { task: head.task, ...(head.key !== null && { key: head.key }) };
     const blocked = row.held ? refuse("taken_over", "A person took this session over before the queued message was sent.")
@@ -1339,7 +1346,7 @@ export class AgentToolHub {
     let driver = chosen;
     const kind = String(args.harness);
     if (args.on !== undefined && args.on !== "local") return refuse("approval_required", "Starting on another machine needs a person's approval and is not supported yet.");
-    if (!this.granted(kind, chosen === this.fap && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
+    if (!this.granted(kind, !legacy && (chosen === this.fap || chosen === this.acp) && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
     if (run.depth >= this.setting.depth) return refuse("depth_exceeded", "This run is at its depth limit.");
     const expired = () => run.started_by !== null && this.now() - (this.ledger.children.get(run.self)?.created ?? run.created_ms) >= this.limitMs(this.ledger.children.get(run.self));
     if (expired()) return refuse("time_limit", "This child no longer starts new work.");
@@ -1397,7 +1404,8 @@ export class AgentToolHub {
     // a run of another PC has no terminal here: its start goes to this PC's home folder unless it names one
     const cwd = typeof args.cwd === "string" ? args.cwd : this.ledger.children.get(run.self)?.native?.cwd ?? (run.self ? (await coreConnection().call("terminal.get", { terminal: run.self })).cwd : homedir());
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) return refuse("bad_request", "The folder does not exist.");
-    const regranted = () => !allowed() || !this.granted(kind, driver === this.fap && lead) || run.depth >= this.setting.depth || !leadHolds() ? refuse("not_granted", "The grant changed.")
+    const harnessGranted = () => this.granted(kind, !legacy && (driver === this.fap || driver === this.acp) && lead);
+    const regranted = () => !allowed() || !harnessGranted() || run.depth >= this.setting.depth || !leadHolds() ? refuse("not_granted", "The grant changed.")
       : expired() ? refuse("time_limit", "This child no longer starts new work.") : null;
     // what another PC's agent opens here is a leaf: at the depth limit, it opens nothing more without a card of its own
     const depth = run.harness === PEER_RUN ? Math.max(run.depth + 1, this.setting.depth) : run.depth + 1;
@@ -1423,7 +1431,7 @@ export class AgentToolHub {
     if (isRecord(args.json_schema)) { row.schema = args.json_schema; this.ledger.save(); }
     if (this.browserCaller(run) === null || this.ledger.children.get(run.self)?.fromPeer) { row.fromPeer = true; this.ledger.save(); }
     const receipt = receiptOf(this.ledger.audit(row, legacy ? "start" : "open", null), "open", typeof args.key === "string" ? args.key : null, false, "confirmed");
-    if (!allowed() || !this.granted(kind, driver === this.fap && lead) || run.depth >= this.setting.depth || !leadHolds()) {
+    if (!allowed() || !harnessGranted() || run.depth >= this.setting.depth || !leadHolds()) {
       key.cancel();
       // nothing may outlive a grant that changed while it started
       if (!(await driver.close(row, signal).catch(() => refuse("unavailable", "")))) { this.ledger.audit(row, legacy ? "stop" : "close", null); this.ledger.children.delete(row.terminal); this.ledger.save(); }
@@ -1438,7 +1446,7 @@ export class AgentToolHub {
     if (row.drive === "terminal") this.watchCore();
     this.events.emit({ session: row.terminal, type: "session_opened", state: await driver.state(row, false) });
     // the grant is read again before the first task goes: it may have changed while the state was read
-    if (args.task && (!allowed() || !this.granted(kind, driver === this.fap && lead) || !leadHolds())) {
+    if (args.task && (!allowed() || !harnessGranted() || !leadHolds())) {
       return answer("session", { session: driver.ref(row), state: await driver.state(row, false), sent: null, send_error: refuse("not_granted", "The grant changed while starting.").error, receipt, ...(claim && { claim }) });
     }
     const accepted: Record<string, unknown> | null = args.task ? await (driver === this.fap ? this.fap.send(row, this.withSchema(row, driver, args), () => !regranted()) : driver.send(row, this.withSchema(row, driver, args))) as Record<string, unknown> : null;

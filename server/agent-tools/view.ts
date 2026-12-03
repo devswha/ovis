@@ -15,11 +15,13 @@ import type { Ledger } from "./ledger.ts";
 import type { NativeFapDriver } from "./drivers/fap.ts";
 import { findProgram } from "./drivers/fap-process.ts";
 import { cardRequest } from "./fap-requests.ts";
+import { loadFapSpecs } from "./fap-specs.ts";
 
 export interface ViewOptions {
   readonly detector?: AgentDetector;
   readonly machines?: () => readonly Machine[];
   readonly hasHook?: (kind: string) => boolean;
+  readonly specsDir?: string;
   /** whether the pane's TUI runs on its own server Ovis is connected to (its description's `sdk`): such a session is tier A */
   readonly servedBy?: (paneId: string, kind: string) => boolean;
 }
@@ -50,17 +52,23 @@ export class HarnessView {
       case "harnesses": {
         if (!this.options.detector) return refuse("unavailable", "No harness catalog.");
         const { agents } = await agentCatalogFor(catalogPlatform(process.platform), this.options.detector);
-        // agents attached by a spec file speak FAP themselves (drivers/fap.ts); a file that failed to load is listed with its reason
-        const attached = this.native.attached();
+        const attached = loadFapSpecs(this.options.specsDir);
         return answer("harnesses", { harnesses: agents.map(agent => ({ kind: agent.id, installed: agent.state.installed, version: agent.state.version,
           signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false, agent.state.version ?? null),
           tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null, fork: harnessForks(agent.id), presets: harnessPresets(agent.id) })).concat(attached.specs.map(spec => {
+            const external = { label: spec.label, usage: spec.usage ?? "none", ...(spec.default_model && { default_model: spec.default_model }) };
+            if (spec.wire === "acp") {
+              const capabilities = harnessCapabilities(spec.id, false, null, spec);
+              const installed = capabilities.drive.includes("acp");
+              return { kind: spec.id, installed, version: null, signed_in: this.signInNeeded.has(spec.id) ? false : null,
+                tier: installed ? childTier(spec.id, "acp", null) : null, fork: false, presets: harnessPresets(spec.id), capabilities, external };
+            }
             const installed = findProgram(spec.command[0]) !== null;
             // an agent that speaks FAP enforces its preset itself, so it takes all four
             return { kind: spec.id, installed, version: null, signed_in: null, tier: installed ? "A" : null, fork: false, presets: ["full-access", "auto", "accept-edits", "read-only"],
               capabilities: { level: "structured", drive: ["fap"], acp_protocol: null, transcript: "none", approvals: [], turn_end: "strong", turn_end_from: ["fap"], model_switch: "launch",
                 resume: spec.resume === true, images: false, slash_commands: false, subagents: false, tool_delivery: [], browser_tool: false, memory_tool: false },
-              fap: { label: spec.label, steer: spec.steer === true, usage: spec.usage ?? "none", ...(spec.default_model && { default_model: spec.default_model }) } };
+              fap: { ...external, steer: spec.steer === true } };
           })), rejected: attached.rejected });
       }
       case "ls": {

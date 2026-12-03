@@ -95,11 +95,42 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   stream"): an attached agent's output or end that carries a `turn_id` naming another turn is dropped,
   and before the agent acks a prompt only its `session` frame is read, so a late `turn_ended` never
   ends the next (queued) turn. `turn_id` on agent frames is optional.
-- **Attached agents** ([Spec files][spec-files]): an agent that speaks FAP itself is attached with a
-  spec file in `~/.config/ovis/drivers/` (only `wire: "fap"`; a `wire: "terminal"` file is listed under `rejected`,
-  since Ovis cannot hold its permission mode). The file alone grants nothing: a lead agent may open it
-  while the person has Lead agents on, and any other agent only once the person lists it in its
-  grant. It starts `read-only`; a wider preset is a lead's to ask, as the write mode is.
+- **Attached agents** ([Spec files][spec-files]): a spec file in `~/.config/ovis/drivers/` can attach
+  an agent that speaks FAP itself (`wire: "fap"`) or ACP (`wire: "acp"`). The file alone grants
+  nothing: a lead agent may open it while the person has Lead agents on, and any other agent only
+  once the person lists the ID in its grant. See the [example and limits](#attached-agents).
+
+## Attached agents
+
+Save `~/.config/ovis/drivers/my-agent.json` with an unused ID and the installed agent's command:
+
+```json
+{
+  "fap": 1, "id": "my-agent", "label": "My ACP agent", "wire": "acp",
+  "command": ["my-agent", "acp"],
+  "acp": {
+    "versions": [1, 2],
+    "presets": { "read-only": { "mode": "plan" }, "full-access": { "mode": "bypass" } }
+  }
+}
+```
+
+`harnesses` lists the agent with its label and `origin: "external"`; it is `available` when its
+executable resolves. Invalid files, reserved built-in IDs and `wire: "terminal"` are listed in
+`rejected`. Relative executable and interpreter script paths belong to the spec's folder, not the
+child's working folder. `env` adds variables to the launch; `usage` and `default_model` are listing
+metadata for ACP, not launch settings.
+
+An ACP attachment runs in the same local hc keeper as a built-in ACP child. Ovis speaks ACP v1
+only (`acp.versions` defaults to `[1]` and must include `1` when given). The child starts in the
+agent's ordinary mode. Ovis sets `acp.presets.read-only.mode` before the first task if given, and
+refuses agents that start in a mapped wider mode. The keeper rechecks the confirmed mode before
+each delegated prompt. Only `read-only` is offered; wider presets answer `unsupported` even for a
+lead. ACP permission requests are advisory: only a person can answer them in Ovis, but the agent
+can act without asking. Only attach a program you trust. Preset `args` and `config` are
+not applied at launch, `acp.reasoning` does not enable a reasoning control, and `acp.fs` does not
+enable client file methods. A native FAP attachment still starts `read-only` and can take a wider
+preset when a lead asks for one.
 
 ## Where Ovis differs
 
@@ -167,7 +198,7 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   transcript its own way. `summary` is accepted and not kept with the turn.
 - **Waits** ([Receipts][receipts], "Waiting instead") last at most 45 seconds per call;
   `wait.ended: false` says to read again.
-- **Attached agents' turns.** Ovis starts the agent's process for each turn and closes its input when
+- **Native FAP attachments' turns.** Ovis starts the agent's process for each turn and closes its input when
   the turn ends, also while more turns wait, so the agent keeps its conversation only through its
   `session` frame. Its `assistant`, `tool` and `usage` frames stay with Ovis: `events` tells facts
   (no `assistant`, `tool` or `steered` lines), and a turn has no `usage` or `failures` of the spec's

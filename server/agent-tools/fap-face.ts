@@ -179,10 +179,11 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const rows = (Array.isArray(r.harnesses) ? r.harnesses : []).filter(isRecord).map(h => {
         const caps = isRecord(h.capabilities) ? h.capabilities : {};
         const fap = isRecord(h.fap) ? h.fap : null;
+        const external = fap ?? (isRecord(h.external) ? h.external : null);
         // what a json_schema meets on the wire a create with no wire opens on
         const structured = port.structured?.(String(h.kind), undefined) ?? { mode: "prompted", strict: false };
-        return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
-          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : Array.isArray(h.presets) ? h.presets : ["read-only"], reasoning: fap ? LEVELS : [],
+        return { id: h.kind, label: external?.label ?? h.kind, origin: external ? "external" : "builtin", ...(typeof external?.default_model === "string" && { default_model: external.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
+          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: external?.usage ?? "none", presets: Array.isArray(h.presets) ? h.presets : fap ? PRESETS : ["read-only"], reasoning: fap ? LEVELS : [],
             models: fap ? "free" : "listed", placement: "local", structured_output: structured.mode, ...(structured.strict && { strict_schema: true }),
             live_reconfigure: caps.model_switch === "session", ovis_requests: { policy: "wait", parent_questions: Array.isArray(caps.drive) && caps.drive.includes("acp") } },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
