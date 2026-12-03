@@ -31,7 +31,7 @@ await withDemoBrowser({ tempPrefix: "ovis-fork-hidden-" }, async ({ baseUrl, new
     await hidden.waitFor();
     assert.equal(await inbox.locator(".inbox-row").count(), 1);
     await hidden.click();
-    await page.locator(".thread-name").getByText("Personal assistant", { exact: true }).waitFor();
+    await page.locator('.thread-chip[title="Personal assistant"]').waitFor();
     console.log("PASS hidden demo workspace stays out of the ordinary roster and opens from the Hidden filter");
   } finally {
     await context.close();

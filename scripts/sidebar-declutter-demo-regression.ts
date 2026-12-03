@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { HIDDEN_WORKSPACE_ID } from "../shared/fork/pane.ts";
 import { appContext } from "./app-context.ts";
 import { withDemoBrowser } from "./demo-browser.ts";
 import { openPcMenu, pcHeaderOf, pcMenuItems } from "./pc-menu.ts";
@@ -52,11 +51,10 @@ const patch = `(() => {
 type Theme = "dark" | "light";
 interface Scene { phone: boolean; theme: Theme }
 const sceneName = (scene: Scene) => `${scene.phone ? 390 : 1440}-${scene.theme}`;
-const rosterLabels = (page: Page): Promise<string[]> => page.evaluate(async (hiddenWorkspace) => {
-  const { machines } = await (await fetch("/api/machines")).json() as { machines: { id: string; snapshot: { workspaces: { label: string; workspace_id: string }[] } | null }[] };
-  return (machines.find((machine) => machine.id === "local")?.snapshot?.workspaces ?? [])
-    .filter((workspace) => workspace.workspace_id !== hiddenWorkspace).map((workspace) => workspace.label).sort();
-}, HIDDEN_WORKSPACE_ID);
+const rosterLabels = (page: Page): Promise<string[]> => page.evaluate(async () => {
+  const { machines } = await (await fetch("/api/machines")).json() as { machines: { id: string; snapshot: { workspaces: { label: string }[] } | null }[] };
+  return (machines.find((machine) => machine.id === "local")?.snapshot?.workspaces ?? []).map((workspace) => workspace.label).sort();
+});
 
 let url = "";
 
