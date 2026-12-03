@@ -113,6 +113,20 @@ it("drops the refusal in the card's language of now, after the page's language c
   expect(shownNote()).toBeNull();
 });
 
+it("drops the refusal of a send that waited while the page's language changed", async () => {
+  const translated = "위 선택지 중 하나를 고르세요: 1–2 입력.";
+  let answer: (result: string) => void = () => {};
+  const later = new Promise<string>((done) => { answer = done; });
+  const card = (refusal: string | null): ComposerProps => ({ ...props(refusal === null ? null : "card-1", later), card: refusal === null ? null : { id: "card-1", refusal } });
+  await page.render(<Composer {...card(REFUSAL)} />);
+  await send("maybe");
+  await page.render(<Composer {...card(translated)} />);
+  await act(async () => { answer(translated); await later; });
+  expect(shownNote()).toBe(translated);
+  await page.render(<Composer {...card(null)} />);
+  expect(shownNote()).toBeNull();
+});
+
 it("keeps a note that was there before the card opened when the card goes", async () => {
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   await send("hello");

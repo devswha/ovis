@@ -428,8 +428,10 @@ export function Composer({
   const cardNote = useRef<{ note: string; card: string } | null>(null);
   /** whether a send's answer is shown: `askedOf` is the card open when it was sent */
   const showsAnswer = (result: string, askedOf: typeof card): boolean => {
-    if (askedOf === null || result !== askedOf.refusal) return true;
-    if (openCard.current?.id !== askedOf.id) return false;
+    const open = openCard.current;
+    // its refusal as it was sent, or as the card says it now (the page's language changed while the send waited)
+    if (askedOf === null || (result !== askedOf.refusal && !(open?.id === askedOf.id && result === open.refusal))) return true;
+    if (open?.id !== askedOf.id) return false;
     cardNote.current = { note: result, card: askedOf.id };
     return true;
   };
