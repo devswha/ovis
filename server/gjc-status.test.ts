@@ -433,6 +433,15 @@ describe("a GJC pane's status in place of herdr's provider-child status", () => 
     expect(statuses(resumed.gjc.apply(raw))["gjc"]).toBe("gjc/working");
   });
 
+  it("drops a question the session left without a result once a new prompt arrives", () => {
+    const ask = JSON.stringify({ type: "message", timestamp: "2026-10-02T00:00:30.000Z", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "q1", name: "ask", arguments: { question: "Which way?" } }] } });
+    const asked = status({ status: "working", at: 0, asks: [] }, ask);
+    expect(asked.asks.map((call) => call.id)).toEqual(["q1"]);
+    const prompted = status(asked, message("user", undefined, "2026-10-02T01:00:00.000Z"));
+    expect(prompted.asks).toEqual([]);
+    expect(prompted.status).toBe("working");
+  });
+
   it("tells the pane's own rest once its transcript first answers, so herdr's word does not stand", async () => {
     const { gjc, told, append } = setup("");
     const completions = new CompletionTracker(null);
