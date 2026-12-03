@@ -45,10 +45,11 @@ it("bounds decoded blocks, total content and the joined UTF-8 text independently
   const limit = 5 * 1024 * 1024;
   const image = (n: number) => ({ type: "image", mime_type: "image/png", data: Buffer.alloc(n).toString("base64") });
   const check = (content: object[]) => callProblem("thread_send", { thread: "t1", content });
-  expect(check([image(limit + 1)])).toMatchObject({ error: { code: "message_too_large", details: { index: 0, type: "image", bytes: limit + 1, limit } } });
-  const blocks = Array.from({ length: 4 }, () => image(limit));
+  const mediaLimit = limit - Buffer.byteLength("image/png");
+  expect(check([image(mediaLimit + 1)])).toMatchObject({ error: { code: "message_too_large", details: { index: 0, type: "image", bytes: limit + 1, limit } } });
+  const blocks = Array.from({ length: 4 }, () => image(mediaLimit));
   expect(check(blocks)).toBeNull();
-  expect(check([...blocks, image(1)])).toMatchObject({ error: { code: "message_too_large", details: { bytes: limit * 4 + 1, limit: limit * 4 } } });
+  expect(check([...blocks, { type: "text", text: "a" }])).toMatchObject({ error: { code: "message_too_large", details: { bytes: limit * 4 + 1, limit: limit * 4 } } });
   const uri = { type: "resource_link", uri: "file:///a", name: "a" };
   expect(check([{ type: "text", text: "é".repeat(16_378) }, uri])).toBeNull();
   expect(check([{ type: "text", text: "é".repeat(16_379) }, uri])).toMatchObject({ error: { code: "message_too_large", details: { bytes: 32_769, limit: 32_768 } } });
@@ -239,6 +240,9 @@ describe("the calls", () => {
     terminals.set("t5", { ...terminals.get("t5")!, status: { state: "idle" } });
     hub.events.emit({ session: "t5", type: "state", state: { state: "idle", turn: 0 } });
     await went;
+    expect(sent).toEqual(["when you are done"]);
+    expect(await face("thread_send", { ...blocks, idempotency_key: "queued", content: [{ type: "text", text: args.message }] }))
+      .toMatchObject({ kind: "error", error: { code: "invalid_arguments", details: { ovis_code: "bad_request" } } });
     expect(sent).toEqual(["when you are done"]);
   });
   it("keeps queued messages over a restart: one whose send was under way is refused, never sent again, and the rest go", async () => {

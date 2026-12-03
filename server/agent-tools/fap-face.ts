@@ -218,6 +218,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const preset = params.permission_preset;
       const resume = typeof params.session === "string" ? params.session : null;
       const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
+      if (on && content) return fail("unsupported", "A start on another PC takes prompt, not content.", "Use prompt so the person can see the full first message before allowing it.", { op: name, param: "content" });
       if (resume && params.fork_from !== undefined) return fail("invalid_arguments", "Name session or fork_from, not both.");
       if (resume && (on || params.wire !== undefined && params.wire !== "terminal" || preset !== undefined && preset !== "read-only" || params.env !== undefined)) {
         return fail("unsupported", "A resume opens in a local terminal in its ordinary mode, without a launch environment.", undefined, { op: name, param: "session" });
@@ -225,12 +226,13 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const wire = resume ? "terminal" : params.wire;
       // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment; a terminal
       // child's launch pins the agent's own mode for accept-edits and auto, where its harness lists them
-      const native = port.wire?.(String(params.harness), wire) === "fap";
+      const native = !on && port.wire?.(String(params.harness), wire) === "fap";
       const ownMode = !native && (preset === "auto" || preset === "accept-edits");
       // a retry under the same key finds the thread it made, which already has the name
       if (typeof params.name === "string" && params.idempotency_key === undefined && port.named(params.name)) return fail("name_conflict", "That name already names a thread or session.", "Pick another name, or address that thread.");
-      // a model or level asked for is set before the first prompt, so that prompt runs on it
-      const settings = !native && (params.model !== undefined || params.reasoning !== undefined);
+      // Only a local start may defer its prompt. A remote first prompt must be on the approval card.
+      const requestedSettings = params.model !== undefined || params.reasoning !== undefined;
+      const settings = !on && !native && requestedSettings;
       const forkFrom = typeof params.fork_from === "string" ? port.resolve(params.fork_from) : null;
       if (isFailure(forkFrom)) return forkFrom;
       // a schema Ovis cannot hold, or one an agent that enforces it strictly cannot take, is refused as it is: never rewritten
@@ -258,6 +260,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const ref = isRecord(r.session) ? r.session as unknown as SessionRef : null;
       const opened = ref?.address ?? "";
       const warnings: string[] = [];
+      if (on && requestedSettings) warnings.push("The thread started with the other PC's default model and reasoning.");
       const sendError = isRecord(r.send_error) ? r.send_error : null;
       if (sendError) warnings.push(`The thread started, but its prompt was not sent: ${String(sendError.message)}`);
       if (typeof params.name === "string") { const named = port.rename(opened, params.name); if (named) warnings.push(`The thread started, but its name was not set: ${named.error.message}`); }

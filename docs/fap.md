@@ -87,8 +87,11 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   ACP children take `image`, `audio` and embedded `resource` only when their own `initialize`
   answer offers them; the harness row shows the latest connected child's capabilities, or none
   until Ovis has seen them. A local Claude Code terminal takes PNG, JPEG, GIF and WebP through
-  the chat's private paste files. Other terminals, attached FAP spec agents and another PC's
-  children take only text and resource links. On text-only paths Ovis joins their text and link
+  the chat's private paste files. Other terminals, attached FAP spec agents and sends to another
+  PC's children take only text and resource links. A create on another PC takes `prompt`, not
+  `content`, so the person sees the entire first message on the approval card. It uses that PC's
+  default model and reasoning and never sends a deferred first message after approval.
+  On text-only paths Ovis joins their text and link
   URIs by blank lines; a terminal without verified multiline input refuses the whole prompt
   rather than typing separate messages. A block the child cannot take answers `unsupported`
   with `details.reason: content_unsupported`. If a send would need to queue blocks, Ovis refuses it with
