@@ -12,10 +12,17 @@ function sameAsking(seen: Asking, now: Asking): boolean {
   return seen.prompt === now.prompt && (seen.repeats === now.repeats || (now.cut && now.repeats < seen.repeats));
 }
 
+/** sudo's pwfeedback echoes a star for each key typed after the prompt: the prompt still asks while they grow */
+function withoutStars(lines: readonly string[]): string[] {
+  let tail = lines.length - 1;
+  while (tail >= 0 && !lines[tail]!.trim()) tail--;
+  return lines.map((text, row) => row === tail ? text.replace(/([:：]) ?\*+\s*$/, "$1 ") : text);
+}
+
 /** Whether `prompt` ends a line of `lines` and the program printed text on a line below it: it asks no more. */
 function printedPast(lines: readonly string[], prompt: string, columns: number): boolean {
   for (let below = lines.length - 1; below > 0; below--) {
-    if (lines[below]!.trim() && secretPrompt(lines.slice(0, below).join("\n"), columns) === prompt) return true;
+    if (lines[below]!.trim() && secretPrompt(withoutStars(lines.slice(0, below)).join("\n"), columns) === prompt) return true;
   }
   return false;
 }
@@ -56,10 +63,7 @@ export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { re
         if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
         else { lines.push(text); starts.push(row); }
       }
-      // sudo's pwfeedback echoes a star for each key typed after the prompt: the prompt still asks while they grow
-      let tail = lines.length - 1;
-      while (tail >= 0 && !lines[tail]!.trim()) tail--;
-      const asked = tail < 0 ? lines : lines.map((text, row) => row === tail ? text.replace(/([:：]) ?\*+\s*$/, "$1 ") : text);
+      const asked = withoutStars(lines);
       const prompt = secretPrompt(asked.join("\n"), term.cols);
       const dismisses = settled === true || (settled === "reflow" && active !== null && printedPast(asked, active, term.cols));
       if (!cursorKnown()) {

@@ -133,6 +133,10 @@ describe("read off libghostty's screen", () => {
       expect(await reflow([GIT, "", ""], [1, 0])).toBe(GIT);
       expect(await reflow(["", "", ""], [0, 0])).toBe(GIT);
       expect(await reflow([GIT, "Cancelled>", ""], [1, 10])).toBeNull();
+      // sudo's pwfeedback stars stay on the prompt's row once the program printed below it
+      const SUDO = "[sudo] password for alice:";
+      expect(await output(frame(80, [`${SUDO} ***`, ""], [0, 30]))).toBe(SUDO);
+      expect(await reflow([`${SUDO} ***`, "Cancelled>", ""], [1, 10])).toBeNull();
     } finally { term.dispose(); }
   });
 
