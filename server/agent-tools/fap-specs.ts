@@ -47,6 +47,8 @@ function parseAcp(raw: unknown): AcpSpecOptions | string {
     if (mode !== undefined && (!word(mode) || !mode.trim())) return `${field}.mode: expected a mode id`;
     if (config !== undefined && !isRecord(config)) return `${field}.config: expected a config map`;
     if (args !== undefined && (!Array.isArray(args) || !args.every(word))) return `${field}.args: expected string arguments`;
+    // Ovis sets the read-only preset at the start by its session mode alone, never by config or arguments
+    if (preset === "read-only" && mode === undefined && (config !== undefined || args !== undefined)) return `${field}.mode: Ovis sets the read-only preset by its mode`;
     entries[preset] = { ...(mode !== undefined && { mode }), ...(config !== undefined && { config }), ...(args !== undefined && { args }) };
   }
   if (reasoning !== undefined && (!Array.isArray(reasoning) || !reasoning.every(word))) return "acp.reasoning: expected reasoning levels";

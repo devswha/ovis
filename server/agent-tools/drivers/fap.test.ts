@@ -130,6 +130,7 @@ it("loads ACP v1 specs with anchored scripts and rejects invalid ACP fields by n
     ["acp.presets.full-access.mode", { acp: { presets: { "full-access": { mode: "" } } } }],
     ["acp.presets.auto.args", { acp: { presets: { auto: { args: [1] } } } }],
     ["acp.presets.accept-edits.config", { acp: { presets: { "accept-edits": { config: [] } } } }],
+    ["acp.presets.read-only.mode", { acp: { presets: { "read-only": { config: { ask: true } } } } }],
     ["acp.reasoning", { acp: { reasoning: "low" } }],
     ["acp.fs", { acp: { fs: "yes" } }],
     ["command", { command: ["python3", "-m", "agent"] }],

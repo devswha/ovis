@@ -1244,12 +1244,17 @@ export class AgentToolHub {
       if (verb === "send") {
         if (isRecord(args.answer)) return refuse("unsupported", "Answer the agent's question in Ovis, where its card is.");
         if (args.delivery === "steer") return refuse("unsupported", "A terminal's running turn cannot be steered: send when it ends.");
-        const out = await this.terminal.send(as, content ? { ...args, task: content.text, content } : args, signal) as Record<string, unknown>;
-        // the driver drops a turn that never went from the row it was given: the pane's own row keeps the same turns
-        row.turns = as.turns;
-        // handed back only when nothing was typed: a turn the driver kept (delivery unconfirmed) may have reached the agent
-        if (child && !heldBefore && out.kind !== "accepted" && as.turns.at(-1) === lastBefore) { child.held = false; this.ledger.save(); }
-        return out;
+        let out: Record<string, unknown> | undefined;
+        try {
+          out = await this.terminal.send(as, content ? { ...args, task: content.text, content } : args, signal) as Record<string, unknown>;
+          return out;
+        } finally {
+          // the driver drops a turn that never went from the row it was given: the pane's own row keeps the same turns
+          row.turns = as.turns;
+          // handed back only when nothing was typed, a send that threw included: a turn the driver kept (delivery
+          // unconfirmed) may have reached the agent
+          if (child && !heldBefore && out?.kind !== "accepted" && as.turns.at(-1) === lastBefore) { child.held = false; this.ledger.save(); }
+        }
       }
       if (verb === "interrupt") {
         const out = await this.terminal.interrupt(row, args.turn);

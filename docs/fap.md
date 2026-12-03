@@ -146,7 +146,7 @@ refuses agents that start in a mapped wider mode or report no mode at all. The k
 each delegated prompt. Only `read-only` is offered; wider presets answer `unsupported` even for a
 lead. ACP permission requests are advisory: only a person can answer them in Ovis, but the agent
 can act without asking. Only attach a program you trust. Preset `args` and `config` are
-not applied at launch, `acp.reasoning` does not enable a reasoning control, and `acp.fs` does not
+not applied at launch (a `read-only` preset that names no `mode` is rejected), `acp.reasoning` does not enable a reasoning control, and `acp.fs` does not
 enable client file methods. A native FAP attachment still starts `read-only` and can take a wider
 preset when a lead asks for one.
 
