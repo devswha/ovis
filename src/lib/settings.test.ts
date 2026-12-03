@@ -13,7 +13,7 @@ import { SHARED_SETTING_KEYS } from "../../shared/preferences.ts";
 import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
 import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
 import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
-import { applyToDocument, ENTER_SENDS_STORAGE_KEY, enterSendsOn, hidesAgentsList, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, PHONE_INBOX_STORAGE_KEY, phoneInboxOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
+import { applyToDocument, ENTER_SENDS_STORAGE_KEY, enterSendsOn, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, PHONE_INBOX_STORAGE_KEY, phoneInboxOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
@@ -338,8 +338,8 @@ describe("saved theme migration", () => {
 
   it("keeps the hidden Agents list choice on this device through an old tab's save", () => {
     expect(SETTING_SCOPE.sidebarHideAgentsList).toBe("device");
-    expect(hidesAgentsList(loadSettings())).toBe(false);
-    expect(hidesAgentsList(sanitizeSettings({ sidebarAgentTree: true, sidebarHideAgentsList: "true" }))).toBe(false);
+    expect(loadSettings().sidebarHideAgentsList).toBe(false);
+    expect(sanitizeSettings({ sidebarHideAgentsList: "true" }).sidebarHideAgentsList).toBe(false);
     expect(sanitizeSettings({ sidebarHideAgentsList: true }).sidebarHideAgentsList).toBe(true);
     saveSettings(sanitizeSettings({ sidebarHideAgentsList: true }));
     expect(records.get("ovis:sidebar-hide-agents-list")).toBe("true");
@@ -349,7 +349,7 @@ describe("saved theme migration", () => {
     saveSettings({ ...loadSettings(), sidebarHideAgentsList: false });
     expect(loadSettings().sidebarHideAgentsList).toBe(false);
     records.set("ovis:sidebar-hide-agents-list", "invalid");
-    expect(hidesAgentsList({ ...loadSettings(), sidebarAgentTree: true })).toBe(false);
+    expect(loadSettings().sidebarHideAgentsList).toBe(false);
   });
 
   it("keeps the PC load choice in its own key, out of an old tab's whole-record save, and unchosen until chosen", () => {

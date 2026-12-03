@@ -76,14 +76,8 @@ export type SidebarLists = "all" | "workspaces" | "agents";
  * The switch's choice of lists while Settings → Appearance turns the switch on; null while it is off, with both lists and
  * no switch. Hide the Agents list wins: with it on the sidebar already has one list, so the switch is neither offered nor drawn.
  */
-type AgentsListSettings = Pick<Settings, "sidebarAgentTree" | "sidebarHideAgentsList" | "foldHelpers">;
-
-export function hidesAgentsList(settings: AgentsListSettings): boolean {
-  return settings.sidebarAgentTree && (settings.sidebarHideAgentsList ?? settings.foldHelpers);
-}
-
-export function shownSidebarLists(settings: AgentsListSettings & Pick<Settings, "sidebarListSwitch" | "sidebarLists">): SidebarLists | null {
-  return settings.sidebarListSwitch && !hidesAgentsList(settings) ? settings.sidebarLists : null;
+export function shownSidebarLists(settings: Pick<Settings, "sidebarListSwitch" | "sidebarLists" | "sidebarAgentTree" | "sidebarHideAgentsList">): SidebarLists | null {
+  return settings.sidebarListSwitch && !(settings.sidebarAgentTree && settings.sidebarHideAgentsList) ? settings.sidebarLists : null;
 }
 
 export interface Settings extends ForkSettings {
@@ -108,8 +102,7 @@ export interface Settings extends ForkSettings {
   sidebarContext: boolean;
   foldHelpers: boolean;
   sidebarAgentTree: boolean;
-  /** null follows the fork's helper folding while the workspace tree is on. */
-  sidebarHideAgentsList: boolean | null;
+  sidebarHideAgentsList: boolean;
   /** Settings → Appearance: the switch atop the sidebar, off by default */
   sidebarListSwitch: boolean;
   /** the lists this device's sidebar shows, from the switch at its top: both, or one of them at full height */
@@ -424,7 +417,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarContext: false,
   foldHelpers: false,
   sidebarAgentTree: false,
-  sidebarHideAgentsList: null,
+  sidebarHideAgentsList: false,
   sidebarListSwitch: false,
   sidebarLists: "all",
   pcLoad: null,
@@ -1019,7 +1012,7 @@ export function loadSettings(): Settings {
     sidebarContext: readBool(SIDEBAR_CONTEXT_STORAGE_KEY, DEFAULT_SETTINGS.sidebarContext),
     foldHelpers: readBool(FOLD_HELPERS_STORAGE_KEY, DEFAULT_SETTINGS.foldHelpers),
     sidebarAgentTree: readBool(SIDEBAR_AGENT_TREE_STORAGE_KEY, DEFAULT_SETTINGS.sidebarAgentTree),
-    sidebarHideAgentsList: readChosen(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY),
+    sidebarHideAgentsList: readBool(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY, DEFAULT_SETTINGS.sidebarHideAgentsList),
     sidebarListSwitch: readBool(SIDEBAR_LIST_SWITCH_STORAGE_KEY, DEFAULT_SETTINGS.sidebarListSwitch),
     phoneInbox: readChosen(PHONE_INBOX_STORAGE_KEY),
     terminalImages: readChosen(TERMINAL_IMAGES_STORAGE_KEY) ?? (readChosen(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) === true ? true : merged.terminalImages),
@@ -1048,9 +1041,7 @@ export function saveSettings(settings: Settings): boolean {
     const main: Record<string, unknown> = { ...mirrored, enterSends: mirrored.enterSends ?? true, voiceLanguage: legacyDictationLanguage(mirrored.voiceLanguage) };
     window.localStorage.setItem(VOICE_LANGUAGE_STORAGE_KEY, JSON.stringify(mirrored.voiceLanguage));
     for (const [field, key] of SEPARATE_STORAGE_KEYS) {
-      if (field === "sidebarHideAgentsList" && mirrored[field] === null) {
-        if (window.localStorage.getItem(key) !== null) window.localStorage.removeItem(key);
-      } else window.localStorage.setItem(key, JSON.stringify(mirrored[field]));
+      window.localStorage.setItem(key, JSON.stringify(mirrored[field]));
       delete main[field];
     }
     delete main["fileFontBase"];
@@ -1153,20 +1144,19 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [systemDark, setSystemDark] = useState(() => resolveTheme("system") === "dark");
 
   useEffect(() => {
-    const sidebarKeys = [FOLD_HELPERS_STORAGE_KEY, SIDEBAR_AGENT_TREE_STORAGE_KEY, SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY];
     const onStorage = (event: StorageEvent): void => {
-      if (event.storageArea !== window.localStorage || (event.key !== null && !sidebarKeys.includes(event.key) && event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY)) return;
+      if (event.storageArea !== window.localStorage || (event.key !== SETTINGS_STORAGE_KEY && event.key !== ENTER_SENDS_STORAGE_KEY && event.key !== VOICE_ENGINE_STORAGE_KEY && event.key !== VOICE_LANGUAGE_STORAGE_KEY && event.key !== PHONE_TABS_STORAGE_KEY && event.key !== TERMINAL_SECRET_FIELD_STORAGE_KEY && event.key !== KEY_BAR_STORAGE_KEY && event.key !== KEY_BAR_OWN_STORAGE_KEY && event.key !== KEY_BAR_CUSTOM_STYLE_STORAGE_KEY && event.key !== SIDEBAR_LISTS_STORAGE_KEY && event.key !== SIDEBAR_LIST_SWITCH_STORAGE_KEY && event.key !== null)) return;
       // the recognition another tab chose: audio must not keep going where this tab last sent it; the phone's tab
       // placement is the device's, so a tab still open moves its row with the one that changed it; so does where a
       // password is typed. The key bar is the device's as well: a tab still open draws the bar another tab
       // arranged, in the style it chose, and an edit made here is never made on a bar that tab has since changed; the
       // sidebar switch and its lists too, so a tab still open never keeps a choice it would not open with
       const loaded = loadSettings();
-      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField, keyBarCustomStyle, sidebarLists, sidebarListSwitch, foldHelpers, sidebarAgentTree, sidebarHideAgentsList } = loaded;
+      const { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField, keyBarCustomStyle, sidebarLists, sidebarListSwitch } = loaded;
       // the arrays this tab holds stay the same ones while their keys are the same: an unrelated save redraws no bar
       const bar = <K extends "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys">(key: K): Settings[K] =>
         JSON.stringify(loaded[key]) === JSON.stringify(held.current[key]) ? held.current[key] : loaded[key];
-      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField, keyBarCustomStyle, sidebarLists, sidebarListSwitch, foldHelpers, sidebarAgentTree, sidebarHideAgentsList, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
+      const taken = { shortcutOverrides, enterSends, voiceEngine, voiceLanguage, phoneTabs, terminalSecretField, keyBarCustomStyle, sidebarLists, sidebarListSwitch, keyBarItems: bar("keyBarItems"), keyBarCustomItems: bar("keyBarCustomItems"), keyBarOwnKeys: bar("keyBarOwnKeys") };
       stored.current = { ...stored.current, ...taken };
       advance({ ...held.current, ...taken });
     };

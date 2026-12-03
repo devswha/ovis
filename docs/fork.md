@@ -10,13 +10,13 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 | `scripts/ci-browser-timings.json`, `scripts/ci-browser.test.ts` | Take the new timing order and drop upstream's retired checks. Keep the fork's manual tab mark check out of the timed lane. |
 | `server/collector.ts`, `server/core/status.ts` | Keep friend attribution and the workspace of a moved pane, alongside terminal keeper loss events. |
 | `server/dispatch.ts`, `server/index.ts`, `server/machine-api.ts`, `server/machine-events.ts`, `server/machines.ts` | Keep device-scoped theme and open events, Pi voice, pane views, PR routes and source bundle identity. Keep window-scoped PC admission and redaction separate from the fork's background event filter, which also passes terminal loss. |
-| `shared/preferences.ts`, `src/components/SettingsDialog.tsx`, `src/lib/settings.legacy-fixture.ts`, `src/lib/settings.ts` | Keep fork settings and their migrations beside the browser and terminal restore settings. Use the new Agents list preference with a live fallback to the fork's helper folding. |
+| `shared/preferences.ts`, `src/components/SettingsDialog.tsx`, `src/lib/settings.legacy-fixture.ts`, `src/lib/settings.ts` | Keep fork settings and their migrations beside the browser and terminal restore settings. Use upstream's Hide the Agents list setting as it is. |
 | `site/demo/transport.ts` | Keep fork demo routes with upstream's route table and fictional PC data. |
 | `src/App.tsx`, `src/lib/useMachineRoster.ts` | Keep the fork's hidden pane roster, Computer view, office and assistant, alongside upstream PC rows and browser controls. |
 | `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx`, `src/components/Sidebar.tsx` | Keep Computer, footer, helper folds, office and friend faces with upstream's list switch, PC reorder and workspace agent menus. The shared agent menu now hooks up Hide and Speak replies for both lists. |
 | `src/lib/notifications.ts`, `src/lib/useAlertSignals.ts` | Keep friend icons, native notices and helper mutes. Use upstream window names and the PC-wide terminal loss alert, with the app icon for pane-less alerts. |
 
-`f4da96f94` (devswha/ovis#5216) replaces the fork's image labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`, and the fork's changelog fragment `changelog.d/composer-image-labels.md`. Upstream wins where it behaves differently too: only an uploaded image becomes an `[Image #N]` chip, and a path typed by hand stays as typed, on every device. The fork carries no image label setting, migration or hook. `src/fork/chat/fork-imageLabels.test.tsx` checks that a device with saved fork settings, a saved receipt or a remembered pane gets upstream's labels. `src/components/SentWaiting.tsx` keeps `origin/main`'s three-line hook for the pending row's height, covered by `src/fork/chat/fork-sentWaiting.test.tsx`. `239b661fb` adds a separate Agents list setting. An explicit choice wins; otherwise the list still follows the fork's helper folding and workspace tree choices. The root lockfile came from upstream and passes a frozen Bun install.
+`f4da96f94` (devswha/ovis#5216) replaces the fork's image labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`, and the fork's changelog fragment `changelog.d/composer-image-labels.md`. Upstream wins where it behaves differently too: only an uploaded image becomes an `[Image #N]` chip, and a path typed by hand stays as typed, on every device. The fork carries no image label setting, migration or hook. `src/fork/chat/fork-imageLabels.test.tsx` checks that a device with saved fork settings, a saved receipt or a remembered pane gets upstream's labels. `src/components/SentWaiting.tsx` keeps `origin/main`'s three-line hook for the pending row's height, covered by `src/fork/chat/fork-sentWaiting.test.tsx`. `239b661fb` (devswha/ovis#5237) replaces the fork's automatic hiding of the Agents list while Fold helpers and Agents under workspaces are both on. Upstream wins: Hide the Agents list is off until chosen, on every device, and the fork carries no fallback, live update or Reset for it. `src/fork/sidebar/fork-MachineSidebar.test.tsx` checks that a device with both fork settings on keeps the list until the setting is chosen. The root lockfile came from upstream and passes a frozen Bun install.
 
 The machine profile's route walk scans all server files, including the fork, and the fork's shared route declarations. It checks every response for leaks, asserts exact responses for routes that answer locally, and keeps the upstream herdr assertion for all other routes. `server/fork/fork-machine-profile-api.test.ts` also runs the local cases without a herdr listener.
 
@@ -370,10 +370,9 @@ No push, PR, deployment, merge, generated-source edit or Bigpowers state/spec ar
 
 Kind: user preference over upstream behaviour (pile B), triggered by Fold helpers under their agent
 (`foldHelpers`) together with Agents under workspaces (`sidebarAgentTree`). Both stay off by default.
-Upstream's Hide the Agents list setting overrides the automatic behavior when explicitly set.
-Without a choice, the list follows both settings live. An unrelated save leaves it automatic, and
-the row's Reset restores automatic behavior. When hidden, the list and divider make room for the PCs
-section; the filter, footer and inbox entry stay.
+The fork used to hide the Agents list while both were on. Upstream's Hide the Agents list (`239b661fb`,
+off by default) replaced that: the list stays until that setting is chosen. When hidden, the list and
+divider make room for the PCs section; the filter, footer and inbox entry stay.
 
 With both on:
 - Each workspace's agents list a helper right under its agent (a helper's helper under that helper), by
@@ -398,8 +397,6 @@ Hooks in upstream files:
 - `src/components/Sidebar.tsx`: one import, one `useForkTree(...)` call, `renderAgentRow` takes `ForkTreeAgent`,
   `forkTree.tab(tabName)` in `place`, `{...entry.forkTree}` on the row's `<li>`, `forkTree.face(...)` and
   `forkTree.count(...)` in the row, and `forkTree.rows(workers)` before the map.
-- `src/lib/settings.ts`: `hidesAgentsList` uses the live `foldHelpers` value when the device has no explicit
-  list choice. This helper also controls the list switch and the checkbox in Appearance.
 - `src/components/AgentSidebar.tsx`: one import, and `forkAgentsRoster(settings, ...)` around `agentRoster(...)` in
   the `roster` memo (with `settings.foldHelpers` in its deps).
 
