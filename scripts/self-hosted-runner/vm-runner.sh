@@ -15,6 +15,8 @@
 set -euo pipefail
 IMAGE=herdr-ci-runner:local VOL=ovis-vm-cred NET=bridge LOG=$HOME/.ovis-ci/runner.log
 BUSY=$HOME/.ovis-ci/busy HEAVY_SLOT=$HOME/ovis-remote/locks/slot.1
+# held by the supervisor for its whole life: one supervisor per VM, and how `ensure` knows one runs
+SUPERVISOR_LOCK=$HOME/.ovis-ci/supervise.lock
 mkdir -p "$HOME/.ovis-ci"
 dockerd_up() {
   sudo -n docker info >/dev/null 2>&1 && return 0
@@ -65,8 +67,12 @@ case "${1:?setup|register|supervise|stop}" in
   supervise)
     # a job container that ends non-zero (a failed or cancelled job) must not end the loop: no set -e from here on
     set +e
+    exec 9>"$SUPERVISOR_LOCK"
+    flock -n 9 || { echo "a supervisor already runs"; exit 0; }
     dockerd_up
     echo "$$" > "$HOME/.ovis-ci/runner.pid"
+    # a job container a killed supervisor left keeps its busy mark until it ends
+    sudo -n docker wait ovis-vm-job >/dev/null 2>&1
     rm -f "$BUSY"
     while :; do
       dockerd_up || { sleep 30; continue; }
@@ -85,7 +91,7 @@ case "${1:?setup|register|supervise|stop}" in
         --tmpfs /w:rw,exec,nosuid,size=4g,uid=1001,gid=1001,mode=0755 --tmpfs /tmp:rw,exec,nosuid,size=4g,mode=1777 \
         -e CHECK_HOST_MAX_RUNS=2 -e CHECK_HOST_TEST_SHARDS=3 -e CHECK_HOST_BROWSER_WORKERS=3 -e CHECK_HOST_UNIT_WORKERS=4 \
         -v "$VOL:/cred:ro" --entrypoint bash "$IMAGE" \
-        -c 'cp /cred/.runner /cred/.credentials /cred/.credentials_rsaparams . && exec ./run.sh --once </dev/null' > "$out" 2>&1 &
+        -c 'cp /cred/.runner /cred/.credentials /cred/.credentials_rsaparams . && exec ./run.sh --once </dev/null' > "$out" 2>&1 9>&- &
       job=$!
       # the runner prints this line when GitHub hands it a job; from then until the container ends the VM is busy
       while kill -0 "$job" 2>/dev/null; do
@@ -103,8 +109,7 @@ case "${1:?setup|register|supervise|stop}" in
       sleep "$wait_s"
     done ;;
   ensure)
-    pid=$(cat "$HOME/.ovis-ci/runner.pid" 2>/dev/null) || pid=
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo running; exit 0; fi
+    if ! flock -n "$SUPERVISOR_LOCK" true; then echo running; exit 0; fi
     (setsid nohup "$(readlink -f "$0")" supervise </dev/null >>"$HOME/.ovis-ci/supervise.log" 2>&1 &)
     echo started ;;
   stop)
