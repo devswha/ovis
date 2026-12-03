@@ -477,6 +477,27 @@ it.each(["/api/browser/live?tab=T1", "/api/machines/remote/browser/live?tab=T1"]
   }
 });
 
+// what the agents did in a browser is told whichever browser Ovis drives for them: also by a PC that runs none of its own
+it("tells a watching device what the agents did in a browser, on a PC whose own browser is off", async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), "ovis-dispatch-steps-"));
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, machines: false, sidecar: false });
+  const store = app.context.services.devices;
+  const watcher = store.pair(store.startPairing().code, "Watcher", "watch");
+  if (!watcher) throw new Error("Fixture pairing failed");
+  const panes = [{ pane: "w1:p1", agent: "claude", steps: [{ at: 1, call: "open" as const, target: null, title: "Shop", address: "https://shop.test/" }] }];
+  const ctx: ServerContext = { ...app.context, services: { ...app.context.services, browserSteps: () => panes }, requestIP: () => ({ address: "192.168.1.10" }), timeout: () => {}, upgrade: () => { throw new Error("Unexpected WebSocket upgrade"); } };
+  const ask = (method: string) => handleRequest(new Request(`http://127.0.0.1:${app.port}/api/browser/steps`, { method, headers: { host: `127.0.0.1:${app.port}`, cookie: `ovis_device=${watcher.token}` } }), ctx);
+  try {
+    expect(app.context.services.serverBrowser?.enabled ?? false).toBe(false);
+    const answer = await ask("GET");
+    expect([answer?.status, await answer?.json()]).toEqual([200, { panes }]);
+    expect((await ask("POST"))?.status).toBe(403);
+  } finally {
+    app.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 // a download's bytes are a file of the PC: a device that only watches sees the list, never the file, here or through this PC
 it.each(["/api/browser/results/G1", "/api/machines/remote/browser/results/G1"])("refuses a download's file to a device that only watches: %s", async (path) => {
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-dispatch-results-watch-"));
