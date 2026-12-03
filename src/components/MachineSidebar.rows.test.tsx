@@ -93,6 +93,8 @@ it("uses a foldable driving group rather than a link for an own-window PC", asyn
   expect(page.container.querySelector(`a[href="/s/${desktopPcId}/"]`)).toBeNull();
   expect(title.getAttribute("aria-expanded")).toBe("true");
   expect(group.querySelector('li[data-workspace="studio-ws"]')).not.toBeNull();
+  // a PC's own window keeps Add PC in Settings
+  expect(page.container.querySelector(".machine-add-pc")).toBeNull();
   await act(async () => { title.click(); });
   expect(title.getAttribute("aria-expanded")).toBe("false");
   expect(group.querySelector('li[data-workspace="studio-ws"]')).toBeNull();
@@ -156,6 +158,72 @@ it("lists another PC of the hosted app as a folded tree of its own, whose + conn
     expect(page.container.querySelector(`a[href="/s/${laptopId}/"]`)).toBeNull();
   } finally {
     installOtherPcs(null);
+  }
+});
+
+it("lists the account's PCs this device has no pairing for on a PC's page of the hosted app: a tree where its key opens one, the off ones in the off fold", async () => {
+  const [hereId, deskId, cursorA, cursorB, winId] = ["c", "d", "e", "f", "0"].map((digit) => digit.repeat(32)) as [string, string, string, string, string];
+  const meta = page.window.document.createElement("meta");
+  meta.setAttribute("name", "ovis-shell");
+  meta.setAttribute("content", "relay");
+  page.window.document.head.append(meta);
+  page.window.history.replaceState(null, "", `/s/${hereId}/`);
+  const opened: string[] = [];
+  const others = new OtherPcs({
+    open: async (serverId) => { opened.push(serverId); throw new Error("not in this test"); },
+    events: () => () => {}, hidden: () => false, onVisibility: () => () => {}, setTimeout: () => () => {}, storage: null, foldKey: (id) => id,
+    account: {
+      rows: () => [
+        { server_id: deskId, name: "Desk", relay: "wss://relay.ovis.sh", open: true, off: false },
+        { server_id: cursorA, name: "cursor", relay: "wss://relay.ovis.sh", open: true, off: true },
+        { server_id: cursorB, name: "cursor", relay: "wss://relay.ovis.sh", open: false, off: true },
+        { server_id: winId, name: "DESKTOP-K8DAINV", relay: "wss://relay.ovis.sh", open: false, off: true },
+      ],
+      read: async () => {},
+    },
+  });
+  installOtherPcs(others);
+  // this page has no IndexedDB, so this device's own pairings read as none
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  const laptop = pc("local", "local", "Laptop", snapshotOf(["laptop-ws"], [pane("laptop:term", "laptop-ws")]));
+  function Shell() {
+    const { machines, setMachines } = useRosterState();
+    useEffect(() => { setMachines([laptop]); }, [setMachines]);
+    return createElement(MachineSidebar, {
+      machines, selectedMachineId: "local", selectedPaneId: null, activity, actions,
+      onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
+    });
+  }
+  try {
+    await page.render(createElement(SettingsProvider, null, createElement(Shell)));
+    await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
+    // the page's own PC is named beside the others, and Desk is a folded tree of its own, not a link
+    expect(page.one('section[aria-label="PC Laptop"]').classList.contains("is-headerless")).toBe(false);
+    const desk = page.one('section[aria-label="PC Desk"]');
+    expect(desk.classList.contains("is-offline")).toBe(false);
+    expect(page.container.querySelector(`a[href="/s/${deskId}/"]`)).toBeNull();
+    expect(opened).toEqual([]);
+    const summary = page.one<HTMLButtonElement>(".machine-list .machine-offline-toggle");
+    expect(summary.textContent).toBe("3 PCs off");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    const offRows = [cursorA, cursorB, winId].map((id) => page.one(`a[href="/s/${id}/"]`).closest<HTMLElement>(".shell-pc")!);
+    for (const row of offRows) expect(row.closest("[hidden]")).not.toBeNull();
+    // nothing of this device checks an account PC: its muted row says Off to a screen reader alone (the fold says it),
+    // with no Check again that would drop its row
+    expect(offRows.map((row) => row.querySelector(".visually-hidden")?.textContent)).toEqual(["Off", "Off", "Off"]);
+    expect(page.container.querySelector(".shell-pc-check, .shell-pc-off")).toBeNull();
+    const tails = offRows.slice(0, 2).map((row) => row.querySelector(".machine-kind")?.textContent);
+    expect(tails[0]).not.toBe(tails[1]);
+    expect(tails.every((tail) => tail?.startsWith("· "))).toBe(true);
+    // adding a PC is the list's last row here, where every PC is: there is no list of PCs to pick from
+    const add = page.one<HTMLButtonElement>(".machine-list > button.machine-add-pc");
+    expect(add.textContent).toBe("Add PC");
+    expect(add.previousElementSibling?.querySelector(".shell-pcs")).not.toBeNull();
+  } finally {
+    warned.mockRestore();
+    installOtherPcs(null);
+    meta.remove();
+    page.window.history.replaceState(null, "", "/");
   }
 });
 

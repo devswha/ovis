@@ -4,7 +4,7 @@ import type { Machine } from "../../../shared/machines.ts";
 import type { SessionSnapshot } from "../../../shared/protocol.ts";
 import { CarrierDownError, type Transport } from "../transport.ts";
 import { shareSeen } from "../api.ts";
-import { FOLD_CLOSE_MS, otherPcId, OtherPcs, RETRY_MS, routedTransport, type OtherPcEvents, type OtherPcTransport } from "./otherPcs.ts";
+import { FOLD_CLOSE_MS, machineTitle, otherPcId, OtherPcs, RETRY_MS, routedTransport, type OtherPcEvents, type OtherPcTransport } from "./otherPcs.ts";
 
 interface FakePc { transport: OtherPcTransport; closed: boolean; events?: OtherPcEvents; fatal: () => void; requests: string[] }
 
@@ -158,18 +158,53 @@ it("opens a PC kept unfolded from an earlier page as soon as it is listed", asyn
   expect(h.opened).toEqual(["a"]);
 });
 
-it("keeps the PC whose pane is shown connected while it is folded, and counts it in the three", async () => {
+it("unfolds the PC whose pane is shown unless the person folded it, keeps it connected folded or not, and counts it in the three", async () => {
   const h = harness();
+  h.storage.set("fold:shell-pc-b", "1");
   h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
   h.list.setInUse(otherPcId("a"));
   await h.settle();
   expect(h.open()).toEqual(["a"]);
-  for (const id of ["b", "c", "d"]) h.list.setFolded(otherPcId(id), false);
+  expect(h.list.folded(otherPcId("a"))).toBe(false);
+  // the person's own folds stay theirs: nothing is written for a row only shown
+  expect(h.storage.has("fold:shell-pc-a")).toBe(false);
+
+  h.list.setInUse(otherPcId("b"));
   await h.settle();
-  expect(h.open().sort()).toEqual(["a", "c", "d"]);
+  expect(h.list.folded(otherPcId("b"))).toBe(true);
+  expect(h.open().sort()).toEqual(["a", "b"]);
+  for (const id of ["c", "d"]) h.list.setFolded(otherPcId(id), false);
+  await h.settle();
+  expect(h.open().sort()).toEqual(["b", "c", "d"]);
+  expect(h.list.folded(otherPcId("a"))).toBe(true);
   h.list.setInUse("local");
   h.runTimers();
   expect(h.open().sort()).toEqual(["c", "d"]);
+});
+
+it("lists the account's PCs this device has no pairing for, read again on request, and tells the change once", async () => {
+  let rows = [{ server_id: "a", name: "Desk", relay: "wss://relay.ovis.sh", open: true, off: false }];
+  let reads = 0;
+  const list = new OtherPcs({
+    open: async () => { throw new Error("unused"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+    setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
+    account: { rows: () => rows, read: async () => { reads += 1; } },
+  });
+  let told = 0;
+  list.subscribe(() => { told += 1; });
+  expect(list.accountPcs()).toEqual([]);
+  list.readAccount();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(list.accountPcs()).toEqual(rows);
+  expect(told).toBe(1);
+  list.readAccount();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect([reads, told]).toEqual([2, 1]);
+  rows = [{ ...rows[0]!, off: true }];
+  list.readAccount();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(list.accountPcs()[0]?.off).toBe(true);
+  expect(told).toBe(2);
 });
 
 it("tries a PC that does not open twice more, then gives it back to its link until a newer check answers", async () => {
@@ -295,4 +330,10 @@ it("tells another PC that its pane's finish was seen on that PC's own session, a
     { url: "/api/machines/shell-pc-a/seen", body: { pc: "local", epoch: "e1", pane: "p1", id: 3, presented: "new" } },
     { url: "/api/seen", body: { pc: "local", epoch: "e2", pane: "p2", id: 4 } },
   ]);
+});
+
+it("names a PC in the header by its own name, and a row of this list not drawn yet by nothing rather than its id", () => {
+  expect(machineTitle({ name: "Desk" }, otherPcId("a"))).toBe("Desk");
+  expect(machineTitle(undefined, otherPcId("a"))).toBe("");
+  expect(machineTitle(undefined, "local")).toBe("local");
 });
