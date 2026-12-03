@@ -1,6 +1,6 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { basename, delimiter, isAbsolute, join } from "node:path";
 import { loginEnvProbe, loginShell } from "../shell-agent.ts";
 import type { HcConnection } from "./connection.ts";
 import { SERVER_ENV } from "./hc-connect.ts";
@@ -231,12 +231,63 @@ export async function fixCoreEnvironment(hc: Pick<HcConnection, "call" | "hello"
 /** hello's feature for `server.restart` taking an `environment` (hc 0.1.20) */
 const RESTART_ENVIRONMENT = "restart_environment";
 
-export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment): () => Promise<Env> {
+/**
+ * The environment of each terminal Ovis opens. `shellHooks`: the folder writeShellHooks wrote, where zsh and bash get
+ * the `ovis` command's folder back (withShellHook); none where the server wrote none.
+ */
+export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment, shellHooks?: string): () => Promise<Env> {
   return async () => {
     const running = await core(hc) ?? starter;
     // a terminal whose login set no PATH keeps the core's, which hc hands it
-    return withTerminalCommand(forCore(await terminal, running), { ...starter, PATH: running["PATH"] ?? starter["PATH"] });
+    const env = withTerminalCommand(forCore(await terminal, running), { ...starter, PATH: running["PATH"] ?? starter["PATH"] });
+    return shellHooks === undefined ? env : withShellHook(env, { ...starter, ...running }, shellHooks);
   };
+}
+
+/**
+ * A shell's own startup files run after Ovis hands a terminal its environment, and one that sets PATH afresh drops the
+ * `ovis` command's folder. zsh and bash get it back before their first prompt, at the end of PATH where it is missing,
+ * with no file of the person's edited, as terminals' shell integration does (Ghostty, VS Code): zsh starts in
+ * ZDOTDIR=`zshDir`, whose .zshenv (ZSH_HOOK) gives the shell the person's own ZDOTDIR back (OVIS_ZDOTDIR, none where
+ * they had none) and sources their .zshenv; bash runs BASH_HOOK as PROMPT_COMMAND, before one they had. `pane`: the
+ * environment hc starts the terminal's shell in, under `terminal`. Neither hook on Windows, nor for another shell.
+ */
+export function withShellHook(terminal: Env, pane: SourceEnv, zshDir: string): Env {
+  if (!terminal["OVIS_CLI"] || process.platform === "win32") return terminal;
+  const shell = basename(terminal["SHELL"] ?? loginShell(pane) ?? "");
+  if (shell === "zsh") {
+    const own = terminal["ZDOTDIR"] ?? pane["ZDOTDIR"];
+    return { ...terminal, ZDOTDIR: zshDir, ...(own === undefined ? {} : { OVIS_ZDOTDIR: own }) };
+  }
+  if (shell === "bash") return { ...terminal, PROMPT_COMMAND: terminal["PROMPT_COMMAND"] ? `${BASH_HOOK}; ${terminal["PROMPT_COMMAND"]}` : BASH_HOOK };
+  return terminal;
+}
+
+/** keeps the last command's status for the person's own prompt code after it (`$?`) */
+const BASH_HOOK = '__ovis_status=$?; case ":$PATH:" in *":${OVIS_CLI%/*}:"*) ;; *) [ -n "$OVIS_CLI" ] && PATH="$PATH:${OVIS_CLI%/*}" ;; esac; (exit $__ovis_status)';
+
+const ZSH_HOOK = [
+  "# Written by Ovis (server/herdr-core/terminal-env.ts withShellHook): zsh in a terminal Ovis opens reads this first,",
+  "# then the person's own startup files as always; before the first prompt the ovis command's folder is put back on PATH.",
+  'if [[ -n "${OVIS_ZDOTDIR+x}" ]]; then ZDOTDIR=$OVIS_ZDOTDIR; unset OVIS_ZDOTDIR; else unset ZDOTDIR; fi',
+  '[[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"',
+  "if [[ -o interactive ]]; then",
+  "  _ovis_cli_path() {",
+  "    precmd_functions=(${precmd_functions:#_ovis_cli_path})",
+  '    [[ -n "$OVIS_CLI" && ":$PATH:" != *":${OVIS_CLI:h}:"* ]] && PATH="$PATH:${OVIS_CLI:h}"',
+  "    unfunction _ovis_cli_path",
+  "  }",
+  "  typeset -ga precmd_functions",
+  "  precmd_functions+=(_ovis_cli_path)",
+  "fi",
+  "",
+].join("\n");
+
+/** Writes ZSH_HOOK as `dir`'s .zshenv, for withShellHook, and gives `dir`. */
+export function writeShellHooks(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, ".zshenv"), ZSH_HOOK, { mode: 0o600 });
+  return dir;
 }
 
 const read = new Map<string, Env>();

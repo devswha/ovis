@@ -2,7 +2,7 @@ import { afterAll, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { coreEnvFix, coreEnvironment, coreStartEnv, envAfterCommand, fixCoreEnvironment, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withTerminalCommand } from "./terminal-env.ts";
+import { coreEnvFix, coreEnvironment, coreStartEnv, envAfterCommand, fixCoreEnvironment, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withShellHook, withTerminalCommand, writeShellHooks } from "./terminal-env.ts";
 
 it("puts the desktop app's ovis command first on its terminals' PATH, once, and names it in full in OVIS_CLI", () => {
   const list = (...folders: string[]) => folders.join(delimiter);
@@ -49,6 +49,55 @@ it.skipIf(process.platform === "win32")("gives a terminal whose login set no PAT
 const dir = mkdtempSync(join(tmpdir(), "ovis-terminal-env-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const win = process.platform === "win32";
+
+it.skipIf(win)("starts zsh in the hook's ZDOTDIR with the person's own passed on, and gives bash the hook before their PROMPT_COMMAND", () => {
+  const env = { PATH: "/app/cli:/usr/bin", OVIS_CLI: "/app/cli/ovis" };
+  expect(withShellHook({ ...env, SHELL: "/bin/zsh" }, {}, "/s/zsh")).toEqual({ ...env, SHELL: "/bin/zsh", ZDOTDIR: "/s/zsh" });
+  expect(withShellHook(env, { SHELL: "/bin/zsh", ZDOTDIR: "/home/me/.config/zsh" }, "/s/zsh")).toEqual({ ...env, ZDOTDIR: "/s/zsh", OVIS_ZDOTDIR: "/home/me/.config/zsh" });
+  const bash = withShellHook({ ...env, SHELL: "/bin/bash", PROMPT_COMMAND: "history -a" }, {}, "/s/zsh");
+  expect(bash["PROMPT_COMMAND"]).toEndWith("; history -a");
+  expect(withShellHook({ ...env, SHELL: "/usr/bin/fish" }, {}, "/s/zsh")).toEqual({ ...env, SHELL: "/usr/bin/fish" });
+  // no command named, no hook
+  expect(withShellHook({ PATH: "/usr/bin", SHELL: "/bin/zsh" }, {}, "/s/zsh")).toEqual({ PATH: "/usr/bin", SHELL: "/bin/zsh" });
+});
+
+/** what an interactive login shell prints for `typed` in a terminal of its own (a PTY), started in `env` */
+async function shellSays(argv: string[], env: Record<string, string>, typed: string): Promise<string> {
+  let out = "";
+  const decoder = new TextDecoder();
+  const child = Bun.spawn(argv, { env, cwd: env["HOME"], timeout: 10_000, killSignal: "SIGKILL", terminal: { cols: 200, rows: 24, data(_terminal, bytes) { out += decoder.decode(bytes, { stream: true }); } } });
+  try {
+    child.terminal!.write(`${typed}\nexit\n`);
+    await child.exited;
+  } finally { child.terminal?.close(); }
+  return out.replaceAll("\r", "");
+}
+
+it.skipIf(win || !Bun.which("zsh"))("puts the ovis folder back after a .zshrc that sets PATH afresh, and zsh runs the person's files from their own ZDOTDIR", async () => {
+  const home = mkdtempSync(join(dir, "zsh-home-"));
+  const own = join(home, "own zdotdir");
+  mkdirSync(own);
+  for (const folder of [home, own]) writeFileSync(join(folder, ".zshrc"), `export PATH=/usr/bin:/bin\nRAN=${folder === own ? "own" : "home"}\n`);
+  const cli = join(home, "app cli");
+  const hooks = writeShellHooks(join(home, "hooks"));
+  const base = { HOME: home, PATH: "/usr/bin:/bin", TERM: "dumb", SHELL: Bun.which("zsh")! };
+  const typed = 'print -r -- "P=[$PATH] RAN=[$RAN] Z=[${ZDOTDIR-none}]"';
+  for (const [given, ran, zdotdir] of [[{}, "home", "none"], [{ ZDOTDIR: own }, "own", own]] as const) {
+    const env = withShellHook(withTerminalCommand({}, { ...base, OVIS_TERMINAL_COMMAND_DIR: cli }), { ...base, ...given }, hooks);
+    expect(await shellSays([base.SHELL, "-l", "-i"], { ...base, ...env }, typed)).toContain(`P=[/usr/bin:/bin:${cli}] RAN=[${ran}] Z=[${zdotdir}]`);
+  }
+});
+
+it.skipIf(win || !Bun.which("bash"))("puts the ovis folder back after a .bashrc that sets PATH afresh, keeping the last status for the person's prompt code", async () => {
+  const home = mkdtempSync(join(dir, "bash-home-"));
+  writeFileSync(join(home, ".bash_profile"), ". ~/.bashrc\n");
+  // the person's prompt code runs after what PROMPT_COMMAND had, as many .bashrc files add theirs
+  writeFileSync(join(home, ".bashrc"), 'export PATH=/usr/bin:/bin\nPROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }seen=\\$?"\n');
+  const cli = join(home, "app cli");
+  const base = { HOME: home, PATH: "/usr/bin:/bin", TERM: "dumb", SHELL: Bun.which("bash")! };
+  const env = withShellHook(withTerminalCommand({}, { ...base, OVIS_TERMINAL_COMMAND_DIR: cli }), base, join(home, "unused"));
+  expect(await shellSays([base.SHELL, "-l", "-i"], { ...base, ...env }, '(exit 7)\necho "P=[$PATH] SEEN=[$seen]"')).toContain(`P=[/usr/bin:/bin:${cli}] SEEN=[7]`);
+});
 /** hello of a core older than hc 0.1.20, which takes no environment on a restart */
 const noRestart = async () => ({ features: [] });
 
