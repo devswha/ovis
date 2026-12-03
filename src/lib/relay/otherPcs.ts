@@ -439,7 +439,7 @@ const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];
 /**
  * The account's PCs with no pairing on this device (OtherPcs.accountPcs): read as the page opens, the list folded away
  * too (the PC whose pane is shown may be one of them), then again each time the list comes into sight and when the
- * account's PCs or the sign-in change.
+ * account's PCs or the sign-in change, or the window is back (another tab may have signed out).
  */
 export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readonly AccountOtherPc[] {
   const rows = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.accountPcs ?? (() => NO_ACCOUNT_PCS));
@@ -452,12 +452,28 @@ export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readon
   useEffect(() => {
     if (pcs === null) return;
     const changed = (): void => { void pcs.readAccount(); };
-    // the account's PCs changed, or the sign-in did (a sign-out, another account): read again
+    // back to this window (a tab or app switch fires both blur and hidden, then focus and visible): read once, as the
+    // sign-in may have changed in another tab, whose session event this window does not get
+    let away = false;
+    const left = (): void => { away = true; };
+    const back = (): void => {
+      if (document.visibilityState === "hidden") { away = true; return; }
+      if (!away) return;
+      away = false;
+      changed();
+    };
+    // the account's PCs changed, or the sign-in did here (a sign-out, another account): read again
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
     window.addEventListener(ACCOUNT_SESSION_EVENT, changed);
+    window.addEventListener("blur", left);
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
     return () => {
       window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
       window.removeEventListener(ACCOUNT_SESSION_EVENT, changed);
+      window.removeEventListener("blur", left);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
     };
   }, [pcs]);
   return rows;

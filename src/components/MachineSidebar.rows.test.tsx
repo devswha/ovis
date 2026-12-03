@@ -231,7 +231,7 @@ it("lists the account's PCs this device has no pairing for on a PC's page of the
   }
 });
 
-it("reads the account's PCs once as a PC's page opens with its list folded away, again when the list shows, and when the account's PCs or the sign-in change", async () => {
+it("reads the account's PCs once as a PC's page opens with its list folded away, again when the list shows, when the account's PCs or the sign-in change, and when the window is back", async () => {
   let reads = 0;
   const others = new OtherPcs({
     open: async () => { throw new Error("not in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
@@ -250,6 +250,11 @@ it("reads the account's PCs once as a PC's page opens with its list folded away,
   // a sign-out or another account read again, so nothing of the account before stays listed
   await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); });
   expect(reads).toBe(4);
+  // back from another tab or app, where the sign-in may have changed without this window's event: read once
+  await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
+  expect(reads).toBe(4);
+  await act(async () => { page.window.dispatchEvent(new page.window.Event("blur")); page.window.dispatchEvent(new page.window.Event("focus")); });
+  expect(reads).toBe(5);
 });
 
 it("folds an unreachable group and an off link together at the end of the PC list", async () => {
