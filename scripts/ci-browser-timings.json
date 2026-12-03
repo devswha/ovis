@@ -71,7 +71,6 @@
   "scripts/link-menu-demo-regression.ts": 35,
   "scripts/chat-local-send-follow-demo-regression.ts": 35,
   "scripts/relay-account-pcs-regression.ts": 35,
-  "scripts/reconnect-header-demo-regression.ts": 34,
   "scripts/pending-pane-switch-regression.ts": 33,
   "scripts/pane-paging-demo-regression.ts": 32,
   "scripts/opencode-prompt-regression.ts": 32,
