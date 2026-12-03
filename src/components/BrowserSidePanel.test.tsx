@@ -332,6 +332,19 @@ test("pictures the tab of the newest step by its id, two tabs at one address tol
   await shows(() => picture() === "data:image/jpeg;base64,/9gC/9k=");
 });
 
+test("in the desktop app, whose tab numbers are not the ids its agents see, pictures and opens the tab of the newest step by its address and title", async () => {
+  opened.length = 0;
+  const orders = { tabs: [11, 12].map((id) => ({ id, profile: "agent", address: `https://shop.test/orders?id=${id}`, title: `Order ${id}`, loading: false, held: false, owner: "w1:p1" })), results: [] };
+  answerSteps([{ pane: "w1:p1", agent: "claude", steps: [{ at: Date.now(), call: "tab_select", target: null, title: "Order 12", address: "https://shop.test/orders", tab: "ovis-tab-12" }] }]);
+  install(stub(async () => orders));
+  await render();
+  await act(async () => {});
+  expect(page.one(".browser-side-card-line").textContent).toBe("Switching to Order 12");
+  await act(async () => { page.one<HTMLButtonElement>(".browser-side-card-open").click(); });
+  expect(opened).toEqual([12]);
+  expect(page.one(".browser-side-card-tab").textContent).toBe("Order 11");
+});
+
 test("tells a card's page where its PC tells no steps, as an older one", async () => {
   answerSteps(404);
   install(stub(async () => view));

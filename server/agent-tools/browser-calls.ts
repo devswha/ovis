@@ -247,8 +247,13 @@ const stepAddress = (url: unknown): string => {
     return "";
   }
 };
-/** a title without the query and fragment of an address in it: a page may title itself with its whole address */
-const stepTitle = (title: string): string => title.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1");
+/**
+ * A page's words without the query and fragment of an address in them, with its scheme (`https://x/?t=1`) or without
+ * (`x.com/?t=1`): a page may title itself, or name a link, with a whole address
+ */
+const withoutQueries = (words: string): string => words
+  .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1")
+  .replace(/(\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s?#]*)?)[?#]\S+/gi, "$1");
 /** a key the panel may name: a named key, or a chord with a command key; never a character typed, as a PIN typed key by key */
 const namedKey = (chord: string): string | null => {
   const literalPlus = chord.endsWith("+");
@@ -312,7 +317,7 @@ export class BrowserCalls {
   private shot = 0;
   private calls = new Map<string, number[]>();
   /** each pane's steps, newest last, in the order its panes last stepped */
-  private stepsOf = new Map<string, BrowserPaneSteps>();
+  private stepsOf = new Map<string, BrowserPaneSteps & { born?: number | undefined }>();
   private closed = false;
 
   constructor(private options: BrowserCallsOptions) {}
@@ -343,8 +348,9 @@ export class BrowserCalls {
       const refusal = this.options.refusal(caller.agent ?? caller.kind);
       if (refusal !== null) return REFUSED[refusal];
       const step = before(driver.kept, name, params);
+      const on = driver.kept.current;
       return this.act(driver, name, params).then((answer) => {
-        if (step !== null && !isFailure(answer)) this.step(caller, step, answer, now);
+        if (step !== null && !isFailure(answer)) this.step(caller, step, on, answer, now);
         return answer;
       });
     });
@@ -360,19 +366,22 @@ export class BrowserCalls {
 
   /** each pane's latest steps (GET /api/browser/steps): the pane that stepped last first, each one's newest step first */
   steps(): BrowserPaneSteps[] {
-    return [...this.stepsOf.values()].reverse().map((pane) => ({ ...pane, steps: [...pane.steps].reverse() }));
+    return [...this.stepsOf.values()].reverse().map(({ pane, agent, steps }) => ({ pane, agent, steps: [...steps].reverse() }));
   }
 
   /** keeps a call that worked as its pane's step; one that only repeats the step before it (a page read again) moves it on */
-  private step(caller: BrowserCaller, step: Before, answer: Json, at: number): void {
-    const title = cut(stepTitle(step.title ?? pageTitle(answer) ?? ""), STEP_TITLE_CHARS);
+  private step(caller: BrowserCaller, step: Before, on: string | null, answer: Json, at: number): void {
     const tab = step.call === "tab_close" || typeof answer["tab"] !== "string" ? null : answer["tab"];
-    const next: BrowserStep = { at, call: step.call, target: step.target === null ? null : cut(step.target, STEP_TARGET_CHARS), title, address: tab === null ? "" : stepAddress(answer["url"]), tab };
+    // the page's title from before the act only where it acted on that tab (not one closed meanwhile)
+    const title = cut(withoutQueries((tab === on ? step.title : null) ?? pageTitle(answer) ?? ""), STEP_TITLE_CHARS);
+    const target = step.target === null ? null : cut(withoutQueries(step.target), STEP_TARGET_CHARS);
+    const next: BrowserStep = { at, call: step.call, target, title, address: tab === null ? "" : stepAddress(answer["url"]), tab };
     const pane = this.stepsOf.get(caller.pane) ?? { pane: caller.pane, agent: null, steps: [] };
     const agent = caller.agent ?? (caller.kind === TERMINAL_GRANT ? null : caller.kind);
-    // another agent in the pane (a new one started there) has none of the one before's steps
-    if (pane.agent !== agent) pane.steps = [];
+    // another agent in the pane, or a new pane given the old one's id, has none of the steps before
+    if (pane.agent !== agent || pane.born !== caller.born) pane.steps = [];
     pane.agent = agent;
+    pane.born = caller.born;
     const last = pane.steps.at(-1);
     if (last && last.call === next.call && last.target === next.target && last.title === next.title && last.address === next.address && last.tab === next.tab) last.at = at;
     else pane.steps = [...pane.steps, next].slice(-STEPS_PER_PANE);

@@ -83,7 +83,7 @@ describe("keys and addresses", () => {
 function fakeBrowser() {
   const tabs: { id: string; url: string }[] = [];
   const viewport = { clientWidth: 1000, clientHeight: 1000 };
-  const page = { covered: false, title: "Shop" };
+  const page = { covered: false, title: "Shop", button: "Save" };
   const sent: { grant: string; command: CdpCommand }[] = [];
   const back: CdpBack = {
     version: async () => ({ product: "Fake", userAgent: "Fake", jsVersion: "0" }),
@@ -104,7 +104,7 @@ function fakeBrowser() {
           }
           case "Target.attachToTarget": return { sessionId: `session-${String(params["targetId"])}` };
           case "Runtime.evaluate": return { result: { value: String(params["expression"]).includes("readyState") ? "complete" : { url: tabs.at(-1)?.url, title: page.title } } };
-          case "Accessibility.getFullAXTree": return { nodes: ax([{ role: { value: "RootWebArea" }, childIds: ["1"] }, { parentId: "0", role: { value: "button" }, name: { value: "Save" }, backendDOMNodeId: 42 }]) };
+          case "Accessibility.getFullAXTree": return { nodes: ax([{ role: { value: "RootWebArea" }, childIds: ["1"] }, { parentId: "0", role: { value: "button" }, name: { value: page.button }, backendDOMNodeId: 42 }]) };
           case "DOM.getContentQuads": return { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] };
           case "Page.getLayoutMetrics": return { cssLayoutViewport: viewport };
           case "Page.getFrameTree": return { frameTree: { frame: { id: "main" } } };
@@ -132,6 +132,7 @@ describe("the browser calls, through the browser's endpoint", () => {
     Object.assign(browser.viewport, { clientWidth: 1000, clientHeight: 1000 });
     browser.page.covered = false;
     browser.page.title = "Shop";
+    browser.page.button = "Save";
     asked = [];
     refusal = null;
     door = new CdpDoor(() => browser.back, tokens(), join(state, "cdp.json"));
@@ -237,13 +238,21 @@ describe("the browser calls, through the browser's endpoint", () => {
     expect(JSON.stringify(calls.steps())).not.toMatch(/hunter2|secret|top|"7"|"Shift\+A"/);
   });
 
-  it("starts a pane's steps anew for another agent in it, and keeps no query of an address a page titles itself with", async () => {
+  it("starts a pane's steps anew for another agent in it or a new pane of its id, and keeps no query of an address a page names", async () => {
     await calls.call({ pane: "t7", kind: "claude" }, "ovis_browser_open", { url: "https://example.com" }, undefined, 1000);
     browser.page.title = "https://shop.test/order?token=secret#top – Shop";
+    browser.page.button = "example.test/join?code=demo#private";
     await calls.call({ pane: "t7", kind: "codex" }, "ovis_browser_snapshot", {}, undefined, 2000);
+    await calls.call({ pane: "t7", kind: "codex" }, "ovis_browser_click", { ref: "e2" }, undefined, 3000);
+    const shop = { title: "https://shop.test/order – Shop", address: "https://example.com/", tab: "tab1" };
     expect(calls.steps()).toEqual([{ pane: "t7", agent: "codex", steps: [
-      { at: 2000, call: "snapshot", target: null, title: "https://shop.test/order – Shop", address: "https://example.com/", tab: "tab1" },
+      { at: 3000, call: "click", target: "example.test/join", ...shop },
+      { at: 2000, call: "snapshot", target: null, ...shop },
     ] }]);
+    expect(JSON.stringify(calls.steps())).not.toMatch(/secret|demo|private/);
+    // a pane hc made anew under the same id
+    await calls.call({ pane: "t7", kind: "terminal", agent: "codex", born: 2 }, "ovis_browser_snapshot", {}, undefined, 4000);
+    expect(calls.steps()[0]!.steps.map((step) => step.at)).toEqual([4000]);
   });
 
   it("keeps at most a pane's latest steps, and the panes that stepped last", async () => {

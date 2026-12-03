@@ -78,11 +78,14 @@ function agentCards(tabs: readonly CardTab[], steps: ReadonlyMap<string, { agent
       cards.set(key, { key, agent: tab.agent ?? told?.agent ?? null, tabs: [tab], steps: told?.steps ?? [] });
     }
   }
-  // the tab of its newest step first (by its id where the browser lists its tabs by it, else by its address), else the one it opened last
+  // the tab of its newest step first: by its id where the browser lists its tabs by it (a PC's own); else (the desktop
+  // app's, whose tab numbers are not the ids its agents see) by its address and title, two tabs a query apart being two
+  // pages; else by its address alone; else the one it opened last
   for (const card of cards.values()) {
     const newest = card.steps[0];
-    const byId = newest?.tab ? card.tabs.findIndex((tab) => tab.key === newest.tab) : -1;
-    const current = byId >= 0 ? byId : newest?.address ? card.tabs.findIndex((tab) => bare(tab.address) === newest.address) : -1;
+    const atAddress = (tab: CardTab) => newest !== undefined && newest.address !== "" && bare(tab.address) === newest.address;
+    const matches = [(tab: CardTab) => newest?.tab != null && tab.key === newest.tab, (tab: CardTab) => atAddress(tab) && tab.title === newest?.title, atAddress];
+    const current = matches.map((match) => card.tabs.findIndex(match)).find((index) => index >= 0) ?? -1;
     const first = current >= 0 ? current : card.tabs.length - 1;
     card.tabs = [card.tabs[first]!, ...card.tabs.filter((_, index) => index !== first)];
   }
