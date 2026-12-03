@@ -127,6 +127,42 @@ it("answers a browser discovery while the person's browser asks, and stops witho
   }
 }, 10_000);
 
+it("lets go of a browser still asking when another is chosen, and drives the chosen one at once", async () => {
+  // Chrome never gets the person's answer; Edge lets Ovis in at once
+  const chrome = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+  const edge = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 400 }),
+    websocket: { message(socket, text) {
+      const { id, method } = JSON.parse(String(text)) as { id: number; method: string };
+      socket.send(JSON.stringify({ id, result: method === "Browser.getVersion" ? { product: "Edge/1", userAgent: "Edge", jsVersion: "1" } : {} }));
+    } },
+  });
+  const files = { chrome: join(root, "chrome-port"), edge: join(root, "edge-port") };
+  writeFileSync(files.chrome, `${chrome.port}\n/devtools/browser/abc\n`);
+  writeFileSync(files.edge, `${edge.port}\n/devtools/browser/abc\n`);
+  const tokensDir = join(root, "tokens"), key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
+  mkdirSync(tokensDir, { mode: 0o700 });
+  writeFileSync(join(tokensDir, `${key}.token`), token, { mode: 0o600 });
+  writeFileSync(join(tokensDir, `${key}.pane`), "pa", { mode: 0o600 });
+  let chosen: "chrome" | "edge" = "chrome";
+  const host = new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, attach: () => ({ id: chosen, name: chosen === "chrome" ? "Chrome" : "Edge", portFile: files[chosen] }), enabled: () => true, allowWaitMs: 200,
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+  await host.start();
+  const version = () => fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`);
+  try {
+    expect(await (await version()).text()).toMatch(/Chrome is asking/);
+    chosen = "edge";
+    const answer = await version();
+    expect(answer.status).toBe(200);
+    expect((await answer.json() as { Browser: string }).Browser).toBe("Edge/1");
+  } finally {
+    await host.stop(false);
+    chrome.stop(true);
+    edge.stop(true);
+  }
+}, 10_000);
+
 it("says the person's browser refused when it closes the connection before letting Ovis in", async () => {
   // a browser that turned remote debugging off, or whose person pressed Cancel on its allow prompt
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 403 }) });

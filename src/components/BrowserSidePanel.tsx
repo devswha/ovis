@@ -127,9 +127,10 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
   // the agents told to browse here (Settings → Browser → Browser tool), so it is plain which one opens its pages in this panel
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
-  // the person's own browser agents use: named by the PC's server once it holds it, before that by this PC's setting
+  // the person's own browser agents use: this PC's setting names it (the server names only the one it holds, also one
+  // chosen before), another PC's server the one it holds
   const thisPc = server === null || server.machineId === "local";
-  const ownName = own ?? (thisPc ? ownBrowser(settings.agentBrowser)?.name ?? null : null);
+  const ownName = thisPc ? ownBrowser(settings.agentBrowser)?.name ?? null : own;
   // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
   // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
   const [lookup, setLookup] = useState<{ readonly paneId: string; readonly hasTool: boolean } | null>(null);

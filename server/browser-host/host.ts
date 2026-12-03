@@ -828,7 +828,7 @@ export class ServerBrowser {
   /** the person's browser (its DevToolsActivePort file) the running launch is of; null for one Ovis starts */
   private runningFor: string | null = null;
   /** the person's browser while it asks them to let Ovis in (its Allow prompt), and what stops that wait when it is let go of */
-  private asking: { browser: OwnAttach; abort: AbortController } | null = null;
+  private asking: { browser: OwnAttach; abort: AbortController; since: number } | null = null;
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -1277,14 +1277,20 @@ export class ServerBrowser {
    */
   private async forAgent(): Promise<Running> {
     const running = this.ensure();
+    // the ask of the browser chosen now, not of one let go of (it ends a moment later)
+    const asked = () => this.asking !== null && this.asking.browser.portFile === (this.options.attach?.()?.portFile ?? null) ? this.asking : null;
+    // a command queued behind one that waited for the answer already is told at once, not after a wait of its own
+    const since = asked()?.since;
+    const wait = Math.max(0, (this.options.allowWaitMs ?? ALLOW_WAIT_MS) - (since === undefined ? 0 : Date.now() - since));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), this.options.allowWaitMs ?? ALLOW_WAIT_MS); })]);
+      const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), wait); })]);
       if (first !== null) return first;
     } finally {
       clearTimeout(timer);
     }
-    if (this.asking !== null) throw refused(ownAsking(this.asking.browser.name));
+    const asking = asked();
+    if (asking !== null) throw refused(ownAsking(asking.browser.name));
     return running;
   }
 
@@ -1326,10 +1332,12 @@ export class ServerBrowser {
     if (attach !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
-      const asking = { browser: attach, abort: new AbortController() };
+      const asking = { browser: attach, abort: new AbortController(), since: Date.now() };
       this.asking = asking;
+      // let in, it asks no more: one that then does not answer is a browser not answering, not the person's ask
+      const letIn = () => { if (this.asking === asking) this.asking = null; };
       try {
-        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, asking.abort.signal);
+        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, asking.abort.signal, letIn);
       } catch (error) {
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
       } finally {
