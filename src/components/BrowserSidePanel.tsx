@@ -82,7 +82,8 @@ function agentCards(tabs: readonly CardTab[], steps: ReadonlyMap<string, { agent
   // app's, whose tab numbers are not the ids its agents see) by its address and title, two tabs a query apart being two
   // pages; else by its address alone; else the one it opened last
   for (const card of cards.values()) {
-    const newest = card.steps[0];
+    // a step on no page (a tab closed) tells nothing of where the agent is
+    const newest = card.steps.find((step) => step.tab !== null || step.address !== "");
     const atAddress = (tab: CardTab) => newest !== undefined && newest.address !== "" && bare(tab.address) === newest.address;
     const matches = [(tab: CardTab) => newest?.tab != null && tab.key === newest.tab, (tab: CardTab) => atAddress(tab) && tab.title === newest?.title, atAddress];
     const current = matches.map((match) => card.tabs.findIndex(match)).find((index) => index >= 0) ?? -1;

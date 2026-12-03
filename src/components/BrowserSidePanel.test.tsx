@@ -345,6 +345,21 @@ test("in the desktop app, whose tab numbers are not the ids its agents see, pict
   expect(page.one(".browser-side-card-tab").textContent).toBe("Order 11");
 });
 
+test("pictures the tab the agent is on after it closed another", async () => {
+  opened.length = 0;
+  const pages = { tabs: [1, 2, 3].map((id) => ({ id, profile: "agent", address: `https://p${id}.test/`, title: `P${id}`, loading: false, held: false, owner: "w1:p1" })), results: [] };
+  answerSteps([{ pane: "w1:p1", agent: "claude", steps: [
+    { at: Date.now(), call: "tab_close", target: null, title: "", address: "", tab: null },
+    { at: Date.now() - 1000, call: "tab_select", target: null, title: "P1", address: "https://p1.test/", tab: "ovis-tab-1" },
+  ] }]);
+  install(stub(async () => pages));
+  await render();
+  await act(async () => {});
+  expect(page.one(".browser-side-card-line").textContent).toBe("Closing a tab");
+  await act(async () => { page.one<HTMLButtonElement>(".browser-side-card-open").click(); });
+  expect(opened).toEqual([1]);
+});
+
 test("tells a card's page where its PC tells no steps, as an older one", async () => {
   answerSteps(404);
   install(stub(async () => view));

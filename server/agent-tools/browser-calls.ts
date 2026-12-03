@@ -253,7 +253,7 @@ const stepAddress = (url: unknown): string => {
  */
 const withoutQueries = (words: string): string => words
   .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1")
-  .replace(/(\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s?#]*)?)[?#]\S+/gi, "$1");
+  .replace(/(\b(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:\/[^\s?#]*)?)[?#]\S+/gi, "$1");
 /** a key the panel may name: a named key, or a chord with a command key; never a character typed, as a PIN typed key by key */
 const namedKey = (chord: string): string | null => {
   const literalPlus = chord.endsWith("+");
@@ -378,10 +378,11 @@ export class BrowserCalls {
     const next: BrowserStep = { at, call: step.call, target, title, address: tab === null ? "" : stepAddress(answer["url"]), tab };
     const pane = this.stepsOf.get(caller.pane) ?? { pane: caller.pane, agent: null, steps: [] };
     const agent = caller.agent ?? (caller.kind === TERMINAL_GRANT ? null : caller.kind);
-    // another agent in the pane, or a new pane given the old one's id, has none of the steps before
-    if (pane.agent !== agent || pane.born !== caller.born) pane.steps = [];
+    // another agent in the pane, or a new pane given the old one's id, has none of the steps before (a call that tells no
+    // birth, as a launched agent's, is of the pane it knew)
+    if (pane.agent !== agent || (pane.born !== undefined && caller.born !== undefined && pane.born !== caller.born)) pane.steps = [];
     pane.agent = agent;
-    pane.born = caller.born;
+    pane.born = caller.born ?? pane.born;
     const last = pane.steps.at(-1);
     if (last && last.call === next.call && last.target === next.target && last.title === next.title && last.address === next.address && last.tab === next.tab) last.at = at;
     else pane.steps = [...pane.steps, next].slice(-STEPS_PER_PANE);

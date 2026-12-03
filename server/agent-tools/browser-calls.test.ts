@@ -241,15 +241,16 @@ describe("the browser calls, through the browser's endpoint", () => {
   it("starts a pane's steps anew for another agent in it or a new pane of its id, and keeps no query of an address a page names", async () => {
     await calls.call({ pane: "t7", kind: "claude" }, "ovis_browser_open", { url: "https://example.com" }, undefined, 1000);
     browser.page.title = "https://shop.test/order?token=secret#top – Shop";
-    browser.page.button = "example.test/join?code=demo#private";
-    await calls.call({ pane: "t7", kind: "codex" }, "ovis_browser_snapshot", {}, undefined, 2000);
+    browser.page.button = "example.test/join?code=demo#private or localhost:3000/reset?token=x or 127.0.0.1:8080/?k=1";
+    await calls.call({ pane: "t7", kind: "terminal", agent: "codex", born: 1 }, "ovis_browser_snapshot", {}, undefined, 2000);
+    // a call that tells no birth (a launched agent's) is of the same pane
     await calls.call({ pane: "t7", kind: "codex" }, "ovis_browser_click", { ref: "e2" }, undefined, 3000);
     const shop = { title: "https://shop.test/order – Shop", address: "https://example.com/", tab: "tab1" };
     expect(calls.steps()).toEqual([{ pane: "t7", agent: "codex", steps: [
-      { at: 3000, call: "click", target: "example.test/join", ...shop },
+      { at: 3000, call: "click", target: "example.test/join or localhost:3000/reset or 127.0.0.1:8080/", ...shop },
       { at: 2000, call: "snapshot", target: null, ...shop },
     ] }]);
-    expect(JSON.stringify(calls.steps())).not.toMatch(/secret|demo|private/);
+    expect(JSON.stringify(calls.steps())).not.toMatch(/secret|demo|private|token|k=1/);
     // a pane hc made anew under the same id
     await calls.call({ pane: "t7", kind: "terminal", agent: "codex", born: 2 }, "ovis_browser_snapshot", {}, undefined, 4000);
     expect(calls.steps()[0]!.steps.map((step) => step.at)).toEqual([4000]);
