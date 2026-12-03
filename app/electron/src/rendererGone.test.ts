@@ -10,7 +10,7 @@ function window() {
     pending.push(due);
     return () => { pending.splice(pending.indexOf(due), 1); };
   });
-  const gone = window.gone, loaded = window.loaded;
+  const gone = window.gone, loading = window.loading;
   const later = (ms: number) => {
     clock += ms;
     for (const due of pending.filter((each) => each.at <= clock)) {
@@ -18,7 +18,7 @@ function window() {
       due.run();
     }
   };
-  return { done, gone, loaded, later };
+  return { done, gone, loading, later };
 }
 
 describe("rendererGone", () => {
@@ -47,12 +47,12 @@ describe("rendererGone", () => {
     expect(done).toEqual([0, RELOAD_GAP_MS, 2 * RELOAD_GAP_MS]);
   });
 
-  it("loads nothing more once the page loaded meanwhile (the person reloaded it)", () => {
-    const { done, gone, loaded, later } = window();
+  it("loads nothing more once the page started loading meanwhile (the person reloaded it)", () => {
+    const { done, gone, loading, later } = window();
     gone({ reason: "crashed" });
     later(1000);
     gone({ reason: "crashed" });
-    loaded();
+    loading();
     later(RELOAD_GAP_MS);
     expect(done).toEqual([0]);
   });

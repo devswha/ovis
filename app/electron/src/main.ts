@@ -423,9 +423,10 @@ function createWindow(): void {
   });
   window.on("closed", () => { window = null; cancelHide = null; });
   guard(window.webContents);
-  window.webContents.on("did-finish-load", () => { tellLink(true); gone.loaded(); });
+  window.webContents.on("did-finish-load", () => tellLink(true));
   window.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      gone.loading();
       loadingTo = details.url;
       tabsShowable = false;
       browser?.hide();
@@ -445,7 +446,7 @@ function createWindow(): void {
     else void own.loadURL(to).catch((error: unknown) => console.error(`Opening ${to} failed: ${message(error)}`));
   });
   window.webContents.on("render-process-gone", (_event, details) => {
-    if (quitting) return;
+    if (quitting || details.reason === "clean-exit") return;
     const wait = gone.gone(details);
     updateLog(`The window's page stopped (${details.reason}, exit code ${details.exitCode}): ${wait === null ? "a load of it already waits" : `it loads again${wait > 0 ? ` in ${Math.ceil(wait / 1000)} s` : ""}`}.`);
   });
