@@ -132,6 +132,49 @@ not applied at launch, `acp.reasoning` does not enable a reasoning control, and 
 enable client file methods. A native FAP attachment still starts `read-only` and can take a wider
 preset when a lead asks for one.
 
+## T3 Code
+
+With ACP driver specs enabled, an opt-in driver can run a new thread in an existing
+[T3 Code](https://github.com/pingdotgg/t3code) 0.1.13 or later project. Use the bridge on the
+same machine as T3 and set the child's `cwd` to the registered project's root. Save
+`~/.config/ovis/drivers/t3code.json`, using absolute paths on that machine:
+
+```json
+{
+  "fap": 1,
+  "id": "t3code",
+  "label": "T3 Code",
+  "wire": "acp",
+  "command": ["bun", "/path/to/ovis/scripts/t3code-acp.ts"],
+  "env": {
+    "OVIS_T3_MCP_URL": "http://localhost:3773/mcp",
+    "OVIS_T3_PROJECT_ID": "<registered T3 project ID>",
+    "OVIS_T3_BEARER_FILE": "/home/me/.config/ovis/t3-mcp-token"
+  }
+}
+```
+
+Use the environment's MCP URL and the project ID from `t3_project_list`. Sign in once with
+an OAuth-capable MCP client using the [T3 outside-agent instructions](https://github.com/pingdotgg/t3code/blob/v0.1.13/docs/user/outside-agents.md).
+Approve **Supervised** on T3's sign-in page. Provision the resulting MCP OAuth `access_token`
+as the sole line of the bearer file, owned by the Ovis user with mode `0600`. Use a client
+that lets the operator store that token in a chosen file. For headless sign-in, the short-lived
+`t3 auth session issue --ttl 5m --json` credential can authorize the approval page; it is
+not the MCP token. The OAuth client must still register a callback, request authorization
+with PKCE S256, and exchange the approved code for the MCP bearer. The bridge never signs in
+or refreshes; replace the file and reopen the child after expiry or revocation.
+
+There is no `acp.presets` map: the bridge only starts T3's **Supervised**
+(`approval-required`) mode, not a read-only sandbox, and refuses a wider mode. Prompts and
+answers are text, with no resume, steering, images, or Ovis tool injection into T3. When T3
+reports a human wait, the child reads `waiting_human`, `on: "approval"`,
+`external_wait: "T3 Code"`. Its Ovis card links to T3 when a thread link is available and has
+no answer buttons. The parent cannot send (including queuing) or interrupt while the wait is
+reported; refusals carry `reason: "external_wait"`. A person also stops a running T3 turn:
+T3 cannot check for a new approval and interrupt as one operation, so parent stop and forced
+close during a running turn are `unsupported` (`reason: "external_interrupt"`). The decision
+itself stays in T3.
+
 ## Where Ovis differs
 
 - **Queue** ([Prompt turn][prompt-turn], "Sending a turn"; [Steering][steering]). A send while a turn runs (or while the child waits on a person's card), with `delivery`

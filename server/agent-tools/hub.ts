@@ -616,6 +616,7 @@ export class AgentToolHub {
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
       if (verb === "send") {
         if (row.acpMode !== undefined && !this.granted(row.harness, this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
+        if (this.options.acp.forPane(row.terminal)?.client.externalWait) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
         if (request && isRecord(args.answer)) {
           if (row.held) return refuse("taken_over", "A person holds this child.");
           if (driver === this.acp) return this.acp.answer(row, args.answer, request);
@@ -650,7 +651,7 @@ export class AgentToolHub {
         const sent = await (driver === this.fap
           ? this.fap.send(row, this.withSchema(row, driver, args), () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true)) : driver.send(row, this.withSchema(row, driver, args)));
         // a running turn, or a card a person answers first: the message waits behind it (FAP follow_up)
-        if (!follows || !isRefusal(sent) || sent.error.code !== "busy" && sent.error.code !== "waiting_human") return sent;
+        if (!follows || !isRefusal(sent) || sent.error.reason === "external_wait" || sent.error.code !== "busy" && sent.error.code !== "waiting_human") return sent;
         const held = enqueue(row, task, key, this.now(), run.id);
         this.ledger.save();
         this.pump(row);

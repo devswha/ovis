@@ -198,6 +198,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "This request cannot be shown in full. Press F4 in the terminal to read it.": "无法完整显示此请求。请在终端中按 F4 查看。",
   "Show all choices": "显示所有选项",
   "Permission request": "权限请求",
+  "Answer it in T3 Code": "请在 T3 Code 中回应",
   "Waiting for input": "等待输入",
   "Submit these answers?": "提交这些答案吗？",
   "Submit your answers?": "提交你的答案吗？",

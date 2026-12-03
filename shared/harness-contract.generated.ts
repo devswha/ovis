@@ -149,6 +149,7 @@ export interface SessionRef {
 }
 
 export interface SessionState {
+  external_wait?: "T3 Code" | (string & {});
   on?: "approval" | "auth" | "question" | (string & {});
   question?: ChildQuestion;
   state: "done" | "gone" | "idle" | "waiting_human" | "waiting_parent" | "working" | (string & {});

@@ -87,13 +87,16 @@ export class AcpDriver implements SessionDriver {
     const turn_id = last ? `${row.id}.${last.n}` : null;
     if (turn !== undefined && turn !== turn_id) return row.turns.some(t => `${row.id}.${t.n}` === turn) ? { outcome: "already_ended", turn_id: String(turn) } : refuse("unknown_session", "Unknown turn.", "no_turn");
     if (row.held || client.terminalReady || client.holdGeneration !== null) return refuse("taken_over", "A person holds this child.");
-    if (client.pending().length || client.questions.current) return refuse("waiting_human", "Stopping the turn now would cancel a request a person must answer.");
+    if (client.externalWait) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
+    if (client.waitsForApproval || client.questions.current) return refuse("waiting_human", "Stopping the turn now would cancel a request a person must answer.");
     if (!client.turn?.running) return { outcome: "already_ended", turn_id };
+    if (client.externalApproval) return refuse("unsupported", "Only a person can interrupt this T3 turn.", "external_interrupt");
     const { promise, resolve } = Promise.withResolvers<void>();
-    const off = client.onChange(() => { if (!client.turn?.running || client.agentGone) resolve(); });
+    const off = client.onChange(() => { if (!client.turn?.running || client.agentGone || client.externalWait) resolve(); });
     const timer = setTimeout(resolve, INTERRUPT_MS);
-    try { this.options.acp.cancelTurn(row.id); await promise; }
+    try { this.options.acp.cancelTurn(row.id, true); await promise; }
     finally { off(); clearTimeout(timer); }
+    if (client.externalWait) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
     // a turn that ended by itself meanwhile was not stopped by this cancel
     return { outcome: client.agentGone ? "exited" : client.turn?.running ? "still_working" : client.turn?.stopReason === "cancelled" ? "stopped" : "already_ended", turn_id };
   }
@@ -101,11 +104,14 @@ export class AcpDriver implements SessionDriver {
     const child = this.child(row);
     if (!child) return refuse("unknown_session", "The child has ended.");
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this session.");
+    if (child.client.externalWait) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
+    if (child.client.externalApproval && child.client.turn?.running) return refuse("unsupported", "Only a person can stop this T3 turn.", "external_interrupt");
     try {
       const receipt = await child.client.request("_keeper/tool_stop", {}, signal);
       if (!isRecord(receipt) || receipt.stopping !== true) return refuse("unavailable", "Keeper did not confirm stop.");
     } catch (error) {
       if (error instanceof KeeperRequestError && error.code === -32002) return refuse("taken_over", "A person holds this child.");
+      if (error instanceof KeeperRequestError && error.code === -32005) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
       throw error;
     }
     await this.options.acp.stop(row.id);
