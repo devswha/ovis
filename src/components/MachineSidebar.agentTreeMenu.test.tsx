@@ -95,28 +95,27 @@ describe("an agent row's own items under its workspace (#4250)", () => {
     }
   });
 
-  it("keeps pin, mute and groups in a workspace agent's menu when the separate list is hidden", async () => {
+  it("leaves out what only the hidden Agents list shows, keeping mute, and the pin that leads to a lock", async () => {
     page.window.localStorage.setItem("ovis:sidebar-hide-agents-list", "true");
     page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentNamedGroups: true, agentGroupNames: ["Work"] }));
     setPaneMutes([]);
     await mount();
     expect(page.container.querySelector(".agents-sidebar")).toBeNull();
     await openMenu("api:claude");
-    expect(ids()).toContain("mute");
-    expect(ids()).toContain("group:Work");
+    expect(ids()).not.toContain("pin");
+    expect(ids()).not.toContain("group:Work");
+    await act(async () => item("mute").click());
+    expect(currentPaneMutes()).toContain(paneMuteKey("local", "api:claude"));
+    await page.render(null);
+
+    page.window.localStorage.setItem("ovis:settings", JSON.stringify({ agentNamedGroups: true, agentGroupNames: ["Work"], agentLocks: true }));
+    await mount();
+    await openMenu("api:claude");
+    expect(ids()).not.toContain("group:Work");
     await act(async () => item("pin").click());
     expect(currentSidebarPins()).toContain(sidebarPinKey("local", "api:claude"));
     await openMenu("api:claude");
-    expect(ids()).toContain("unpin");
-    await act(async () => item("unpin").click());
-    expect(currentSidebarPins()).not.toContain(sidebarPinKey("local", "api:claude"));
-    await openMenu("api:claude");
-    await act(async () => item("mute").click());
-    await openMenu("api:claude");
-    expect(currentPaneMutes()).toContain(paneMuteKey("local", "api:claude"));
-    await act(async () => item("group:Work").click());
-    await openMenu("api:claude");
-    expect(ids()).toContain("ungroup");
+    expect(ids()).toContain("lock");
   });
 
   it("leads with the agent's own items, which change the state the Agents list shows", async () => {

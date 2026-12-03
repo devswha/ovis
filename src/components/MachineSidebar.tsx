@@ -256,8 +256,9 @@ export function MachineSidebar(props: Props) {
   const stepRows = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target as HTMLElement;
-    if (!target.matches(".workspace-select, .agent-select")) return;
-    const rows = [...(shell.current?.querySelectorAll<HTMLElement>(".workspace-select, .agent-select:not([disabled])") ?? [])].filter((row) => row.getClientRects().length > 0);
+    // the agents under a workspace too (Agents under workspaces), between the rows they hang from
+    if (!target.matches(".workspace-select, .workspace-agent-select, .agent-select")) return;
+    const rows = [...(shell.current?.querySelectorAll<HTMLElement>(".workspace-select, .workspace-agent-select:not([disabled]), .agent-select:not([disabled])") ?? [])].filter((row) => row.getClientRects().length > 0);
     const next = rows[rows.indexOf(target) + (event.key === "ArrowDown" ? 1 : -1)];
     if (!next) return;
     event.preventDefault();
@@ -267,6 +268,7 @@ export function MachineSidebar(props: Props) {
   const roster = props.allMachines ?? props.machines;
   // an agent row's own items under its workspace, from the state the Agents list changes (agentOwnMenu.ts)
   const ownMenu = useAgentOwnMenu(props.machines, props.watching === true);
+  const hideAgentsList = settings.sidebarAgentTree && settings.sidebarHideAgentsList;
   const listId = useId();
   const machineList = useRef<HTMLDivElement>(null);
   useEdgeFades(machineList);
@@ -302,7 +304,7 @@ export function MachineSidebar(props: Props) {
   // a filter reaches into the fold: a PC that is off and matches shows, and the filter hides the rest as anywhere else
   const offShown = offOpen || filter.active;
   // another PC the page opens itself is driven or watched as that PC admitted this device, whatever the page's PC did
-  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />;
+  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row, { listed: !hideAgentsList }); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />;
   // One keyed row list: a recovering PC moves up without remounting, so Check again can return focus to its header.
   const pcRows = [
     ...otherMachines.map((machine) => group(machine)),
@@ -322,7 +324,6 @@ export function MachineSidebar(props: Props) {
     <div key="offline-links" hidden={!offShown}>{offLinks.length > 0 && <ShellPcs {...shellPcs} pcs={offLinks} tails={tails} />}</div>,
   ];
   const agentList = <AgentSidebar key="agents" foldRequest={agentsFold} listId={agentsListId} machines={props.machines} selectedMachineId={props.selectedMachineId} selectedPaneId={props.selectedPaneId} stateWord={(machine) => t(STATE_WORD[machine.state])} watching={props.watching} onSelect={props.onSelect} tabActions={props.actions} appLayout={props.appLayout} />;
-  const hideAgentsList = settings.sidebarAgentTree && settings.sidebarHideAgentsList;
   return <SidebarActivityProvider value={activity}><SidebarFilterProvider value={filterView}><div ref={shell} className={`sidebar-shell${order === "agents" ? " is-agents-first" : ""}${hideAgentsList ? " is-agents-list-hidden" : ""}`} onBlur={onSidebarBlur} onKeyDown={stepRows}>
     {filterShown && <div className="sidebar-filter" role="search" aria-label={t("Filter workspaces and agents")}>
       <Search className="sidebar-filter-glass" aria-hidden="true" />
