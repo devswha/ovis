@@ -87,7 +87,8 @@ export function widerAcpModes(spec: AcpSpec, options: readonly unknown[]): strin
   });
 }
 export function allowsDelegatedMode(kind: string, mode: string, wider?: readonly string[]): boolean {
-  if (wider) return mode === NO_MODES ? wider.length === 0 : !wider.includes(mode);
+  // an attached agent must tell its mode: only the built-in harnesses listed as unasked may start without one
+  if (wider) return mode !== NO_MODES && !wider.includes(mode);
   if (UNASKED_HARNESSES.includes(kind) || mode === NO_MODES) return UNASKED_HARNESSES.includes(kind) && mode === NO_MODES;
   const modes = acpWire(kind)?.modes;
   if (modes?.ordinary !== undefined) return mode === modes.ordinary;

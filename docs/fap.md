@@ -139,7 +139,7 @@ metadata for ACP, not launch settings.
 An ACP attachment runs in the same local hc keeper as a built-in ACP child. Ovis speaks ACP v1
 only (`acp.versions` defaults to `[1]` and must include `1` when given). The child starts in the
 agent's ordinary mode. Ovis sets `acp.presets.read-only.mode` before the first task if given, and
-refuses agents that start in a mapped wider mode. The keeper rechecks the confirmed mode before
+refuses agents that start in a mapped wider mode or report no mode at all. The keeper rechecks the confirmed mode before
 each delegated prompt. Only `read-only` is offered; wider presets answer `unsupported` even for a
 lead. ACP permission requests are advisory: only a person can answer them in Ovis, but the agent
 can act without asking. Only attach a program you trust. Preset `args` and `config` are
