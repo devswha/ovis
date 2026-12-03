@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
 import { userMessageImages } from "./chatImages.ts";
 import { rememberUploadedImage, uploadedImagesChanged, uploadedImagesRevision, uploadedImageUrl } from "./uploadedImages.ts";
@@ -37,6 +37,19 @@ test("letting an upload go tells the turns still showing it, which then draw the
   stop();
   expect(told.length).toBeGreaterThan(0);
   expect(userMessageImages("n", "p", [], "look @/w/first.png", t).images[0]?.src.startsWith("blob:")).toBe(false);
+});
+
+test("a failed replacement preview leaves the completed upload to the server", () => {
+  const changed = new Blob(["new png"], { type: "image/png" });
+  rememberUploadedImage("fallback", "p1", path, new Blob(["old png"], { type: "image/png" }));
+  expect(uploadedImageUrl("fallback", "p1", path)).not.toBeNull();
+  const revision = uploadedImagesRevision();
+  const unavailable = spyOn(URL, "createObjectURL").mockImplementationOnce(() => { throw new Error("preview unavailable"); });
+  try {
+    expect(() => rememberUploadedImage("fallback", "p1", path, changed)).not.toThrow();
+    expect(uploadedImageUrl("fallback", "p1", path)).toBeNull();
+    expect(uploadedImagesRevision()).toBe(revision + 1);
+  } finally { unavailable.mockRestore(); }
 });
 
 test("only the last uploads are kept", () => {
