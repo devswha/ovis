@@ -149,7 +149,6 @@ pub struct Hub {
     answering: HashSet<String>,
     client_ids: HashSet<(u64, String)>,
     prompts: HashSet<String>,
-    external_wait: bool,
     hold: Option<u64>,
     stop: Option<ToolStop>,
     pub quit: bool,
@@ -180,7 +179,6 @@ impl Hub {
             answering: HashSet::new(),
             client_ids: HashSet::new(),
             prompts: HashSet::new(),
-            external_wait: false,
             hold: None,
             stop: None,
             quit: false,
@@ -262,7 +260,6 @@ impl Hub {
         self.agent = Some(agent);
         self.own.clear();
         self.prompts.clear();
-        self.external_wait = false;
         self.expire_pending("the agent that asked it was ended for the real TUI");
         self.model.working = false;
         self.model.agent_gone = None;
@@ -303,7 +300,6 @@ impl Hub {
         self.fail_routes(reason);
         self.own.clear();
         self.prompts.clear();
-        self.external_wait = false;
         self.model.working = false;
         self.finish_stop();
     }
@@ -487,15 +483,6 @@ impl Hub {
                 }
             }
             (Some(method), None) => {
-                if matches!(method.as_str(), "_ovis/external_wait" | "_ovis/external_wait_end") {
-                    let params = msg.get("params").unwrap_or(&Value::Null);
-                    if self.prompts.is_empty() || self.model.session.is_none()
-                        || params.get("sessionId").and_then(Value::as_str) != self.model.session.as_deref()
-                        || (method == "_ovis/external_wait" && params.get("reason").and_then(Value::as_str) != Some("approval")) {
-                        return;
-                    }
-                    self.external_wait = method == "_ovis/external_wait";
-                }
                 self.archive.append("from-agent", &text);
                 if method == "$/cancel_request" {
                     if let Some(id) = msg.get("params").and_then(|p| p.get("requestId")) {
@@ -523,9 +510,6 @@ impl Hub {
         let result = msg.get("result").cloned().unwrap_or(Value::Null);
         if self.prompts.remove(key) {
             self.model.working = !self.prompts.is_empty();
-            if !self.model.working {
-                self.external_wait = false;
-            }
             match &error {
                 Some(e) => self.model.error(format!("턴 실패: {e}")),
                 None => self.model.note(format!("턴 끝 ({})", result.get("stopReason").and_then(Value::as_str).unwrap_or("?"))),
@@ -674,8 +658,6 @@ impl Hub {
             (Some(method), Some(id)) if method == "_keeper/tool_stop" => {
                 if self.mode != Mode::Acp || self.hold.is_some() {
                     self.reply(conn, &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32002,"message":"held by a person"}}));
-                } else if self.external_wait {
-                    self.reply(conn, &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32005,"message":"a decision is pending outside Ovis"}}));
                 } else {
                     self.stop = Some(ToolStop {
                         conn,
@@ -746,7 +728,7 @@ impl Hub {
                         return;
                     }
                     let expected = msg.remove("expectedMode");
-                    if !self.prompts.is_empty() || !self.model.pending.is_empty() || self.external_wait {
+                    if !self.prompts.is_empty() || !self.model.pending.is_empty() {
                         self.client_ids.remove(&(conn, key_of(&id)));
                         self.reply(conn, &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32005,"message":"a turn or decision is already pending"}}));
                         return;
@@ -779,10 +761,6 @@ impl Hub {
             }
             (Some(_), None) if self.mode != Mode::Acp => {}
             (Some(method), None) => {
-                if method == "session/cancel" && msg.get("params").and_then(|p| p.pointer("/_meta/ovisParent")).and_then(Value::as_bool) == Some(true)
-                    && (self.external_wait || !self.model.pending.is_empty()) {
-                    return;
-                }
                 self.forward(&line);
                 if method == "session/cancel" {
                     let session = msg.get("params").and_then(|p| p.get("sessionId")).and_then(Value::as_str).map(str::to_string);
@@ -805,7 +783,6 @@ impl Hub {
                 || !self.permits_tool_mode(expected.as_str())
                 || !self.model.pending.iter().any(|p| p.key == key && p.method == "elicitation/create")
                 || self.model.pending.iter().any(|p| p.method == "session/request_permission")
-                || self.external_wait
             {
                 self.note_row("_keeper/dropped", json!({"id":id,"by":by,"reason":"question or permission ceiling changed"}));
                 return;
@@ -975,34 +952,6 @@ mod tests {
             hub.handle(Ev::Written(0, wire.receipt.unwrap()));
         }
         assert!(hub.quit);
-        drop(hub);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn external_wait_replays_and_blocks_only_parent_cancel() {
-        let dir = std::env::temp_dir().join(format!("ak-external-wait-{}", std::process::id()));
-        let (mut hub, mut sent) = hub(&dir);
-        hub.model.session = Some("s".into());
-        let client = |line: Value| Ev::Client { conn: 1, line: line.to_string() };
-        let agent = |method: &str, session: &str| Ev::Agent(0, json!({
-            "jsonrpc":"2.0","method":method,"params":{"sessionId":session,"reason":"approval","where":"T3 Code"}
-        }).to_string());
-        let cancel = || client(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s","_meta":{"ovisParent":true}}}));
-        hub.handle(client(json!({"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"s","prompt":[]}})));
-        sent.try_recv().expect("the original prompt");
-        hub.handle(agent("_ovis/external_wait", "s"));
-        hub.handle(agent("_ovis/external_wait_end", "different-session"));
-        hub.handle(cancel());
-        assert!(sent.try_recv().is_err(), "a stale end must not let a parent clear the external wait");
-        let archive = std::fs::read_to_string(dir.join("archive.jsonl")).unwrap();
-        assert!(archive.contains("_ovis/external_wait"), "the client must see this notification on replay");
-        assert!(!archive.contains("_ovis/external_wait_end"));
-        hub.handle(client(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}})));
-        sent.try_recv().expect("people can still cancel");
-        hub.handle(agent("_ovis/external_wait_end", "s"));
-        hub.handle(cancel());
-        sent.try_recv().expect("parent interrupt is forwarded after the wait ends");
         drop(hub);
         std::fs::remove_dir_all(dir).unwrap();
     }

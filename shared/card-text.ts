@@ -23,7 +23,6 @@ const CARD_TEXT = [
   "This request cannot be shown in full. Press F4 in the terminal to read it.",
   "Show all choices",
   "Permission request",
-  "Answer it in T3 Code",
   "Waiting for your answer",
   "Waiting for input",
   "Submit these answers?",

@@ -38,8 +38,6 @@ export function fromRefusal(reply: Json, code?: string, next_action?: string): F
   const reason = typeof error.reason === "string" ? error.reason : ovis === "unavailable" ? "delivery_unknown" : undefined;
   // a pinned spec that changed is its own spec code; any other reason refines Ovis's mapped one
   const [mapped, advice] = reason === "driver_changed" ? ["driver_changed", "Restore the spec file, or create a new thread."] : CODES[ovis] ?? ["unsupported"];
-  const external = reason === "external_wait" ? "A person answers in T3 Code; read the thread later."
-    : reason === "external_interrupt" ? "A person can stop the turn in Ovis or T3 Code." : undefined;
-  return fail(code ?? mapped, typeof error.message === "string" ? error.message : "Refused.", next_action ?? external ?? advice,
+  return fail(code ?? mapped, typeof error.message === "string" ? error.message : "Refused.", next_action ?? advice,
     { ovis_code: ovis, ...(reason && { reason }) });
 }

@@ -20,8 +20,7 @@ export function childState(child: AcpChild, row?: ToolChild, parent = false): Se
   const { client } = child;
   const turn = row?.turns.at(-1)?.n ?? null;
   if (client.agentGone || client.keeperGone) return { state: "gone", turn };
-  if (client.waitsForApproval) return { state: "waiting_human", turn, on: "approval",
-    ...(client.externalWait && { external_wait: client.externalWait.where }) };
+  if (client.pending().length) return { state: "waiting_human", turn, on: "approval" };
   const q = client.questions.current;
   if (q) {
     if (!q.parent || !q.field || row?.held || client.holdGeneration !== null) return { state: "waiting_human", turn, on: "question" };
@@ -80,10 +79,10 @@ export class ChildTurns {
   }
   /** A state event, once per change of the state a parent would read (no question text: events carry facts only). */
   private tell(row: ToolChild, state: SessionState): void {
-    const word = JSON.stringify({ state: state.state, turn: state.turn, on: state.on, external_wait: state.external_wait });
+    const word = JSON.stringify({ state: state.state, turn: state.turn, on: state.on });
     if (this.told.get(row.terminal) === word) return;
     this.told.set(row.terminal, word);
-    this.events?.emit({ session: row.terminal, type: "state", state: { state: state.state, turn: state.turn, ...(state.on && { on: state.on }), ...(state.external_wait && { external_wait: state.external_wait }) } });
+    this.events?.emit({ session: row.terminal, type: "state", state: { state: state.state, turn: state.turn, ...(state.on && { on: state.on }) } });
   }
   async send(child: AcpChild, row: ToolChild, args: Record<string, unknown>) {
     const expectedMode = delegatedMode(row.harness, child.client, row.acpMode);
@@ -91,8 +90,7 @@ export class ChildTurns {
     const key = typeof args.key === "string" ? args.key : null;
     const accepted = (n: number, duplicate: boolean, receipt?: object) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this child.");
-    if (child.client.externalWait) return refuse("waiting_human", "A person must answer in T3 Code.", "external_wait");
-    if (child.client.waitsForApproval) return refuse("waiting_human", "A person must answer the child's card.");
+    if (child.client.pending().length) return refuse("waiting_human", "A person must answer the child's card.");
     const duplicate = key && row.turns.find(t => t.key === key);
     if (duplicate) return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.") : accepted(duplicate.n, true);
     const content = contentOf(args);
@@ -146,7 +144,7 @@ export class ChildTurns {
     if (request && (!client.connected || client.agentGone || client.keeperGone)) return answered() ?? refuse("request_unavailable", "The request's runner is not available.");
     const expectedMode = delegatedMode(row.harness, client, row.acpMode);
     if (expectedMode === null) return refuse("not_granted", "Child permission mode is not allowed.");
-    if (client.waitsForApproval) return refuse("waiting_human", "Only a person can answer a permission request.", request ? "preset_ceiling" : undefined);
+    if (client.pending().length) return refuse("waiting_human", "Only a person can answer a permission request.", request ? "preset_ceiling" : undefined);
     if (row.held || client.holdGeneration !== null || client.status === "unknown") return refuse("taken_over", "ACP does not own this conversation.");
     const q = client.questions.current;
     if (request) {

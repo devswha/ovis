@@ -12,7 +12,6 @@ import { dismissKeyboardOn } from "../lib/keyboard.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
-import { ExternalLink, isWebLink } from "../lib/externalLink.ts";
 import { InlineMarkdown, Markdown } from "./Markdown.tsx";
 
 function scopeCue(t: Translate, scope: ApprovalScope): string {
@@ -263,8 +262,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
       {/* a Claude approval's heading is its question too: said once */}
       {prompt.question !== prompt.title && (markdown
         ? <Markdown className="prompt-card-question">{words.question}</Markdown>
-        : <p className="prompt-card-question">{prompt.external_url && isWebLink(prompt.external_url)
-          ? <ExternalLink kind="link" href={prompt.external_url}>{words.question}</ExternalLink> : words.question}</p>)}
+        : <p className="prompt-card-question">{words.question}</p>)}
       {prompt.queued && (
         <p className="prompt-card-hint">
           {prompt.queued === "open"

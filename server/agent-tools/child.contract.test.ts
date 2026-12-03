@@ -6,7 +6,6 @@ import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-to
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
-import { acpPrompt, answerAcpPrompt } from "../approvals/acp.ts";
 import { HERDR_CORE, serveRuntime } from "../runtime/capabilities.ts";
 import { AcpChildren, type AcpHc } from "../acp/children.ts";
 import { KEEPER_BUILD, keeperBuilt, until } from "../acp/keeper.fake.ts";
@@ -120,7 +119,6 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
   const scenario = (options: {
     readonly startMode?: string; readonly openingAllowAll?: "on" | "off";
     readonly updatedMode?: string; readonly updatedAllowAll?: "on" | "off"; readonly refuseSetMode?: boolean;
-    readonly externalApproval?: boolean;
   }) => writeFileSync(join(dir, "scenario.json"), JSON.stringify(options));
   async function rejectEveryCard(session: string) {
     const child = acp.forPane(session)!;
@@ -133,29 +131,6 @@ exec "${process.execPath}" "${REPLAY}" "${FIXTURE}" "${join(dir, "replay.jsonl")
     }
     expect(await call("wait", { session, timeout_s: 5 })).toMatchObject({ state: { state: "done" } });
   }
-
-  if (fixture === "claude-agent-acp-0.112.0-ask") it("shows the external wait and refuses parent sends and interrupts until the person answers in T3", async () => {
-    scenario({ externalApproval: true });
-    const started = await call("start", { harness, cwd: dir, task: "external approval fixture" });
-    if (!isRecord(started.session) || typeof started.session.address !== "string") throw new Error(JSON.stringify(started));
-    const session = started.session.address;
-    const child = acp.forPane(session);
-    if (!child) throw new Error("missing ACP child");
-    const fap = (verb: string, args: object) => lineCall(hub.address, { id: 1, contract: FAP_CONTRACT, token, verb, args }, 5000);
-    expect(await fap("interrupt", { session })).toMatchObject({ error: { code: "unsupported", reason: "external_interrupt" } });
-    await child.client.request("fixture/announce_external", {}, AbortSignal.timeout(2000));
-    expect(await call("wait", { session, timeout_s: 2 })).toMatchObject({ state: { state: "waiting_human", on: "approval", external_wait: "T3 Code" } });
-    const card = acpPrompt(child);
-    expect(card).toMatchObject({ kind: "approval", options: [], external_url: "https://app.t3.codes/thread/fixture" });
-    if (!card) throw new Error("missing ACP card");
-    expect(await answerAcpPrompt(child, { pane_id: session, prompt_id: card.id, option_index: 0 })).toBe("changed");
-    expect(await fap("send", { session, task: "must not go", delivery: "follow_up" })).toMatchObject({ error: { code: "waiting_human", reason: "external_wait" } });
-    expect(await fap("interrupt", { session })).toMatchObject({ error: { code: "waiting_human", reason: "external_wait" } });
-    await child.client.request("fixture/resolve_external", {}, AbortSignal.timeout(2000));
-    expect(await call("wait", { session, timeout_s: 2 })).toMatchObject({ state: { state: "done" } });
-    expect(acpPrompt(child)).toBeNull();
-    expect(replayed().filter(row => row.prompt).length).toBe(1);
-  });
 
   it("accepts the mode reported at start and routes every recorded card to a person with one-time choices", async () => {
     const started = await call("start", { harness, cwd: dir, task: "do the actions" });

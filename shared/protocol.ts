@@ -1172,8 +1172,6 @@ export interface InteractivePrompt {
   body: string | null;
   options: InteractivePromptOption[];
   multi_select: boolean;
-  /** An informational approval card: the decision is made in the linked app, not on this card. */
-  external_url?: string;
   /** `markdown`: the question and the options' labels and descriptions are the agent's own Markdown
    * (omp's open ask call, once the screen's menu proves it is that call). Absent: plain text, as drawn */
   text_format?: "markdown";

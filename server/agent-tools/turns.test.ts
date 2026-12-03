@@ -68,11 +68,6 @@ it("keeps ACP prompt capabilities from replay and sends converted blocks in the 
       { type: "audio", data: "eA==", mimeType: "audio/wav" },
       { type: "resource", resource: { uri: "file:///b", mimeType: "application/octet-stream", blob: "eQ==" } },
     ] } }]);
-    entry("from-agent", { method: "_ovis/external_wait", params: { sessionId: "session", reason: "approval", where: "T3 Code" } });
-    expect(await turns.send(child, row, { content, key: "another" })).toMatchObject({
-      kind: "refusal", error: { code: "waiting_human", reason: "external_wait" },
-    });
-    expect(wire).toHaveLength(1);
   } finally {
     write.mockRestore();
     turns.close();

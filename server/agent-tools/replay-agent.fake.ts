@@ -12,10 +12,9 @@ import { appendFileSync, readFileSync } from "node:fs";
 
 const [fixture, log, scenario] = process.argv.slice(2);
 if (!fixture || !log) throw new Error("usage: bun replay-agent.fake.ts <fixture> <log> [scenario]");
-const { startMode, openingAllowAll, updatedMode, updatedAllowAll, refuseSetMode, externalApproval }: {
+const { startMode, openingAllowAll, updatedMode, updatedAllowAll, refuseSetMode }: {
   readonly startMode?: string; readonly openingAllowAll?: "on" | "off";
   readonly updatedMode?: string; readonly updatedAllowAll?: "on" | "off"; readonly refuseSetMode?: boolean;
-  readonly externalApproval?: boolean;
 } = scenario ? JSON.parse(readFileSync(scenario, "utf8")) : {};
 const recorded = readFileSync(fixture, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, any>);
 const [initialized, opened] = recorded.filter(m => "result" in m);
@@ -30,7 +29,6 @@ const send = (message: object) => process.stdout.write(`${JSON.stringify({ jsonr
 const note = (row: object) => appendFileSync(log, `${JSON.stringify(row)}\n`);
 const waiting = new Map<string, (answer: unknown) => void>();
 let asked = 0;
-let externalTurn: unknown;
 const allowAllOption = (currentValue: "on" | "off") => ({ type: "select", id: "allow_all", category: "permissions", currentValue });
 const updateAllowAll = (value: "on" | "off") => send({
   method: "session/update", params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions: [allowAllOption(value)] } },
@@ -40,10 +38,6 @@ const updateMode = (currentModeId: string) => send({
 });
 
 async function turn(id: unknown, text: string) {
-  if (text.includes("external approval fixture")) {
-    externalTurn = id;
-    return;
-  }
   if (text.includes("widen")) {
     updateMode("acceptEdits");
     send({ id, result: { stopReason: "end_turn" } });
@@ -79,7 +73,7 @@ for await (const chunk of Bun.stdin.stream()) {
     buffer = buffer.slice(end + 1);
     if (!line) continue;
     const message = JSON.parse(line) as Record<string, any>;
-    if (message.method === "initialize") send({ id: message.id, result: { ...initialized!.result, ...(externalApproval && { _meta: { ovisExternalApproval: true } }) } });
+    if (message.method === "initialize") send({ id: message.id, result: initialized!.result });
     else if (message.method === "session/new") {
       note({ sessionNew: message.params });
       const result = opened!.result;
@@ -99,16 +93,6 @@ for await (const chunk of Bun.stdin.stream()) {
       if (updatedAllowAll !== undefined) updateAllowAll(updatedAllowAll);
     }
     else if (message.method === "fixture/barrier") send({ id: message.id, result: {} });
-    else if (message.method === "fixture/announce_external" && externalTurn !== undefined) {
-      send({ method: "_ovis/external_wait", params: { sessionId, reason: "approval", where: "T3 Code", url: "https://app.t3.codes/thread/fixture" } });
-      send({ id: message.id, result: {} });
-    }
-    else if (message.method === "fixture/resolve_external" && externalTurn !== undefined) {
-      send({ method: "_ovis/external_wait_end", params: { sessionId } });
-      send({ id: externalTurn, result: { stopReason: "end_turn" } });
-      externalTurn = undefined;
-      send({ id: message.id, result: {} });
-    }
     else if (message.method === "session/set_mode") {
       // as Kimi Code 2.8.1 answers it: the mode's update, then an empty result
       note({ setMode: message.params.modeId });
