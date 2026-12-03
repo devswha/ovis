@@ -343,6 +343,8 @@ struct Launcher {
     /// told to every server started on the release an update failed to replace, until the next update
     notice: Option<String>,
     trial: Option<Trial>,
+    /// when the server stopped within the last CRASH_WINDOW, for the backoff and CRASH_LIMIT
+    crashes: Vec<Instant>,
 }
 
 impl Launcher {
@@ -442,7 +444,16 @@ impl Launcher {
     }
 
     fn run_plan(&self, extra: &[&str]) -> (i32, Vec<u8>) {
-        run_plan(&self.plan_command, extra)
+        // an installed binary's plan runs from the release that runs now: the one the launcher started with may be gone,
+        // removed by an update since (scripts/server-install.ts keeps bin's, the running one and the new one)
+        match &self.plan.binary {
+            Some(binary) => {
+                let mut command = self.plan_command.clone();
+                command[0] = self.active.directory.join(&binary.name).to_string_lossy().into_owned();
+                run_plan(&command, extra)
+            }
+            None => run_plan(&self.plan_command, extra),
+        }
     }
 
     fn take_message(&mut self, generation: u64) -> Option<Value> {
@@ -464,7 +475,6 @@ impl Launcher {
                 Some(self.start(&source).unwrap_or_else(|error| if stopping() { exit(0) } else { fail(&error) }))
             }
         };
-        let mut crashes: Vec<Instant> = Vec::new();
         let mut retry_at: Option<Instant> = None;
         loop {
             if stopping() {
@@ -496,11 +506,8 @@ impl Launcher {
             }
             if stopped {
                 (current, retry_at) = match self.roll_back() {
-                    Some(bridge) => {
-                        crashes.clear();
-                        (Some(bridge), None)
-                    }
-                    None => (None, Some(self.crashed(&mut crashes))),
+                    Some(bridge) => (Some(bridge), None),
+                    None => (None, Some(self.crashed())),
                 };
             }
             self.collect(None, TICK);
@@ -532,11 +539,15 @@ impl Launcher {
         }
         let trial = self.trial.take()?;
         let failed = std::mem::replace(&mut self.active, trial.previous);
+        self.crashes.clear();
+        let mut notice = format!("The update stopped {ROLLBACK_AFTER} times within {} minutes of starting. Previous version restored.", TRIAL_WINDOW.as_secs() / 60);
+        // the restored release runs either way; what would make the next start or check take the update again is said
         if let Err(error) = self.put_back(&trial.before) {
-            eprintln!("What recorded the previous version was not put back ({error}).");
+            notice.push_str(&format!(" What records it could not be put back ({error}), so the next start may run the update again."));
         }
-        let _ = write_private(&self.plan.state_dir.join("failed.json"), &json!({ "revision": failed.revision }).to_string());
-        let notice = format!("The update stopped {ROLLBACK_AFTER} times within {} minutes of starting. Previous version restored.", TRIAL_WINDOW.as_secs() / 60);
+        if let Err(error) = write_private(&self.plan.state_dir.join("failed.json"), &json!({ "revision": failed.revision }).to_string()) {
+            notice.push_str(&format!(" failed.json could not be written ({error}), so an automatic update may install it again."));
+        }
         eprintln!("{notice}");
         self.notice = Some(notice);
         let previous = self.active.clone();
@@ -559,10 +570,17 @@ impl Launcher {
     }
 
     /// Records `next` as the release that runs: current.json for a checkout's update, the link for an installed binary's.
-    fn record(&self, next: &Release, record: &Value) -> Result<(), String> {
+    /// The link moves only from where it pointed when the update started, to a release still there: an installer that
+    /// ran meanwhile owns it, and may have removed the update's folder.
+    fn record(&self, next: &Release, record: &Value, before: &Record) -> Result<(), String> {
         match &self.plan.binary {
-            Some(binary) => platform::point_link(&binary.link, &binary.target(&next.directory))
-                .map_err(|error| format!("{} could not be pointed at the update ({error}).", binary.link.display())),
+            Some(binary) => {
+                let unmoved = matches!(before, Record::Link(Some(target)) if fs::read_link(&binary.link).ok().as_ref() == Some(target));
+                if !unmoved || !binary.holds(&next.directory) {
+                    return Err(format!("{} was changed by another install while the update started.", binary.link.display()));
+                }
+                platform::point_link(&binary.link, &binary.target(&next.directory)).map_err(|error| format!("{} could not be pointed at the update ({error}).", binary.link.display()))
+            }
             None => write_private(&self.plan.state_dir.join("current.json"), &record.to_string()).map_err(|error| format!("current.json could not be written ({error}).")),
         }
     }
@@ -580,14 +598,14 @@ impl Launcher {
     }
 
     /// Notes a crash and says when to start again, or gives up past CRASH_LIMIT within CRASH_WINDOW.
-    fn crashed(&self, crashes: &mut Vec<Instant>) -> Instant {
+    fn crashed(&mut self) -> Instant {
         let now = Instant::now();
-        crashes.retain(|at| now.duration_since(*at) < CRASH_WINDOW);
-        crashes.push(now);
-        if crashes.len() > CRASH_LIMIT {
-            fail(&format!("The server stopped {} times within {} minutes; not starting it again.", crashes.len(), CRASH_WINDOW.as_secs() / 60));
+        self.crashes.retain(|at| now.duration_since(*at) < CRASH_WINDOW);
+        self.crashes.push(now);
+        if self.crashes.len() > CRASH_LIMIT {
+            fail(&format!("The server stopped {} times within {} minutes; not starting it again.", self.crashes.len(), CRASH_WINDOW.as_secs() / 60));
         }
-        let delay = backoff(crashes.len());
+        let delay = backoff(self.crashes.len());
         eprintln!("ovis-launcher: starting the server again in {} s", delay.as_secs());
         now + delay
     }
@@ -655,12 +673,13 @@ impl Launcher {
         self.stop(&mut bridge);
         // the new release starts without the reason an earlier update failed: it is not the release that failure restored
         self.notice = None;
-        // an update replaces another still on trial: what is taken back from now on is the release that runs now
-        self.trial = None;
+        // an update replaces another still on trial: what is taken back from now on is the release that runs now, and the
+        // earlier trial goes on if this update does not start
+        let earlier = self.trial.take();
         let before = self.record_now();
         // an update that is not recorded is not taken: the next start would run the previous release, and the new
         // server's updater would remove the one it runs (the supervisor rolled back when its commit failed)
-        let outcome = self.launch(&next).and_then(|mut started| match self.record(&next, &record) {
+        let outcome = self.launch(&next).and_then(|mut started| match self.record(&next, &record, &before) {
             Ok(()) => Ok(started),
             Err(error) => {
                 self.stop(&mut started);
@@ -683,10 +702,13 @@ impl Launcher {
                 accept(&mut started, &next);
                 let previous = std::mem::replace(&mut self.active, next);
                 self.trial = Some(Trial { previous, before, since: Instant::now(), stops: 0 });
+                // the release before it crashed on its own account: the update's stops alone decide its trial
+                self.crashes.clear();
                 started
             }
             Err(_) if stopping() => exit(0),
             Err(error) => {
+                self.trial = earlier;
                 let _ = write_private(&self.plan.state_dir.join("failed.json"), &json!({ "revision": next.revision }).to_string());
                 if let Some(id) = switched {
                     if self.run_plan(&["restore-runtime", &id]).0 == 0 {
@@ -911,7 +933,7 @@ fn main() {
     }
     let (sender, events) = mpsc::channel();
     let active = plan.release.clone();
-    let launcher = Launcher { plan, plan_command: args, events, sender, generation: 0, pending: VecDeque::new(), active, notice: None, trial: None };
+    let launcher = Launcher { plan, plan_command: args, events, sender, generation: 0, pending: VecDeque::new(), active, notice: None, trial: None, crashes: Vec::new() };
     // the lock lives as long as this process: the OS lets go of it when the process ends, however it ends
     let _lock = lock;
     launcher.run()

@@ -59,8 +59,9 @@ export function binaryUpdates(options: BinaryUpdateOptions): BinaryUpdates {
   const { home, running } = options;
   const remote = options.remote ?? RELEASES_REPOSITORY;
   const listTags = options.listTags ?? ((signal: AbortSignal) => runCommand(home, ["git", "ls-remote", "--tags", remote, "refs/tags/v*"], signal, LIST_TIMEOUT_MS));
+  // the installer's own deadline for each file (its init's signal) holds, and the caller's cancel ends it too
   const fetchWith = (signal: AbortSignal): typeof fetch => ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-    (options.fetchFile ?? fetch)(input, { ...init, signal })) as typeof fetch;
+    (options.fetchFile ?? fetch)(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal })) as typeof fetch;
   return {
     running: { directory: running, version: manifestVersion(running), revision: stampedRevision(running) },
     async latest(signal) {

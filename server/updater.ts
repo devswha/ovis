@@ -399,11 +399,21 @@ export class Updater {
   /** An installed binary's offer: the newest stable release, once its files are published, when it is newer than this
    * one (a beta has no binary of its own, and no release is offered by ancestry: there is no history here). */
   private async discoverBinary(binary: BinaryUpdates): Promise<void> {
-    const latest = await binary.latest(this.controller.signal);
-    const current = this.status.current_version;
-    const newer = latest !== null && current !== null && (compareVersions(latest.version, current) ?? 0) > 0;
-    const available = newer && await binary.ships(latest.version, this.controller.signal);
-    this.notes = available ? { ...noUpdateNotes(), revision: latest.revision } : noUpdateNotes();
+    // a cancelled install's check ends here too, as its tag fetch does (cancel)
+    const fetching = this.fetching = new AbortController();
+    // a cancel that came while the check began (before there was anything to abort) ends it at once
+    if (this.cancelPending) fetching.abort(new Error("Update cancelled"));
+    const signal = AbortSignal.any([this.controller.signal, fetching.signal]);
+    const offer = async () => {
+      const latest = await binary.latest(signal);
+      const current = this.status.current_version;
+      if (latest === null || current === null || !((compareVersions(latest.version, current) ?? 0) > 0)) return { latest, available: false };
+      return { latest, available: await binary.ships(latest.version, signal) };
+    };
+    let found: Awaited<ReturnType<typeof offer>>;
+    try { found = await offer(); } finally { this.fetching = null; }
+    const { latest, available } = found;
+    this.notes = available && latest ? { ...noUpdateNotes(), revision: latest.revision } : noUpdateNotes();
     this.patch({ latest_revision: latest?.revision ?? null, latest_version: latest?.version ?? null, checked_at: new Date().toISOString(), blocked_reason: null, available });
   }
 

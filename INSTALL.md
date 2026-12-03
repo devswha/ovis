@@ -431,7 +431,7 @@ The old `HERDR_WEB_*` names still work. The [user guide](docs/guide.md#configura
   both install methods. The new
   version is built separately and the app restarts only if the build and health check pass.
   An install of the compiled server on Linux or macOS downloads the new release's checked binary
-  instead of building it. A new version that keeps stopping in its first minutes is replaced by the
+  instead of building it (from 0.5.15 on: an older install runs the installer once more to get there). A new version that keeps stopping in its first minutes is replaced by the
   previous one by itself, and Settings says so.
 - Windows install of the compiled server: run the installer again (`irm https://ovis.sh/install.ps1 | iex`).
 - Plugin alternative: `herdr plugin install devswha/ovis --yes` again. It replaces the

@@ -127,6 +127,22 @@ it("offers an installed binary no release that is not newer, nor one whose files
   }
 });
 
+it("ends an installed binary's check when the install it started is cancelled", async () => {
+  const { make } = installedUpdates({ version: "0.5.15", revision: "2".repeat(40) });
+  const updater = make(async () => {});
+  // a listing that answers only when it is aborted, as a git ls-remote held up by the network
+  updater.options.binary!.latest = (signal) => new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  await updater.initialize();
+  const install = updater.request("install", true, "2".repeat(40), "install-1");
+  expect(updater.status.phase).toBe("checking");
+  expect(updater.cancel("install-1")).toBe(true);
+  await install;
+  expect(updater.status).toMatchObject({ phase: "error", error_code: "update_cancelled" });
+});
+
 it("removes and remembers a download the launcher did not start, but never the release the install's link names", async () => {
   for (const fresh of [true, false]) {
     const { scratch, staged, make } = installedUpdates({ version: "0.5.15", revision: "2".repeat(40) }, { fresh });
