@@ -339,9 +339,11 @@ export class AcpChildren {
     return { ready, opening };
   }
 
-  cancelTurn(id: string): void {
+  cancelTurn(id: string, parent = false): void {
     const client = this.children.get(id)?.client;
-    if (client?.turn?.running && client.session) client.notify("session/cancel", { sessionId: client.session });
+    if (client?.turn?.running && client.session) client.notify("session/cancel", {
+      sessionId: client.session, ...(parent && { _meta: { ovisParent: true } }),
+    });
   }
 
   async markTimeLimit(id: string): Promise<void> {
