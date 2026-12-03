@@ -454,8 +454,8 @@ export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readon
     const changed = (): void => { void pcs.readAccount(); };
     // back to this window (a tab or app switch fires both blur and hidden, then focus and visible): read once, as the
     // sign-in may have changed in another tab, whose session event this window does not get
-    // a page opened in a background tab is away until it shows
-    let away = document.visibilityState === "hidden";
+    // a page opened in a background tab, or in a window without the focus, is away until it is back
+    let away = document.visibilityState === "hidden" || !document.hasFocus();
     const left = (): void => { away = true; };
     const back = (): void => {
       if (document.visibilityState === "hidden") { away = true; return; }

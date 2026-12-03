@@ -238,6 +238,8 @@ it("reads the account's PCs once as a PC's page opens with its list folded away,
     setTimeout: () => () => {}, storage: null, foldKey: (id) => id,
     account: { rows: () => [], read: async () => { reads += 1; } },
   });
+  // a window that has the focus as the page opens
+  Object.defineProperty(page.window.document, "hasFocus", { configurable: true, value: () => true });
   function Probe({ shown }: { shown: boolean }) { useAccountOtherPcs(others, shown); return null; }
   await page.render(createElement(Probe, { shown: false }));
   expect(reads).toBe(1);
@@ -271,6 +273,22 @@ it("reads the account's PCs again the first time a PC's page opened in a backgro
   expect(reads).toBe(1);
   state = "visible";
   await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+  expect(reads).toBe(2);
+});
+
+it("reads the account's PCs again the first time a PC's page opened in a visible window without the focus gets it", async () => {
+  let reads = 0;
+  const others = new OtherPcs({
+    open: async () => { throw new Error("not in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+    setTimeout: () => () => {}, storage: null, foldKey: (id) => id,
+    account: { rows: () => [], read: async () => { reads += 1; } },
+  });
+  Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => "visible" });
+  Object.defineProperty(page.window.document, "hasFocus", { configurable: true, value: () => false });
+  function Probe() { useAccountOtherPcs(others, false); return null; }
+  await page.render(createElement(Probe));
+  expect(reads).toBe(1);
+  await act(async () => { page.window.dispatchEvent(new page.window.Event("focus")); });
   expect(reads).toBe(2);
 });
 
