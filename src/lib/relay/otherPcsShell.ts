@@ -25,7 +25,10 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
   // the account's PCs as the newest read found them: the rows, and the ones the account's key opens, by the account read
   let accountRows: readonly AccountOtherPc[] = [];
   let byAccount = new Map<string, { readonly target: ProbeTarget; readonly account: string }>();
+  /** the account the rows were read for */
+  let rowsFor: string | null = null;
   let reads = 0;
+  const clear = (): void => { accountRows = []; byAccount = new Map(); rowsFor = null; };
   const deps: OtherPcsDeps = {
     open: async (serverId, signal, fatal) => {
       const device = await indexedDeviceStore.get(serverId);
@@ -77,16 +80,19 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
         rows: () => accountRows,
         read: async () => {
           const mine = ++reads;
-          await account.reread();
+          // rows of an account signed out or switched since are never listed again, whatever the read below finds
+          if (rowsFor !== null && account.signedInAs?.account !== rowsFor) clear();
+          // a read of the account that failed leaves what the controller holds now, which is read below as it is
+          await account.reread().catch(() => undefined);
           const view = account.state, signedIn = account.signedInAs, key = account.openKey;
           if (mine !== reads) return;
-          if (view?.kind !== "signed-in" || view.pcs === null || signedIn === undefined) { accountRows = []; byAccount = new Map(); return; }
+          if (view?.kind !== "signed-in" || view.pcs === null || signedIn === undefined) { clear(); return; }
           const devices = await indexedDeviceStore.list();
           // a newer read began while the pairings were read: its word stands
           if (mine !== reads) return;
           // the sign-in changed meanwhile (a sign-out, another account): nothing of the account read before stays listed
           if (account.state !== view) {
-            if (account.signedInAs?.account !== signedIn.account) { accountRows = []; byAccount = new Map(); }
+            if (account.signedInAs?.account !== signedIn.account) clear();
             return;
           }
           const saved = new Set(devices.filter((device) => device.device_id !== null).map((device) => device.server_id));
@@ -94,6 +100,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
           // a PC of the account that finished joining it, with a key and relay its id vouches for; a pairing here lists it already
           accountRows = view.pcs.flatMap((pc) => pc.paired || pc.joined !== true || pc.join === undefined || saved.has(pc.server_id) ? []
             : [{ server_id: pc.server_id, name: pc.name, relay: pc.join.relay, open: byAccount.has(pc.server_id), off: pc.state === "offline" }]);
+          rowsFor = signedIn.account;
         },
       },
     }),

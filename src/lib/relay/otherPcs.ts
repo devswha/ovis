@@ -165,19 +165,24 @@ export class OtherPcs {
   readAccount(): Promise<void> {
     const account = this.deps.account;
     if (account === undefined) return Promise.resolve();
-    return account.read().then(() => {
+    const show = (retry: boolean): void => {
       // a read that ends after the list was disposed opens nothing again
       if (this.disposed) return;
       const rows = account.rows();
       // a newer read of the account is the newer look an account PC that failed to open gets (it has no check of its own)
       let retried = false;
-      for (const row of rows) retried = this.failed.delete(row.server_id) || retried;
+      if (retry) for (const row of rows) retried = this.failed.delete(row.server_id) || retried;
       if (retried) this.reconcile();
       const before = this.accountShown;
       if (rows.length === before.length && rows.every((row, index) => sameAccountPc(row, before[index]!))) return;
       this.accountShown = rows;
       for (const listener of this.listeners) listener();
-    }, (error: unknown) => { console.warn("Ovis: the account's PCs could not be read for the sidebar", error instanceof Error ? error.name : error); });
+    };
+    // a read that failed still shows what the account's rows are now (none of an account signed out since)
+    return account.read().then(() => show(true), (error: unknown) => {
+      console.warn("Ovis: the account's PCs could not be read for the sidebar", error instanceof Error ? error.name : error);
+      show(false);
+    });
   }
 
   /** The session requests for the row `machineId` go through, while it has one. */

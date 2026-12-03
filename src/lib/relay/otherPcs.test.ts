@@ -386,3 +386,21 @@ it("opens nothing again for a read of the account that ends after the list was d
   await h.settle();
   expect(h.opened).toEqual(["a", "a", "a"]);
 });
+
+it("shows the account's rows as they are after a read that failed: none of an account signed out since", async () => {
+  let rows = [{ server_id: "a", name: "PC a", relay: "wss://relay.ovis.sh", open: true, off: false }];
+  let fail = false;
+  const warned = spyOn(console, "warn").mockImplementation(() => {});
+  const list = new OtherPcs({
+    open: async () => { throw new Error("unused"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+    setTimeout: () => () => {}, storage: null, foldKey: (machineId) => machineId,
+    account: { rows: () => rows, read: async () => { if (fail) { rows = []; throw new Error("offline"); } } },
+  });
+  try {
+    await list.readAccount();
+    expect(list.accountPcs().map((row) => row.server_id)).toEqual(["a"]);
+    fail = true;
+    await list.readAccount();
+    expect(list.accountPcs()).toEqual([]);
+  } finally { warned.mockRestore(); }
+});
