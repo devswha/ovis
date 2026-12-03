@@ -26,7 +26,6 @@ import { isReportableWindowError } from "./lib/uncaughtErrors.ts";
 import "./lib/viewport.ts";
 import { watchSheetExits } from "./lib/sheets.ts";
 import { bootAssistantCall } from "./fork/assistant/callPage.ts";
-import { rememberImageChipsDefault } from "./fork/settings/imageChips.ts";
 import "./fork/styles.css";
 
 watchSheetExits();
@@ -52,7 +51,6 @@ window.addEventListener("unhandledrejection", (event) => console.error("Ovis: un
 function renderApp(): Root {
   const root = createRoot(mount);
   if (bootAssistantCall()) return root;
-  rememberImageChipsDefault();
   root.render(
     <StrictMode>
       <RenderBoundary resetKey={null} fallback={(_retry, error) => <AppCrash error={error} />}>

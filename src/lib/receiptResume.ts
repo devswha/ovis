@@ -1,7 +1,7 @@
 import { RECEIPT_RESUME_ID } from "../../shared/receipt-resume.ts";
 
 /** Presentation-only correlation; never a credential, lease, or permission to send input. */
-export const RECEIPT_RESUME_STORAGE_KEY = "ovis:pi-receipt-resume";
+const KEY = "ovis:pi-receipt-resume";
 let memory: string | undefined;
 /** Unlike randomUUID, getRandomValues is available on a plain-HTTP LAN origin. */
 export function newReceiptId(): string {
@@ -15,10 +15,10 @@ export function newReceiptId(): string {
 export function receiptResumeId(): string {
   if (memory) return memory;
   try {
-    const saved = localStorage.getItem(RECEIPT_RESUME_STORAGE_KEY);
+    const saved = localStorage.getItem(KEY);
     if (saved && RECEIPT_RESUME_ID.test(saved)) return memory = saved;
   } catch {}
   memory = newReceiptId();
-  try { localStorage.setItem(RECEIPT_RESUME_STORAGE_KEY, memory); } catch {}
+  try { localStorage.setItem(KEY, memory); } catch {}
   return memory;
 }

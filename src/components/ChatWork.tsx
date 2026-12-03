@@ -11,7 +11,6 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
 import { labelsUpload } from "../lib/imageLabels.ts";
-import { useSettings } from "../lib/settings.ts";
 import { formatWorkDuration, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
@@ -240,16 +239,15 @@ export function useUserImages(paneId: string, parts: readonly ConversationPart[]
   const t = useT();
   const machineId = useMachineId();
   const openViewer = useContext(ImageViewerContext);
-  const { settings: { typedImageChips } } = useSettings();
   // an upload's own copy that is let go is revoked: the turn draws the server's copy from then on
   const uploads = useSyncExternalStore(uploadedImagesChanged, uploadedImagesRevision, uploadedImagesRevision);
   return useMemo(() => {
     const { images, mentions, words } = userMessageImages(machineId, paneId, parts, text, t);
-    // The default keeps paths typed by hand as text and labels only uploads.
-    const chips = typedImageChips ? mentions : mentions.filter((mention) => labelsUpload(machineId, mention.path));
+    // only an upload, which the box showed as its label, becomes a chip: a path the user typed stays as typed
+    const chips = mentions.filter((mention) => labelsUpload(machineId, mention.path));
     const tokens = imageMentionTokens(text, chips);
     return { images, words: words || chips.length < mentions.length, inline: tokens === null ? null : { ...tokens, text, open: (mention) => openViewer(images, mention.n - 1) } };
-  }, [machineId, paneId, parts, text, t, openViewer, uploads, typedImageChips]);
+  }, [machineId, paneId, parts, text, t, openViewer, uploads]);
 }
 
 /** Images a tool returned (pi reads a picture into the result), shown whole in the opened row. */

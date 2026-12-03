@@ -2,7 +2,6 @@ import { isPiVoice, type PiVoice } from "../../../shared/pi-voice.ts";
 import { SPEECH_DEFAULT_VOICE, SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 
 import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
-import { keepLegacyImageChips } from "./imageChips.ts";
 
 /** How the wide app moves between its places: upstream's inbox rail and sidebar row, or the rail in both. */
 export const NAVIGATIONS = ["upstream", "rail"] as const;
@@ -29,7 +28,6 @@ export interface ForkSettings {
   foldSubAgents: boolean;
   hideBrand: boolean;
   chatMotion: boolean;
-  typedImageChips: boolean;
   piLiveVoice: boolean;
   computerView: boolean;
   pullRequests: boolean;
@@ -52,7 +50,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  chatMotion: false, typedImageChips: false, piLiveVoice: false,
+  chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   speakEveryone: false, mutedAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
@@ -110,7 +108,7 @@ export function migrateForkSettings(raw: unknown): unknown {
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
   return { ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
-    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true, typedImageChips: true,
+    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }
 
@@ -118,13 +116,8 @@ export function migrateForkSettings(raw: unknown): unknown {
 const STORAGE_KEY = "ovis:fork-settings";
 export function loadForkSettings(fallback: ForkSettings): ForkSettings {
   try {
-    const storage = window.localStorage;
-    const stored = storage.getItem(STORAGE_KEY);
-    if (stored !== null) {
-      const raw: unknown = JSON.parse(stored);
-      return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
-    }
-    return { ...fallback, typedImageChips: fallback.typedImageChips || keepLegacyImageChips(storage) };
+    const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
+    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
   } catch { return fallback; }
 }
 

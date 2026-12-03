@@ -5,7 +5,7 @@ import { useContext, useEffect, useState } from "react";
 
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BadgeCheck, BellOff, Building2, GitPullRequest, Image, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BadgeCheck, BellOff, Building2, GitPullRequest, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
 import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
@@ -42,7 +42,6 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
     </SettingsGroup>}
     {shows("fork-chat") && <SettingsGroup title={t("Chat")} section="fork-chat">
       {toggle("chatMotion", t("Animated replies"), Sparkles, t("A reply's new words fade in as the agent writes them."))}
-      {toggle("typedImageChips", t("Label typed image paths"), Image, t("Show a numbered image label in sent messages even when you typed the path yourself."))}
       {toggle("readAloud", t("Read aloud"), Volume2, t("A speaker button under a reply reads it aloud."))}
       {settings.readAloud && <ReadAloudVoiceRow />}
       {toggle("piLiveVoice", t("Pi live voice"), AudioLines, t("A call button in a Pi pane, to talk with it live."))}

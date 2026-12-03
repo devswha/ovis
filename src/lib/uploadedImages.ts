@@ -29,12 +29,10 @@ const drawable = (file: Blob): boolean => file.type.startsWith("image/") && !/^i
 export function rememberUploadedImage(machineId: string, paneId: string, path: string, file: Blob): void {
   if (path === "" || !drawable(file)) return;
   const key = keyOf(machineId, paneId, path);
-  let next: string | null = null;
-  try { next = URL.createObjectURL(file); } catch { /* The upload succeeded, so use the server's copy. */ }
   const before = held.get(key);
   if (before !== undefined) URL.revokeObjectURL(before);
   held.delete(key);
-  if (next !== null) held.set(key, next);
+  held.set(key, URL.createObjectURL(file));
   let letGo = before !== undefined;
   for (const [oldest, url] of held) {
     if (held.size <= KEPT) break;
