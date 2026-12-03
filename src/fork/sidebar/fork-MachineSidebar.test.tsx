@@ -57,9 +57,13 @@ async function draw(settings: { foldHelpers: boolean; agentTree: boolean; agentG
   return drawn;
 }
 
-it("draws no Agents list nor its divider while both settings are on, above or below the PCs, and keeps the rest", async () => {
+// Upstream's 239b661fb replaced the fork's automatic hiding: with both fork settings on, the Agents list stays
+// until Hide the Agents list is chosen, as on upstream, and hiding it keeps the rest of the sidebar.
+it("keeps the Agents list with both settings on until Hide the Agents list is chosen, and keeps the rest", async () => {
   for (const agentGroups of [false, true]) {
-    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups })).toEqual({ agents: 0, splits: 0, pcs: true, inbox: true, settings: true });
+    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups })).toEqual({ agents: 1, splits: 1, pcs: true, inbox: true, settings: true });
+    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups, hideAgentsList: true })).toEqual({ agents: 0, splits: 0, pcs: true, inbox: true, settings: true });
+    localStorage.removeItem(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY);
   }
 });
 
