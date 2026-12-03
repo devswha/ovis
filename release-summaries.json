@@ -5,7 +5,8 @@
         "Agents can browse in your own Chrome, Edge or Brave, signed in as you.",
         "Show only workspaces or only agents with a switch atop the sidebar.",
         "Ovis from install.sh now updates itself from Settings.",
-        "Settings names the firewall blocking phones and how to open it."
+        "Settings names the firewall blocking phones and how to open it.",
+        "Reorder the PCs in the sidebar by dragging them or with Alt+Up/Down."
       ],
       "improved": [
         "The Browser panel shows each agent's page and what it does now.",
@@ -27,7 +28,8 @@
         "에이전트가 내 Chrome·Edge·Brave에서 내 로그인 그대로 웹을 볼 수 있어요.",
         "사이드바 위 스위치로 워크스페이스나 에이전트만 볼 수 있어요.",
         "install.sh로 설치한 Ovis도 설정에서 바로 업데이트돼요.",
-        "폰 연결을 막는 방화벽과 여는 명령을 설정에서 알려 줘요."
+        "폰 연결을 막는 방화벽과 여는 명령을 설정에서 알려 줘요.",
+        "사이드바의 PC 순서를 끌어 놓거나 Alt+↑/↓로 바꿀 수 있어요."
       ],
       "improved": [
         "브라우저 패널에 에이전트별 화면과 지금 하는 일이 보여요.",
@@ -49,7 +51,8 @@
         "エージェントが自分の Chrome・Edge・Brave でログインしたまま閲覧できます。",
         "サイドバー上部のスイッチでワークスペースかエージェントだけを表示。",
         "install.sh で入れた Ovis も設定からアップデートできます。",
-        "スマホをふさぐファイアウォールと開くコマンドを設定で案内します。"
+        "スマホをふさぐファイアウォールと開くコマンドを設定で案内します。",
+        "サイドバーの PC の並びをドラッグか Alt+↑/↓ で変えられます。"
       ],
       "improved": [
         "ブラウザパネルにエージェントごとの画面と今の作業が出ます。",
@@ -71,7 +74,8 @@
         "代理可以在你自己的 Chrome、Edge 或 Brave 里以你的登录身份浏览。",
         "用侧边栏顶部的开关只看工作区或只看代理。",
         "用 install.sh 安装的 Ovis 也能在设置里直接更新。",
-        "设置会指出挡住手机的防火墙，并给出打开它的命令。"
+        "设置会指出挡住手机的防火墙，并给出打开它的命令。",
+        "可以拖动或用 Alt+↑/↓ 调整侧边栏里 PC 的顺序。"
       ],
       "improved": [
         "浏览器面板显示每个代理的页面和它正在做的事。",

@@ -10,6 +10,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 ## [0.5.15] - 2026-12-04
 
 ### Added
+- The sidebar's PCs can be put in another order on this device: drag a PC's header onto another PC,
+  or press Alt+↑/↓ on its name. The header's PC switch and the command palette follow the same order.
+  ([#5175](https://github.com/devswha/ovis/pull/5175) by @nberenbold)
 - On Linux, choose a named answer to a live Copilot single-choice question from Chat.
   Answer **Other** in Terminal.
   ([#4933](https://github.com/devswha/ovis/pull/4933) by @YuuuXie)
