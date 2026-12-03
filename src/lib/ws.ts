@@ -1093,6 +1093,14 @@ export class HerdrSocket {
     return this.features.has("server-browser");
   }
 
+  /**
+   * whether it runs one with its setting on, so its agents' tabs are there to read: a PC that has one turned off says
+   * `server-browser-off` (one from before that word was there says nothing and is read as on)
+   */
+  runsBrowser(): boolean {
+    return this.hostsBrowser() && !this.features.has("server-browser-off");
+  }
+
   /** whether the PC would, but has no Chrome or Edge, so its owner may download Chrome for Testing for it (server/browser-host/download.ts) */
   offersBrowserDownload(): boolean {
     return this.features.has("server-browser-download");
