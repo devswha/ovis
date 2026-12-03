@@ -15,29 +15,14 @@ import { EVENT_LINE_BYTES } from "./event-stream.ts";
  * lists and reports terminals by name: each call first checks the name still names this id.
  */
 
-const MACHINE_CHECK_TTL_MS = 2_000;
-
 export class MachineScopedConnection extends HcConnection {
   private readonly prefix: string;
-  private verified: { timed: boolean; expiresAt: number } | null = null;
+  /** the check under way, which calls made meanwhile share: none is kept past its answer, so a rename is heard at the next call */
   private verifying: Promise<boolean> | null = null;
 
   constructor(spawn: () => HcTransport, readonly machine: string, readonly id: string, options: HcConnectionOptions = {}) {
-    super(spawn, {
-      ...options,
-      onEnd: (kind, message) => {
-        this.verified = null;
-        this.verifying = null;
-        options.onEnd?.(kind, message);
-      },
-    });
+    super(spawn, options);
     this.prefix = `${machine}/`;
-  }
-
-  override close(): void {
-    this.verified = null;
-    this.verifying = null;
-    super.close();
   }
 
   override async call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs?: number, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> {
@@ -54,18 +39,12 @@ export class MachineScopedConnection extends HcConnection {
   }
 
   private async stillThis(timeoutMs?: number): Promise<boolean> {
-    if (this.verified !== null && Date.now() < this.verified.expiresAt) return this.verified.timed;
     if (this.verifying !== null) return this.verifying;
     const check = (async () => {
       const [hello, { machines }] = await Promise.all([this.hello(), super.call("machine.list", {}, timeoutMs)]);
       const machine = machines.find((machine) => machine.name === this.machine && machine.id === this.id);
       // Old hubs update the cached remote status but leave behind its previous timestamp.
-      if (machine) {
-        const timed = statusTimeSupported(hello.version) && statusTimeSupported(machine.version);
-        this.verified = { timed, expiresAt: Date.now() + MACHINE_CHECK_TTL_MS };
-        return timed;
-      }
-      this.verified = null;
+      if (machine) return statusTimeSupported(hello.version) && statusTimeSupported(machine.version);
       throw new HcError("closed", `herdr-core no longer calls this machine ${this.machine}: it was renamed or removed`);
     })();
     this.verifying = check;

@@ -1433,9 +1433,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       paneMoved?.(from, to);
     },
     onStructureChange: () => broadcastAll({ type: "session-changed" }),
-  }, {
-    ...(remoteHc ? { debounceMs: 2_500 } : {}),
-    snapshot: async () => {
+  }, { snapshot: async () => {
     const checkpoint = openCodeVerificationCheckpoint();
     const snapshot = await rawSnapshot();
     for (const pane of snapshot.panes) snapshotVerifications.set(pane, checkpoint);

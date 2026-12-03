@@ -2244,7 +2244,8 @@ export class MachineManager {
     runtime.refreshing = true;
     const endpoint = runtime.endpoint;
     const generation = runtime.generation;
-    const timeoutMs = runtime.hc ? 30_000 : 15_000;
+    // an hc machine's own server gives up on its core at 30 s (server/herdr/client.ts): its answer, not this deadline, ends a slow read
+    const timeoutMs = runtime.hc ? 45_000 : 15_000;
     const maxInlineRetries = 1;
     let inlineRetries = 0;
     try {
@@ -2360,11 +2361,10 @@ export class MachineManager {
       if (message.type === "pane-exited") void this.push.onEnded(message.pane_id, runtime.machine.id).catch(() => {});
       if (message.type === "terminals-lost") void this.push.onTerminalsLost(runtime.machine.id).catch(() => {});
       this.emit({ type: "machine-message", machine_id: runtime.machine.id, message });
-      if (message.type === "pane-status" || (runtime.hc && (message.type === "pane-exited" || message.type === "session-changed"))) {
-        this.scheduleRefresh(runtime, generation, message.type === "pane-status" && runtime.hc ? 2_000 : runtime.hc ? 1_500 : 250);
-      } else if (message.type === "pane-exited" || message.type === "session-changed") {
-        void this.refresh(runtime).catch((e) => this.lost(runtime, generation, e));
-      }
+      // a status frame is shown as it comes (above): behind an hc machine's stream of them (its core may be across a
+      // slow link) the snapshot is read once they settle
+      if (runtime.hc && message.type === "pane-status") this.scheduleRefresh(runtime, generation, 2_000);
+      else if (["pane-status", "pane-exited", "session-changed"].includes(message.type)) void this.refresh(runtime).catch((e) => this.lost(runtime, generation, e));
     };
     ws.onclose = () => this.lost(runtime, generation, new Error(runtime.tunnel ? "Relay connection to this PC was lost" : runtime.forward ? "Connection to this PC was lost" : runtime.hc ? "This machine's server connection was lost" : "SSH bridge connection interrupted"));
     ws.onerror = () => ws.close();

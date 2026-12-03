@@ -1462,9 +1462,10 @@ describe("a Windows startup retried after a scheduler failure", () => {
 });
 
 describe("remote refresh coalescing", () => {
-  it("schedules a single delayed follow-up instead of tight-looping GET /api/session when snapshotRevision bumps in flight", async () => {
+  it("reads once more when a status frame outdates a snapshot, then leaves the next read to a timer that publishes it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-refresh-coalesce-"));
-    const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("offline"); });
+    const seeded = Promise.withResolvers<void>();
+    const manager = new MachineManager(dir, { seed() { seeded.resolve(); } } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("offline"); });
     const runtime = manager["runtime"]({ id: "hc-lab", name: "lab", kind: "hc", enabled: true, state: "connected", snapshot: null, error: null });
     runtime.hc = { id: "lab", name: "lab" };
     runtime.endpoint = { url: "http://127.0.0.1:18999", token: "fixture" };
@@ -1475,8 +1476,8 @@ describe("remote refresh coalescing", () => {
       const url = String(input);
       if (url.endsWith("/api/health")) return new Response(JSON.stringify({ herdr: { version: "0.1.21", protocol: 22 } }), { status: 200 });
       if (url.endsWith("/api/session")) {
-        sessionFetches += 1;
-        runtime.snapshotRevision += 1;
+        // a status frame lands during each of the first two reads
+        if (++sessionFetches <= 2) runtime.snapshotRevision += 1;
         return new Response(JSON.stringify({ snapshot: snap }), { status: 200 });
       }
       throw new Error(`unexpected fetch: ${url}`);
@@ -1484,7 +1485,13 @@ describe("remote refresh coalescing", () => {
     try {
       await manager["refresh"](runtime);
       expect(sessionFetches).toBe(2);
+      expect(runtime.machine.snapshot).toBeNull();
       expect(runtime.refreshTimer).toBeDefined();
+      const late = Promise.withResolvers<never>();
+      const deadline = setTimeout(() => late.reject(new Error("the timer's refresh published nothing")), 10_000);
+      await Promise.race([seeded.promise, late.promise]).finally(() => clearTimeout(deadline));
+      expect(sessionFetches).toBe(3);
+      expect(runtime.machine.snapshot).not.toBeNull();
     } finally {
       globalThis.fetch = realFetch;
       manager.stop();
