@@ -14,7 +14,7 @@ import { parseCheckouts } from "./worktrees.ts";
 import { readCore } from "./layout-ops.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
-import type { HcTerminal } from "./snapshot.ts";
+import { type HcTerminal, LAYOUT_DOC } from "./snapshot.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
@@ -2827,9 +2827,11 @@ describe("another machine of the core, as its own PC (#2497)", () => {
   });
 
   it("tells no process of that machine, and opens no checkout here", async () => {
-    const { socket } = await setup(listed(), {}, undefined, "lab");
+    const { socket, cores } = await setup(listed(), {}, undefined, "lab");
     expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
+    expect(cores).toEqual([]);
     expect((await ping(socket)).layout?.worktrees).toBe(false);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.get")).toEqual([]);
     const refused = await worktreeList("lab-s1", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
     expect(refused).toBe("unsupported");
   });
@@ -2917,5 +2919,150 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       { event: "layout.updated", data: { type: "layout_updated" } },
       { event: "pane.created", data: { type: "pane_created", pane_id: "t4" } },
     ]);
+  });
+
+  it("reads a pane's place from a recent snapshot, not a list of every terminal", async () => {
+    const { socket, cores } = await setup(listed(), {
+      "terminal.read": () => ({ text: "ok", complete: true }),
+    }, undefined, "lab");
+    await sessionSnapshot(socket);
+    await paneRead({ paneId: "t1", source: "detection", format: "text" }, socket);
+    await paneRead({ paneId: "t2", source: "detection", format: "text" }, socket);
+    const counts = new Map<string, number>();
+    for (const call of cores[0]!.calls) counts.set(call.method, (counts.get(call.method) ?? 0) + 1);
+    expect(counts.get("terminal.list")).toBe(1);
+    expect(counts.get("doc.get")).toBe(2);
+    expect(counts.get("terminal.read")).toBe(2);
+  });
+});
+
+describe("reads of the core at once", () => {
+  it("share the read that begins after them, never one begun before (#5227)", async () => {
+    let terminals = [terminal("t1")];
+    let lists = 0;
+    let hold: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+    const held = Promise.withResolvers<void>();
+    const { socket } = await setup([], {
+      "terminal.list": async () => {
+        lists++;
+        const seen = terminals;
+        if (hold !== null) {
+          const release = hold;
+          hold = null;
+          held.resolve();
+          await release.promise;
+        }
+        return { terminals: seen, hidden_finished: 0 };
+      },
+    });
+    const release = Promise.withResolvers<void>();
+    hold = release;
+    const before = lists;
+    const first = sessionSnapshot(socket);
+    await held.promise;
+    // a pane opens while that read is under way: calls made now must see it
+    terminals = [terminal("t1"), terminal("t2")];
+    const later = [sessionSnapshot(socket), sessionSnapshot(socket)];
+    release.resolve();
+    expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
+    for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
+    expect(lists - before).toBe(2);
+  });
+});
+
+describe("a pane's screen read", () => {
+  const block = (id: string, address: string) => ({ type: "block", id, content: { terminal: address } });
+  const tab = (id: string, ...addresses: string[]) => ({ id, name: "", root: { type: "row", id: `${id}r`, children: addresses.map((address) => block(`${id}${address}`, address)) } });
+  const together = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1", "t2")] }] };
+  const apart = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1"), tab("s1t2", "t2")] }] };
+  const detection = (paneId: string, socket: string) => paneRead({ paneId, source: "detection", format: "text" }, socket);
+
+  it("reads only the screen while hc's events say no pane moved, ended or counted a turn, and the whole core again after one did", async () => {
+    let channel = 0;
+    let layout: unknown = together;
+    const listed = [terminal("t1"), terminal("t2")];
+    const { socket, cores } = await setup(listed, {
+      "doc.get": () => ({ value: layout, version: 1 }),
+      "terminal.read": () => ({ text: "ok", complete: true }),
+      "events.subscribe": () => {
+        channel = cores.at(-1)!.channel();
+        // t9 is never read: its status changes tell when the adapter heard every event before them
+        return { channel, seq: 1, terminals: [...listed, terminal("t9", { status: { app: "claude-code", state: "working" } })] };
+      },
+    });
+    let heard: (() => void) | null = null;
+    const started = Promise.withResolvers<void>();
+    const subscription = subscribeEvents([{ type: "pane.agent_status_changed", pane_id: "t9" }], {
+      onEvent: (frame) => { if (frame.event === "pane.agent_status_changed") heard?.(); },
+      onStarted: () => started.resolve(),
+      onClose: () => {},
+    }, socket);
+    cleanups.push(() => subscription.close());
+    await started.promise;
+    const core = cores[0]!;
+    let seq = 1;
+    let marker = "working";
+    const told = async (...events: { type: string; terminal?: string; data?: Record<string, unknown> }[]) => {
+      const done = Promise.withResolvers<void>();
+      heard = done.resolve;
+      marker = marker === "working" ? "blocked" : "working";
+      for (const event of [...events, { type: "status", terminal: "t9", data: { status: { app: "claude-code", state: marker } } }]) core.notify(channel, "event", { seq: ++seq, ...event });
+      await done.promise;
+    };
+    const lists = () => core.calls.filter((call) => call.method === "terminal.list").length;
+
+    await sessionSnapshot(socket);
+    let before = lists();
+    const first = await detection("t2", socket);
+    await detection("t1", socket);
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect(core.calls.filter((call) => call.method === "terminal.read")).toHaveLength(3);
+
+    // its title, what runs in front and the grid's size leave every pane where it is
+    await told({ type: "title", terminal: "t1", data: { title: "spinner" } }, { type: "foreground", terminal: "t1", data: { pid: 9, name: "claude" } },
+      { type: "size", terminal: "t1", data: { cols: 80, rows: 20 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(0);
+
+    // a turn counted for t1 (or a status, which hc may count one under) reads the core again for t1 alone, and that read
+    // answers for t2 as well
+    listed[0] = terminal("t1", { turn: 3 });
+    await told({ type: "status", terminal: "t1", data: { status: { app: "claude-code", state: "working" } } }, { type: "turn", terminal: "t1", data: { turn: 3 } });
+    before = lists();
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    await detection("t2", socket);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    expect(lists() - before).toBe(1);
+
+    // the app's document moved t2 into a tab of its own: its next read says where it is now
+    layout = apart;
+    await told({ type: "doc", data: { name: LAYOUT_DOC } });
+    before = lists();
+    const moved = await detection("t2", socket);
+    expect(lists() - before).toBe(1);
+    expect(moved.tab_id).not.toBe(first.tab_id);
+    const now = (await sessionSnapshot(socket)).panes.find((pane) => pane.pane_id === "t2")!;
+    expect(moved.tab_id).toBe(now.tab_id);
+
+    // t2's program ended: the core is read again for every pane (a child is placed beside its parent's tab), and t2 is gone
+    listed.splice(1, 1);
+    await told({ type: "finished", terminal: "t2", data: { reason: "exited", exit_code: 0 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(1);
+    expect(await detection("t2", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)))).toBe("pane_not_found");
+  });
+
+  it("reads the whole core for each screen while no subscription hears hc's events", async () => {
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.read": () => ({ text: "ok", complete: true }) });
+    await sessionSnapshot(socket);
+    const before = cores[0]!.calls.filter((call) => call.method === "terminal.list").length;
+    await detection("t1", socket);
+    await detection("t1", socket);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.list").length - before).toBe(2);
   });
 });
