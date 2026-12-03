@@ -9,9 +9,10 @@
  * after it was folded, and every one ends as soon as the page is hidden (the app in the background), to be opened again
  * when it shows.
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { HerdrIdentity, Machine, MachineEvent } from "../../../shared/machines.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "../account/myPcs.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 
@@ -156,12 +157,16 @@ export class OtherPcs {
   /** The account's PCs this device has no pairing for, as last read (readAccount). */
   accountPcs = (): readonly AccountOtherPc[] => this.accountShown;
 
-  /** Reads the account's PCs again, then tells the subscribers if they changed. */
-  readAccount(): void {
+  /** Reads the account's PCs again, then tells the subscribers if they changed; settles once that is done (a failed read changes nothing). */
+  readAccount(): Promise<void> {
     const account = this.deps.account;
-    if (account === undefined) return;
-    void account.read().then(() => {
+    if (account === undefined) return Promise.resolve();
+    return account.read().then(() => {
       const rows = account.rows();
+      // a newer read of the account is the newer look an account PC that failed to open gets (it has no check of its own)
+      let retried = false;
+      for (const row of rows) retried = this.failed.delete(row.server_id) || retried;
+      if (retried) this.reconcile();
       const before = this.accountShown;
       if (rows.length === before.length && rows.every((row, index) => sameAccountPc(row, before[index]!))) return;
       this.accountShown = rows;
@@ -427,10 +432,25 @@ export function useOtherPcRows(): readonly Machine[] {
 
 const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];
 
-/** The account's PCs with no pairing on this device (OtherPcs.accountPcs), read again each time the list comes into sight. */
+/**
+ * The account's PCs with no pairing on this device (OtherPcs.accountPcs): read as the page opens, the list folded away
+ * too (the PC whose pane is shown may be one of them), then again each time the list comes into sight and when the
+ * account's PCs change.
+ */
 export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readonly AccountOtherPc[] {
   const rows = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.accountPcs ?? (() => NO_ACCOUNT_PCS));
-  useEffect(() => { if (shown) pcs?.readAccount(); }, [pcs, shown]);
+  const read = useRef(false);
+  useEffect(() => {
+    if (pcs === null || (read.current && !shown)) return;
+    read.current = true;
+    void pcs.readAccount();
+  }, [pcs, shown]);
+  useEffect(() => {
+    if (pcs === null) return;
+    const changed = (): void => { void pcs.readAccount(); };
+    window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
+  }, [pcs]);
   return rows;
 }
 

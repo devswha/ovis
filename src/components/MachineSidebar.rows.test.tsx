@@ -7,7 +7,8 @@ import type { PaneInfo, SessionSnapshot, WorkspaceInfo } from "../../shared/prot
 import type { AppActions } from "../lib/actions.ts";
 import { SettingsProvider, SIDEBAR_FILTER_STORAGE_KEY } from "../lib/settings.ts";
 import { useRosterState } from "../lib/useMachineRoster.ts";
-import { installOtherPcs, OtherPcs, type OtherPcEvents } from "../lib/relay/otherPcs.ts";
+import { installOtherPcs, OtherPcs, useAccountOtherPcs, type OtherPcEvents } from "../lib/relay/otherPcs.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 
 const actions = new Proxy({}, { get: () => () => {} }) as AppActions;
@@ -195,8 +196,10 @@ it("lists the account's PCs this device has no pairing for on a PC's page of the
     });
   }
   try {
+    // the account's PCs are read as the list shows: their first rows are told to the list's subscribers
+    const read = new Promise<void>((resolve) => { const stop = others.subscribe(() => { stop(); resolve(); }); });
     await page.render(createElement(SettingsProvider, null, createElement(Shell)));
-    await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await read; });
     // the page's own PC is named beside the others, and Desk is a folded tree of its own, not a link
     expect(page.one('section[aria-label="PC Laptop"]').classList.contains("is-headerless")).toBe(false);
     const desk = page.one('section[aria-label="PC Desk"]');
@@ -225,6 +228,24 @@ it("lists the account's PCs this device has no pairing for on a PC's page of the
     meta.remove();
     page.window.history.replaceState(null, "", "/");
   }
+});
+
+it("reads the account's PCs once as a PC's page opens with its list folded away, again when the list shows, and when the account's PCs change", async () => {
+  let reads = 0;
+  const others = new OtherPcs({
+    open: async () => { throw new Error("not in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+    setTimeout: () => () => {}, storage: null, foldKey: (id) => id,
+    account: { rows: () => [], read: async () => { reads += 1; } },
+  });
+  function Probe({ shown }: { shown: boolean }) { useAccountOtherPcs(others, shown); return null; }
+  await page.render(createElement(Probe, { shown: false }));
+  expect(reads).toBe(1);
+  await page.render(createElement(Probe, { shown: false }));
+  expect(reads).toBe(1);
+  await page.render(createElement(Probe, { shown: true }));
+  expect(reads).toBe(2);
+  await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
+  expect(reads).toBe(3);
 });
 
 it("folds an unreachable group and an off link together at the end of the PC list", async () => {

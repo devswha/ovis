@@ -4,11 +4,11 @@ import type { Machine } from "../../../shared/machines.ts";
 import type { SessionSnapshot } from "../../../shared/protocol.ts";
 import { CarrierDownError, type Transport } from "../transport.ts";
 import { shareSeen } from "../api.ts";
-import { FOLD_CLOSE_MS, machineTitle, otherPcId, OtherPcs, RETRY_MS, routedTransport, type OtherPcEvents, type OtherPcTransport } from "./otherPcs.ts";
+import { FOLD_CLOSE_MS, machineTitle, otherPcId, OtherPcs, RETRY_MS, routedTransport, type OtherPcEvents, type OtherPcsDeps, type OtherPcTransport } from "./otherPcs.ts";
 
 interface FakePc { transport: OtherPcTransport; closed: boolean; events?: OtherPcEvents; fatal: () => void; requests: string[] }
 
-function harness() {
+function harness(account?: OtherPcsDeps["account"]) {
   const opened: string[] = [];
   const pcs = new Map<string, FakePc>();
   const refuse = new Set<string>();
@@ -46,6 +46,7 @@ function harness() {
     setTimeout: (run, ms) => { const id = nextTimer++; timers.set(id, { run, ms }); return () => { timers.delete(id); }; },
     storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } },
     foldKey: (machineId) => `fold:${machineId}`,
+    ...(account ? { account } : {}),
   });
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   return {
@@ -193,16 +194,13 @@ it("lists the account's PCs this device has no pairing for, read again on reques
   let told = 0;
   list.subscribe(() => { told += 1; });
   expect(list.accountPcs()).toEqual([]);
-  list.readAccount();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await list.readAccount();
   expect(list.accountPcs()).toEqual(rows);
   expect(told).toBe(1);
-  list.readAccount();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await list.readAccount();
   expect([reads, told]).toEqual([2, 1]);
   rows = [{ ...rows[0]!, off: true }];
-  list.readAccount();
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await list.readAccount();
   expect(list.accountPcs()[0]?.off).toBe(true);
   expect(told).toBe(2);
 });
@@ -336,4 +334,23 @@ it("names a PC in the header by its own name, and a row of this list not drawn y
   expect(machineTitle({ name: "Desk" }, otherPcId("a"))).toBe("Desk");
   expect(machineTitle(undefined, otherPcId("a"))).toBe("");
   expect(machineTitle(undefined, "local")).toBe("local");
+});
+
+it("offers an account PC that failed to open again after the next read of the account, which is its only newer look", async () => {
+  const h = harness({ rows: () => [{ server_id: "a", name: "PC a", relay: "wss://relay.ovis.sh", open: true, off: false }], read: async () => {} });
+  h.refuse.add("a");
+  h.list.setCandidates([pc("a")]);
+  h.list.setFolded(otherPcId("a"), false);
+  await h.settle();
+  h.runTimers();
+  await h.settle();
+  h.runTimers();
+  await h.settle();
+  expect(h.opened).toEqual(["a", "a", "a"]);
+  expect(row(h, "a")).toBeUndefined();
+  h.refuse.delete("a");
+  await h.list.readAccount();
+  await h.settle();
+  expect(row(h, "a")).toBeDefined();
+  expect(h.opened).toEqual(["a", "a", "a", "a"]);
 });
