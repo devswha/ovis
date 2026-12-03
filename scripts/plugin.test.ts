@@ -203,19 +203,38 @@ describe("the version status names", () => {
     expect(result.out).toContain("version: 0.4.1\n");
   });
 
-  it("is the release Settings \u2192 Updates installed, which herdr's plugin list does not name", async () => {
-    const root = checkout("0.4.1");
+  /** an installed release of the checkout, as the updater leaves it: its package.json, and the build.json its build stamped */
+  function installed(root: string, version: string, stamped?: string): string {
     const state = join(scratch, "app-state");
     const updates = updateStateDir(root, 1, state);
     const release = join(updates, "release-test");
     mkdirSync(join(release, "scripts"), { recursive: true });
     writeFileSync(join(release, "scripts", "plugin.ts"), "");
-    writeFileSync(join(release, "package.json"), JSON.stringify({ version: "0.4.9" }));
+    writeFileSync(join(release, "package.json"), JSON.stringify({ version }));
+    if (stamped !== undefined) {
+      mkdirSync(join(release, "dist"));
+      writeFileSync(join(release, "dist", "build.json"), JSON.stringify({ revision: "a".repeat(40), dirty: false, version: stamped }));
+    }
     const revision = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
     writeFileSync(join(updates, "current.json"), JSON.stringify({ source_revision: revision, directory: release }));
+    return state;
+  }
+
+  it("is the release Settings \u2192 Updates installed, which herdr's plugin list does not name", async () => {
+    const root = checkout("0.4.1");
+    const state = installed(root, "0.4.9");
     const result = await run("status", { HERDR_PLUGIN_ROOT: root, OVIS_STATE_DIR: state, PORT: "1" });
     expect(result.exitCode, result.err).toBe(0);
     expect(result.out).toContain("version: 0.4.9\n");
+  });
+
+  it("is a beta's own version, which only its build names: a beta tag's package.json names the release before it", async () => {
+    const root = checkout("0.4.1");
+    const env = { HERDR_PLUGIN_ROOT: root, OVIS_STATE_DIR: installed(root, "0.4.9", "0.4.10-beta.2"), PORT: "1" };
+    const status = await run("status", env);
+    expect(status.exitCode, status.err).toBe(0);
+    expect(status.out).toContain("version: 0.4.10-beta.2\n");
+    expect(await run("--version", env)).toMatchObject({ exitCode: 0, out: "0.4.10-beta.2\n" });
   });
 });
 

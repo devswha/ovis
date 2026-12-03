@@ -30,6 +30,7 @@ import { stateDirRefusal } from "../server/machine-profile.ts";
 import { COMPILED, ENTRIES, entryCommand, ROOT as SERVER_ROOT } from "../server/entries.ts";
 import { launcherPaths, ovisLauncherBin } from "../server/launcher-bin.ts";
 import { compareVersions } from "../server/release-notes.ts";
+import { builtVersion as releaseBuildVersion } from "../server/build-version.ts";
 import { version as builtVersion } from "../package.json";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1502,10 +1503,8 @@ async function phoneSetup(): Promise<number> {
  */
 function runningVersion(): string | null {
   if (COMPILED) return builtVersion;
-  try {
-    const version = (JSON.parse(readFileSync(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), "..", "package.json"), "utf8")) as { version?: unknown }).version;
-    return typeof version === "string" ? version : null;
-  } catch { return null; }
+  // the release's build, as its Settings shows it: a beta tag's package.json still names the release before it
+  return releaseBuildVersion(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), ".."));
 }
 
 /** The devices an owner's health answer lists apart (server/devices.ts accountGroups). */

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, spyOn, setSystemTime } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Machine, PcInstallJob, RemoteOvis, SshTarget } from "../shared/machines.ts";
@@ -9,7 +9,7 @@ import { handleMachineRequest } from "./machine-api.ts";
 import { MachineManager } from "./machines.ts";
 import type { PushService } from "./push.ts";
 import { SshConnection } from "./ssh.ts";
-const APP_VERSION = (JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version: string }).version;
+const APP_VERSION = appBuild.version();
 import {forgetSshAddresses, literalAddress, resolveWithSsh, samePc, sshAddresses, warmSshAddresses } from "./ssh-address.ts";
 
 
