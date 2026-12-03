@@ -77,6 +77,8 @@ case "${1:?setup|register|supervise|stop}" in
       sudo -n docker wait ovis-vm-job >/dev/null 2>&1
       started=$SECONDS
       out=$HOME/.ovis-ci/job.out
+      # emptied here, not by the job's redirection: the busy check below must never read the last job's output
+      : > "$out"
       echo "$(date -u +%FT%TZ) job container start" >> "$LOG"
       sudo -n docker run --rm --name ovis-vm-job --network "$NET" --cpuset-cpus "0-$(( $(nproc) - 1 ))" --shm-size 2g \
         --pids-limit 8192 --ulimit core=0 --security-opt no-new-privileges --cap-drop ALL \
