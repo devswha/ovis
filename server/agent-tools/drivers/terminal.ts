@@ -22,6 +22,7 @@ import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
 import { schemaPrompt, strictProblem } from "../json-schema.ts";
+import { SESSION_ID } from "../../session-resume.ts";
 
 /** The `place.workspace` a lead names for a new workspace of the child's own (FAP design 11.6). */
 export const NEW_WORKSPACE = "new";
@@ -47,8 +48,6 @@ function personWire(kind: string): TerminalWire {
  * The checks that are an agent caller's alone: a person is the one who takes over, and their mode is their own. A
  * person's Stop is for whatever hc says runs, not only a turn kept here (one typed in the terminal, or before a restart).
  */
-/** an agent's session id as a fork names it on the agent's command line: never a flag */
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 /** the mode a child's hook must tell: the one its preset's launch pinned, else the agent's ordinary one */
 const pinnedMode = (agent: TerminalWire, row: ToolChild) => row.preset ? agent.launch.preset_args?.[row.preset]?.pinned : agent.mode.pinned;
 const PERSON_SKIPS = new Set(["taken_over", "command_prefix", "time_limit", "mode_changed", "mode_unknown", "no_turn"]);
@@ -384,6 +383,13 @@ export class TerminalDriver implements SessionDriver {
     const executable = wire ? this.options.which(wire.launch.binary) : null;
     if (!wire || !executable) return refuse("unsupported", "This agent cannot be opened in a terminal for an agent here.");
     const { machine } = this.options;
+    const resume = typeof args.resume_session === "string" ? args.resume_session : null;
+    const fork = typeof args.fork_session === "string" ? args.fork_session : null;
+    const session = resume ?? fork;
+    const sessionArgs = resume ? wire.launch.resume_args : wire.launch.fork_args;
+    if (session !== null && (!SESSION_ID.test(session) || !sessionArgs || (resume !== null && (fork !== null || machine)))) {
+      key.cancel(); return refuse("unsupported", "This terminal launch cannot continue that session as asked.");
+    }
     // the FAP preset full-access is the write mode, so a caller that names it never gets the ordinary mode instead
     const write = args.mode === "write" || args.permission_preset === "full-access";
     // a FAP preset the agent's own mode can hold (accept-edits, auto), pinned by its launch like the write mode
@@ -412,9 +418,7 @@ export class TerminalDriver implements SessionDriver {
     const uid = randomBytes(8).toString("hex");
     const pending = `fap-${uid}`;
     const modeArgs = write ? wire.launch.write_args! : preset ? preset.args : wire.launch.mode_args;
-    // a fork opens a copy of the source child's stored session (FAP fork_from), where the agent's launch can
-    const forkArgs = typeof args.fork_session === "string" ? wire.launch.fork_args?.map(arg => arg === "{session}" ? String(args.fork_session) : arg) : [];
-    if (!forkArgs || typeof args.fork_session === "string" && !SESSION_ID.test(args.fork_session)) { key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
+    const continuation = session === null ? [] : sessionArgs?.map(arg => arg === "{session}" ? session : arg) ?? [];
     const withHook = wire.approvals?.hook ? this.options.approvals?.launchArgs(kind, pending, [...modeArgs], version ?? null, cwd) : undefined;
     const hooked = withHook !== undefined && withHook.length > modeArgs.length;
     // its hook tells no mode before the first prompt: the hub refuses that prompt, and every later one, in another mode
@@ -424,9 +428,10 @@ export class TerminalDriver implements SessionDriver {
     // a mode only the hook tells cannot be known without it: this version, or this launch, takes no hook
     if (!hooked && wire.mode.pinned === undefined && wire.mode.none !== true) { key.cancel(); return refuse("unsupported", "This version of the agent takes no hook to tell its permission mode, so it cannot be a child here."); }
     // on the agent's own server where this version runs on one (rank a), else the TUI alone
-    const program = wire.launch.via === "codex-server" ? this.options.servers?.codex?.launch(pending, modeArgs, version ?? null) ?? null : null;
-    if (program && forkArgs.length > 0) { this.options.servers?.codex?.forget(pending); key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
-    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs), ...forkArgs];
+    // A resumed Codex needs the CLI's resume subcommand, not the ordinary app-server launcher.
+    const program = !resume && wire.launch.via === "codex-server" ? this.options.servers?.codex?.launch(pending, modeArgs, version ?? null) ?? null : null;
+    if (program && fork !== null) { this.options.servers?.codex?.forget(pending); key.cancel(); return refuse("unsupported", "This agent cannot go on in a copy of that session."); }
+    const argv = program ? [program] : [executable, ...(withHook ?? modeArgs), ...continuation];
     let terminal: Terminal;
     try {
       // no_notify: hc would otherwise type a note into the parent agent when this child ends
@@ -442,7 +447,8 @@ export class TerminalDriver implements SessionDriver {
     if (program) this.options.servers?.codex?.rebind(pending, terminal.address);
     const row: ToolChild = { run: key.id, parent: run.self, starter: run.id, harness: kind, ...(version && { version }), created: this.options.now(), drive: "terminal",
       principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent", id: uid, terminal: terminal.address, held: false, turns: [], place: placed.ref, hooked, ...(program && { sdk: true }), ...(typeof terminal.pid === "number" && { pid: terminal.pid }),
-      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write ? { mode: "write" as const } : presetName && { preset: presetName }), ...(isRecord(args.json_schema) && { schema: args.json_schema }) };
+      ...(machine && { machine: machine.id }), ...(lead && { lead: true }), ...(write ? { mode: "write" as const } : presetName && { preset: presetName }), ...(isRecord(args.json_schema) && { schema: args.json_schema }),
+      cwd, ...(resume && { resumedSession: resume }) };
     if (typeof args.key === "string") {
       // a run that ended while hc started its child (agent tools turned off) keeps nothing running for it
       try { this.options.runs.rememberStart(run.id, args.key, key.id); }
@@ -519,7 +525,7 @@ export class TerminalDriver implements SessionDriver {
   }
   ref(row: ToolChild): SessionRef {
     return { address: row.terminal, uid: row.id, drive: "terminal", tier: row.machine ? "C" : childTier(row.harness, "terminal", row.version ?? null, row.sdk === true), real_tui: "attached", owner: row.principal === "device" ? "user" : "agent", place: row.place ?? null, machine: row.machine ?? "local", harness: row.harness,
-      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent",
+      ...(row.version && { version: row.version }), agent_session_id: this.options.approvals?.toldSession(row.terminal, row.harness)?.session ?? this.options.approvals?.toldMode(row.terminal)?.session ?? row.resumedSession ?? null, parent: row.principal === "device" ? null : row.parent, started_by: row.principal === "device" ? "human" : "agent",
       ...(row.lead && { lead: true, mode: row.mode ?? row.preset ?? "ordinary" }) };
   }
 

@@ -156,6 +156,18 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   agent already told its session; the new child opens in a terminal on a copy of that session where
   the agent's launch can fork one (Claude Code `--resume <session> --fork-session`), which
   `capabilities.fork` says per harness. Any other answers `unsupported`.
+- **Resume**: `sessions({ harness, cwd?, limit? })` lists the native ids of this run's closed terminal
+  children whose sessions Ovis could identify, newest first (`session`, `cwd`, `updated_at`). Ovis
+  keeps at most 64 records on this PC. `thread_create({ harness, session })` continues one in its
+  original folder, in the ordinary terminal mode, without replaying the old history into FAP's event
+  log. It cannot be combined with `fork_from`. The same starter run must own the record: restarting
+  in the same pane grants nothing, and a person's history stays on the person's own Ovis surface
+  (`scope_denied`, `ovis_code: not_owner`). An in-progress resume or a live pane reporting the session
+  answers `busy` (`ovis_code: busy`). `capabilities.resume` marks terminal harnesses Ovis can launch
+  here with their resume command (Claude Code, Codex, OmO or omp); Codex resumes through its CLI,
+  not Ovis's app server. Pi has a CLI resume flag but no delegated terminal mode Ovis can hold.
+  ACP, attached FAP drivers, other PCs and a person's FAP device do not offer adoption; an unlisted
+  harness's `sessions` answers `unsupported` with `details.op`.
 - **Structured output** ([Prompt turn][prompt-turn], "Structured output"): `thread_create` takes `json_schema`, kept with the thread so every send carries
   it, on this PC only. A Codex child on its own server holds its final message to the schema itself
   (`structured_output: native`, `strict_schema: true`): a schema it cannot take (a root that is not an

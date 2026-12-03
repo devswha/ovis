@@ -142,7 +142,7 @@ export function harnessCapabilities(kind: string, hasHook: boolean, version: str
     approvals: ["keys", ...(hasHook ? ["hook"] : []), ...(acp ? ["acp"] : [])], transcript: acp ? "acp" : wire?.transcript ? "file" : "none",
     // a terminal wire always may give a weak end (a task typed before its server knows the thread, a server that is down)
     turn_end: acp ? "strong" : ends.length ? "weak" : "none", turn_end_from: ends,
-    model_switch: "none", resume: false, images: false, slash_commands: false, subagents: false, tool_delivery: browser || acp ? ["mcp", "shell"] : [],
+    model_switch: "none", resume: wire?.launch.resume_args !== undefined, images: false, slash_commands: false, subagents: false, tool_delivery: browser || acp ? ["mcp", "shell"] : [],
     browser_tool: browser, memory_tool: false,
   };
 }

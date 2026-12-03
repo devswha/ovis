@@ -4,11 +4,13 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT, FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import type { PaneInfo } from "../../shared/herdr-api.generated.ts";
 import type { PaneModelState } from "../../shared/pane-model.ts";
 import type { Terminal } from "../herdr-core/hc-api.generated.ts";
 import { AcpChildren } from "../acp/children.ts";
 import { lineCall } from "../line-call.ts";
 import { LineStream } from "./connections.ts";
+import { handleSessionResumeRequest } from "../session-history-routes.ts";
 import type { FapCore } from "./drivers/core.ts";
 import type { ModelControl } from "./drivers/driver.ts";
 import { callProblem, faceCall, faceEvents, type FacePort, watchCommand } from "./fap-face.ts";
@@ -33,6 +35,11 @@ import { AgentToolHub } from "./hub.ts";
 let dir: string, hub: AgentToolHub, token: string, runId: string, setting: HarnessToolSetting;
 let offered: PaneModelState;
 const terminals = new Map<string, Partial<Terminal>>();
+let resumePanes: PaneInfo[];
+const reported = (pane_id: string, agent: string, value: string): PaneInfo => ({
+  pane_id, terminal_id: pane_id, revision: 1, tab_id: "tab1", workspace_id: "w1", focused: false, agent, agent_status: "idle",
+  agent_session: { agent, kind: "id", source: "herdr", value },
+});
 const sent: string[] = [];
 /** settles the next send the fake core takes, so a test awaits the queue's send instead of a time */
 let onSend: (() => void) | null = null;
@@ -58,12 +65,13 @@ beforeEach(() => {
   setting = { level: "start", depth: 1, harnesses: ["omo"] };
   offered = { via: "omo", models: [{ id: "anthropic/claude-haiku-4-5", label: "Haiku" }], efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }],
     current: { model: "anthropic/claude-haiku-4-5", effort: "low" } };
-  sent.length = 0; terminals.clear();
+  sent.length = 0; terminals.clear(); resumePanes = [];
   terminals.set("t1", { address: "t1", labels: { "herdr.space": "w1", "herdr.tab": "tab1" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
   terminals.set("t5", { address: "t5", labels: { "ovis.fap": "c5" }, reported: true, status: { state: "idle" }, turn: 0, finished_ms: null });
   const acp = new AcpChildren(join(dir, "acp"));
-  acp.versionOutput = async () => "omo 5.1.86 (engine: senpi 2026.11.23)";
-  const make = makeHub = () => new AgentToolHub({ dir, setting: () => setting, acp, core, which: binary => binary === "omo" ? "/bin/omo" : null, modelControl: async pane => pane === "t5" ? control : null });
+  acp.versionOutput = async executable => executable === "/bin/claude" ? "2.1.330 (Claude Code)" : "omo 5.1.86 (engine: senpi 2026.11.23)";
+  const make = makeHub = () => new AgentToolHub({ dir, setting: () => setting, acp, core, which: binary => ["omo", "claude"].includes(binary) ? `/bin/${binary}` : null,
+    modelControl: async pane => pane === "t5" ? control : null, resumePanes: async () => resumePanes });
   const seed = make();
   const key = seed.runs.reserve();
   key.bind({ self: "t1", root: key.id, started_by: null, depth: 0, harness: "fixture" });
@@ -77,11 +85,11 @@ beforeEach(() => {
   hub.listen();
 });
 afterEach(() => { hub.close(); rmSync(dir, { recursive: true, force: true }); });
-const face = (verb: string, args: object = {}) => lineCall(hub.address, { contract: FAP_FACE, id: 1, token, verb, args }, 5000) as Promise<Record<string, any>>;
+const face = (verb: string, args: object = {}, caller = token) => lineCall(hub.address, { contract: FAP_FACE, id: 1, token: caller, verb, args }, 5000) as Promise<Record<string, any>>;
 
 describe("the calls", () => {
   it("lists the spec's calls for what the run may do, and still answers fap/1 in its own envelope", async () => {
-    expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename",
+    expect(await face("scope")).toEqual({ kind: "ok", calls: ["harnesses", "devices", "thread_list", "thread_read", "sessions", "thread_create", "thread_send", "thread_rename",
       "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"], stream: ["events"] });
     expect(await lineCall(hub.address, { contract: FAP_CONTRACT, id: 1, token, verb: "scope", args: {} }, 5000)).toMatchObject({ contract: "fap/1", kind: "scope" });
   });
@@ -190,6 +198,71 @@ describe("the calls", () => {
     terminals.set("t5", { ...terminals.get("t5")!, status: { state: "working" } });
     expect(await face("thread_close", { thread: "t5" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "taken_over" } } });
     expect(sent).toEqual([]);
+  });
+  it("refuses session adoption with a fork, another device or a nonterminal wire", async () => {
+    const resume = { harness: "omo", session: "session-12345678" };
+    expect(await face("thread_create", { ...resume, fork_from: "t5" })).toMatchObject({ error: { code: "invalid_arguments" } });
+    expect(await face("thread_create", { ...resume, device: "lab" })).toMatchObject({ error: { code: "unsupported" } });
+    expect(await face("thread_create", { ...resume, wire: "acp" })).toMatchObject({ error: { code: "unsupported" } });
+    expect(await face("thread_create", { ...resume, session: "--latest" })).toMatchObject({ error: { code: "invalid_arguments" } });
+    expect(await face("thread_create", resume)).toMatchObject({ error: { code: "scope_denied", details: { ovis_code: "not_owner" } } });
+    expect(await face("sessions", { harness: "pi" })).toMatchObject({ error: { code: "unsupported", details: { op: "sessions" } } });
+    expect(await hub.device({ contract: FAP_FACE, verb: "thread_create", args: resume }, { id: "phone", role: "drive" }, new AbortController().signal))
+      .toMatchObject({ kind: "error", error: { code: "unsupported" } });
+    expect(terminals.size).toBe(2);
+  });
+  it("lists closed children after a hub restart, only for the exact run that closed them", async () => {
+    const sessions = ["session-12345678", "session-87654321"];
+    for (const session of sessions) {
+      const made = await face("thread_create", { harness: "omo", cwd: dir });
+      expect(made).toMatchObject({ kind: "ok" });
+      resumePanes = [reported(made.thread.thread, "omo", session)];
+      expect(await face("thread_close", { thread: made.thread.thread })).toMatchObject({ kind: "ok", closed: true });
+    }
+    resumePanes = [];
+    hub.close(); hub = makeHub(); hub.listen();
+    expect(await face("sessions", { harness: "omo", cwd: dir })).toMatchObject({ kind: "ok", sessions: [...sessions].reverse().map(session => ({ session, cwd: dir, updated_at: expect.any(String) })) });
+    expect(await face("sessions", { harness: "omo", limit: 1 })).toMatchObject({ sessions: [{ session: sessions[1] }] });
+    expect(await face("sessions", { harness: "omo", cwd: join(dir, "other") })).toMatchObject({ sessions: [] });
+
+    const restarted = hub.runs.reserve();
+    restarted.bind({ self: "t1", root: restarted.id, started_by: null, depth: 0, harness: "fixture" });
+    const other = readFileSync(restarted.tokenFile, "utf8");
+    expect(await face("sessions", { harness: "omo" }, other)).toMatchObject({ kind: "ok", sessions: [] });
+    expect(await face("thread_create", { harness: "omo", session: sessions[0] }, other)).toMatchObject({ error: { code: "scope_denied", details: { ovis_code: "not_owner" } } });
+  });
+  it("shares the Claude resume lock with the HTTP route and refuses a live pane before starting a writer", async () => {
+    setting = { ...setting, harnesses: ["omo", "claude"] };
+    const session = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77";
+    const initial = await face("thread_create", { harness: "claude", cwd: dir, wire: "terminal" });
+    expect(initial).toMatchObject({ kind: "ok" });
+    resumePanes = [reported(initial.thread.thread, "claude", session)];
+    expect(await face("thread_close", { thread: initial.thread.thread })).toMatchObject({ kind: "ok", closed: true });
+    const resume = { harness: "claude", session };
+    resumePanes = [reported("human-pane", "claude", session)];
+    const busy = { kind: "error", error: { code: "busy", details: { ovis_code: "busy" } } };
+    expect(await face("thread_create", resume)).toMatchObject(busy);
+
+    resumePanes = [];
+    const reading = Promise.withResolvers<void>();
+    const snapshot = Promise.withResolvers<{ workspaces: []; tabs: []; panes: [] }>();
+    const request = new Request("http://localhost/api/sessions/resume", { method: "POST", body: JSON.stringify({
+      workspace_id: "w1", pane_id: "p1", agent: "claude", session_id: session, store_key: "0".repeat(24),
+    }) });
+    const human = handleSessionResumeRequest(request, { readOnly: false, snapshot: () => { reading.resolve(); return snapshot.promise; } });
+    try {
+      await reading.promise;
+      expect(await face("thread_create", resume)).toMatchObject(busy);
+    } finally {
+      snapshot.resolve({ workspaces: [], tabs: [], panes: [] });
+      await human;
+    }
+
+    const made = await face("thread_create", { ...resume, idempotency_key: "resume-once" });
+    expect(made).toMatchObject({ kind: "ok", thread: { permission_preset: "read-only", ovis: { session: { owner: "agent", drive: "terminal", agent_session_id: session } } } });
+    expect(await face("thread_create", { ...resume, idempotency_key: "resume-once" })).toMatchObject({ kind: "ok", thread: { thread: made.thread.thread } });
+    expect(await face("thread_create", resume)).toMatchObject(busy);
+    expect(await face("sessions", { harness: "claude" })).toMatchObject({ kind: "ok", sessions: [] });
   });
   it("hands a child back as it was when what a person sent never reached it, and never one a person held before", async () => {
     const fork = () => face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, fork_from: "t5" });

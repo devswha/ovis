@@ -265,6 +265,7 @@ export interface TerminalWire {
       "accept-edits"?: PresetLaunch;
       auto?: PresetLaunch;
     };
+    resume_args?: string[];
     via?: "codex-server" | (string & {});
     write_args?: string[];
   };
