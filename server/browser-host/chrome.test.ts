@@ -57,6 +57,53 @@ it("finds the person's browser's socket in the file it writes while open to agen
   await expect(attachEndpoint(join(root, "none"))).rejects.toThrow();
 });
 
+it("tells an agent the person's browser still asks them to allow Ovis, and lets the next command in once they did", async () => {
+  // a browser whose connection waits for the person's Allow, as one opened from chrome://inspect does
+  const allowed = Promise.withResolvers<void>();
+  let asked = 0;
+  const browser = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    async fetch(request, server) {
+      asked += 1;
+      await allowed.promise;
+      return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+    },
+    websocket: { message(socket, text) {
+      const { id, method } = JSON.parse(String(text)) as { id: number; method: string };
+      socket.send(JSON.stringify({ id, result: method === "Browser.getVersion" ? { product: "Chrome/1" } : {} }));
+    } },
+  });
+  const portFile = join(root, "DevToolsActivePort"), tokensDir = join(root, "tokens"), key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
+  writeFileSync(portFile, `${browser.port}\n/devtools/browser/abc\n`);
+  mkdirSync(tokensDir, { mode: 0o700 });
+  writeFileSync(join(tokensDir, `${key}.token`), token, { mode: 0o600 });
+  writeFileSync(join(tokensDir, `${key}.pane`), "pa", { mode: 0o600 });
+  const host = new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, attach: () => ({ id: "chrome", name: "Chrome", portFile }), enabled: () => true, allowWaitMs: 200,
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+  await host.start();
+  const agent = new WebSocket(`ws://127.0.0.1:${host.door.address}/devtools/browser/${token}`);
+  type Answer = { result?: unknown; error?: { message: string } };
+  const answers = new Map<number, (answer: Answer) => void>();
+  const answer = (id: number) => new Promise<Answer>((heard) => { answers.set(id, heard); });
+  agent.onmessage = (event) => { const message = JSON.parse(String(event.data)) as Answer & { id?: number }; if (message.id !== undefined) answers.get(message.id)?.(message); };
+  try {
+    await new Promise((open, failed) => { agent.onopen = open; agent.onerror = failed; });
+    const first = answer(1);
+    agent.send(JSON.stringify({ id: 1, method: "Target.getTargets" }));
+    expect((await first).error?.message).toMatch(/Chrome is asking the person to allow Ovis/);
+    allowed.resolve();
+    const second = answer(2);
+    agent.send(JSON.stringify({ id: 2, method: "Target.getTargets" }));
+    expect(await second).toEqual({ id: 2, result: { targetInfos: [] } } as never);
+    // the one asking went on: the person was asked once
+    expect(asked).toBe(1);
+  } finally {
+    agent.close();
+    await host.stop(false);
+    browser.stop(true);
+  }
+}, 10_000);
+
 it("says the person's browser refused when it closes the connection before letting Ovis in", async () => {
   // a browser that turned remote debugging off, or whose person pressed Cancel on its allow prompt
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 403 }) });

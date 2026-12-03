@@ -29,10 +29,15 @@ export const IDLE_MS = 10 * 60_000;
 /** how long letting go of the person's own browser waits for its agents' windows to close */
 const CLOSE_MS = 5000;
 /**
- * How long Ovis waits for the person's browser to let it in (its Allow prompt): under the 30 s an agent's browser call
- * waits for its command, so the call hears why it was not let in rather than a timeout
+ * How long Ovis waits for the person's browser to let it in (its Allow prompt, which the person may not see at once).
+ * It goes on across an agent's calls: one call waits for it at most ALLOW_WAIT_MS
  */
-const ATTACH_MS = 20_000;
+const ATTACH_MS = 120_000;
+/**
+ * How long one agent command waits for that Allow before it is told the browser is still asking: under the 30 s an
+ * agent's browser call waits for its command, so the call hears why rather than a timeout
+ */
+const ALLOW_WAIT_MS = 20_000;
 export const MEMORY_CAP = 4 * 1024 ** 3;
 /** a download larger than this is cancelled, and at most MAX_DOWNLOADS are kept, the oldest going first */
 export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
@@ -109,6 +114,9 @@ export interface ServerBrowserOptions {
   /** the largest download kept (MAX_DOWNLOAD_BYTES), and how many are (MAX_DOWNLOADS) */
   maxDownloadBytes?: number;
   maxDownloads?: number;
+  /** how long the person's browser may take to let Ovis in (ATTACH_MS), and one agent command waits for that (ALLOW_WAIT_MS) */
+  attachMs?: number;
+  allowWaitMs?: number;
   now?(): number;
 }
 
@@ -125,6 +133,11 @@ export interface OwnAttach {
   id: string;
   name: string;
   portFile: string;
+}
+
+/** what an agent is told while the person's browser still asks them to let Ovis in: the asking goes on, so a call made once they did is let in */
+export function ownAsking(name: string): string {
+  return `${name} is asking the person to allow Ovis to connect, and waits for their answer. The person presses Allow in ${name}; then this call works.`;
 }
 
 /** what an agent is told when the person's browser cannot be reached, with the step that fixes it */
@@ -814,6 +827,8 @@ export class ServerBrowser {
   private leftOpen: { portFile: string; tabs: string[] } | null = null;
   /** the person's browser (its DevToolsActivePort file) the running launch is of; null for one Ovis starts */
   private runningFor: string | null = null;
+  /** the person's browser while it asks them to let Ovis in (its Allow prompt) */
+  private asking: OwnAttach | null = null;
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -1244,7 +1259,7 @@ export class ServerBrowser {
         const version = await (await this.ensure()).pipe.send("Browser.getVersion") as { product: string; userAgent: string; jsVersion: string };
         return { product: version.product, userAgent: version.userAgent, jsVersion: version.jsVersion };
       },
-      open: (grant: AgentGrant, send: CdpSend) => new Client(() => this.ensure(), grant, send, () => existsSync(join(this.options.tokensDir, `${grant.grant}.token`)), () => this.running),
+      open: (grant: AgentGrant, send: CdpSend) => new Client(() => this.forAgent(), grant, send, () => existsSync(join(this.options.tokensDir, `${grant.grant}.token`)), () => this.running),
       pages: async (grant: AgentGrant): Promise<CdpPage[]> => (await this.ensure()).pagesOf(grant.grant).map((info) => ({ id: info.targetId, title: info.title, url: info.url })),
     };
   }
@@ -1252,6 +1267,23 @@ export class ServerBrowser {
   /** whether `running` is the browser chosen for the agents now: the person's own one chosen, or the one Ovis starts */
   private chosen(running: Running): boolean {
     return (this.options.attach?.()?.portFile ?? null) === (running.external?.browser.portFile ?? null);
+  }
+
+  /**
+   * The browser for an agent's command: one the person's browser has yet to let in (its Allow prompt) is told to the
+   * agent after ALLOW_WAIT_MS, while the asking goes on for the next command to find
+   */
+  private async forAgent(): Promise<Running> {
+    const running = this.ensure();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), this.options.allowWaitMs ?? ALLOW_WAIT_MS); })]);
+      if (first !== null) return first;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.asking !== null) throw refused(ownAsking(this.asking.name));
+    return running;
   }
 
   private ensure(): Promise<Running> {
@@ -1292,10 +1324,13 @@ export class ServerBrowser {
     if (attach !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
+      this.asking = attach;
       try {
-        pipe = await ChromeSocket.connect(attach.portFile, ATTACH_MS);
+        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS);
       } catch (error) {
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
+      } finally {
+        if (this.asking === attach) this.asking = null;
       }
     } else {
       proxy = new PolicyProxy(rules);

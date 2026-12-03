@@ -175,7 +175,12 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
         </h2>
         {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
         {cards.length === 0
-          ? <p className="browser-side-empty">{users.length === 0 || server !== null
+          ? <p className="browser-side-empty">{own !== null
+            // the person's own browser, chosen for agents: the tool to choose is named after it (Settings → Browser)
+            ? users.length === 0 || server?.machineId !== "local"
+              ? t("No agent browses in your {browser} yet: choose “Your {browser}” as its browser tool in Settings → Browser.", { browser: own })
+              : t("{agents} browses in your {browser} from its next start. Ask it to open a page.", { agents: users.join(", "), browser: own })
+            : users.length === 0 || server !== null
             ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Browser.")
             : t("{agents} browses here from its next start. Ask it to open a page.", { agents: users.join(", ") })}</p>
           : cards.map((card) => <AgentTabsCard key={card.key} card={card} now={now} when={when} />)}
