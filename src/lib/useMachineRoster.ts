@@ -10,7 +10,7 @@ import { receiveSeen } from "./seenFinishes.ts";
 import { withPairedNotice } from "./pairedNotices.ts";
 import { takeAuthTokenFromUrl } from "./authLink.ts";
 import { machineWithPaneStatus } from "./snapshot.ts";
-import { currentOtherPcs, otherPcServer, useOtherPcRows } from "./relay/otherPcs.ts";
+import { currentOtherPcs, otherPcServer, pageRoster, useOtherPcRows, withOtherPcs } from "./relay/otherPcs.ts";
 import { setAgentRowTokens } from "./agentRowTokens.ts";
 import { stateWatch } from "./agentStateWatch.ts";
 import { SnapshotRequests } from "./snapshotRequests.ts";
@@ -78,17 +78,10 @@ export function useRosterState(desktopDrive = false) {
         return driving;
       }) : roster;
     if (others.length === 0) return own;
-    // the other PCs' rows are this page's alone: a row of the page's PC under such an ID never stands in for one, and a
-    // PC it only lets this device watch is listed once, as the tree this device drives
+    // a PC the page's PC only lets this device watch is listed once, as the tree this device opens itself
     const trees = new Set(others.map((pc) => pc.server_id));
-    return [...own.filter((pc) => otherPcServer(pc.id) === null && !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), ...others];
+    return [...own.filter((pc) => !(pc.view_only === true && trees.has(pc.relay?.server_id ?? pc.server_id ?? ""))), ...others];
   }, [desktopDrive, roster, others]);
-  useEffect(() => {
-    if (others.length === 0) return;
-    paneLifetimes.observe(others, displayPaneTitle);
-    pruneWaitingSends(others);
-    observePaneSessions(others);
-  }, [others]);
   const [machineRosterLoaded, setMachineRosterLoaded] = useState(false);
   return { machineSessions, machines, setMachines, machineRosterLoaded, setMachineRosterLoaded };
 }
@@ -200,7 +193,7 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
     const readAfter = paneSessionEvents();
     const toldBefore = new Map(recovery.current.told);
     try {
-      await snapshotRequests.current.read(() => fetchMachines(undefined, full), (next) => {
+      await snapshotRequests.current.read(() => fetchMachines(undefined, full).then(pageRoster), (next) => {
         paneLifetimes.observe(next, displayPaneTitle);
         pruneWaitingSends(next);
         observePaneSessions(next, readAfter);
@@ -208,7 +201,7 @@ export function useRosterLoader({ locked, healthFailing, rosterIn, setMachines, 
           stream.current.localConnected = false;
           polling.current?.(false);
         }
-        reorderCoordinator.roster(next, { kind: "load", started });
+        reorderCoordinator.roster(withOtherPcs(next), { kind: "load", started });
         for (const machine of next) recovery.current.machines.delete(machine.id);
         setMachines((previous) => sameData(previous, next) ? previous : next);
         rosterIn();
@@ -360,7 +353,10 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
   // The local socket watches every PC, even when no terminal is selected; older servers use SSE.
   useEffect(() => {
     if (locked !== false) return;
-    const onMessage = (payload: MachineEvent, kept: ReadonlySet<string>) => {
+    const onMessage = (event: MachineEvent, kept: ReadonlySet<string>) => {
+      // the hosted app's other PCs are told by their own sessions alone (relay/otherPcs.ts), never by this PC
+      if (event.type === "machine-message" && otherPcServer(event.machine_id) !== null) return;
+      const payload: MachineEvent = event.type === "machines" ? { ...event, machines: pageRoster(event.machines) } : event;
       stateWatch.heard();
       if (payload.type === "preferences") { receivePreferencesRef.current(payload.preferences); return; }
       if (payload.type === "herdr-sidebar") { setAgentRowTokens(payload.agents); return; }
@@ -382,8 +378,8 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         paneLifetimes.observe(payload.machines, displayPaneTitle);
         pruneWaitingSends(payload.machines);
         observePaneSessions(fresh);
-        onRoster(payload.machines);
-        reorderCoordinator.roster(payload.machines, { kind: "event" });
+        onRoster(withOtherPcs(payload.machines));
+        reorderCoordinator.roster(withOtherPcs(payload.machines), { kind: "event" });
         setMachines((previous) => sameData(previous, payload.machines) ? previous : payload.machines);
         rosterIn();
         setMachineRosterLoaded(true);
@@ -443,7 +439,16 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         if (otherPcServer(machine.id) === null) scheduleRefetch();
       }
     };
-    const stopOthers = currentOtherPcs()?.onMachineMessage(machineMessage);
+    const others = currentOtherPcs();
+    const stopOthers = others?.onMachineMessage(machineMessage);
+    // another PC's pushed roster: the same bookkeeping as this PC's own, read after every message it sent before it
+    const stopPushes = others?.onPush((row) => {
+      const readAfter = paneSessionEvents();
+      paneLifetimes.observe([row], displayPaneTitle);
+      pruneWaitingSends([row]);
+      observePaneSessions([row], readAfter);
+      reorderCoordinator.roster(withOtherPcs(pageRoster(machinesRef.current)), { kind: "event" });
+    });
     const stop = keepMachineEvents(machineSessions.get("local").socket, {
       opened: () => { onRosterStream("opened"); preferencesResubscribedRef.current(); },
       // lost (the browser reconnects by itself): a shared-settings save waits for that instead of retrying
@@ -460,6 +465,6 @@ export function useRosterEvents({ onPaneMoved, machineSessions, locked, onRoster
         scheduleRefetch(true);
       },
     });
-    return () => { stop(); stopOthers?.(); onRosterStream("closed"); };
+    return () => { stop(); stopOthers?.(); stopPushes?.(); onRosterStream("closed"); };
   }, [machineSessions, locked, scheduleRefetch, dropIn, chime, reorderCoordinator, onRosterStream]);
 }

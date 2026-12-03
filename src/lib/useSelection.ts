@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { paneStorageId, type Machine } from "../../shared/machines.ts";
+import { currentOtherPcs } from "./relay/otherPcs.ts";
 import { fetchSession } from "./api.ts";
 import { fileFromLink, noteAfterSelection, resolveLink, type AppLink, type LinkNote } from "./deepLink.ts";
 import { linkLanding, machineGone, notificationLanding, notificationTargetFromSearch, sameLink, onNotificationTarget, type NotificationTarget } from "./notificationTarget.ts";
@@ -28,6 +29,8 @@ export function useSelectedMachine({ initialLink, machines }: { initialLink: App
   });
   const selectedMachine = machines.find((m) => m.id === selectedMachineId);
   const snapshot = selectedMachine?.snapshot ?? null;
+  // the hosted app keeps the other PC whose pane is shown connected, from the sidebar and the inbox alike
+  useEffect(() => { currentOtherPcs()?.setInUse(selectedMachineId); }, [selectedMachineId]);
   return { selectedMachineId, setSelectedMachineId, selectedMachine, snapshot };
 }
 

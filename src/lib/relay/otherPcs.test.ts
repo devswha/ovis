@@ -1,9 +1,10 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 
 import type { Machine } from "../../../shared/machines.ts";
 import type { SessionSnapshot } from "../../../shared/protocol.ts";
 import { CarrierDownError, type Transport } from "../transport.ts";
-import { FOLD_CLOSE_MS, MAX_OPEN, otherPcId, OtherPcs, routedTransport, type OtherPcEvents, type OtherPcTransport } from "./otherPcs.ts";
+import { shareSeen } from "../api.ts";
+import { FOLD_CLOSE_MS, otherPcId, OtherPcs, RETRY_MS, routedTransport, type OtherPcEvents, type OtherPcTransport } from "./otherPcs.ts";
 
 interface FakePc { transport: OtherPcTransport; closed: boolean; events?: OtherPcEvents; fatal: () => void; requests: string[] }
 
@@ -11,7 +12,8 @@ function harness() {
   const opened: string[] = [];
   const pcs = new Map<string, FakePc>();
   const refuse = new Set<string>();
-  const timers = new Map<number, () => void>();
+  const timers = new Map<number, { run: () => void; ms: number }>();
+  let health: Record<string, unknown> = { herdr: { version: "0.7.0", protocol: 22 } };
   let nextTimer = 0;
   let hidden = false;
   let visibility = (): void => {};
@@ -25,7 +27,7 @@ function harness() {
         kind: "relay", route: "relay",
         fetch: async (input) => {
           pc.requests.push(`fetch ${String(input)}`);
-          return Response.json(String(input) === "/api/health" ? { herdr: { version: "0.7.0", protocol: 22 } } : {});
+          return Response.json(String(input) === "/api/health" ? health : {});
         },
         openSocket: (url) => { pc.requests.push(`socket ${url}`); return {} as never; },
         openEventSource: (url) => { pc.requests.push(`events ${url}`); return {} as never; },
@@ -41,15 +43,16 @@ function harness() {
     },
     hidden: () => hidden,
     onVisibility: (listener) => { visibility = listener; return () => {}; },
-    setTimeout: (run) => { const id = nextTimer++; timers.set(id, run); return () => { timers.delete(id); }; },
+    setTimeout: (run, ms) => { const id = nextTimer++; timers.set(id, { run, ms }); return () => { timers.delete(id); }; },
     storage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } },
     foldKey: (machineId) => `fold:${machineId}`,
   });
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   return {
     list, opened, pcs, refuse, storage,
-    runTimers: () => { const due = [...timers.values()]; timers.clear(); for (const run of due) run(); },
-    timerCount: () => timers.size,
+    runTimers: () => { const due = [...timers.values()]; timers.clear(); for (const { run } of due) run(); },
+    delays: () => [...timers.values()].map(({ ms }) => ms),
+    setHealth: (next: Record<string, unknown>) => { health = next; },
     setHidden: (value: boolean) => { hidden = value; visibility(); },
     settle,
     open: () => [...pcs.entries()].filter(([, pc]) => !pc.closed).map(([id]) => id),
@@ -92,11 +95,11 @@ it("closes a folded PC's session two minutes after it is folded, unless it is un
   expect(h.open()).toEqual(["a"]);
 
   h.list.setFolded(otherPcId("a"), true);
-  expect(h.timerCount()).toBe(1);
+  expect(h.delays()).toEqual([120_000]);
+  expect(FOLD_CLOSE_MS).toBe(2 * 60_000);
   h.runTimers();
   expect(h.open()).toEqual([]);
   expect(row(h, "a")?.state).toBe("disconnected");
-  expect(FOLD_CLOSE_MS).toBe(120_000);
 });
 
 it("drops every other PC's session while the page is hidden and opens the unfolded ones again when it shows", async () => {
@@ -119,10 +122,40 @@ it("keeps at most three other PCs open: unfolding a fourth folds the one unfolde
   h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
   for (const id of ["a", "b", "c", "d"]) h.list.setFolded(otherPcId(id), false);
   await h.settle();
-  expect(MAX_OPEN).toBe(3);
   expect(h.open().sort()).toEqual(["b", "c", "d"]);
   expect(h.list.folded(otherPcId("a"))).toBe(true);
   expect(h.storage.get("fold:shell-pc-a")).toBe("1");
+});
+
+it("counts a folded PC still in its two minutes toward the three: unfolding another ends it first", async () => {
+  const h = harness();
+  h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
+  for (const id of ["a", "b", "c"]) h.list.setFolded(otherPcId(id), false);
+  await h.settle();
+  h.list.setFolded(otherPcId("a"), true);
+  expect(h.open().sort()).toEqual(["a", "b", "c"]);
+  h.list.setFolded(otherPcId("d"), false);
+  await h.settle();
+  expect(h.open().sort()).toEqual(["b", "c", "d"]);
+});
+
+it("folds an unfolded PC the limit leaves without a session, as the PC in use takes its place", async () => {
+  const h = harness();
+  h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
+  for (const id of ["a", "b", "c"]) h.list.setFolded(otherPcId(id), false);
+  await h.settle();
+  h.list.setInUse(otherPcId("d"));
+  await h.settle();
+  expect(h.open().sort()).toEqual(["b", "c", "d"]);
+  expect(h.list.folded(otherPcId("a"))).toBe(true);
+});
+
+it("opens a PC kept unfolded from an earlier page as soon as it is listed", async () => {
+  const h = harness();
+  h.storage.set("fold:shell-pc-a", "0");
+  h.list.setCandidates([pc("a")]);
+  await h.settle();
+  expect(h.opened).toEqual(["a"]);
 });
 
 it("keeps the PC whose pane is shown connected while it is folded, and counts it in the three", async () => {
@@ -139,13 +172,20 @@ it("keeps the PC whose pane is shown connected while it is folded, and counts it
   expect(h.open().sort()).toEqual(["c", "d"]);
 });
 
-it("gives a PC that could not be opened back to its link until a newer check answers", async () => {
+it("tries a PC that does not open twice more, then gives it back to its link until a newer check answers", async () => {
   const h = harness();
   const first = { kind: "answered" };
   h.refuse.add("a");
   h.list.setCandidates([pc("a", first)]);
   h.list.setFolded(otherPcId("a"), false);
   await h.settle();
+  for (const wait of RETRY_MS) {
+    expect(h.delays()).toEqual([wait]);
+    expect(row(h, "a")?.state).toBe("disconnected");
+    h.runTimers();
+    await h.settle();
+  }
+  expect(h.opened).toEqual(["a", "a", "a"]);
   expect(h.list.rows()).toEqual([]);
   h.list.setCandidates([pc("a", first)]);
   expect(h.list.rows()).toEqual([]);
@@ -156,6 +196,26 @@ it("gives a PC that could not be opened back to its link until a newer check ans
   h.pcs.get("a")!.fatal();
   expect(h.list.rows()).toEqual([]);
   expect(h.open()).toEqual([]);
+});
+
+it("says what the PC says of itself: its herdr's error, a roster from before a reconnect, a device it lets only watch", async () => {
+  const h = harness();
+  h.setHealth({ herdr: { version: "0.7.0", protocol: 22 }, auth: { role: "watch" } });
+  h.list.setCandidates([pc("a")]);
+  h.list.setFolded(otherPcId("a"), false);
+  await h.settle();
+  const events = h.pcs.get("a")!.events!;
+  events.live(true);
+  events.machines([{ ...self("ovis"), state: "error", error: "herdr is not running" }]);
+  expect(row(h, "a")).toMatchObject({ state: "error", error: "herdr is not running", view_only: true });
+  events.live(false);
+  events.live(true);
+  expect(row(h, "a")?.state).toBe("reconnecting");
+  const pushed: string[] = [];
+  h.list.onPush((machine) => pushed.push(machine.state));
+  events.machines([self("ovis")]);
+  expect(row(h, "a")?.state).toBe("connected");
+  expect(pushed).toEqual(["connected"]);
 });
 
 it("applies the PC's pane statuses to its row and tells them as that row's", async () => {
@@ -201,18 +261,38 @@ it("sends another PC's requests, sockets and streams on its own session, as that
     "events /api/pane/events?x=1",
     "resource /api/file?path=a.png",
   ]);
-  // the page's own PC, its own machines, and an ID the list does not show: asked of the page's PC as ever
+  routed.openSocket("wss://app.ovis.sh/api/machines/shell-pc-a/browser/live?tab=t1");
+  expect(h.pcs.get("a")!.requests.at(-1)).toBe("socket wss://app.ovis.sh/api/browser/live?tab=t1");
+  // the page's own PC and its own machines: asked of the page's PC as ever
   await routed.fetch("/api/session");
   await routed.fetch("/api/machines/ssh-1/session");
-  await routed.fetch("/api/machines/shell-pc-zz/session");
   routed.openSocket("wss://app.ovis.sh/ws?machine_id=local&surface=web");
-  expect(base).toEqual(["fetch /api/session", "fetch /api/machines/ssh-1/session", "fetch /api/machines/shell-pc-zz/session", "socket wss://app.ovis.sh/ws?machine_id=local&surface=web"]);
-  // a PC of the list with no session now is a carrier that is down: never the page's PC, and its socket tries again
+  expect(base).toEqual(["fetch /api/session", "fetch /api/machines/ssh-1/session", "socket wss://app.ovis.sh/ws?machine_id=local&surface=web"]);
+  // an ID of this list with no session now (or none at all) is a carrier that is down: never the page's PC
   await expect(routed.fetch("/api/machines/shell-pc-b/session")).rejects.toBeInstanceOf(CarrierDownError);
+  await expect(routed.fetch("/api/machines/shell-pc-zz/session")).rejects.toBeInstanceOf(CarrierDownError);
   const lost = routed.openSocket("wss://app.ovis.sh/ws?machine_id=shell-pc-b&surface=web");
   const closed = await new Promise<number>((resolve) => { lost.onclose = (event) => resolve(event.code); });
   expect(closed).toBe(1006);
   expect(lost.readyState).toBe(lost.CLOSED);
-  expect(base.length).toBe(4);
+  expect(base.length).toBe(3);
   expect(routed.route).toBe("direct");
+});
+
+it("tells another PC that its pane's finish was seen on that PC's own session, as its own PC's", async () => {
+  const sent: { url: string; body: unknown }[] = [];
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: new URL(String(input), "http://localhost").pathname, body: JSON.parse(String(init?.body)) });
+    return new Response(null, { status: 204 });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  try {
+    await shareSeen({ pc: otherPcId("a"), epoch: "e1", pane: "p1", id: 3 }, "new");
+    await shareSeen({ pc: "local", epoch: "e2", pane: "p2", id: 4 });
+  } finally {
+    fetched.mockRestore();
+  }
+  expect(sent).toEqual([
+    { url: "/api/machines/shell-pc-a/seen", body: { pc: "local", epoch: "e1", pane: "p1", id: 3, presented: "new" } },
+    { url: "/api/seen", body: { pc: "local", epoch: "e2", pane: "p2", id: 4 } },
+  ]);
 });

@@ -1489,8 +1489,6 @@ async function legacyRelayShellQa(tree: RelayServerTree): Promise<void> {
           // Laptop's herdr read from Laptop's own /api/health: no "herdr offline" for its pane
           await pageA.locator(".pill-offline").waitFor({ state: "detached" });
           await shotTree("1280");
-          const requests: string[] = [];
-          pageA.on("request", (request) => requests.push(request.url()));
           await setHidden(true);
           await bounded(bridgeA.until(() => openToB() === 0), "Laptop's session ended while the page is hidden");
           await setHidden(false);

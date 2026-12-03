@@ -40,7 +40,7 @@ import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { leavePageFromSheet } from "../lib/sheetHistory.ts";
-import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
+import { chooseAnotherPc } from "../lib/nativeApp.ts";
 import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
@@ -126,10 +126,11 @@ export function MachineSidebar(props: Props) {
   }), []);
   const loneHost = props.machines.length === 1 && props.machines[0]!.kind === "local" ? props.machines[0]!.id : null;
 
-  const exitToPcs = useMemo(() => pcListExit({ nativeApp: inNativeApp(), relayShell: shellMode() === "relay", pathname: window.location.pathname }), []);
   const drawerWidth = useMediaQuery(DRAWER_QUERY);
   const listShown = drawerWidth ? props.drawerOpen === true : true;
-  const pagePcs = useShellPcs(exitToPcs === "shell", listShown);
+  // a PC's page of the hosted app, in a browser or inside the phone apps: the other PCs this device is paired with are its own
+  const relayPage = useMemo(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null, []);
+  const pagePcs = useShellPcs(relayPage, listShown);
   const keyPcs = props.desktopKeyPcs;
   const listedPcs = props.allMachines ?? props.machines;
   // the PCs this page's PC lists itself, without the other PCs this page opens on their own sessions
@@ -138,13 +139,12 @@ export function MachineSidebar(props: Props) {
   const [others] = useState(currentOtherPcs);
   // every render: the front page's sweep changes its findings in place. The list does nothing for an unchanged set
   useEffect(() => {
-    if (exitToPcs !== "shell") return;
+    if (!relayPage) return;
     others?.setCandidates(unlistedShellPcs(pagePcs.pcs, ownListed, accountRows).flatMap((pc) => {
       const check = shownOf(pagePcs.status.get(pc.server_id));
       return pc.relay === undefined || shellPcOff(check) ? [] : [{ server_id: pc.server_id, name: pc.name, relay: pc.relay, check }];
     }));
   });
-  useEffect(() => { others?.setInUse(props.selectedMachineId); }, [others, props.selectedMachineId]);
   const [accountShown, setAccountShown] = useState<readonly { readonly server_id: string; readonly name: string }[]>([]);
   const byKey = useMemo(() => new Set(keyPcs?.pcs.map((pc) => pc.server_id)), [keyPcs?.pcs]);
   const shellPcs = useMemo(() => ({
@@ -301,7 +301,8 @@ export function MachineSidebar(props: Props) {
   const noMatchWords = useAnnouncedText(filter.active && filter.matches === 0 && props.machines.length > 0 ? `${t(unanswered ? "No workspaces or agents match on the PCs that answered" : "No workspaces or agents match")}\n${t("Try other words, or clear the filter.")}` : null);
   // a filter reaches into the fold: a PC that is off and matches shows, and the filter hides the rest as anywhere else
   const offShown = offOpen || filter.active;
-  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row); }} watching={props.watching || machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />;
+  // another PC the page opens itself is driven or watched as that PC admitted this device, whatever the page's PC did
+  const group = (machine: Machine, offlineFolded = false) => <MachineGroup key={machine.id} {...props} agentOwnItems={(paneId) => { const row = ownMenu.rowOf(machine.id, paneId); return row === undefined ? [] : ownMenu.items(row); }} watching={otherPcServer(machine.id) === null ? props.watching || machine.view_only === true : machine.view_only === true} machine={machine} headerless={headerless && machine.id === loneHost} offlineFolded={offlineFolded} canHide={canHideMachine(roster, hiddenIds, machine.id)} onHide={() => hideMachine(machine.id)} tail={tails.get(machine.id)} />;
   // One keyed row list: a recovering PC moves up without remounting, so Check again can return focus to its header.
   const pcRows = [
     ...otherMachines.map((machine) => group(machine)),
@@ -541,6 +542,7 @@ function MachineGroup({ machine, headerless = false, offlineFolded = false, canH
   // the + of another PC not connected yet unfolds it, which connects it, and opens New workspace once it is
   const [newOnceOnline, setNewOnceOnline] = useState(false);
   const onNew = props.onNew;
+  useEffect(() => { if (folded) setNewOnceOnline(false); }, [folded]);
   useEffect(() => {
     if (!newOnceOnline || !online) return;
     setNewOnceOnline(false);
