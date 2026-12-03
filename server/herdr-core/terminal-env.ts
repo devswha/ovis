@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { loginEnvProbe, loginShell } from "../shell-agent.ts";
@@ -77,13 +77,17 @@ function homeFolder(home: string | undefined): string {
  * full: a shell profile that sets PATH afresh drops a folder given on it (seen on macOS and Linux), and the agent hints
  * run `"${OVIS_CLI:-ovis}"`. The desktop app's own (OVIS_TERMINAL_COMMAND_DIR, app/electron/src/terminalCommand.ts) goes
  * first on the PATH: another `ovis` there (install.sh's) runs another server, which knows none of these terminals.
- * install.sh's (~/.local/bin/ovis, its mark on its second line) goes last, where the PATH lacks its folder, so the
- * user's other programs there do not then come before the ones they had.
+ * install.sh's (~/.local/bin/ovis, its mark on its second line; any server on a PC with one names it, as `ovis` on the
+ * PATH did) goes last, where the PATH lacks its folder, so the user's other programs there do not then come before the
+ * ones they had. `base`: what names the command, and the PATH a terminal whose login set none gets. OVIS_CLI stays
+ * one of the server's own variables (SERVER_ENV): one this server inherited never reaches a core it starts.
  */
 export function withTerminalCommand(terminal: Env, base: SourceEnv): Env {
   const command = terminalCommand(base);
   if (command === null) return terminal;
-  const folders = (terminal["PATH"] ?? base["PATH"] ?? "").split(delimiter).filter((folder) => folder !== "");
+  const given = terminal["PATH"] ?? base["PATH"] ?? "";
+  // an empty entry is the current folder to a POSIX shell: kept
+  const folders = given === "" ? [] : given.split(delimiter);
   const path = command.first ? [command.folder, ...folders.filter((folder) => folder !== command.folder)]
     : folders.includes(command.folder) ? folders : [...folders, command.folder];
   return { ...terminal, PATH: path.join(delimiter), OVIS_CLI: join(command.folder, command.name) };
@@ -98,9 +102,16 @@ function terminalCommand(base: SourceEnv): { folder: string; name: string; first
   const home = base["HOME"];
   if (!home || process.platform === "win32") return null;
   const folder = join(home, ".local", "bin");
+  const file = join(folder, "ovis");
+  // only the head of a regular file: a FIFO there would block the read, and a big program of the user's is no launcher
+  let fd: number | undefined;
   try {
-    return readFileSync(join(folder, "ovis"), "utf8").split("\n")[1] === INSTALLER_MARK ? { folder, name: "ovis", first: false } : null;
-  } catch { return null; }
+    if (!statSync(file).isFile()) return null;
+    fd = openSync(file, "r");
+    const head = Buffer.alloc(256);
+    const read = readSync(fd, head, 0, head.length, 0);
+    return head.subarray(0, read).toString("utf8").split("\n")[1] === INSTALLER_MARK ? { folder, name: "ovis", first: false } : null;
+  } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
 }
 
 export function forCore(terminal: Env, core: SourceEnv): Env {
@@ -221,7 +232,11 @@ export async function fixCoreEnvironment(hc: Pick<HcConnection, "call" | "hello"
 const RESTART_ENVIRONMENT = "restart_environment";
 
 export function terminalEnvFor(hc: Pick<HcConnection, "call" | "hello">, terminal: Env | Promise<Env>, starter: SourceEnv, core: (hc: Pick<HcConnection, "call" | "hello">) => Promise<Env | null> = coreEnvironment): () => Promise<Env> {
-  return async () => withTerminalCommand(forCore(await terminal, await core(hc) ?? starter), starter);
+  return async () => {
+    const running = await core(hc) ?? starter;
+    // a terminal whose login set no PATH keeps the core's, which hc hands it
+    return withTerminalCommand(forCore(await terminal, running), { ...starter, PATH: running["PATH"] ?? starter["PATH"] });
+  };
 }
 
 const read = new Map<string, Env>();
