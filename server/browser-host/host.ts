@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { CDP_NOOP, CdpDoor, type AgentGrant, type CdpBack, type CdpCommand, type CdpPage, type CdpSend, type CdpSession } from "../../shared/browser-cdp-door.ts";
 import { decide, shownAddress, type BrowserPolicy } from "../../shared/browser-policy.ts";
 import type { BrowserInput } from "../../shared/browser-input.ts";
-import { CdpError, ChromePipe, ChromeSocket, type CdpLink, type CdpMessage } from "./chrome.ts";
+import { CdpError, ChromePipe, ChromeSocket, START_MS, type CdpLink, type CdpMessage } from "./chrome.ts";
 import { cdpInput, SELECTED_TEXT, TabHolds } from "./control.ts";
 import { Chooser, type ChunkRefusal } from "./upload.ts";
 import { PolicyProxy, reach, type ProxyRules } from "./proxy.ts";
@@ -635,6 +635,7 @@ class TabCast implements LiveSource {
 
 /** one connection: the tabs of one launch */
 class Client implements CdpSession {
+  private disposed = false;
   private discover = false;
   private autoAttach = false;
   /** this connection's sessions on its tabs: id -> target */
@@ -652,6 +653,7 @@ class Client implements CdpSession {
   }
 
   dispose(): void {
+    this.disposed = true;
     // a connection that never sent a command started no browser: none is started (or asked to allow Ovis) for its end
     void this.started()?.then((running) => {
       running.clients.delete(this);
@@ -726,6 +728,8 @@ class Client implements CdpSession {
 
   async handle(command: CdpCommand): Promise<object> {
     const running = await this.running();
+    // a connection that closed while the browser started is not one of its clients: it would keep it from going idle
+    if (this.disposed) throw refused("The connection closed.");
     running.clients.add(this);
     if (command.sessionId !== undefined) return this.page(running, command);
     const params = command.params ?? {};
@@ -1306,7 +1310,9 @@ export class ServerBrowser {
     const wait = Math.max(0, (this.options.allowWaitMs ?? ALLOW_WAIT_MS) - (since === undefined ? 0 : Date.now() - since));
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), wait); })]);
+      // a browser let go of for another chosen meanwhile fails with its own words: the call goes to the one chosen now
+      const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), wait); })])
+        .catch((error: unknown) => { throw forWhich !== chosenNow() ? refused(SWITCHED) : error; });
       if (first !== null) {
         if (this.chosen(first)) return first;
         throw refused(SWITCHED);
@@ -1373,6 +1379,7 @@ export class ServerBrowser {
     };
     const rules: ProxyRules = { ...this.options.rules, policy };
     let pipe: CdpLink, proxy: PolicyProxy | null = null;
+    let setup: ReturnType<typeof setTimeout> | undefined;
     if (attach !== null && attaching !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
@@ -1385,7 +1392,10 @@ export class ServerBrowser {
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
       }
       // one that stops answering while it is set up below is let go of the same way: every command waiting fails
-      connecting.abort.signal.addEventListener("abort", () => link.close(), { once: true });
+      // (also when it was let go of in the moment it let Ovis in), or that is not set up within START_MS
+      if (connecting.abort.signal.aborted) link.close();
+      else connecting.abort.signal.addEventListener("abort", () => link.close(), { once: true });
+      setup = setTimeout(() => connecting.abort.abort(), START_MS);
       pipe = link;
     } else {
       proxy = new PolicyProxy(rules);
@@ -1439,11 +1449,13 @@ export class ServerBrowser {
         }
       }
     } catch (error) {
+      clearTimeout(setup);
       // a browser that would not be set up goes (its proxy with it), and the profile is free once its process ended
       pipe.close();
       await pipe.exited;
       throw error;
     }
+    clearTimeout(setup);
     this.current = running;
     return running;
   }
