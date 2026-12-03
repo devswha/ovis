@@ -11,7 +11,8 @@
         "The Browser panel shows each agent's page and what it does now.",
         "Alerts name the window a pane is in, not just the project.",
         "Hide the Agents list when agents already show under workspaces.",
-        "A pasted image shows as [Image #N] and appears as soon as it's sent."
+        "A pasted image shows as [Image #N] and appears as soon as it's sent.",
+        "Answer GitHub Copilot's single-choice questions from Chat on Linux."
       ],
       "fixed": [
         "The Linux desktop app no longer turns black after half an hour.",
@@ -32,7 +33,8 @@
         "브라우저 패널에 에이전트별 화면과 지금 하는 일이 보여요.",
         "알림이 프로젝트뿐 아니라 패널이 있는 창 이름도 알려 줘요.",
         "에이전트가 워크스페이스 아래 보이면 에이전트 목록을 숨길 수 있어요.",
-        "붙여 넣은 이미지가 [Image #N]으로 보이고, 보내자마자 바로 나타나요."
+        "붙여 넣은 이미지가 [Image #N]으로 보이고, 보내자마자 바로 나타나요.",
+        "리눅스에서 GitHub Copilot의 객관식 질문에 채팅으로 답할 수 있어요."
       ],
       "fixed": [
         "리눅스 데스크톱 앱이 30분쯤 뒤 검게 변하던 문제를 고쳤어요.",
@@ -53,7 +55,8 @@
         "ブラウザパネルにエージェントごとの画面と今の作業が出ます。",
         "通知がプロジェクトだけでなくペインのあるウィンドウ名も示します。",
         "エージェントがワークスペース下にあるとき一覧を隠せます。",
-        "貼り付けた画像は [Image #N] と表示され、送るとすぐに表示されます。"
+        "貼り付けた画像は [Image #N] と表示され、送るとすぐに表示されます。",
+        "Linux で GitHub Copilot の単一選択の質問にチャットから答えられます。"
       ],
       "fixed": [
         "Linux のデスクトップアプリが30分ほどで黒くなる問題を修正。",
@@ -74,7 +77,8 @@
         "浏览器面板显示每个代理的页面和它正在做的事。",
         "提醒会写出窗格所在的窗口名，而不只是项目名。",
         "代理已显示在工作区下时，可以隐藏代理列表。",
-        "粘贴的图片显示为 [Image #N]，发送后会立刻出现。"
+        "粘贴的图片显示为 [Image #N]，发送后会立刻出现。",
+        "在 Linux 上可以在聊天里回答 GitHub Copilot 的单选问题。"
       ],
       "fixed": [
         "Linux 桌面应用约半小时后变黑的问题已修复。",

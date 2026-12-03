@@ -10,6 +10,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 ## [0.5.15] - 2026-12-04
 
 ### Added
+- On Linux, choose a named answer to a live Copilot single-choice question from Chat.
+  Answer **Other** in Terminal.
+  ([#4933](https://github.com/devswha/ovis/pull/4933) by @YuuuXie)
 - Agents can browse in your own browser: Chrome, Edge, Brave, ego lite, Vivaldi or Chromium, signed in as you. Pick it
   under Settings → Browser → Browser agents use and allow it once from `chrome://inspect/#remote-debugging`. Each agent
   works in a window of its own and never sees your tabs, your blocked sites stay blocked, and the right panel's card
