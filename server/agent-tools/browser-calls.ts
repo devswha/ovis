@@ -324,6 +324,8 @@ export class BrowserCalls {
   private connecting = new Map<string, Promise<Driver>>();
   /** the endpoint each grant asked for last */
   private asked = new Map<string, string>();
+  /** the next ref of each grant whose tabs and refs were let go of: its new ones carry on from there */
+  private refsGiven = new Map<string, number>();
   private kept = new Map<string, Kept>();
   private shot = 0;
   private calls = new Map<string, number[]>();
@@ -428,16 +430,16 @@ export class BrowserCalls {
       client.close();
       throw new CdpClosed("Ovis is stopping.");
     }
-    // another browser chosen for agents meanwhile (the endpoint moved): the tabs and refs kept were the other browser's
     // one opened for an endpoint the grant no longer names (another browser chosen while it opened) is not kept
     if (this.asked.get(grant.key) !== grant.url) {
       client.close();
       throw new Superseded();
     }
+    // another browser chosen for agents meanwhile (the endpoint moved): the tabs and refs kept were the other browser's.
+    // Refs are never given twice for a grant, across a switch or a closed connection: an old one stays stale here
     let kept = this.kept.get(grant.key);
     if (!kept || kept.url !== grant.url) {
-      // refs are never given twice for a grant: the other browser's go on being stale here, never another element
-      kept = { url: grant.url, current: null, nextRef: kept?.nextRef ?? 1, refs: new Map() };
+      kept = { url: grant.url, current: null, nextRef: kept?.nextRef ?? this.refsGiven.get(grant.key) ?? 1, refs: new Map() };
       this.kept.set(grant.key, kept);
     }
     const driver = new Driver(client, grant.token, kept, grant.url);
@@ -446,7 +448,7 @@ export class BrowserCalls {
     client.whenClosed(() => {
       if (this.drivers.get(grant.key) !== driver) return;
       this.drop(grant.key, driver);
-      this.kept.delete(grant.key);
+      this.forget(grant.key);
     });
     // a tab closed by the person or the page drops out of the caller's view at once
     client.listen((event) => {
@@ -471,6 +473,13 @@ export class BrowserCalls {
   }
 
   /** a call's error as the caller's failure; `by`, the connection it ran on: a newer one of the grant is never dropped for it */
+  /** what a grant kept goes, but where its refs were up to */
+  private forget(key: string): void {
+    const kept = this.kept.get(key);
+    if (kept !== undefined) this.refsGiven.set(key, kept.nextRef);
+    this.kept.delete(key);
+  }
+
   private failed(key: string, error: unknown, by?: Driver): Failure {
     if (error instanceof Superseded) return failure("device_unavailable", error.message, "Call again: it goes to the browser chosen now.", "browser_unreachable", { reason: "delivery_unknown" });
     // the endpoint answers a token taken back before it closes the connection (shared/browser-cdp-door.ts)
@@ -478,7 +487,7 @@ export class BrowserCalls {
       const driver = this.drivers.get(key);
       if (driver && (by === undefined || driver === by)) {
         this.drop(key, driver);
-        this.kept.delete(key);
+        this.forget(key);
       }
       return failure("device_unavailable", `The Ovis browser is not answering: ${error.message}`, "Call again; if it keeps failing, the person checks the Built-in browser in Ovis's Settings.", "browser_unreachable", { reason: "delivery_unknown" });
     }
