@@ -6,7 +6,7 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 
 | Conflicts | Resolution |
 | --- | --- |
-| `changelog.d/chat-image-labels.md`, `src/components/ChatTurn.test.ts`, `src/components/ChatTurn.tsx`, `src/components/ChatWork.tsx`, `src/components/Composer.tsx`, `src/components/Markdown.tsx`, `src/components/SentWaiting.tsx`, `src/lib/uploadedImages.test.ts`, `src/lib/uploadedImages.ts` | Use upstream's image labels, preview cache, tests and release note. Keep the fork's reply speech, streaming word fade and send motion, including the pending row's height. |
+| `changelog.d/chat-image-labels.md`, `src/components/ChatTurn.test.ts`, `src/components/ChatTurn.tsx`, `src/components/ChatWork.tsx`, `src/components/Composer.tsx`, `src/components/Markdown.tsx`, `src/components/SentWaiting.tsx`, `src/lib/uploadedImages.test.ts`, `src/lib/uploadedImages.ts` | Use upstream's upload labels and preview cache. Keep the fork's typed path labels for existing devices, reply speech, streaming word fade and send motion, including the pending row's height. |
 | `scripts/ci-browser-timings.json`, `scripts/ci-browser.test.ts` | Take the new timing order and drop upstream's retired checks. Keep the fork's manual tab mark check out of the timed lane. |
 | `server/collector.ts`, `server/core/status.ts` | Keep friend attribution and the workspace of a moved pane, alongside terminal keeper loss events. |
 | `server/dispatch.ts`, `server/index.ts`, `server/machine-api.ts`, `server/machine-events.ts`, `server/machines.ts` | Keep device-scoped theme and open events, Pi voice, pane views, PR routes and source bundle identity. Keep window-scoped PC admission and redaction separate from the fork's background event filter, which also passes terminal loss. |
@@ -16,7 +16,7 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 | `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx`, `src/components/Sidebar.tsx` | Keep Computer, footer, helper folds, office and friend faces with upstream's list switch, PC reorder and workspace agent menus. The shared agent menu now hooks up Hide and Speak replies for both lists. |
 | `src/lib/notifications.ts`, `src/lib/useAlertSignals.ts` | Keep friend icons, native notices and helper mutes. Use upstream window names and the PC-wide terminal loss alert, with the app icon for pane-less alerts. |
 
-`f4da96f94` replaces the fork's image labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`. `239b661fb` adds a separate Agents list setting. An explicit choice wins; otherwise the list still follows the fork's helper folding and workspace tree choices. The root lockfile came from upstream and passes a frozen Bun install.
+`f4da96f94` replaces the fork's upload labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`. The fork's typed image labels remain in `useUserImages` in `src/components/ChatWork.tsx`, behind `typedImageChips` in `src/fork/settings/settings.ts`. New devices use upstream's default; devices with saved fork settings keep their labels unless they turn them off in Fork, Chat. `src/fork/chat/fork-imageChips.test.tsx` covers the migration, setting and waiting row. `239b661fb` adds a separate Agents list setting. An explicit choice wins; otherwise the list still follows the fork's helper folding and workspace tree choices. The root lockfile came from upstream and passes a frozen Bun install.
 
 ## Upstream sync to 92bc6cd5a
 

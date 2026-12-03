@@ -425,6 +425,20 @@ describe("a user message's images", () => {
       expect(opened).toEqual([[[shot, other], 1]]);
     });
 
+    it("opens the upload after a typed path using its number in the full gallery", async () => {
+      const typed = "/work/typed.png";
+      const opened: [string[], number][] = [];
+      const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`${imageMention(typed)}and ${imageMention(shot)}`)] };
+      await page.render(createElement(SettingsProvider, { children: createElement(ImageViewerContext.Provider, {
+        value: (images, index) => { opened.push([images.map((image) => image.name), index]); },
+        children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }),
+      }) }));
+      const chips = [...page.container.querySelectorAll<HTMLButtonElement>(".markdown-image-chip")];
+      expect(chips.map((chip) => chip.textContent)).toEqual(["[Image #2]"]);
+      await act(async () => { chips[0]!.click(); });
+      expect(opened).toEqual([[[typed, shot], 1]]);
+    });
+
     it("keeps the other file paths of a plain code block naming an image openable", async () => {
       const files: string[] = [];
       const turn: ConversationTurn = { role: "user", ts: null, parts: [text(`see\n\n\`\`\`text\nsee /work/src/app.ts and @${shot}\n\`\`\``)] };

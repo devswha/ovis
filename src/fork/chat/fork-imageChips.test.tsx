@@ -35,7 +35,7 @@ it("keeps typed image chips on existing fork devices, in sent and waiting messag
     expect(opened).toEqual([typed, upload]);
     const meta = [...page.container.querySelectorAll(".chat-turn-waiting .chat-turn-meta")];
     expect(meta.map((row) => row.querySelector(".chat-sent-late") !== null)).toEqual([false, true]);
-    await act(async () => { update({ typedImageChips: false } as Partial<Settings>); });
+    await act(async () => { update({ typedImageChips: false }); });
     expect(labels()).toEqual(["[Image #2]", "[Image #2]", "[Image #2]"]);
     await page.render(null);
     await mount();

@@ -10,8 +10,10 @@ test("a user turn draws an image this page uploaded from its own copy, and other
   rememberUploadedImage("local", "p1", path, new Blob(["png"], { type: "image/png" }));
   const [image] = userMessageImages("local", "p1", [], `look @${path}`, t).images;
   expect(image?.src.startsWith("blob:")).toBe(true);
-  // another pane's turn naming the same path is not this upload
+  // The preview belongs to this machine, pane and path, not another turn naming the same file.
   expect(userMessageImages("local", "p2", [], `look @${path}`, t).images[0]?.src.startsWith("blob:")).toBe(false);
+  expect(userMessageImages("remote", "p1", [], `look @${path}`, t).images[0]?.src.startsWith("blob:")).toBe(false);
+  expect(uploadedImageUrl("local", "p1", "/work/elsewhere/paste-20261202-080000-0a1b2c3d.png")).toBeNull();
 });
 
 test("a file the browser cannot draw is left to the server", () => {

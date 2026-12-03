@@ -28,6 +28,7 @@ export interface ForkSettings {
   foldSubAgents: boolean;
   hideBrand: boolean;
   chatMotion: boolean;
+  typedImageChips: boolean;
   piLiveVoice: boolean;
   computerView: boolean;
   pullRequests: boolean;
@@ -50,7 +51,7 @@ export const FORK_DEFAULTS: ForkSettings = {
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
   squareCorners: false, moreViewToggle: false, friendBadge: false,
   foldSubAgents: false, hideBrand: false,
-  chatMotion: false, piLiveVoice: false,
+  chatMotion: false, typedImageChips: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
   speakEveryone: false, mutedAgents: [],
   muteSubAgents: true, notes: false, agentsView: "default", officeThisWorkspace: false, officeFullHeight: false,
@@ -108,7 +109,7 @@ export function migrateForkSettings(raw: unknown): unknown {
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
   return { ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
-    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true,
+    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true, typedImageChips: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }
 
@@ -117,7 +118,8 @@ const STORAGE_KEY = "ovis:fork-settings";
 export function loadForkSettings(fallback: ForkSettings): ForkSettings {
   try {
     const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
+    // Before this setting, a device with saved fork choices always drew typed paths as chips.
+    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
   } catch { return fallback; }
 }
 
