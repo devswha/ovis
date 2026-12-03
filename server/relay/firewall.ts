@@ -70,6 +70,7 @@ export function windowsFirewallScript(port: number, program: string): string {
   const allowed = "Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' }";
   return [
     "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
     `$program = ${psQuote(program)}`,
     "$rules = @(Get-NetFirewallApplicationFilter -Program $program -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' })",
     "if ($rules | Where-Object { $_.Action -eq 'Block' }) { 'blocked'; exit }",
