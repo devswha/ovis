@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { CircleAlert, Clock, X } from "lucide-react";
 
 import type { ConversationPart } from "../../shared/protocol.ts";
@@ -29,15 +29,18 @@ const NO_PARTS: ConversationPart[] = [];
  * What the user sent, as its turn will draw it (ChatTurn.tsx): the images it names above, drawn at once from
  * this page's own copy, and its words with their chips, so the turn takes its place without a jump.
  */
-function SentMessage({ text, capped = false, children }: { text: string; capped?: boolean; children?: ReactNode }) {
+function SentMessage({ text, waiting }: { text: string; waiting?: { capped: boolean; lateLabel: string | null } }) {
   const { images, inline, words } = useUserImages(useContext(ChatPaneContext) ?? "", NO_PARTS, text);
   return <>
     {images.length > 0 && <ImageGallery images={images} className="chat-user-images" numbered />}
     <div className="chat-user-row">
-      {words && <div className={capped ? "chat-bubble is-capped" : "chat-bubble"}><div className="chat-bubble-body">
+      {words && <div className={waiting?.capped ? "chat-bubble is-capped" : "chat-bubble"}><div className="chat-bubble-body">
         {inline === null ? text : inline.split(inline.source).map((piece, index) => typeof piece === "string" ? piece : <ImageChip key={index} mention={piece} onOpen={inline.open} />)}
       </div></div>}
-      {children}
+      {/* Reserve the pending row's height from the start, even when only the images are visible. */}
+      {waiting && <div className="chat-turn-meta">
+        {waiting.lateLabel !== null && <span className="chat-sent-late" role="img" aria-label={waiting.lateLabel} title={waiting.lateLabel}><Clock aria-hidden="true" /></span>}
+      </div>}
     </div>
   </>;
 }
@@ -75,7 +78,6 @@ export function SentWaitingList({ sends, paneKey, resting = false, agent = null,
     : t("Not in the conversation. If {agent} showed an error, it is in the terminal.", { agent: name });
   return <div className="chat-sent-waiting-list">
     {sends.map((send) => {
-      const capped = shouldFoldUserMessage(send.text);
       if (send.unanswered === true) return <div key={send.id} className="chat-turn chat-turn-user chat-turn-unanswered" data-unanswered-send={send.id}>
         <SentMessage text={send.text} />
         <p className="chat-unanswered-note"><span className="chat-unanswered-words"><CircleAlert aria-hidden="true" />{unanswered}</span>
@@ -84,13 +86,7 @@ export function SentWaitingList({ sends, paneKey, resting = false, agent = null,
         </p>
       </div>;
       return <div key={send.id} className="chat-turn chat-turn-user chat-turn-waiting">
-        <SentMessage text={send.text} capped={capped}>
-          {/* the meta row is there from the start, as tall as the turn's own, so the turn takes the
-              bubble's place without moving the chat */}
-          <div className="chat-turn-meta">
-            {now - send.at >= WAITING_HINT_MS && <span className="chat-sent-late" role="img" aria-label={late} title={late}><Clock aria-hidden="true" /></span>}
-          </div>
-        </SentMessage>
+        <SentMessage text={send.text} waiting={{ capped: shouldFoldUserMessage(send.text), lateLabel: now - send.at >= WAITING_HINT_MS ? late : null }} />
       </div>;
     })}
   </div>;
