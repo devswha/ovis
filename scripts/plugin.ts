@@ -31,6 +31,7 @@ import { COMPILED, ENTRIES, entryCommand, ROOT as SERVER_ROOT } from "../server/
 import { launcherPaths, ovisLauncherBin } from "../server/launcher-bin.ts";
 import { compareVersions } from "../server/release-notes.ts";
 import { builtVersion as releaseBuildVersion } from "../server/build-version.ts";
+import { buildVersion } from "../server/app-revision.ts";
 import { version as builtVersion } from "../package.json";
 import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1502,7 +1503,8 @@ async function phoneSetup(): Promise<number> {
  * herdr's plugin list names only the checkout's, which keeps the version first installed, so Ovis for Windows reads this line to tell an old server from an updated one.
  */
 function runningVersion(): string | null {
-  if (COMPILED) return builtVersion;
+  // the compiled binary's, as its server tells it
+  if (COMPILED) return buildVersion();
   // the release's build, as its Settings shows it: a beta tag's package.json still names the release before it
   return releaseBuildVersion(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), ".."));
 }

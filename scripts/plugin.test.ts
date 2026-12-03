@@ -12,6 +12,7 @@ import { mergeEnvLayers } from "../server/legacy-env.ts";
 import { quietPort, REAL_PORTS } from "./quiet-port.ts";
 import { readProcessBirth } from "../server/process-owner.ts";
 import { updateStateDir } from "../server/update-state.ts";
+import { builtVersion } from "../server/build-version.ts";
 import { exportPublicKey, generateKeyPair } from "../shared/relay-e2ee.ts";
 import { trustRefusal } from "../server/herdr-core/discovery.ts";
 import { profileGroups } from "../server/herdr-discovery.ts";
@@ -1429,7 +1430,7 @@ describe("add and login", () => {
 
   it("--version is the version on stdout", async () => {
     const result = await run("--version", { HERDR_PLUGIN_CONFIG_DIR: configDir });
-    expect([result.exitCode, result.out]).toEqual([0, `${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}\n`]);
+    expect([result.exitCode, result.out]).toEqual([0, `${builtVersion(ROOT)}\n`]);
   });
 
   it("plain ovis in a script is status, as before", async () => {
