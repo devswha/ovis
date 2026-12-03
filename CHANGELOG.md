@@ -974,6 +974,14 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5225](https://github.com/devswha/ovis/pull/5225))
 - A newly started OmO, gjc, DeepSeek Harness or Command Code takes chat messages right away on herdr-core, instead of refusing them for about a minute as text typed in its terminal.
   ([#5189](https://github.com/devswha/ovis/pull/5189))
+- An agent typed in a terminal Ovis opens finds `ovis` (`ovis browser`, `ovis agent call`) even where
+  your shell profile sets PATH from scratch: zsh and bash put the command's folder back before their
+  first prompt, without any file of yours being changed, the terminal gets the command's full path in
+  `OVIS_CLI`, and the hints Ovis gives agents and the watch command of a FAP receipt run
+  `"${OVIS_CLI:-ovis}"`. In the desktop app its own `ovis` now comes first on those terminals' PATH,
+  before an `ovis` of another install, and a one-line install's terminals name the installer's
+  `~/.local/bin/ovis`.
+  ([#5219](https://github.com/devswha/ovis/pull/5219))
 
 ## [0.5.13] - 2026-11-28
 
