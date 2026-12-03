@@ -7,12 +7,24 @@ import { SentWaitingList } from "../../components/SentWaiting.tsx";
 import { imageMention } from "../../lib/compose.ts";
 import { openPage } from "../../lib/page.fixture.ts";
 import { WAITING_HINT_MS } from "../../lib/sentWaiting.ts";
-import { SettingsProvider, useSettings, type Settings } from "../../lib/settings.ts";
+import { loadSettings, SettingsProvider, useSettings, type Settings } from "../../lib/settings.ts";
 
-it("keeps typed image chips on existing fork devices, in sent and waiting messages", async () => {
+it("keeps a fresh device on upstream's default after its first connection", async () => {
   const page = openPage();
   try {
-    page.window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ chatMotion: false }));
+    expect(loadSettings().typedImageChips).toBe(false);
+    page.window.localStorage.setItem("ovis:pi-receipt-resume", "d8e53d4d-4819-4a3e-a049-ada6b5289c35");
+    expect(loadSettings().typedImageChips).toBe(false);
+  } finally {
+    await page.close();
+  }
+});
+
+it.each(["saved settings", "only a previous connection"])("keeps typed image chips with %s in sent and waiting messages", async (previous) => {
+  const page = openPage();
+  try {
+    if (previous === "saved settings") page.window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ chatMotion: false }));
+    else page.window.localStorage.setItem("ovis:pi-receipt-resume", "d8e53d4d-4819-4a3e-a049-ada6b5289c35");
     const typed = "/home/me/typed.png";
     const upload = "/work/.ovis/shot-20261202-080100-0a1b2c3e.png";
     const text = `Compare ${imageMention(typed)}with ${imageMention(upload)}`;
