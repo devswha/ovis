@@ -22,8 +22,17 @@ function base64Bytes(value: unknown): number | null {
   return value.length / 4 * 3 - padding;
 }
 
+/** an image's or audio's data: base64 of at least one byte */
+const media = (data: unknown): number | null => base64Bytes(data) || null;
+
+/** a block's decoded size, its `_meta` included; null for a malformed block */
 function blockBytes(block: Block): number | null {
   if (block._meta !== undefined && !isRecord(block._meta)) return null;
+  const own = ownBytes(block);
+  return own === null ? null : own + (block._meta === undefined ? 0 : bytesOf(JSON.stringify(block._meta)));
+}
+
+function ownBytes(block: Block): number | null {
   const a = block.annotations;
   if (a !== undefined && (!isRecord(a) || !strings(a, ["last_modified"])
     || a.audience !== undefined && (!Array.isArray(a.audience) || !a.audience.every(role => role === "user" || role === "assistant"))
@@ -35,8 +44,8 @@ function blockBytes(block: Block): number | null {
         || block.size !== undefined && (typeof block.size !== "number" || !Number.isSafeInteger(block.size) || block.size < 0)) return null;
       return bytesOf(block.uri) + bytesOf(block.name) + bytesOf(`${block.title ?? ""}${block.description ?? ""}${block.mime_type ?? ""}`);
     }
-    case "image": return nonempty(block.mime_type) && strings(block, ["uri"]) ? base64Bytes(block.data) : null;
-    case "audio": return nonempty(block.mime_type) ? base64Bytes(block.data) : null;
+    case "image": return nonempty(block.mime_type) && strings(block, ["uri"]) ? media(block.data) : null;
+    case "audio": return nonempty(block.mime_type) ? media(block.data) : null;
     case "resource": {
       const resource = block.resource;
       if (!isRecord(resource) || !nonempty(resource.uri) || !strings(resource, ["mime_type"])
