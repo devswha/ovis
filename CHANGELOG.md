@@ -76,6 +76,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5234](https://github.com/devswha/ovis/pull/5234))
 
 ### Fixed
+- With the PC's browser for agents turned off (Settings → Browser), the app no longer asks that PC for
+  its agents' tabs every few seconds: it asks nothing until the browser is turned on, and stops again
+  once it is turned off.
+  ([#5263](https://github.com/devswha/ovis/pull/5263))
 - An image just sent from this page shows in its message at once, instead of a loading placeholder
   for a moment while it was fetched again from the PC.
   ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
