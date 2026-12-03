@@ -18,7 +18,7 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 
 `f4da96f94` replaces the fork's upload labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`. The fork's typed image labels remain in `useUserImages` in `src/components/ChatWork.tsx`, behind `typedImageChips` in `src/fork/settings/settings.ts`. New devices use upstream's default. Devices with saved fork settings or a previous PC connection keep their labels unless they turn them off in Fork, Chat. The settings loader checks the stored receipt ID before a new device connects and saves the initial choice. A browser with no stored settings or connection history looks like a new device. `src/fork/chat/fork-imageChips.test.tsx` covers the migration, setting and waiting row. `239b661fb` adds a separate Agents list setting. An explicit choice wins; otherwise the list still follows the fork's helper folding and workspace tree choices. The root lockfile came from upstream and passes a frozen Bun install.
 
-The machine profile's herdr route walk scans upstream-owned server files and keeps its original assertions. `server/fork/fork-machine-profile-api.test.ts` checks local fork responses separately on a profile with no herdr listener.
+The machine profile's route walk scans all server files, including the fork, and the fork's shared route declarations. It checks every response for leaks, asserts exact responses for routes that answer locally, and keeps the upstream herdr assertion for all other routes. `server/fork/fork-machine-profile-api.test.ts` also runs the local cases without a herdr listener.
 
 ## Upstream sync to 92bc6cd5a
 

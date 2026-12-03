@@ -6,6 +6,7 @@ import { files, read, stripComments } from "../scripts/source-scan.ts";
 import { FakeAccountService } from "../shared/account-service-fake.ts";
 import { unmanagedUpdateStatus } from "../shared/update.ts";
 import { createServer } from "./index.ts";
+import { forkLocalRouteCases } from "./fork/fork-machine-profile-routes.fake.ts";
 import * as herdr from "./herdr/client.ts";
 import { HerdrError, herdrRpc, paneRead } from "./herdr/client.ts";
 import { cleanup, cookieRow, headers, herdrConfig, it, launch, owner, root, scratch, state, token } from "./machine-profile.test-helpers.ts";
@@ -610,7 +611,12 @@ it.each(["refusing every call", "answering only its snapshot and panes", "not li
   expect(shown.map((answer) => `${answer.route} ${answer.status} ${answer.text.slice(0, 160)}`)).toEqual([]);
   if (mode !== "not listening") {
     if (mode === "refusing every call") {
-      expect(answers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual([]);
+      // Verify local responses by method and path, then apply the original herdr assertion to all other responses.
+      const local = new Map<string, { status: number; code: string | null }>(forkLocalRouteCases.map(([method, path, status, code]) => [`${method} ${path}`, { status, code }]));
+      expect(answers.filter(({ route }) => local.has(route)).map(({ route, status, code, reached }) => ({ route, status, code, reached })))
+        .toEqual([...local].map(([route, expected]) => ({ route, ...expected, reached: false })));
+      const herdrAnswers = answers.filter(({ route }) => !local.has(route));
+      expect(herdrAnswers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual([]);
     }
     // the profile's own answer to the stand-in's refusal, wherever a route answers with it, is never stored
     const worded = answers.filter((each) => each.code === "herdr_error");

@@ -1,0 +1,23 @@
+// These requests get a local answer even when the profile's herdr is unavailable.
+export const forkLocalRouteCases = [
+  ["GET", "/api/fork/github/clone", 400, "bad_request"],
+  ["POST", "/api/fork/github/clone", 400, "bad_request"],
+  ["GET", "/api/fork/github/merged", 400, "bad_request"],
+  ["GET", "/api/fork/github/pull", 400, "bad_request"],
+  ["POST", "/api/fork/github/pull/action", 400, "bad_request"],
+  ["GET", "/api/fork/github/pull/files", 400, "bad_request"],
+  ["POST", "/api/fork/inbox-widget", 400, "invalid_request"],
+  ["GET", "/api/fork/notes", 200, null],
+  ["POST", "/api/fork/notes", 200, null],
+  ["GET", "/api/fork/notes/file", 400, "bad_path"],
+  ["POST", "/api/fork/notes/file", 400, "bad_path"],
+  ["PUT", "/api/fork/notes/file", 400, "bad_path"],
+  ["POST", "/api/fork/pane/view", 400, "invalid_body"],
+  ["POST", "/api/friends", 400, "invalid_body"],
+  ["GET", "/api/friends/repos", 200, null],
+  ["PUT", "/api/friends/repos", 400, "invalid_body"],
+  ["GET", "/api/screen", 404, "unavailable"],
+  ["POST", "/api/screen", 404, "unavailable"],
+  ["PUT", "/api/screen", 404, "unavailable"],
+  ["POST", "/api/speech", 400, "invalid_request"],
+] as const;
