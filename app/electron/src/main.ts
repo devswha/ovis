@@ -15,6 +15,7 @@ import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
 import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
 import { hideWindow } from "./windowClose.ts";
+import { rendererGone } from "./rendererGone.ts";
 import { desktopRelays, onPcPage, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
 import { openOutside } from "./openOutside.ts";
@@ -433,6 +434,16 @@ function createWindow(): void {
   });
   window.webContents.on("did-navigate", () => { loadingTo = null; });
   window.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) loadingTo = null; });
+  // a page whose renderer died (out of memory, a crash) would leave the window black until the app restarts
+  const gone = rendererGone({
+    reload: () => window?.webContents.reload(),
+    showConnect: () => { browser?.hide(); void window?.loadFile(connectPage); },
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
+    if (quitting) return;
+    console.error(`The window's page stopped (${details.reason}, exit code ${details.exitCode}).`);
+    gone(details);
+  });
   void window.loadFile(connectPage);
 }
 
