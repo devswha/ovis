@@ -7,12 +7,14 @@ import { paneConversation } from "../conversation.ts";
 import { paneRead, sessionSnapshot } from "../herdr/client.ts";
 import { coreConnection } from "../herdr-core/runtime.ts";
 import type { Machine } from "../../shared/machines.ts";
-import { readPrompt } from "../prompt.ts";
+import { readPrompt, readRequestCard } from "../prompt.ts";
+import { acpCard, acpCardKinds, acpPrompt } from "../approvals/acp.ts";
 import { childTier, harnessCapabilities, harnessForks, harnessPresets, harnessTier, terminalTier } from "./harnesses.ts";
 import { childState, ChildTurns, untrusted } from "./turns.ts";
 import type { Ledger } from "./ledger.ts";
 import type { NativeFapDriver } from "./drivers/fap.ts";
 import { findProgram } from "./drivers/fap-process.ts";
+import { cardRequest } from "./fap-requests.ts";
 
 export interface ViewOptions {
   readonly detector?: AgentDetector;
@@ -25,6 +27,23 @@ const eligible = (pane: { pane_id: string; agent?: string | null }) => !!pane.ag
 export class HarnessView {
   readonly signInNeeded = new Set<string>();
   constructor(private readonly options: ViewOptions, private readonly acp: AcpChildren, private readonly ledger: Ledger, private readonly native: NativeFapDriver) {}
+  /** Device reads use the same cards as Ovis, not a terminal status guessed into a card. */
+  async cards(session: string, signal: AbortSignal) {
+    const trust = (text: string) => untrusted(session, text);
+    const child = this.acp.forPane(session);
+    if (child) {
+      if (!child.client.connected || child.client.status !== "blocked") return [];
+      const pending = child.client.pending();
+      if (pending.length) return pending.map(approval => cardRequest(acpCard(child.harness, approval), trust, acpCardKinds(approval))).filter(request => request !== null);
+      const card = acpPrompt(child);
+      const request = card && cardRequest(card, trust);
+      return request ? [request] : [];
+    }
+    if (this.ledger.children.get(session)?.native) return [];
+    const card = await readRequestCard(session, signal).catch(() => null);
+    const request = card && cardRequest(card, trust, card.agent === "cmd" && card.kind === "approval" ? ["allow_once", "reject_once"] : []);
+    return request ? [request] : [];
+  }
   async query(verb: string, args: Record<string, unknown>, turns: ChildTurns, reader: string) {
     switch (verb) {
       case "machines": return answer("machines", { machines: (this.options.machines?.() ?? []).map(m => ({ id: m.id, name: m.name, online: m.state === "connected", versions: {}, reach: m.kind === "local" ? "local" : m.kind === "hc" ? "hc-via" : m.kind === "ssh" ? "hc-ssh" : m.kind })) });

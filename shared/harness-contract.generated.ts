@@ -158,6 +158,27 @@ export interface ChildQuestion {
   prompt: Untrusted;
 }
 
+export interface FapRequest {
+  approval_kind?: "command" | "file_change" | "other" | "permission" | "question" | (string & {});
+  blocking: true;
+  options?: ({
+    name: string;
+    option_id: string;
+    option_kind?: "allow_always" | "allow_once" | "reject_always" | "reject_once" | (string & {});
+  })[];
+  ovis: {
+    accepts_text?: boolean;
+    description?: Untrusted;
+    multiple?: boolean;
+    options?: Untrusted[];
+    question?: ChildQuestion;
+    title?: Untrusted;
+  };
+  request_id: string;
+  request_kind: "elicitation" | "permission" | (string & {});
+  title: string;
+}
+
 export interface SendAccepted {
   accepted: true;
   duplicate: boolean;

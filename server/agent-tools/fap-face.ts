@@ -1,9 +1,10 @@
 import { BROWSER_CALLS, FAP_CALL_SCHEMAS, FAP_STREAM_SCHEMAS, fapCallName, isRecord, type FapCallName } from "../../shared/harness-tool.ts";
-import type { SessionRef, SessionState } from "../../shared/harness-contract.generated.ts";
+import type { FapRequest, SessionRef, SessionState } from "../../shared/harness-contract.generated.ts";
 import { LineStream } from "./connections.ts";
 import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
 import { validArgs } from "./guards.ts";
 import { schemaProblem, strictProblem } from "./json-schema.ts";
+import { questionRequest, requestRefusal } from "./fap-requests.ts";
 
 /**
  * The FAP calls as the Sisyphus Labs FAP spec names them (docs/fap.md), each answered by Ovis's own fap/1 calls through
@@ -19,7 +20,9 @@ export interface FaceChild { readonly name: string; readonly created: number; re
   readonly structured?: boolean }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
-  exec(verb: string, args: Json): Promise<Json>;
+  exec(verb: string, args: Json, request?: Json): Promise<Json>;
+  /** A person's cards; an agent never sees a permission card (G8). */
+  cards?(session: string): Promise<FapRequest[]>;
   /** the session a thread selector names: an address, or the caller's own child by its name or a unique prefix */
   resolve(thread: string): string | Failure;
   child(session: string): FaceChild | null;
@@ -68,7 +71,7 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
     thread: session, name: child?.name ?? session, harness,
     status: !state ? "idle" : state.state === "gone" ? "archived" : WORKING.has(state.state) ? "running" : "idle",
     model: child?.model || "default", permission_preset: child?.preset ?? presetOf(ref?.mode ?? child?.ref.mode),
-    turns: state?.turn ?? 0, queued: child?.queued?.length ?? 0,
+    turns: state?.turn ?? 0, queued: child?.queued?.length ?? 0, requests: "wait",
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
     // the spec's read-only declines every ask; Ovis's ordinary mode asks a person, so the mode itself is told here
@@ -108,15 +111,15 @@ function receipt(port: FacePort, session: string, turn: string, delivery: string
 }
 
 /** A fap/1 answer the hub gave before the face's own code ran (a refusal, `scope`) in the face's envelope; a stream as it is. */
-export function faceAnswer(reply: object): object {
+export function faceAnswer(reply: object, device = false): object {
   if (reply instanceof LineStream || !isRecord(reply)) return reply;
   if (reply.kind === "refusal") return fromRefusal(reply);
-  if (reply.kind === "scope") return ok({ calls: faceCalls(Array.isArray(reply.verbs) ? reply.verbs.map(String) : []), ...(Array.isArray(reply.verbs) && reply.verbs.includes("events") && { stream: ["events"] }) });
+  if (reply.kind === "scope") return ok({ calls: faceCalls(Array.isArray(reply.verbs) ? reply.verbs.map(String) : [], device), ...(Array.isArray(reply.verbs) && reply.verbs.includes("events") && { stream: ["events"] }) });
   return reply;
 }
 
 /** Ovis's fap/1 calls as the face's names (`scope`, and MCP's tool list). */
-export function faceCalls(verbs: readonly string[]): FapCallName[] {
+export function faceCalls(verbs: readonly string[], device = false): FapCallName[] {
   const has = (verb: string) => verbs.includes(verb);
   const names: FapCallName[] = [];
   if (has("harnesses")) names.push("harnesses");
@@ -125,6 +128,7 @@ export function faceCalls(verbs: readonly string[]): FapCallName[] {
   if (has("read")) names.push("thread_read");
   if (has("open")) names.push("thread_create");
   if (has("send")) names.push("thread_send", "thread_rename");
+  if (has("send") && !device) names.push("request_answer");
   if (has("interrupt")) names.push("thread_interrupt");
   if (has("close")) names.push("thread_close");
   if (has("model")) names.push("models", "thread_set_model", "thread_set_reasoning");
@@ -180,7 +184,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
           capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : Array.isArray(h.presets) ? h.presets : ["read-only"], reasoning: fap ? LEVELS : [],
             models: fap ? "free" : "listed", placement: "local", structured_output: structured.mode, ...(structured.strict && { strict_schema: true }),
-            live_reconfigure: caps.model_switch === "session" },
+            live_reconfigure: caps.model_switch === "session", ovis_requests: { policy: "wait", parent_questions: Array.isArray(caps.drive) && caps.drive.includes("acp") } },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
       });
       // the spec names a rejected spec file's `path`; Ovis's own `file` stays for its earlier callers
@@ -193,6 +197,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         ovis: { reach: m.reach, versions: m.versions } })) });
     }
     case "thread_create": {
+      if (params.requests !== undefined && params.requests !== "wait") return fail("unsupported", "Ovis does not answer requests by preset or after a timeout.", "Use requests: \"wait\".", { param: "requests", reason: "request_fallback_unsupported" });
       if (typeof params.prompt === "string" && Buffer.byteLength(params.prompt) > MAX_MESSAGE_BYTES) return tooLarge(params.prompt);
       const preset = params.permission_preset;
       // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment; a terminal
@@ -262,23 +267,38 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       const delivery = r.delivery === "steer" || r.delivery === "follow_up" ? r.delivery : "new_turn";
       return ok(receipt(port, session, String(r.turn_id), delivery, { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
     }
+    case "request_answer": {
+      const request_id = String(params.request_id);
+      const r = await port.exec("send", { session, answer: { question_id: request_id } }, params);
+      if (isFailure(r)) return r;
+      if (refused(r)) return requestRefusal(r, request_id);
+      if (r.kind !== "answered") return fail("approval_unavailable", "The runner did not confirm an answer.", "Read the thread.", { request_id });
+      return ok({ thread: session, request_id, outcome: "answered", ovis: body(r) });
+    }
     case "thread_read": {
+      const requests = async (reply: Json) => {
+        const state = reply.kind === "state" && isRecord(reply.state) ? reply.state as unknown as SessionState : null;
+        const pending = state?.question ? [questionRequest(state.question)] : state?.state === "waiting_human" ? await port.cards?.(session) ?? [] : [];
+        return pending.length ? { requests: pending } : {};
+      };
       const waitS = typeof params.wait_ms === "number" ? Math.min(WAIT_S, Math.ceil(params.wait_ms / 1000)) : undefined;
       if (params.what !== undefined) {
         const r = await port.exec("read", { session, what: params.what, ...(params.turn !== undefined && { turn: params.turn }), ...(params.cursor !== undefined && { cursor: params.cursor }),
           ...(waitS !== undefined && (params.what === "state" || params.what === "result") && { wait_s: waitS }) });
-        return refused(r) ? fromRefusal(r) : ok({ thread: session, ovis: { kind: r.kind, ...body(r) } });
+        return refused(r) ? fromRefusal(r) : ok({ thread: session, ...await requests(r), ovis: { kind: r.kind, ...body(r) } });
       }
       const began = Date.now();
       const child = port.child(session);
       // a turn still waiting in the queue has no result yet: it reads as queued; one that was never sent reads as its error
       if (typeof params.turn === "string" && child?.queued?.includes(params.turn)) {
-        return ok({ address: session, thread: threadView(session, null, null, child, { turn_id: params.turn, status: "queued" }), items: [], truncated: false, turn: { turn_id: params.turn, status: "queued" } });
+        return ok({ address: session, thread: threadView(session, null, null, child, { turn_id: params.turn, status: "queued" }),
+          ...await requests(await port.exec("read", { session, what: "state" })), items: [], truncated: false, turn: { turn_id: params.turn, status: "queued" } });
       }
       const refusedWhy = typeof params.turn === "string" ? port.refusedQueued?.(session, params.turn) ?? null : null;
       if (refusedWhy !== null) {
         const turn = { turn_id: params.turn, status: "error", error: refusedWhy, ...(child?.structured && { structured_error: "The message was never sent." }), ...port.files(session, String(params.turn)), ovis: { stop_reason: "refused" } };
-        return ok({ address: session, thread: threadView(session, null, null, child, turn), items: [], truncated: false, turn });
+        return ok({ address: session, thread: threadView(session, null, null, child, turn),
+          ...await requests(await port.exec("read", { session, what: "state" })), items: [], truncated: false, turn });
       }
       const state = await port.exec("read", { session, what: "state", ...(waitS !== undefined && { wait_s: waitS }) });
       if (refused(state)) return fromRefusal(state);
@@ -299,7 +319,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         return { seq, role, content: typeof text.text === "string" ? text.text : "", ovis: { type: item.type, untrusted: true, from: text.from ?? session } };
       }) : [];
       return ok({
-        address: session, thread: threadView(session, found ?? null, now, child, turn), items, truncated: false,
+        address: session, thread: threadView(session, found ?? null, now, child, turn), ...await requests(state), items, truncated: false,
         ...(transcript.kind === "transcript" && typeof transcript.next === "string" && { next_cursor: transcript.next }),
         ...(turn && { turn }),
         ...(waitS !== undefined && { wait: { waited_ms: Date.now() - began, ended: !now || !WORKING.has(now.state) } }),
