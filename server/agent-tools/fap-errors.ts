@@ -11,6 +11,7 @@ const CODES: Readonly<Record<string, readonly [string, string?]>> = {
   bad_request: ["invalid_arguments", "Fix the arguments as the message says."],
   unknown_contract: ["invalid_arguments"],
   unknown_session: ["not_found", "List the threads with thread_list."],
+  idempotency_conflict: ["idempotency_conflict", "Use a new idempotency_key."],
   tools_off: ["scope_denied", "Do not retry: a person turns agent tools on in Ovis."],
   not_granted: ["scope_denied", "Do not retry: a person decides in Ovis what this agent may do."],
   approval_required: ["scope_denied", "A person answers the card in Ovis; call again with the same idempotency_key to read its outcome."],

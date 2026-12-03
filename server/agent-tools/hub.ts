@@ -7,6 +7,11 @@ import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
 import type { SidebarObserver } from "./sidebar-turn.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
+import type { PaneInfo } from "../../shared/herdr-api.generated.ts";
+import { lockSessionResume, resumeSessionId, SESSION_ID } from "../session-resume.ts";
+import { codexShownRollout } from "../codex.ts";
+import { omoSessionForPane } from "../omo.ts";
+import { ompHeldTranscript } from "../omp.ts";
 import { BROWSER_CALLS, browserCall, FAP_CONTRACT, FAP_FACE, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, UNASKED_HARNESSES, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type FapCallName, type HarnessToolSetting } from "../../shared/harness-tool.ts";
 import { callProblem, eventLine, faceAnswer, faceCall, faceEvents, givenArgs, turnView, type FacePort } from "./fap-face.ts";
 import { fail } from "./fap-errors.ts";
@@ -25,7 +30,7 @@ import { RemoteDriver } from "./drivers/remote.ts";
 import { terminalWire } from "../../shared/agent-descriptions.ts";
 import { schemaPrompt, schemaProblem, strictProblem, structuredOutcome } from "./json-schema.ts";
 import { pcServerId } from "../../shared/machines.ts";
-import { Ledger, receiptOf, type ToolChild } from "./ledger.ts";
+import { Ledger, receiptOf, type FormerSession, type ToolChild } from "./ledger.ts";
 import { validArgs } from "./guards.ts";
 import { fromLegacy, toLegacy, type FapCall } from "./verbs.ts";
 import { HarnessView, type ViewOptions } from "./view.ts";
@@ -120,6 +125,7 @@ interface Options extends ViewOptions {
   readonly browserCalls?: BrowserCalls;
   /** the agent detected in a pane now (the session's snapshot), whose Browser tool choice a pane's browser calls follow */
   readonly paneAgent?: (pane: string) => Promise<string | null>;
+  readonly resumePanes?: () => Promise<PaneInfo[]>;
 }
 const PANE_CALL_FIELDS = new Set(["contract", "id", "principal", "pane_hint", "verb", "args"]);
 const hcPanes: PaneReader = {
@@ -503,13 +509,19 @@ export class AgentToolHub {
       const localSpec = !call.legacy && (args.on === undefined || args.on === "local") && (args.wire === undefined || args.wire === "fap" || args.wire === "acp");
       if (run.depth < this.setting.depth && !this.granted(kind, localSpec && this.isLead(run))) return refuse("not_granted", "This harness was not enabled.");
       if (!allowed()) return refuse("depth_exceeded", "This run is at its depth limit.");
+      // an ovis-harness/0 caller knows ACP children only
+      const resume = args.resume_session !== undefined;
+      if (resume && args.fork_from !== undefined) return refuse("bad_request", "Name a resume or a fork, not both.");
+      if (resume && (run.harness === PEER_RUN || this.ledger.children.get(run.self)?.fromPeer || args.on !== undefined && args.on !== "local"
+        || args.wire !== undefined && args.wire !== "terminal" || args.mode === "write" || args.permission_preset !== undefined && args.permission_preset !== "read-only" || args.env !== undefined)) {
+        return refuse("unsupported", "A resume opens in a local terminal in its ordinary mode, without a launch environment.");
+      }
       if (!call.legacy && args.on !== undefined && args.on !== "local") return this.openOn(run, args, allowed, deny, signal, began);
       if ((args.mode === "write" || args.permission_preset !== undefined && args.permission_preset !== "read-only") && acpSpec(kind, this.options.specsDir)) {
         return refuse("unsupported", "An attached ACP harness only offers the read-only preset.");
       }
-      // an ovis-harness/0 caller knows ACP children only
-      // a fork opens where a session can be forked: a terminal, when no wire is named
-      const wire = args.wire ?? (args.fork_from !== undefined && this.terminal.opens(kind) ? "terminal" : undefined);
+      // a fork or resume goes through the terminal launch, not an ACP or attached FAP adapter
+      const wire = args.wire ?? (resume || args.fork_from !== undefined && this.terminal.opens(kind) ? "terminal" : undefined);
       const driver = !call.legacy ? this.driverFor(kind, wire, args.permission_preset)
         : this.acp.opens(kind) ? this.acp : refuse("start_failed", "This harness has no supported ACP adapter.");
       if (isRefusal(driver) && !call.legacy) return driver;
@@ -563,7 +575,12 @@ export class AgentToolHub {
     // a child that ended by itself is still closed by its parent: its row, token and events end with it
     // (an ovis-harness/0 stop answered unknown_session there, and still does)
     // A request answer must not wait for its runner to reconnect.
-    if (!request && !(await driver.ready(row, signal))) return verb === "close" && !call.legacy && mine() ? this.drop(row) : refuse("unknown_session", "The child has ended.");
+    if (!request && !(await driver.ready(row, signal))) {
+      if (verb !== "close" || call.legacy || !mine()) return refuse("unknown_session", "The child has ended.");
+      // A resumed child already named its session at launch, even if it exited before Close.
+      const former = row.resumedSession ? await this.formerOnClose(row) : null;
+      return mine() ? this.drop(row, "close", former) : deny();
+    }
     if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
     if (verb === "read") {
       // a queued turn id names the turn it was sent as
@@ -647,11 +664,13 @@ export class AgentToolHub {
         if (now.state === "working" || now.state === "waiting_human" || now.state === "waiting_parent" || pending(row).length > 0)
           return answer("closed", { session, closed: false, state: now });
       }
+      const former = await this.formerOnClose(row);
+      if (!mine()) return allowed() ? refuse("not_owner", "Not your child.") : deny();
       const refused = await driver.close(row, signal);
       if (refused) return refused;
       // a person's close in Ovis that landed while the kill ran wrote it already: not again here
       if (this.ledger.children.get(session) !== row) return refuse("unknown_session", "The child has ended.");
-      return this.drop(row, call.legacy === "stop" ? "stop" : "close");
+      return this.drop(row, call.legacy === "stop" ? "stop" : "close", row.held ? null : former);
     });
   }
   /** How long a child takes new work: a lead's child for hours while Lead agents is on (FAP design 11.2). */
@@ -756,12 +775,45 @@ export class AgentToolHub {
   private revokedGrant(row: ToolChild): Refusal | null {
     return row.grant && !this.cards.granted(row.grant) ? refuse("not_granted", "The owner took back always allow for that PC: this session takes no more tasks.") : null;
   }
+  private resumePanes() { return this.options.resumePanes?.() ?? sessionSnapshot().then(snapshot => snapshot.panes); }
+  private async formerOnClose(row: ToolChild): Promise<FormerSession | null> {
+    if (row.drive !== "terminal" || !row.cwd || row.held || row.machine || row.remote || row.fromPeer || row.principal === "device" || row.principal === "pc" || !terminalWire(row.harness)?.launch.resume_args) return null;
+    const told = this.options.approvals?.toldSession(row.terminal, row.harness)?.session
+      ?? (row.harness === "claude" ? this.options.approvals?.toldMode(row.terminal)?.session : null);
+    let id = told && SESSION_ID.test(told) ? told : null;
+    if (!id) {
+      const panes = await this.resumePanes().catch(() => []);
+      const pane = panes.find(pane => pane.pane_id === row.terminal);
+      id = resumeSessionId(row.harness, pane?.agent_session);
+      if (!id && pane?.agent === row.harness) {
+        // Only a held rollout, the pane's own server, or a holder-proven pi-family transcript counts.
+        const path = await (row.harness === "codex" ? codexShownRollout(row.terminal) : row.harness === "omp" ? ompHeldTranscript(row.terminal, row.cwd, true)
+          : row.harness === "omo" ? omoSessionForPane(row.terminal, row.cwd, panes.filter(p => !p.pane_id.includes("/")), undefined, true).then(session => session.path) : null)?.catch(() => null);
+        if (path) id = resumeSessionId(row.harness, { agent: row.harness, kind: "path", source: row.harness, value: path });
+      }
+    }
+    if (row.resumedSession && id && id !== row.resumedSession) return null;
+    id ??= row.resumedSession ?? null;
+    return id ? { harness: row.harness, agent_session_id: id, cwd: row.cwd, starter: row.starter, parent: row.parent, closed_at: new Date(this.now()).toISOString() } : null;
+  }
+  /** The ledger also knows a resumed child before its pane reports a session. */
+  async resumedChildActive(harness: string, session: string): Promise<boolean> {
+    for (const row of this.ledger.children.values()) {
+      if (row.drive === "terminal" && !row.machine && !row.remote && row.harness === harness
+        && (row.resumedSession === session || this.terminal.ref(row).agent_session_id === session) && await this.terminal.ready(row)) return true;
+    }
+    return false;
+  }
+  personResuming(harness: string, session: string): void { this.ledger.forgetFormerSession(harness, session); }
   /** Drops a closed child: its audit row, its row and token, and its session_closed unless its end already told it. */
-  private drop(row: ToolChild, verb: "close" | "stop" = "close") {
+  private drop(row: ToolChild, verb: "close" | "stop" = "close", former: FormerSession | null = null) {
     let record: ReturnType<Ledger["audit"]>;
     // the row, its token and its event end even where the audit or the ledger cannot be written: the child is closed
     // either way (a ledger left unsaved still names it after a restart, where its terminal is found gone)
-    try { record = this.ledger.audit(row, verb, null); }
+    try {
+      if (former) this.ledger.keepFormerSession(former);
+      record = this.ledger.audit(row, verb, null);
+    }
     finally {
       if (!this.closedBy.has(row.terminal)) this.events.emit({ session: row.terminal, type: "session_closed" });
       this.ledger.children.delete(row.terminal); this.runs.revoke(row.run);
@@ -924,6 +976,14 @@ export class AgentToolHub {
       wire: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : driver.wire; },
       structured: (harness, wire) => { const driver = this.driverFor(harness, wire); return isRefusal(driver) ? null : this.structuredOn(harness, driver); },
       childrenOf: harness => mine().filter(row => row.harness === harness && !row.remote && !row.held).map(row => row.terminal).reverse(),
+      sessions: args => {
+        const harness = String(args.harness);
+        if (!terminalWire(harness)?.launch.resume_args || !this.terminal.opens(harness) || run.harness === PEER_RUN || this.ledger.children.get(run.self)?.fromPeer)
+          return fail("unsupported", "This harness does not offer stored sessions here.", undefined, { op: "sessions" });
+        const rows = this.ledger.formerSessions(run.id, harness).filter(row => args.cwd === undefined || row.cwd === args.cwd);
+        return { kind: "ok", harness, sessions: rows.slice(0, typeof args.limit === "number" ? args.limit : undefined)
+          .map(row => ({ session: row.agent_session_id, updated_at: row.closed_at, cwd: row.cwd })) };
+      },
     };
   }
   /** One call of the face (fap-face.ts), counted as one call of the run however many of Ovis's own it takes. */
@@ -1368,12 +1428,16 @@ export class AgentToolHub {
     if (used) {
       const row = [...this.ledger.children.values()].find(r => r.starter === run.id && r.run === used);
       if (row && await this.driverOf(row).ready(row, signal)) {
+        if ((args.resume_session !== undefined || row.resumedSession !== undefined) && (row.resumedSession !== args.resume_session || row.harness !== kind))
+          return refuse("idempotency_conflict", "That key names a different session launch.");
         const initial = row.turns[0], child = this.driverOf(row);
         const sent = initial?.key === args.key && initial?.seq != null ? { accepted: true, turn_id: `${row.id}.${initial.n}`, key: args.key, duplicate: true } : null;
         return answer("session", { session: child.ref(row), state: await child.state(row, false), sent, ...(args.task && !sent ? { send_error: refuse("unavailable","No confirmed initial prompt receipt.").error } : {}) });
       }
       return refuse("unknown_session", "This key named a child that is no longer available.");
     }
+    const resume = typeof args.resume_session === "string" ? args.resume_session : null;
+    if (resume && (!terminalWire(kind)?.launch.resume_args || driver !== this.terminal)) return refuse("unsupported", "This harness does not resume in a terminal here.");
     if (isRefusal(driver)) return driver;
     // a fork goes on in a copy of the caller's own child's conversation: same harness, on a terminal whose agent forks a session
     if (args.fork_from !== undefined) {
@@ -1394,7 +1458,25 @@ export class AgentToolHub {
     const opening = typeof args.key === "string" ? `${run.id}\0${args.key}` : null;
     if (lead) this.leadStarting++;
     if (opening) this.opening.add(opening);
-    try { return await this.launchChild(run, args, allowed, driver, signal, legacy, kind, expired, lead); }
+    try {
+      if (!resume) return await this.launchChild(run, args, allowed, driver, signal, legacy, kind, expired, lead);
+      const prior = this.ledger.formerSessions(run.id, kind).find(row => row.agent_session_id === resume);
+      if (!prior && ![...this.ledger.children.values()].some(row => row.starter === run.id && row.harness === kind && row.resumedSession === resume))
+        return refuse("not_owner", "Only a closed session of a child this run started can be resumed.");
+      using lock = lockSessionResume(kind, resume);
+      if (!lock) return refuse("busy", "This session is being resumed.");
+      const panes = await this.resumePanes().catch(() => null);
+      if (!panes) return refuse("unavailable", "Ovis could not verify which panes are using the session.");
+      if (panes.some(pane => {
+        if (pane.pane_id.includes("/")) return false;
+        const child = this.options.acp.forPane(pane.pane_id);
+        return resumeSessionId(kind, pane.agent_session) === resume || this.options.approvals?.toldSession(pane.pane_id, kind)?.session === resume
+          || child?.harness === kind && child.client.session === resume;
+      }) || await this.resumedChildActive(kind, resume)) return refuse("busy", "A live pane already runs this session.");
+      if (!prior) return refuse("not_owner", "Only a closed session of a child this run started can be resumed.");
+      if (args.cwd !== undefined && args.cwd !== prior.cwd) return refuse("bad_request", "Resume in the closed child's folder.");
+      return await this.launchChild(run, { ...args, cwd: prior.cwd }, allowed, driver, signal, legacy, kind, expired, lead);
+    }
     finally { if (lead) this.leadStarting--; if (opening) this.opening.delete(opening); }
   }
   private async launchChild(run: Run, args: Record<string, unknown>, allowed: () => boolean, chosen: SessionDriver, signal: AbortSignal, legacy: boolean, kind: string, expired: () => boolean, lead: boolean) {
@@ -1427,6 +1509,7 @@ export class AgentToolHub {
     } catch (error) { dropBrowser(); throw error; }
     if (isRefusal(opened)) { dropBrowser(); return opened; }
     const row = opened;
+    if (row.resumedSession) this.ledger.forgetFormerSession(kind, row.resumedSession);
     // the thread's schema, kept with it: every send to it carries it
     if (isRecord(args.json_schema)) { row.schema = args.json_schema; this.ledger.save(); }
     if (this.browserCaller(run) === null || this.ledger.children.get(run.self)?.fromPeer) { row.fromPeer = true; this.ledger.save(); }

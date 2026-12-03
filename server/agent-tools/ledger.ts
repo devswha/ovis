@@ -7,6 +7,7 @@ import type { AcpChildren } from "../acp/children.ts";
 import type { AuditRecord, Receipt, SessionRef, TurnResult, Wire } from "../../shared/harness-contract.generated.ts";
 import type { NativeThread } from "./drivers/fap.ts";
 import { isQueuedSend, type QueuedSend } from "./send-queue.ts";
+import { SESSION_ID } from "../session-resume.ts";
 
 export interface ToolChild {
   id: string;
@@ -35,6 +36,9 @@ export interface ToolChild {
    * brings the terminal back as a shell under another pid, and the child is gone. Absent on rows written before it.
    */
   readonly pid?: number;
+  readonly cwd?: string;
+  /** The native id this launch adopted, even before the pane reports it. */
+  readonly resumedSession?: string;
   /** the PC the child runs on (shared/machines.ts id), absent for this one; its address names that PC (`<id>/t3`, or hc's `<name>/t3`) */
   readonly machine?: string;
   /** a child another PC's own Ovis runs (drivers/remote.ts): its session as that Ovis described it, by its own address */
@@ -88,6 +92,19 @@ export interface TermTurn {
 export interface Report { readonly id: number; readonly at: string; readonly text: string; readonly key?: string }
 /** the reports kept per child, and the most bytes they may take: the oldest go first */
 const REPORTS_KEPT = 64, REPORT_BYTES = 256 * 1024;
+const SESSIONS_KEPT = 64;
+export interface FormerSession {
+  readonly harness: string;
+  readonly agent_session_id: string;
+  readonly cwd: string;
+  readonly starter: string;
+  readonly parent: string;
+  readonly closed_at: string;
+}
+function isFormerSession(row: unknown): row is FormerSession {
+  return isRecord(row) && typeof row.harness === "string" && typeof row.agent_session_id === "string" && SESSION_ID.test(row.agent_session_id)
+    && typeof row.cwd === "string" && typeof row.starter === "string" && typeof row.parent === "string" && typeof row.closed_at === "string";
+}
 type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote" | "grant" | "acpMode">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
@@ -115,6 +132,7 @@ function isChild(row: unknown): row is ToolChild {
       && (row.native.session === undefined || isRecord(row.native.session) && typeof row.native.session.id === "string" && (row.native.session.file === undefined || typeof row.native.session.file === "string")))
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
       && (t.term === undefined || isTermTurn(t.term)))
+    && (row.cwd === undefined || typeof row.cwd === "string") && (row.resumedSession === undefined || typeof row.resumedSession === "string" && SESSION_ID.test(row.resumedSession))
     && (row.name === undefined || typeof row.name === "string") && isQueuePart(row) && (row.schema === undefined || isRecord(row.schema)) && isLaunch(row) && isLeadPart(row);
 }
 /** What an answer that changed something carries: its audit row, named by the row's id (G6). */
@@ -124,6 +142,7 @@ export function receiptOf(record: AuditRecord, verb: Receipt["verb"], key: strin
 export class Ledger {
   readonly children = new Map<string, ToolChild>();
   readonly launches = new Map<string, Launch>();
+  private former: FormerSession[] = [];
   private hasNativeFile = false;
   constructor(private readonly dir: string) {
     const pending = join(dir, "launches.json");
@@ -143,6 +162,24 @@ export class Ledger {
       }
       if (native) this.hasNativeFile = true;
     }
+    const former = join(dir, "former-sessions.json");
+    if (existsSync(former)) {
+      const rows: unknown = JSON.parse(readFileSync(former, "utf8"));
+      if (!Array.isArray(rows) || rows.length > SESSIONS_KEPT || !rows.every(isFormerSession)) throw new Error("Cannot read former agent sessions.");
+      this.former = rows;
+    }
+  }
+  formerSessions(starter: string, harness: string): FormerSession[] { return this.former.filter(row => row.starter === starter && row.harness === harness); }
+  keepFormerSession(row: FormerSession): void {
+    this.saveFormer([row, ...this.former.filter(other => other.harness !== row.harness || other.agent_session_id !== row.agent_session_id)].slice(0, SESSIONS_KEPT));
+  }
+  forgetFormerSession(harness: string, session: string): void {
+    const rows = this.former.filter(row => row.harness !== harness || row.agent_session_id !== session);
+    if (rows.length !== this.former.length) this.saveFormer(rows);
+  }
+  private saveFormer(rows: FormerSession[]) {
+    writePrivate(join(this.dir, "former-sessions.json"), JSON.stringify(rows));
+    this.former = rows;
   }
   save(): void {
     // Older bridges reject an unfamiliar wire in children.json, which would hide even their own ACP and terminal children.

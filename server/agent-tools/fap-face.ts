@@ -49,6 +49,7 @@ export interface FacePort {
   refusedQueued?(session: string, turn: string): string | null;
   /** the caller's own running child of a harness on this PC, whose agent can tell its models; null when there is none */
   childrenOf?(harness: string): string[];
+  sessions?(params: Json): Json | Failure;
 }
 
 const ok = (body: Json): Json => ({ kind: "ok", ...body });
@@ -126,6 +127,7 @@ export function faceCalls(verbs: readonly string[], device = false): FapCallName
   if (has("machines")) names.push("devices");
   if (has("ls")) names.push("thread_list");
   if (has("read")) names.push("thread_read");
+  if (!device && has("ls")) names.push("sessions");
   if (has("open")) names.push("thread_create");
   if (has("send")) names.push("thread_send", "thread_rename");
   if (has("send") && !device) names.push("request_answer");
@@ -197,24 +199,32 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       return ok({ devices: (Array.isArray(r.machines) ? r.machines : []).filter(isRecord).map(m => ({ name: m.name, id: m.id, state: m.online ? "online" : "offline", local: m.reach === "local",
         ovis: { reach: m.reach, versions: m.versions } })) });
     }
+    case "sessions":
+      return port.sessions?.(params) ?? fail("unsupported", "This caller cannot list stored sessions.", undefined, { op: name });
     case "thread_create": {
       if (params.requests !== undefined && params.requests !== "wait") return fail("unsupported", "Ovis does not answer requests by preset or after a timeout.", "Use requests: \"wait\".", { param: "requests", reason: "request_fallback_unsupported" });
       if (typeof params.prompt === "string" && Buffer.byteLength(params.prompt) > MAX_MESSAGE_BYTES) return tooLarge(params.prompt);
       const preset = params.permission_preset;
+      const resume = typeof params.session === "string" ? params.session : null;
+      const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
+      if (resume && params.fork_from !== undefined) return fail("invalid_arguments", "Name session or fork_from, not both.");
+      if (resume && (on || params.wire !== undefined && params.wire !== "terminal" || preset !== undefined && preset !== "read-only" || params.env !== undefined)) {
+        return fail("unsupported", "A resume opens in a local terminal in its ordinary mode, without a launch environment.", undefined, { op: name, param: "session" });
+      }
+      const wire = resume ? "terminal" : params.wire;
       // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment; a terminal
       // child's launch pins the agent's own mode for accept-edits and auto, where its harness lists them
-      const native = port.wire?.(String(params.harness), params.wire) === "fap";
+      const native = port.wire?.(String(params.harness), wire) === "fap";
       const ownMode = !native && (preset === "auto" || preset === "accept-edits");
       // a retry under the same key finds the thread it made, which already has the name
       if (typeof params.name === "string" && params.idempotency_key === undefined && port.named(params.name)) return fail("name_conflict", "That name already names a thread or session.", "Pick another name, or address that thread.");
       // a model or level asked for is set before the first prompt, so that prompt runs on it
       const settings = !native && (params.model !== undefined || params.reasoning !== undefined);
-      const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
       const forkFrom = typeof params.fork_from === "string" ? port.resolve(params.fork_from) : null;
       if (isFailure(forkFrom)) return forkFrom;
       // a schema Ovis cannot hold, or one an agent that enforces it strictly cannot take, is refused as it is: never rewritten
       if (params.json_schema !== undefined) {
-        const strict = port.structured?.(String(params.harness), params.wire)?.strict === true;
+        const strict = !resume && port.structured?.(String(params.harness), wire)?.strict === true;
         const problem = schemaProblem(params.json_schema) ?? (strict ? strictProblem(params.json_schema) : null);
         if (problem) return fail("invalid_arguments", `json_schema at ${problem.path} needs ${problem.needs}.`, "Change the schema as the details say, then create the thread again.", { path: problem.path, needs: problem.needs });
       }
@@ -222,12 +232,18 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         harness: params.harness,
         ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && !settings && { task: params.prompt }),
         ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }), ...(forkFrom !== null && { fork_from: forkFrom }),
+        ...(resume && { resume_session: resume }),
         ...(params.json_schema !== undefined && { json_schema: params.json_schema }),
-        ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
+        ...(wire !== undefined && { wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
           : preset === "full-access" ? { mode: "write" } : ownMode && { permission_preset: preset },
       });
-      if (refused(r)) return fromRefusal(r);
+      if (refused(r)) {
+        const error = isRecord(r.error) ? r.error : null;
+        if (resume && error?.code === "busy") return fromRefusal(r, "busy", "Close the pane running this session, then retry.");
+        if (resume && error?.code === "not_owner") return fromRefusal(r, "scope_denied", "Use sessions to list the closed children this run can resume.");
+        return fromRefusal(r);
+      }
       const ref = isRecord(r.session) ? r.session as unknown as SessionRef : null;
       const opened = ref?.address ?? "";
       const warnings: string[] = [];
