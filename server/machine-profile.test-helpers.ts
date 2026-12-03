@@ -22,7 +22,7 @@ export const headers = { authorization: `Bearer ${token}`, "x-herdr-update": "1"
  * private) leaves these folders in root's sticky /tmp, where every CI runner has them.
  */
 const parent = trustRefusal(realpathSync(tmpdir()), harmlessGroups(), true) === null ? tmpdir() : "/tmp";
-function folder(under: string, prefix = "ovis-machine-profile-") {
+function folder(under: string, prefix = "ovis-") {
   const dir = mkdtempSync(join(under, prefix));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
@@ -45,7 +45,7 @@ export function cookieRow(stateDir: string, secret: string): string {
  * A folder for XDG_CONFIG_HOME, its herdr folder `<it>/herdr`: a short path, as a unix socket's in it must be, and
  * with no link in it (macOS's temporary folder is reached through one), as the profile requires of a herdr socket.
  */
-export const herdrConfig = () => realpathSync(folder(parent, "ovis-h-"));
+export const herdrConfig = () => realpathSync(folder(parent, "h-"));
 /**
  * A server reads the versions of the agent tools it finds on its PATH, each in a process group of its
  * own that outlives a server a test ends, and those tools would write into the HOME of a server whose

@@ -579,28 +579,6 @@ async function walk(ask: (path: string, init: RequestInit) => Promise<Response>,
 }
 const answeredFirst = (answer: { status: number; code: string | null }) => answer.code === "machine_profile" || answer.code === "not_found" && answer.status === 404 || answer.code === "method_not_allowed" || answer.status === 405;
 
-// These fork handlers answer the walk's input locally. They still take part in the leak check.
-const FORK_ANSWERS_WITHOUT_HERDR = [
-  "GET /api/fork/github/clone 400 bad_request",
-  "POST /api/fork/github/clone 400 bad_request",
-  "GET /api/fork/github/merged 400 bad_request",
-  "GET /api/fork/github/pull 400 bad_request",
-  "POST /api/fork/github/pull/action 400 bad_request",
-  "GET /api/fork/github/pull/files 400 bad_request",
-  "GET /api/fork/notes 200 null",
-  "POST /api/fork/notes 200 null",
-  "GET /api/fork/notes/file 400 bad_path",
-  "POST /api/fork/notes/file 400 bad_path",
-  "PUT /api/fork/notes/file 400 bad_path",
-  "POST /api/friends 400 invalid_body",
-  "GET /api/friends/repos 200 null",
-  "PUT /api/friends/repos 400 invalid_body",
-  "GET /api/screen 404 unavailable",
-  "POST /api/screen 404 unavailable",
-  "PUT /api/screen 404 unavailable",
-  "POST /api/speech 400 invalid_request",
-];
-
 it("does not expose keeper turn controls on a profile without an ACP registry", async () => {
   const { stateDir } = profileServer();
   for (const action of ["cancel", "release"]) {
@@ -627,7 +605,7 @@ it.each(["refusing every call", "answering only its snapshot and panes", "not li
   expect(shown.map((answer) => `${answer.route} ${answer.status} ${answer.text.slice(0, 160)}`)).toEqual([]);
   if (mode !== "not listening") {
     if (mode === "refusing every call") {
-      expect(answers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual(FORK_ANSWERS_WITHOUT_HERDR);
+      expect(answers.filter((answer) => !answeredFirst(answer) && !answer.reached && !NOT_WALKED.test(answer.route)).map((answer) => `${answer.route} ${answer.status} ${answer.code}`)).toEqual([]);
     }
     // the profile's own answer to the stand-in's refusal, wherever a route answers with it, is never stored
     const worded = answers.filter((each) => each.code === "herdr_error");
