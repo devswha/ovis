@@ -140,3 +140,13 @@ it("draws no move for a lone PC", async () => {
   await mount([lab]);
   expect(group("Lab").querySelector(".machine-header")!.hasAttribute("draggable")).toBe(false);
 });
+
+it("moves past the folded offline section only to the next PC in the same section", async () => {
+  const offline: Machine = { ...lab, state: "reconnecting", error: "ssh: connect to host lab port 22: No route to host" };
+  await mount([desk, offline, home]);
+  expect(group("Lab").hidden).toBe(true);
+
+  await press(page.one('section[aria-label="PC Desk"] .machine-title'), "ArrowDown", { altKey: true });
+
+  expect(stored()).toEqual(["lab", "home", "local"]);
+});

@@ -1,6 +1,7 @@
 import type { HerdrKeys } from "./herdr-keys.ts";
 import type { ACCOUNT_OPENS_ALL_CAPABILITY, BlockReceipt, DeviceNotice, NoticeAnswer, NoticeReplay, NoticeSeen, SignInMethod } from "./account-devices-api.ts";
 import type { MachineEvent } from "./machines.ts";
+import type { BrowserInput } from "./browser-input.ts";
 /**
  * Ovis's own HTTP/WebSocket contract, shared by the Bun server and the React client.
  *
@@ -689,6 +690,17 @@ export type { PortalAuth, PortalAuthMethod, PortalInvite, PortalSignIn, PortalSt
 export type RelayErrorCode = "start_failed" | "identity_unreadable" | "relay_unreachable" | "server_key_refused"
   | "pass_required" | "pass_not_listed" | "pass_limit" | "pass_unavailable" | "pass_refused" | "pass_unsupported";
 
+/**
+ * A firewall on this PC that keeps phones off the direct carrier's port (server/relay/firewall.ts): `blocked` when its
+ * own rules say so, `maybe` when it is on and its rules cannot be read or do not settle it. `command` opens the port:
+ * the person runs it on this PC (in an administrator PowerShell on Windows).
+ */
+export interface DirectFirewall {
+  readonly state: "blocked" | "maybe";
+  readonly port: number;
+  readonly command: string;
+}
+
 /** GET /api/relay; relay and app are configured secure origins, never pairing credentials. */
 export interface RelayStatus {
   readonly phase: "off" | "connecting" | "online" | "error";
@@ -711,9 +723,11 @@ export interface RelayStatus {
   readonly relay_account?: string | null;
   /**
    * Direct connections on this PC's networks (docs/relay.md): whether they are on, and the carriers
-   * listened on now (none while the relay is off). Absent from a server without them.
+   * listened on now (none while the relay is off). Absent from a server without them. `firewall` while this PC's
+   * firewall keeps phones off the port listened on, as far as the PC can tell, until a phone on its home network
+   * has come in directly; absent from an older server.
    */
-  readonly direct?: { readonly on: boolean; readonly carriers: readonly string[] };
+  readonly direct?: { readonly on: boolean; readonly carriers: readonly string[]; readonly firewall?: DirectFirewall };
   /**
    * This PC's relay pass, on Ovis's own relays only (docs/relay.md, "Relay pass"): `state` is where
    * getting one stands (server/relay/pass.ts), `relay` what the relay last said of it (null before it
@@ -1295,7 +1309,7 @@ export interface PromptAnswer {
  *    | watch {pane_id, cols, rows} | unwatch {pane_id} | conversation-watch {pane_id, enabled, detached?}
  *    | prompt-watch {pane_id, enabled} | insert {id, pane_id, text}
  *  Server -> client frames: snapshot | pty-data | pty-exit | pane-geometry | role-ack
- *    | pane-status | pane-exited | session-changed | conversation-changed | prompt-changed | secret-result
+ *    | pane-status | pane-exited | terminals-lost | session-changed | conversation-changed | prompt-changed | secret-result
  *    | insert-result | input-result | watch-data | watch-end | error
  *
  *  attach {flow_control:"ack"} opts into per-subscription output credit.
@@ -1477,6 +1491,14 @@ export type ClientMessage =
    * and drops a socket that stays silent: a half-open one still reads OPEN in the browser. A remote
    * PC's socket relays it unchanged, so the remote server's snapshot decides whether it is sent. */
   | { type: "ping"; id: number }
+  /** feature "browser-control": take an agent's tab of the browser this PC runs for its agents from its agent, or give
+   * it back; its agent's commands wait meanwhile. A tab not given back goes back after a minute without input, or when
+   * this connection ends. Every connection hears a `browser-control` when its holder changes; refused with an error
+   * `browser_busy` (someone else holds it), `browser_tab_gone`, or `browser_refused` (a connection that may not type,
+   * or one the open LAN or Portal let in) */
+  | { type: "browser-control"; tab: string; action: "take" | "give" }
+  /** feature "browser-control": the holder's input in the tab (shared/browser-input.ts); `browser_not_held` without the tab */
+  | { type: "browser-input"; tab: string; input: BrowserInput }
   /** device table T57 (feature "account-opens-all/1"): this row has seen the notices up to `seq`; it decides nothing */
   | NoticeSeen
   /** device table T51, T53 (feature "account-opens-all/1"): "It's me", or "Not me" with its signed blocks, for one notice */
@@ -1533,7 +1555,52 @@ export interface ClientConnectionTrace {
  * table P10, P15, T57). Only then may the server send `device-notice` and `device-notice-replay`, and only then does a
  * client send `notice-seen` and `notice-answer`.
  */
-export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events";
+export type ServerFeature = typeof ACCOUNT_OPENS_ALL_CAPABILITY | "submit" | "pending-input" | "pending-hold" | "secret-input" | "input-ready" | "take-over" | "watch" | "conversation-watch" | "ping" | "terminal-insert" | "agent-only" | "machine-events" | "terminal-history" | "terminal-modes" | "input-receipt" | "conversation-search" | "conversation-watch-detached" | "prompt-watch" | "secret-prompts-2" | "secret-prompts-3" | "fap-events"
+  | ServerBrowserFeature
+  /** a person may take an agent's tab of that browser: `browser-control` and `browser-input` */
+  | "browser-control";
+
+/**
+ * `server-browser`: the PC runs a browser of its own for its agents (server/browser-host/host.ts): Settings offers it as
+ * the desktop app's built-in one. `server-browser-download`: it would, but has no Chrome or Edge, so Settings offers
+ * its owner Chrome for Testing to download (POST /api/browser/chrome, server/browser-host/download.ts); once that is
+ * in, the PC lists `server-browser` instead in a new `features` frame.
+ */
+export type ServerBrowserFeature = "server-browser" | "server-browser-download";
+
+/** how the download of Chrome for Testing goes (GET and POST /api/browser/chrome): idle again once it is in, or failed with why */
+export type ChromeDownloadState =
+  | { state: "idle" }
+  | { state: "downloading"; received: number; total: number }
+  | { state: "installing" }
+  | { state: "failed"; error: string };
+
+/** what a browser call did (`ovis_browser_<call>`), a tab call by its action (`tab_new`, `tab_select`, `tab_close`) */
+export type BrowserStepCall = "open" | "back" | "snapshot" | "click" | "hover" | "type" | "press" | "select" | "wait" | "screenshot" | "evaluate" | "tab_new" | "tab_select" | "tab_close";
+
+/**
+ * One browser call an agent made that worked (server/agent-tools/browser-calls.ts), as the right panel tells it in a
+ * line: `target`, the element's name in the agent's last outline of the page (a click's, a hover's, a field typed in or
+ * chosen in) or a named key pressed (never a character, never the text typed); `title`, the page's title where it acted
+ * (a page's own words, an address in it without its query); `address`, the page's address without its query and
+ * fragment; `tab`, the browser's id of the tab it acted on (the target id the PC's own browser lists its tabs by), null
+ * for a tab it closed. `at`: ms since the epoch.
+ */
+export interface BrowserStep {
+  at: number;
+  call: BrowserStepCall;
+  target: string | null;
+  title: string;
+  address: string;
+  tab: string | null;
+}
+
+/** GET /api/browser/steps: each pane's latest browser steps, newest first, its pane's newest first; `agent` null for a shell's calls */
+export interface BrowserPaneSteps {
+  pane: string;
+  agent: string | null;
+  steps: BrowserStep[];
+}
 
 export type ServerMessage =
   | { type: "machine-event"; event: MachineEvent }
@@ -1614,6 +1681,12 @@ export type ServerMessage =
   | { type: "fap"; line: Record<string, unknown> }
   /** a pane's process exited (pushed even when nobody is attached to it) */
   | { type: "pane-exited"; pane_id: string }
+  /**
+   * herdr-core's holder died and took every terminal's program with it (most often the OS ran out of memory and
+   * killed it): one notice for the PC instead of a `pane-exited` per pane. Kept terminals come back as shells in
+   * place. Older bridges never send it; older clients ignore it.
+   */
+  | { type: "terminals-lost" }
   /** session structure changed (pane created/closed): refetch /api/session */
   | { type: "session-changed" }
   /**
@@ -1643,6 +1716,13 @@ export type ServerMessage =
    * (device table T51, T60). Only `applied` and `already_applied` are done
    */
   | { type: "notice-answer-result"; id: string; receipts: readonly BlockReceipt[] }
+  /** feature "browser-control": who holds an agent's tab of this PC's own browser now, sent to every connection when it changes */
+  | { type: "browser-control"; tab: string; holder: "you" | "other" | null }
+  /** feature "browser-control": the tab's selected text, the answer to the holder's `copy` */
+  | { type: "browser-copied"; tab: string; text: string }
+  /** feature "browser-control": the tab's page opened a file chooser while this connection held it. The device picks
+   * files and sends them under `ticket` (server/browser-host/routes.ts), at most 200 MB in all */
+  | { type: "browser-file-chooser"; tab: string; ticket: string; multiple: boolean }
   /** `pane_id` names the pane an error is about, when it is about one (`attach_held`) */
   | { type: "error"; code: string; message: string; pane_id?: string };
 
