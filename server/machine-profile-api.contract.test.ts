@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn } from "bun:test";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { files, read, stripComments } from "../scripts/source-scan.ts";
 import { FakeAccountService } from "../shared/account-service-fake.ts";
 import { unmanagedUpdateStatus } from "../shared/update.ts";
@@ -542,8 +542,7 @@ const reads = (cwd: string): Record<string, () => unknown> => ({
 
 function shippedRoutes(): string[] {
   const paths = new Set<string>();
-  // Fork-owned local routes are exercised separately, without herdr.
-  for (const file of files("server/**/*.ts").filter((name) => !name.startsWith("server/fork/") && !/\.test\.ts$|\.fake\.ts$/.test(name))) {
+  for (const file of [...files("server/**/*.ts"), ...files("shared/fork/**/*.ts"), "shared/pi-voice.ts"].filter((name) => !/\.test\.ts$|\.fake\.ts$/.test(name))) {
     for (const match of stripComments(read(file)).matchAll(/["'`](\/api\/[A-Za-z0-9_\-/]+)["'`]/g)) paths.add(match[1]!.replace(/\/$/, ""));
   }
   return [...paths].sort();
@@ -599,7 +598,12 @@ it.each(["refusing every call", "answering only its snapshot and panes", "not li
     mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
     calls = refusingHerdr(socket, { code: marker, message: `${marker} at ${socket}` }, mode === "refusing every call" ? {} : reads(scratch())).calls;
   }
-  const server = launch(dir, { XDG_CONFIG_HOME: config, HERDR_REMOTE_SOCKET: "", HERDR_REMOTE_SESSION: "a" });
+  const bin = scratch();
+  // The GitHub list can run gh after reading the fixture snapshot. No request leaves the test.
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const server = launch(dir, { XDG_CONFIG_HOME: config, HERDR_REMOTE_SOCKET: "", HERDR_REMOTE_SESSION: "a",
+    PATH: [bin, "/usr/bin", "/bin"].join(delimiter), OVIS_NOTES_DIR: scratch(), OVIS_SCREEN_BRIDGE: "",
+  });
   await bounded(server.ready, 20_000);
   const answers = await walk((path, init) => owner(dir, path, init), calls);
   const shown = answers.filter((answer) => [marker, socket, dirname(socket), realpathSync(dir)].some((text) => answer.text.includes(text) || answer.headers.includes(text)));
