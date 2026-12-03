@@ -215,6 +215,73 @@ it("refuses a command while the person's browser let Ovis in but does not answer
   }
 }, 10_000);
 
+/** a browser of the person's: its connection waits for `allowed`, and it answers only the commands `answers` names */
+function ownBrowser(allowed: Promise<void>, answers: (method: string) => boolean, asked: () => void = () => {}) {
+  return Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    async fetch(request, server) {
+      asked();
+      await allowed;
+      return server.upgrade(request) ? undefined : new Response(null, { status: 400 });
+    },
+    websocket: { message(socket, text) {
+      const { id, method } = JSON.parse(String(text)) as { id: number; method: string };
+      if (answers(method)) socket.send(JSON.stringify({ id, result: method === "Browser.getVersion" ? { product: "Chrome/1", userAgent: "Chrome", jsVersion: "1" } : {} }));
+    } },
+  });
+}
+
+function ownHost(portFile: () => string | null, name = "Chrome", allowWaitMs = 200): ServerBrowser {
+  const tokensDir = join(root, "tokens");
+  mkdirSync(tokensDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(tokensDir, `claude-${"a".repeat(32)}.token`), "A".repeat(43), { mode: 0o600 });
+  writeFileSync(join(tokensDir, `claude-${"a".repeat(32)}.pane`), "pa", { mode: 0o600 });
+  return new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, enabled: () => true, allowWaitMs,
+    attach: () => { const file = portFile(); return file === null ? null : { id: "chrome", name, portFile: file }; },
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+}
+
+it("never runs a command waiting on the person's browser there once another browser was chosen", async () => {
+  const allowed = Promise.withResolvers<void>(), asked = Promise.withResolvers<void>();
+  const browser = ownBrowser(allowed.promise, () => true, asked.resolve);
+  const portFile = join(root, "DevToolsActivePort");
+  writeFileSync(portFile, `${browser.port}\n/devtools/browser/abc\n`);
+  let chosen: string | null = portFile;
+  const host = ownHost(() => chosen, "Chrome", 1000);
+  await host.start();
+  try {
+    const waiting = fetch(`http://127.0.0.1:${host.door.address}/${"A".repeat(43)}/json/version`);
+    await asked.promise;
+    // the person picks the Ovis browser, then presses Allow in Chrome: the command was Chrome's, and goes nowhere
+    chosen = null;
+    allowed.resolve();
+    const answer = await waiting;
+    expect(answer.status).toBe(503);
+    expect(await answer.text()).toMatch(/Another browser was chosen for agents/);
+  } finally {
+    await host.stop(false);
+    browser.stop(true);
+  }
+}, 10_000);
+
+it("lets go of the person's browser that falls silent while it is set up, never waiting on it", async () => {
+  // it answers its version, then nothing
+  const browser = ownBrowser(Promise.resolve(), (method) => method === "Browser.getVersion");
+  const portFile = join(root, "DevToolsActivePort");
+  writeFileSync(portFile, `${browser.port}\n/devtools/browser/abc\n`);
+  const host = ownHost(() => portFile);
+  await host.start();
+  try {
+    const answer = await fetch(`http://127.0.0.1:${host.door.address}/${"A".repeat(43)}/json/version`);
+    expect(await answer.text()).toMatch(/Chrome let Ovis in but has not answered yet/);
+    expect(await host.tabs()).toEqual([]);
+  } finally {
+    // within the test's 10 s: the setup's commands fail as the connection is let go of
+    await host.stop(false);
+    browser.stop(true);
+  }
+}, 10_000);
+
 it("says the person's browser refused when it closes the connection before letting Ovis in", async () => {
   // a browser that turned remote debugging off, or whose person pressed Cancel on its allow prompt
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 403 }) });

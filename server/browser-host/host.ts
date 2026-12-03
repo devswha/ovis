@@ -140,6 +140,9 @@ export function ownAsking(name: string): string {
   return `${name} is asking the person to allow Ovis to connect, and waits for their answer. The person presses Allow in ${name}; then this call works.`;
 }
 
+/** what an agent is told when another browser was chosen for agents while its command waited for the one before */
+export const SWITCHED = "Another browser was chosen for agents while this call waited. Call again: it goes to the browser chosen now.";
+
 /** what an agent is told while the person's browser let Ovis in but has yet to answer it */
 export function ownSilent(name: string): string {
   return `${name} let Ovis in but has not answered yet. Call again in a moment.`;
@@ -1293,6 +1296,9 @@ export class ServerBrowser {
    */
   private async forAgent(): Promise<Running> {
     const running = this.ensure();
+    const chosenNow = () => this.options.attach?.()?.portFile ?? null;
+    // the browser this command is for: one chosen instead while it waited is not where it runs
+    const forWhich = this.runningFor;
     // the ask of the browser chosen now, not of one let go of (it ends a moment later)
     const asked = () => this.attaching?.asking === true && this.attaching.browser.portFile === (this.options.attach?.()?.portFile ?? null) ? this.attaching : null;
     // a command queued behind one that waited for the answer already is told at once, not after a wait of its own
@@ -1301,10 +1307,14 @@ export class ServerBrowser {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const first = await Promise.race([running, new Promise<null>((late) => { timer = setTimeout(() => late(null), wait); })]);
-      if (first !== null) return first;
+      if (first !== null) {
+        if (this.chosen(first)) return first;
+        throw refused(SWITCHED);
+      }
     } finally {
       clearTimeout(timer);
     }
+    if (forWhich !== chosenNow()) throw refused(SWITCHED);
     const asking = asked();
     if (asking !== null) throw refused(ownAsking(asking.browser.name));
     // the person's browser let Ovis in but has not answered yet: the command is refused, never run after its caller gave up
@@ -1348,19 +1358,26 @@ export class ServerBrowser {
     };
     const rules: ProxyRules = { ...this.options.rules, policy };
     let pipe: CdpLink, proxy: PolicyProxy | null = null;
+    // the person's browser Ovis connects to, until it is set up below
+    let attaching: { browser: OwnAttach; abort: AbortController; since: number; asking: boolean } | null = null;
+    const attached = () => { if (attaching !== null && this.attaching === attaching) this.attaching = null; };
     if (attach !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
-      const attaching = { browser: attach, abort: new AbortController(), since: Date.now(), asking: true };
-      this.attaching = attaching;
+      const connecting = { browser: attach, abort: new AbortController(), since: Date.now(), asking: true };
+      attaching = connecting;
+      this.attaching = connecting;
+      let link: ChromeSocket;
       try {
         // let in, it asks no more: one that then does not answer is a browser not answering, not the person's ask
-        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, attaching.abort.signal, () => { attaching.asking = false; });
+        link = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, connecting.abort.signal, () => { connecting.asking = false; });
       } catch (error) {
+        attached();
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
-      } finally {
-        if (this.attaching === attaching) this.attaching = null;
       }
+      // one that stops answering while it is set up below is let go of the same way: every command waiting fails
+      connecting.abort.signal.addEventListener("abort", () => link.close(), { once: true });
+      pipe = link;
     } else {
       proxy = new PolicyProxy(rules);
       const proxyPort = await proxy.start();
@@ -1413,11 +1430,13 @@ export class ServerBrowser {
         }
       }
     } catch (error) {
+      attached();
       // a browser that would not be set up goes (its proxy with it), and the profile is free once its process ended
       pipe.close();
       await pipe.exited;
       throw error;
     }
+    attached();
     this.current = running;
     return running;
   }

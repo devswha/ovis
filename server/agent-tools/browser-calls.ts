@@ -497,6 +497,7 @@ export class BrowserCalls {
     const message = error instanceof Error ? error.message : String(error);
     // the person's own browser still asks them to let Ovis in (server/browser-host/host.ts ownAsking): the asking goes on
     if (/is asking the person to allow Ovis/.test(message)) return failure("device_unavailable", message, "Tell the person to press Allow in their browser, then call again.", "browser_unreachable");
+    if (/Another browser was chosen for agents/.test(message)) return failure("device_unavailable", message, "Call again: it goes to the browser chosen now.", "browser_unreachable");
     if (/let Ovis in but has not answered yet/.test(message)) return failure("device_unavailable", message, "Call again in a moment.", "browser_unreachable");
     // the person's own browser, chosen for agents, is closed or did not let Ovis in (server/browser-host/host.ts ownUnreachable)
     if (/is not open to Ovis/.test(message)) return failure("unsupported", message, "Do not retry now: tell the person what the message says; call again once they did.", "browser_unreachable");
