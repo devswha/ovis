@@ -1296,6 +1296,27 @@ after 15 seconds without a listener. Revoking the device on the other PC still c
 The service takes a key only within ten minutes of a sign-in, so an app signed in before it
 registered a key asks once, in the sidebar, to sign in again.
 
+### The hosted app and the phone apps
+
+app.ovis.sh and the phone apps have no server of their own, so on a PC's page (`/s/<server_id>/`)
+the page itself opens the other PCs this device is paired with, each on an end-to-end encrypted
+relay session of its own, with the key this device keeps for that PC (`src/lib/relay/otherPcs.ts`).
+Each is a row of the same sidebar tree as the page's own PC, under the ID `shell-pc-<server_id>`,
+with that PC's workspaces, agents and tabs. Requests, sockets and event streams for that row go to
+that PC directly, as its own `local`; the page's PC never carries them and never sees that row. A
+PC the front page's check found off, and one whose session did not open, keeps its link to its own
+page (`/s/<server_id>/`) until a newer check answers. Its menu changes only this device's view
+(Hide): renaming or removing it belongs to that PC.
+
+What it costs a phone is kept small:
+
+- A PC's row starts folded, and only an unfolded PC (or the one whose pane is shown) has a session.
+- At most 3 other PCs are connected at once: unfolding a fourth folds the one unfolded longest ago.
+- A folded PC's session ends 2 minutes after it was folded, so a quick fold and unfold opens nothing.
+- Every other PC's session ends as soon as the page is hidden (the app in the background, the tab
+  switched away) and opens again when it shows.
+- A row's `+` on a PC with no session unfolds it and opens New workspace once it is connected.
+
 ### Adding a PC over SSH
 
 From this PC's own window, signed in to the account this PC is in, Add PC over SSH can also add
