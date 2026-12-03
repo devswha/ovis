@@ -8,6 +8,7 @@ import { imageMention } from "../../lib/compose.ts";
 import { openPage } from "../../lib/page.fixture.ts";
 import { WAITING_HINT_MS } from "../../lib/sentWaiting.ts";
 import { loadSettings, SettingsProvider, useSettings, type Settings } from "../../lib/settings.ts";
+import { storeSelection } from "../../lib/useSplitView.ts";
 
 it("keeps a fresh device on upstream's default after its first connection", async () => {
   const page = openPage();
@@ -28,11 +29,15 @@ it("keeps a fresh device on upstream's default after its first connection", asyn
   }
 });
 
-it.each(["saved settings", "only a previous connection"])("keeps typed image chips with %s in sent and waiting messages", async (previous) => {
+it.each(["saved settings", "only a previous connection", "only a pane kept by the open tab"])("keeps typed image chips with %s in sent and waiting messages", async (previous) => {
   const page = openPage();
   try {
     if (previous === "saved settings") page.window.localStorage.setItem("ovis:fork-settings", JSON.stringify({ chatMotion: false }));
-    else page.window.localStorage.setItem("ovis:pi-receipt-resume", "d8e53d4d-4819-4a3e-a049-ada6b5289c35");
+    else if (previous === "only a previous connection") page.window.localStorage.setItem("ovis:pi-receipt-resume", "d8e53d4d-4819-4a3e-a049-ada6b5289c35");
+    else {
+      storeSelection("local", "w1:p1");
+      page.window.localStorage.clear();
+    }
     const typed = "/home/me/typed.png";
     const upload = "/work/.ovis/shot-20261202-080100-0a1b2c3e.png";
     const text = `Compare ${imageMention(typed)}with ${imageMention(upload)}`;
