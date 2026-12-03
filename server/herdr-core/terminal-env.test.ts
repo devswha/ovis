@@ -1,19 +1,37 @@
 import { afterAll, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { SERVER_ENV } from "./hc-connect.ts";
 import { coreEnvFix, coreEnvironment, coreStartEnv, envAfterCommand, fixCoreEnvironment, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withTerminalCommand } from "./terminal-env.ts";
 
-it("puts the desktop app's ovis command last on its terminals' PATH, once, after the user's and the core's own folders", () => {
+it("puts the desktop app's ovis command first on its terminals' PATH, once, and names it in full in OVIS_CLI", () => {
   const list = (...folders: string[]) => folders.join(delimiter);
-  const base = { PATH: list("/usr/bin", "/bin"), OVIS_TERMINAL_COMMAND_DIR: "/app/cli" };
-  expect(withTerminalCommand({ PATH: list("/home/me/bin", "/usr/bin") }, base)).toEqual({ PATH: list("/home/me/bin", "/usr/bin", "/app/cli") });
-  expect(withTerminalCommand({}, base)).toEqual({ PATH: list("/usr/bin", "/bin", "/app/cli") });
-  expect(withTerminalCommand({ PATH: list("/app/cli", "/usr/bin") }, base)).toEqual({ PATH: list("/app/cli", "/usr/bin") });
-  // a folder only the core's PATH names comes before the app's command
-  if (delimiter === ":") expect(coreStartEnv({ PATH: "/home/me/bin:/usr/bin", OVIS_TERMINAL_COMMAND_DIR: "/app/cli" }, { PATH: "/usr/bin" })["PATH"]).toBe("/usr/bin:/home/me/bin:/app/cli");
+  const folder = join("/", "Application Support", "Ovis", "cli");
+  const OVIS_CLI = join(folder, process.platform === "win32" ? "ovis.cmd" : "ovis");
+  const base = { PATH: list("/usr/bin", "/bin"), OVIS_TERMINAL_COMMAND_DIR: folder };
+  expect(withTerminalCommand({ PATH: list("/home/me/bin", "/usr/bin") }, base)).toEqual({ PATH: list(folder, "/home/me/bin", "/usr/bin"), OVIS_CLI });
+  expect(withTerminalCommand({}, base)).toEqual({ PATH: list(folder, "/usr/bin", "/bin"), OVIS_CLI });
+  expect(withTerminalCommand({ PATH: list("/usr/bin", folder) }, base)).toEqual({ PATH: list(folder, "/usr/bin"), OVIS_CLI });
+  // the core's terminals too, also those it starts itself: OVIS_CLI is not one of the server's variables `hc connect` drops
+  if (delimiter === ":") expect(coreStartEnv({ PATH: "/home/me/bin:/usr/bin", OVIS_TERMINAL_COMMAND_DIR: folder }, { PATH: "/usr/bin" })).toMatchObject({ PATH: `${folder}:/usr/bin:/home/me/bin`, OVIS_CLI });
+  expect(SERVER_ENV.test("OVIS_CLI")).toBe(false);
   expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin" })).toEqual({ TERM: "x" });
   expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin", OVIS_TERMINAL_COMMAND_DIR: "relative/cli" })).toEqual({ TERM: "x" });
+});
+
+it.skipIf(process.platform === "win32")("names install.sh's ovis in OVIS_CLI, and puts its folder last where the PATH lacks it, but no other ovis there", () => {
+  const home = mkdtempSync(join(dir, "installed-"));
+  const bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const base = { HOME: home, PATH: "/usr/bin:/bin" };
+  writeFileSync(join(bin, "ovis"), "#!/bin/sh\n# someone's own ovis\n");
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, base)).toEqual({ PATH: "/usr/bin" });
+  writeFileSync(join(bin, "ovis"), "#!/bin/sh\n# ovis launcher, written by install.sh\n");
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, base)).toEqual({ PATH: `/usr/bin:${bin}`, OVIS_CLI: join(bin, "ovis") });
+  expect(withTerminalCommand({ PATH: `/opt/x:${bin}:/usr/bin` }, base)).toEqual({ PATH: `/opt/x:${bin}:/usr/bin`, OVIS_CLI: join(bin, "ovis") });
+  // the desktop app's own wins: its terminals belong to its server
+  expect(withTerminalCommand({ PATH: "/usr/bin" }, { ...base, OVIS_TERMINAL_COMMAND_DIR: "/app/cli" })).toEqual({ PATH: "/app/cli:/usr/bin", OVIS_CLI: "/app/cli/ovis" });
 });
 
 const dir = mkdtempSync(join(tmpdir(), "ovis-terminal-env-"));

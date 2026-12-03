@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { loginEnvProbe, loginShell } from "../shell-agent.ts";
 import type { HcConnection } from "./connection.ts";
 import { SERVER_ENV } from "./hc-connect.ts";
@@ -72,16 +72,35 @@ function homeFolder(home: string | undefined): string {
  * libraries that only ask whether the name is there (consola, colorette, kleur).
  */
 /**
- * The desktop app's own `ovis` command (OVIS_TERMINAL_COMMAND_DIR, app/electron/src/terminalCommand.ts) for its terminals,
- * so an agent typed in one reaches Ovis (`ovis browser`, `ovis agent call`) without the command being added to the
- * user's own PATH: its folder last, after every folder the login shell and the core named (applied to forCore's merge),
- * so an `ovis` of the user's still comes first.
+ * The `ovis` command that reaches this server, for an agent typed in one of its terminals (`ovis browser`, `ovis agent
+ * call`), without it being added to the user's own PATH or profile (applied to forCore's merge). OVIS_CLI names it in
+ * full: a shell profile that sets PATH afresh drops a folder given on it (seen on macOS and Linux), and the agent hints
+ * run `"${OVIS_CLI:-ovis}"`. The desktop app's own (OVIS_TERMINAL_COMMAND_DIR, app/electron/src/terminalCommand.ts) goes
+ * first on the PATH: another `ovis` there (install.sh's) runs another server, which knows none of these terminals.
+ * install.sh's (~/.local/bin/ovis, its mark on its second line) goes last, where the PATH lacks its folder, so the
+ * user's other programs there do not then come before the ones they had.
  */
 export function withTerminalCommand(terminal: Env, base: SourceEnv): Env {
-  const folder = base["OVIS_TERMINAL_COMMAND_DIR"];
-  if (!folder || !isAbsolute(folder)) return terminal;
-  const path = terminal["PATH"] ?? base["PATH"] ?? "";
-  return path.split(delimiter).includes(folder) ? terminal : { ...terminal, PATH: path === "" ? folder : `${path}${delimiter}${folder}` };
+  const command = terminalCommand(base);
+  if (command === null) return terminal;
+  const folders = (terminal["PATH"] ?? base["PATH"] ?? "").split(delimiter).filter((folder) => folder !== "");
+  const path = command.first ? [command.folder, ...folders.filter((folder) => folder !== command.folder)]
+    : folders.includes(command.folder) ? folders : [...folders, command.folder];
+  return { ...terminal, PATH: path.join(delimiter), OVIS_CLI: join(command.folder, command.name) };
+}
+
+/** install.sh's launcher's second line (LAUNCHER_MARK) */
+const INSTALLER_MARK = "# ovis launcher, written by install.sh";
+
+function terminalCommand(base: SourceEnv): { folder: string; name: string; first: boolean } | null {
+  const app = base["OVIS_TERMINAL_COMMAND_DIR"];
+  if (app && isAbsolute(app)) return { folder: app, name: process.platform === "win32" ? "ovis.cmd" : "ovis", first: true };
+  const home = base["HOME"];
+  if (!home || process.platform === "win32") return null;
+  const folder = join(home, ".local", "bin");
+  try {
+    return readFileSync(join(folder, "ovis"), "utf8").split("\n")[1] === INSTALLER_MARK ? { folder, name: "ovis", first: false } : null;
+  } catch { return null; }
 }
 
 export function forCore(terminal: Env, core: SourceEnv): Env {
