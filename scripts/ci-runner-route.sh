@@ -182,19 +182,26 @@ route_pull_request() {
     return
   fi
   read -r waited running _ _ _ _ _ _ vm_wait vm_live <<<"$counts"
-  if (( waited > vm_after || running >= vm_busy )) && [[ -z "$(vm_unready)" ]] \
-    && (( vm_wait <= vm_queue_limit )) && ! (( vm_live == 0 && vm_wait > offline_wait )); then
-    echo "Runner: self-hosted $vm_labels (the pool is busy: longest wait ${waited}s, $running running; VM runners' longest wait ${vm_wait}s, $vm_live running)" >&2
-    echo "linux=$vm_labels"
-  elif (( waited > queue_limit )); then
+  local pool
+  if (( waited > queue_limit )); then
     echo "Runner: ubuntu-24.04 (a self-hosted job has waited ${waited}s for a runner, pull request)" >&2
-    echo "linux=$hosted"
+    pool=$hosted
   elif (( running == 0 && waited > offline_wait )); then
     echo "Runner: ubuntu-24.04 (no self-hosted job is running and one has waited ${waited}s: no runner looks online, pull request)" >&2
-    echo "linux=$hosted"
+    pool=$hosted
   else
     echo "Runner: self-hosted $default_labels (longest self-hosted wait ${waited}s, $running running, pull request)" >&2
-    echo "linux=$default_labels"
+    pool=$default_labels
+  fi
+  # The VMs' kernel has no UNIX_DIAG, so `ss` there names no Unix socket's peer, which Fast checks' and Integration
+  # tests' Codex app server cases read: only the browser jobs go there (pool= keeps the others' route).
+  if (( waited > vm_after || running >= vm_busy )) && [[ -z "$(vm_unready)" ]] \
+    && (( vm_wait <= vm_queue_limit )) && ! (( vm_live == 0 && vm_wait > offline_wait )); then
+    echo "Browser regression: self-hosted $vm_labels (the pool is busy: longest wait ${waited}s, $running running; VM runners' longest wait ${vm_wait}s, $vm_live running)" >&2
+    echo "linux=$vm_labels"
+    echo "pool=$pool"
+  else
+    echo "linux=$pool"
   fi
 }
 
@@ -308,6 +315,9 @@ elif (( now - ready > 180 || ready - now > 60 )); then
 fi
 
 line=$(route_linux)
+# the Linux jobs' route for Fast checks and Integration tests when the browser jobs alone go to the VM runners
+pool_line=$(sed -n 's/^pool=//p' <<<"$line")
+line=$(head -n 1 <<<"$line")
 rust_line=$(route_rust)
 echo "$line"
 # Fast checks and Integration tests: the Linux jobs' runners, or the labels of a repository variable naming the
@@ -347,8 +357,10 @@ prefer() {
 # The cloud VM runners (label ovis-vm) keep Fast checks' own rule: CI_FAST_SELF_HOSTED_LABELS applies as it is, without
 # the queue check, so a fork's Fast checks always follow its hosted Linux jobs.
 linux=${line#linux=}
+# the browser jobs alone took the VM runners: the rest follow the pool's own route
+if [[ -n "$pool_line" ]]; then linux=$pool_line; fi
 fast_labels="${FAST_LABELS:-}"
-if [[ ("$event" == pull_request || "$event" == push) && "$linux" == *'"ovis-vm"'* && -n "${fast_labels//[[:space:]]/}" ]]; then
+if [[ ("$event" == pull_request || "$event" == push) && -z "$pool_line" && "$linux" == *'"ovis-vm"'* && -n "${fast_labels//[[:space:]]/}" ]]; then
   fast=$linux
   if chosen=$(label_list "$fast_labels"); then
     echo "Fast checks: self-hosted $chosen (from repository variable CI_FAST_SELF_HOSTED_LABELS)" >&2

@@ -610,11 +610,14 @@ share the VM, the heavy run under `nice`.
   `gh variable set CI_FAST_SELF_HOSTED_LABELS --body '["self-hosted","self-hosted-ovis"]'`. It applies only while
   the Linux jobs go to `ovis-vm` (never to a fork's run); delete it once #3808 is in to move Fast checks too.
 - Routing beside the pool: `gh variable set CI_VM_LABELS --body '["self-hosted","ovis-vm"]'` sends a same-repository
-  pull request's Linux jobs to the VMs while the shared pool is busy: one of its jobs has waited a minute, or six of
-  them run (`scripts/ci-runner-route.sh`). Only while `CI_VM_RUNNER_SEEN` is under five minutes old and no job of
-  theirs has waited two minutes (all busy) or a minute with none running (offline); otherwise the pool's own rule
-  (the pool, or GitHub-hosted once a job has waited four minutes). Forks, pushes and manual runs never go there by
-  it. `gh variable delete CI_VM_LABELS` stops it.
+  pull request's browser jobs (Browser regression's ui-regression and its five parts) to the VMs while the shared pool
+  is busy: one of its jobs has waited a minute, or six of them run (`scripts/ci-runner-route.sh`). Only while
+  `CI_VM_RUNNER_SEEN` is under five minutes old and no job of theirs has waited two minutes (all busy) or a minute with
+  none running (offline); otherwise the pool's own rule (the pool, or GitHub-hosted once a job has waited four
+  minutes). Fast checks and Integration tests keep the pool's route: the Cursor VMs' kernel is built without
+  `CONFIG_UNIX_DIAG`, so `ss` there names no Unix socket's peer, and their Codex app server cases
+  (`server/codex-processes.test.ts`, `server/tmux-terminal.contract.test.ts`) fail there (run 47041123480). Forks,
+  pushes and manual runs never go there by it. `gh variable delete CI_VM_LABELS` stops it.
 - Routing everything: `gh variable set CI_LINUX_SELF_HOSTED_LABELS --body '["self-hosted","ovis-vm"]'` moves ci.yml's Linux jobs
   of pull requests and branch pushes to them (main keeps `CI_MAIN_SELF_HOSTED_LABELS`; tag pushes, manual runs and
   relay-deploy's call to ci.yml keep `CI_SELF_HOSTED_LABELS`; pages.yml's and release-validate's calls are always hosted). With `ovis-vm` the browser scripts run as five jobs. A manual run takes

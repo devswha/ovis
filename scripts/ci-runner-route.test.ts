@@ -248,13 +248,18 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
     const vm = { VM_LABELS: JSON.stringify(vmLabels), VM_SEEN: String(now - 30), ROUTE_NOW: String(now) };
     const pr = { EVENT_NAME: "pull_request", HEAD_REPO: repo, ...vm };
 
-    it("takes a pull request's Linux jobs once six pool jobs run or one has waited a minute", () => {
+    it("takes a pull request's browser jobs once six pool jobs run or one has waited a minute, and leaves the rest on the pool's route", () => {
       for (const state of [{ in_progress: { 1: running(6) } }, { in_progress: { 1: running(1) }, queued: { 2: waiting(1, 90) } }]) {
         const result = route({ ...pr, FAKE_GH: actions(state) });
         expect(result.stderr).toContain("the pool is busy");
         const { linux, fast, integration } = allOutputs({ ...pr, FAKE_GH: actions(state) });
-        expect([linux, fast, integration]).toEqual([vmLabels, vmLabels, vmLabels]);
+        expect([linux, fast, integration]).toEqual([vmLabels, ovis, ovis]);
       }
+      const long = allOutputs({ ...pr, FAKE_GH: actions({ in_progress: { 1: running(6) }, queued: { 2: waiting(1, 300) } }) });
+      expect([long.linux, long.fast, long.integration]).toEqual([vmLabels, "ubuntu-24.04", "ubuntu-24.04"]);
+      const p620 = '["self-hosted","self-hosted-ovis-p620"]';
+      const preferred = allOutputs({ ...pr, FAST_LABELS: p620, INTEGRATION_LABELS: p620, FAKE_GH: actions({ in_progress: { 1: running(6) } }) });
+      expect([preferred.linux, preferred.fast, preferred.integration]).toEqual([vmLabels, JSON.parse(p620), JSON.parse(p620)]);
     });
 
     it("leaves a quiet pool's run on the pool", () => {
