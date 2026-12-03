@@ -2827,9 +2827,11 @@ describe("another machine of the core, as its own PC (#2497)", () => {
   });
 
   it("tells no process of that machine, and opens no checkout here", async () => {
-    const { socket } = await setup(listed(), {}, undefined, "lab");
+    const { socket, cores } = await setup(listed(), {}, undefined, "lab");
     expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
+    expect(cores).toEqual([]);
     expect((await ping(socket)).layout?.worktrees).toBe(false);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.get")).toEqual([]);
     const refused = await worktreeList("lab-s1", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
     expect(refused).toBe("unsupported");
   });
@@ -2917,5 +2919,20 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       { event: "layout.updated", data: { type: "layout_updated" } },
       { event: "pane.created", data: { type: "pane_created", pane_id: "t4" } },
     ]);
+  });
+
+  it("coalesces machine.list checks and reuses recent snapshot metadata for remote pane.read", async () => {
+    const { socket, cores } = await setup(listed(), {
+      "terminal.read": () => ({ text: "ok", complete: true }),
+    }, undefined, "lab");
+    await sessionSnapshot(socket);
+    await paneRead({ paneId: "t1", source: "detection", format: "text" }, socket);
+    await paneRead({ paneId: "t2", source: "detection", format: "text" }, socket);
+    const counts = new Map<string, number>();
+    for (const call of cores[0]!.calls) counts.set(call.method, (counts.get(call.method) ?? 0) + 1);
+    expect(counts.get("machine.list")).toBe(1);
+    expect(counts.get("terminal.list")).toBe(1);
+    expect(counts.get("doc.get")).toBe(2);
+    expect(counts.get("terminal.read")).toBe(2);
   });
 });

@@ -1460,3 +1460,35 @@ describe("a Windows startup retried after a scheduler failure", () => {
     }
   });
 });
+
+describe("remote refresh coalescing", () => {
+  it("schedules a single delayed follow-up instead of tight-looping GET /api/session when snapshotRevision bumps in flight", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "herdr-refresh-coalesce-"));
+    const manager = new MachineManager(dir, { seed() {} } as unknown as PushService, new CompletionTracker(null), async () => { throw new Error("offline"); });
+    const runtime = manager["runtime"]({ id: "hc-lab", name: "lab", kind: "hc", enabled: true, state: "connected", snapshot: null, error: null });
+    runtime.hc = { id: "lab", name: "lab" };
+    runtime.endpoint = { url: "http://127.0.0.1:18999", token: "fixture" };
+    const snap = { version: "0.1.21", protocol: 22, workspaces: [], tabs: [], panes: [], layouts: [], agents: [], focused_workspace_id: null, focused_tab_id: null, focused_pane_id: null };
+    let sessionFetches = 0;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/health")) return new Response(JSON.stringify({ herdr: { version: "0.1.21", protocol: 22 } }), { status: 200 });
+      if (url.endsWith("/api/session")) {
+        sessionFetches += 1;
+        runtime.snapshotRevision += 1;
+        return new Response(JSON.stringify({ snapshot: snap }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+    try {
+      await manager["refresh"](runtime);
+      expect(sessionFetches).toBe(2);
+      expect(runtime.refreshTimer).toBeDefined();
+    } finally {
+      globalThis.fetch = realFetch;
+      manager.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

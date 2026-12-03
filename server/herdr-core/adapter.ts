@@ -495,6 +495,10 @@ export const DRAFT_HOLD_MS = 10_000;
 
 /** How long git's facts for a pane's folder are kept: a snapshot is read on every change in the core. */
 const CHECKOUT_FACTS_MS = 5_000;
+/** Longer TTL on remote cores where each checkout check runs git over SSH (`machine.exec`). */
+const REMOTE_CHECKOUT_FACTS_MS = 30_000;
+/** How long a snapshot's pane metadata may satisfy `pane.read` on a remote core without re-running `terminal.list`. */
+const REMOTE_PANE_READ_SNAPSHOT_MS = 5_000;
 /** How long a snapshot waits on git for one folder's facts before drawing it without them. */
 const CHECKOUT_FACTS_WAIT_MS = 2_000;
 
@@ -544,10 +548,11 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
   type GitAnswer = { facts: WorkspaceWorktreeInfo; gitId: string | null } | null;
   type GitEntry = { until: number; answer: GitAnswer; asking: Promise<GitAnswer> | null; first: Promise<GitAnswer> | null; waitedOut: boolean; used: number };
   const checkoutFacts = new Map<string, GitEntry>();
+  const checkoutFactsMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_MS : CHECKOUT_FACTS_MS;
   const askGit = (folder: string, entry: GitEntry): Promise<GitAnswer> => {
     entry.asking = repositoryOf(folder, gitReads).then((repository) => ({ facts: factsOf(repository, repository.checkout), gitId: options.otherMachine ? null : gitDirIdentity(repository.git_dir) }), () => null).then((answer) => {
       const changed = entry.waitedOut ? answer !== null : entry.until !== 0 && JSON.stringify(answer) !== JSON.stringify(entry.answer);
-      Object.assign(entry, { until: Date.now() + CHECKOUT_FACTS_MS, answer, asking: null, waitedOut: false });
+      Object.assign(entry, { until: Date.now() + checkoutFactsMs, answer, asking: null, waitedOut: false });
       if (changed) layoutChanged();
       return answer;
     });
@@ -581,61 +586,70 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
    * herdr's snapshot of the core, whether Ovis keeps its layout (ownsLayout), from one read of the
    * app's document, and the git folder identity behind each workspace's facts that git gave.
    */
-  const read = async (): Promise<{ shown: SessionSnapshot; own: boolean; gitIds: Map<string, string | null>; started: Map<string, string> }> => {
-    const began = Date.now();
-    const { shown, own, terminals: listed } = await readCore(hc, {
-      firstTurn, sessionOf, host: coreHost(options.otherMachine, platform),
-      shown: (terminals) => {
-        forgetTurns(new Set(terminals.map((terminal) => terminal.address)));
-        return terminals.map(terminal => {
-          const child = acpChildOf(terminal, options.acp);
-          if (!child) return terminal;
-          const name = terminal.name && terminal.name !== terminal.address ? terminal.name : AGENT_CATALOG.find(entry => entry.id === child.harness)?.name ?? child.harness;
-          return { ...terminal, name, acp: { agent: child.client.agentGone ? null : child.harness, status: child.client.status, plan: child.client.history.plan, ...(child.client.holdGeneration === null ? {} : { hold: { child_id: child.id, generation: child.client.holdGeneration } }) } };
-        });
-      },
-    });
-    const gitIds = new Map<string, string | null>();
-    const started = new Map(listed.map((terminal) => [terminal.address, terminal.cwd]));
-    const homes = new Map<string, string>();
-    homesOf.set(shown, homes);
-    // herdr reports every workspace's checkout from git; hc has none, so a workspace no label claims (one
-    // the app arranges, or a checkout Ovis did not open) gets git's facts for the folder its first
-    // terminal started in: as herdr's stays with a workspace, a shell there going elsewhere (a `cd`, an
-    // agent changing folder) does not move the row, before or after a restart of Ovis. Clients draw and
-    // act on these as on herdr's: removing a checkout asks git again first. No label is written.
-    // Another machine's folders are not on this disk: git runs there for them (gitOnMachine), and only draws:
-    // its worktree.* calls are refused here.
-    const asked = new Map<SessionSnapshot["workspaces"][number], string>();
-    for (const workspace of shown.workspaces) {
-      if (workspace.worktree || workspace.workspace_id === OTHER_WORKSPACE_ID) continue;
-      const folders = shown.panes.filter((pane) => pane.workspace_id === workspace.workspace_id).map((pane) => started.get(pane.pane_id));
-      const kept = pinned.get(workspace.workspace_id)?.folder;
-      const folder = kept !== undefined && folders.includes(kept) ? kept : folders[0];
-      if (!folder) continue;
-      asked.set(workspace, folder);
-      homes.set(workspace.workspace_id, folder);
-    }
-    // an older read finishing late does not forget what a newer one asked
-    const folders = new Set(asked.values());
-    for (const [folder, entry] of checkoutFacts) if (!folders.has(folder) && !entry.asking && entry.used < began) checkoutFacts.delete(folder);
-    const ids = new Set(shown.workspaces.map((workspace) => workspace.workspace_id));
-    for (const [id, pin] of pinned) if (!ids.has(id) && pin.at < began) pinned.delete(id);
-    await Promise.all([...asked].map(async ([workspace, folder]) => {
-      const answer = await answerFor(folder);
-      if (!answer) return;
-      let pin = pinned.get(workspace.workspace_id);
-      // the folder drawn is kept from the first draw; a pin a newer read took stands over this older one
-      if (!pin || (pin.folder !== folder && pin.at < began)) pinned.set(workspace.workspace_id, pin = { folder, gitId: null, at: Date.now() });
-      // its identity only from an answer git gave since: a cached one may be of a checkout no longer there
-      if (pin.folder === folder && pin.gitId === null && (checkoutFacts.get(folder)?.until ?? 0) > Date.now()) pin.gitId = answer.gitId;
-      const gitId = pin.folder === folder ? pin.gitId ?? answer.gitId : answer.gitId;
-      gitIds.set(workspace.workspace_id, gitId);
-      // the row carries the identity it is drawn with, which a delete it confirms sends back (#4211)
-      const drawn: HerdrWorkspaceWorktree = { ...answer.facts, ...(gitId ? { git_id: gitId } : {}) };
-      workspace.worktree = drawn;
-    }));
-    return { shown, own, gitIds, started };
+  type ReadResult = { shown: SessionSnapshot; own: boolean; gitIds: Map<string, string | null>; started: Map<string, string> };
+  let inFlightRead: Promise<ReadResult> | null = null;
+  let lastSnapshot: { at: number; panes: Map<string, PaneInfo> } | null = null;
+  const read = (): Promise<ReadResult> => {
+    if (inFlightRead !== null) return inFlightRead;
+    const running = (async (): Promise<ReadResult> => {
+      const began = Date.now();
+      const { shown, own, terminals: listed } = await readCore(hc, {
+        firstTurn, sessionOf, host: coreHost(options.otherMachine, platform),
+        shown: (terminals) => {
+          forgetTurns(new Set(terminals.map((terminal) => terminal.address)));
+          return terminals.map(terminal => {
+            const child = acpChildOf(terminal, options.acp);
+            if (!child) return terminal;
+            const name = terminal.name && terminal.name !== terminal.address ? terminal.name : AGENT_CATALOG.find(entry => entry.id === child.harness)?.name ?? child.harness;
+            return { ...terminal, name, acp: { agent: child.client.agentGone ? null : child.harness, status: child.client.status, plan: child.client.history.plan, ...(child.client.holdGeneration === null ? {} : { hold: { child_id: child.id, generation: child.client.holdGeneration } }) } };
+          });
+        },
+      });
+      const gitIds = new Map<string, string | null>();
+      const started = new Map(listed.map((terminal) => [terminal.address, terminal.cwd]));
+      const homes = new Map<string, string>();
+      homesOf.set(shown, homes);
+      // herdr reports every workspace's checkout from git; hc has none, so a workspace no label claims (one
+      // the app arranges, or a checkout Ovis did not open) gets git's facts for the folder its first
+      // terminal started in: as herdr's stays with a workspace, a shell there going elsewhere (a `cd`, an
+      // agent changing folder) does not move the row, before or after a restart of Ovis. Clients draw and
+      // act on these as on herdr's: removing a checkout asks git again first. No label is written.
+      // Another machine's folders are not on this disk: git runs there for them (gitOnMachine), and only draws:
+      // its worktree.* calls are refused here.
+      const asked = new Map<SessionSnapshot["workspaces"][number], string>();
+      for (const workspace of shown.workspaces) {
+        if (workspace.worktree || workspace.workspace_id === OTHER_WORKSPACE_ID) continue;
+        const folders = shown.panes.filter((pane) => pane.workspace_id === workspace.workspace_id).map((pane) => started.get(pane.pane_id));
+        const kept = pinned.get(workspace.workspace_id)?.folder;
+        const folder = kept !== undefined && folders.includes(kept) ? kept : folders[0];
+        if (!folder) continue;
+        asked.set(workspace, folder);
+        homes.set(workspace.workspace_id, folder);
+      }
+      // an older read finishing late does not forget what a newer one asked
+      const folders = new Set(asked.values());
+      for (const [folder, entry] of checkoutFacts) if (!folders.has(folder) && !entry.asking && entry.used < began) checkoutFacts.delete(folder);
+      const ids = new Set(shown.workspaces.map((workspace) => workspace.workspace_id));
+      for (const [id, pin] of pinned) if (!ids.has(id) && pin.at < began) pinned.delete(id);
+      await Promise.all([...asked].map(async ([workspace, folder]) => {
+        const answer = await answerFor(folder);
+        if (!answer) return;
+        let pin = pinned.get(workspace.workspace_id);
+        // the folder drawn is kept from the first draw; a pin a newer read took stands over this older one
+        if (!pin || (pin.folder !== folder && pin.at < began)) pinned.set(workspace.workspace_id, pin = { folder, gitId: null, at: Date.now() });
+        // its identity only from an answer git gave since: a cached one may be of a checkout no longer there
+        if (pin.folder === folder && pin.gitId === null && (checkoutFacts.get(folder)?.until ?? 0) > Date.now()) pin.gitId = answer.gitId;
+        const gitId = pin.folder === folder ? pin.gitId ?? answer.gitId : answer.gitId;
+        gitIds.set(workspace.workspace_id, gitId);
+        // the row carries the identity it is drawn with, which a delete it confirms sends back (#4211)
+        const drawn: HerdrWorkspaceWorktree = { ...answer.facts, ...(gitId ? { git_id: gitId } : {}) };
+        workspace.worktree = drawn;
+      }));
+      lastSnapshot = { at: Date.now(), panes: new Map(shown.panes.map((pane) => [pane.pane_id, pane])) };
+      return { shown, own, gitIds, started };
+    })();
+    inFlightRead = running;
+    return running.finally(() => { if (inFlightRead === running) inFlightRead = null; });
   };
   const snapshot = async (): Promise<SessionSnapshot> => (await read()).shown;
   /** The read, for a call that changes the layout Ovis keeps in labels: refused where the Herdr app arranges this core. */
@@ -665,6 +679,13 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
     const found = (await snapshot()).panes.find((pane) => pane.pane_id === paneId);
     if (!found) throw new AdapterError(missing, `pane ${paneId} not found`);
     return found;
+  };
+  const readPanePlace = async (paneId: string): Promise<PaneInfo> => {
+    if (options.otherMachine && lastSnapshot && Date.now() - lastSnapshot.at < REMOTE_PANE_READ_SNAPSHOT_MS) {
+      const cached = lastSnapshot.panes.get(paneId);
+      if (cached) return cached;
+    }
+    return paneOf(paneId);
   };
 
   /**
@@ -869,16 +890,17 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
       return { type: "agent_info", agent: agentInfoOf(pane) };
     },
     async "pane.process_info"(params) {
-      const found = await terminal(paneIdOf(params));
-      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it
-      if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: found.address, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
+      const paneId = paneIdOf(params);
+      // another machine's pids name nothing here: a reader must not take one of this PC's processes for it, nor fetch terminal.get over SSH only to discard it
+      if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: paneId, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
+      const found = await terminal(paneId);
       // a template's program runs below the shell hc names in front: read the rest of that job (#4052)
       const job = runsCommandString(found.foreground) ? await jobProcessesBelow(found.foreground.pid) : null;
       return { type: "pane_process_info", process_info: processInfoOf(found, job) };
     },
     async "pane.read"(params) {
       const paneId = paneIdOf(params);
-      const pane = await paneOf(paneId);
+      const pane = await readPanePlace(paneId);
       const source = typeof params["source"] === "string" ? params["source"] : "visible";
       const format = typeof params["format"] === "string" ? params["format"] : "text";
       const recent = source === "recent" || source === "recent_unwrapped";
