@@ -37,23 +37,52 @@ function ownBytes(block: Block): number | null {
   if (a !== undefined && (!isRecord(a) || !strings(a, ["last_modified"])
     || a.audience !== undefined && (!Array.isArray(a.audience) || !a.audience.every(role => role === "user" || role === "assistant"))
     || a.priority !== undefined && (typeof a.priority !== "number" || !Number.isFinite(a.priority) || a.priority < 0 || a.priority > 1))) return null;
+  let binary: Record<string, unknown> | undefined, field: string | undefined, decoded = 0;
   switch (block.type) {
-    case "text": return typeof block.text === "string" ? bytesOf(block.text) : null;
+    case "text":
+      if (typeof block.text !== "string") return null;
+      break;
     case "resource_link": {
       if (!nonempty(block.uri) || !nonempty(block.name) || !strings(block, ["mime_type", "title", "description"])
         || block.size !== undefined && (typeof block.size !== "number" || !Number.isSafeInteger(block.size) || block.size < 0)) return null;
-      return bytesOf(block.uri) + bytesOf(block.name) + bytesOf(`${block.title ?? ""}${block.description ?? ""}${block.mime_type ?? ""}`);
+      break;
     }
-    case "image": return nonempty(block.mime_type) && strings(block, ["uri"]) ? media(block.data) : null;
-    case "audio": return nonempty(block.mime_type) ? media(block.data) : null;
+    case "image":
+    case "audio": {
+      if (!nonempty(block.mime_type) || block.type === "image" && !strings(block, ["uri"])) return null;
+      const size = media(block.data);
+      if (size === null) return null;
+      binary = block; field = "data"; decoded = size;
+      break;
+    }
     case "resource": {
       const resource = block.resource;
       if (!isRecord(resource) || !nonempty(resource.uri) || !strings(resource, ["mime_type"])
         || (resource.text === undefined) === (resource.blob === undefined)) return null;
-      return resource.text === undefined ? base64Bytes(resource.blob) : typeof resource.text === "string" ? bytesOf(resource.text) : null;
+      if (resource.text !== undefined) {
+        if (typeof resource.text !== "string") return null;
+      } else {
+        const size = base64Bytes(resource.blob);
+        if (size === null) return null;
+        binary = resource; field = "blob"; decoded = size;
+      }
+      break;
     }
-    default: return bytesOf(JSON.stringify(block));
+    default: {
+      const { _meta, ...rest } = block;
+      return bytesOf(JSON.stringify(rest));
+    }
   }
+  // Count the strings ACP receives, replacing only the binary field with its decoded byte count.
+  const objects: (Record<string, unknown> | unknown[])[] = [block];
+  for (let object = objects.pop(); object; object = objects.pop()) {
+    for (const [key, value] of Object.entries(object)) {
+      if (object === block && (key === "type" || key === "_meta") || object === binary && key === field) continue;
+      if (typeof value === "string") decoded += bytesOf(value);
+      else if (isRecord(value) || Array.isArray(value)) objects.push(value);
+    }
+  }
+  return decoded;
 }
 
 export const messageTooLarge = (bytes: number, limit = MAX_MESSAGE_BYTES, block?: { index: number; type: string }) =>

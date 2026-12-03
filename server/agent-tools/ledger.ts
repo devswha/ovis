@@ -67,6 +67,8 @@ export interface ToolChild {
   name?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
   turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn; task?: string; result?: TurnResult;
+    /** Hash of a keyed ACP prompt, kept before sending so retries can check the payload after restart. */
+    prompt_hash?: string;
     /** a thread with a json_schema: what the turn's answer gave, worked out once (json-schema.ts structuredAnswer) */
     structured?: { output: unknown } | { error: string } }[];
   /** messages sent while a turn ran (FAP follow_up), sent in order as turns end (send-queue.ts); `queue_seq` numbers them */
@@ -134,7 +136,7 @@ function isChild(row: unknown): row is ToolChild {
       && ["cwd","model","preset","reasoning","specHash"].every(k => typeof (row.native as Record<string, unknown>)[k] === "string")
       && (row.native.session === undefined || isRecord(row.native.session) && typeof row.native.session.id === "string" && (row.native.session.file === undefined || typeof row.native.session.file === "string")))
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
-      && (t.term === undefined || isTermTurn(t.term)))
+      && (t.term === undefined || isTermTurn(t.term)) && (t.prompt_hash === undefined || typeof t.prompt_hash === "string"))
     && (row.cwd === undefined || typeof row.cwd === "string") && (row.resumedSession === undefined || typeof row.resumedSession === "string" && SESSION_ID.test(row.resumedSession))
     && (row.name === undefined || typeof row.name === "string") && isQueuePart(row) && (row.schema === undefined || isRecord(row.schema)) && isLaunch(row) && isLeadPart(row);
 }

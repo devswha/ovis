@@ -522,8 +522,7 @@ export class AgentToolHub {
         return refuse("unsupported", "A resume opens in a local terminal in its ordinary mode, without a launch environment.");
       }
       if (!call.legacy && args.on !== undefined && args.on !== "local") {
-        const unsupported = content?.unsupported(kind, []);
-        if (unsupported) return contentRefusal(unsupported);
+        if (content) return refuse("unsupported", "A start on another PC must show its first message as prompt on the approval card.");
         return this.openOn(run, args, allowed, deny, signal, began);
       }
       if ((args.mode === "write" || args.permission_preset !== undefined && args.permission_preset !== "read-only") && acpSpec(kind, this.options.specsDir)) {
@@ -659,9 +658,11 @@ export class AgentToolHub {
         // an attached agent whose spec changed takes nothing more, queued or not
         const changed = driver === this.fap ? this.fap.specChanged(row) : null;
         if (changed) return changed;
-        const retry = keySent(row, key) && !row.queue?.some(entry => entry.key === key);
+        const queuedKey = key !== null && row.queue?.some(entry => entry.key === key);
+        if (content && queuedKey) return refuse("bad_request", "This key was used for another task.");
+        const retry = keySent(row, key) && !queuedKey;
         const cannotQueue = () => refuse("unsupported", "This message's blocks cannot be queued. Wait for the current turn and send the same blocks again.", "content_queue_unsupported");
-        if (content && follows && !retry && (pending(row).length > 0 || key !== null && row.queue?.some(entry => entry.key === key))) return cannotQueue();
+        if (content && follows && !retry && pending(row).length > 0) return cannotQueue();
         const queued = follows && !retry ? queueAhead(row, task, key, this.now(), run.id) : null;
         if (queued) { this.ledger.save(); return queued; }
         if (args.delivery === undefined && !retry && pending(row).length > 0) return refuse("busy", "Messages queued before this one go first.");

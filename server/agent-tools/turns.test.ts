@@ -61,6 +61,9 @@ it("keeps ACP prompt capabilities from replay and sends converted blocks in the 
     const args = { content, key: "one" };
     expect(await turns.send(child, row, args)).toMatchObject({ kind: "accepted", duplicate: false });
     expect(await turns.send(child, row, args)).toMatchObject({ kind: "accepted", duplicate: true });
+    const reused = { kind: "refusal", error: { code: "bad_request", message: "This key was used for another task." } };
+    expect(await turns.send(child, row, { ...args, content: ContentMessage.parse([{ type: "text", text: "different" }]) })).toMatchObject(reused);
+    expect(await turns.send(child, row, { key: args.key, task: content.text })).toMatchObject(reused);
     expect(wire).toEqual([{ jsonrpc: "2.0", id: 1, method: "_keeper/tool_prompt", expectedMode: "default", params: { sessionId: "session", prompt: [
       { type: "text", text: "Look", annotations: { audience: ["assistant"], lastModified: "2026-01-01" }, _meta: { mime_type: "unchanged" } },
       { type: "resource_link", name: "a", uri: "file:///a", mimeType: "text/plain" },
@@ -218,6 +221,7 @@ describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keeper
     const session = await start();
     const first = await call("send", { session, task: "echo A", key: "one" });
     expect(await call("send", { session, task: "echo A", key: "one" })).toMatchObject({ duplicate: true, turn_id: first.turn_id });
+    expect(await call("send", { session, task: "echo B", key: "one" })).toMatchObject({ error: { code: "bad_request", message: "This key was used for another task." } });
     await call("wait", { session });
     expect(await call("send", { session, task: "echo B", key: "two" })).toMatchObject({ duplicate: false });
     await call("wait", { session });

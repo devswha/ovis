@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AcpChild, AcpChildren } from "../acp/children.ts";
 import { KeeperRequestError, type KeeperClient } from "../acp/client.ts";
 import { NO_MODES, allowsDelegatedMode, childTier } from "./harnesses.ts";
@@ -91,9 +92,15 @@ export class ChildTurns {
     const accepted = (n: number, duplicate: boolean, receipt?: object) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
     if (row.held || child.client.terminalReady) return refuse("taken_over", "A person holds this child.");
     if (child.client.pending().length) return refuse("waiting_human", "A person must answer the child's card.");
-    const duplicate = key && row.turns.find(t => t.key === key);
-    if (duplicate) return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.") : accepted(duplicate.n, true);
     const content = contentOf(args);
+    const task = String(args.task);
+    const hash = key === null ? undefined : createHash("sha256").update(JSON.stringify(content?.blocks ?? task)).digest("hex");
+    const duplicate = key && row.turns.find(t => t.key === key);
+    if (duplicate) {
+      if (duplicate.prompt_hash === undefined) return refuse("unavailable", "The original prompt was not recorded for comparison. Check the thread before sending again.");
+      if (duplicate.prompt_hash !== hash) return refuse("bad_request", "This key was used for another task.");
+      return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.") : accepted(duplicate.n, true);
+    }
     const unsupported = content?.unsupported(row.harness, child.client.promptContent);
     if (unsupported) return contentRefusal(unsupported);
     if (this.now() - row.created >= HARNESS_LIMITS.child_minutes * 60_000) {
@@ -102,10 +109,10 @@ export class ChildTurns {
     }
     if (child.client.status !== "idle" && child.client.status !== "done") return refuse("busy", "This child is not ready for a new prompt.");
     const n = (row.turns.at(-1)?.n ?? 0) + 1;
-    const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null };
+    const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, ...(hash && { prompt_hash: hash }) };
     row.turns.push(turn);
     this.ledger.save();
-    const prompt = content ? [...content.acp(), ...(row.schema ? [{ type: "text", text: schemaPrompt("", row.schema).trimStart() }] : [])] : String(args.task);
+    const prompt = content ? [...content.acp(), ...(row.schema ? [{ type: "text", text: schemaPrompt("", row.schema).trimStart() }] : [])] : task;
     try { await child.client.submit(prompt, expectedMode); }
     catch (error) {
       if (error instanceof KeeperRequestError && [-32004,-32002,-32005].includes(error.code)) {
