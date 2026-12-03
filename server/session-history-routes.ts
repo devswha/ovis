@@ -43,7 +43,7 @@ interface StoreOptions {
   table?: () => Promise<ProcessRow[]>;
   tabs?: { create: typeof tabCreate; start: typeof agentLaunch; close: typeof tabClose };
   launchCheckMs?: number;
-  agentResume?: { active(session: string): Promise<boolean>; take(session: string): void };
+  agentResume?: { active(harness: string, session: string): Promise<boolean>; take(harness: string, session: string): void };
 }
 
 const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -272,25 +272,27 @@ async function resumeIn(
   if (!listSessions("claude", cwd, inStore(options.stores, store.dir)).some((row) => row.id === sessionId && row.resume !== null)) {
     return refuse(404, "session_not_found", "no such session in this folder's store");
   }
-  if (await options.agentResume?.active(sessionId)) return refuse(409, "session_in_use", "an agent's child is running this session");
+  if (await options.agentResume?.active("claude", sessionId)) return refuse(409, "session_in_use", "an agent's child is running this session");
   for (const pane of snapshot.panes) {
     if (pane.pane_id.includes("/") || resumeSessionId("claude", pane.agent_session) !== sessionId) continue;
     const showing = pane.pane_id === paneId ? found : await paneStore(pane.pane_id, options, { reportedClaude: pane.agent === "claude" });
     if (showing?.store.place === store.place) {
-      options.agentResume?.take(sessionId);
+      options.agentResume?.take("claude", sessionId);
       return jsonResponse({ action: "opened", workspace_id: pane.workspace_id, pane_id: pane.pane_id } satisfies SessionResumeResponse);
     }
   }
   if (found.wrapped) return refuse(409, "launch_wrapped", "a new tab cannot resume this Claude session through its wrapper");
   if (store.env === null && !await launchKeepsAbsence(options)) return refuse(409, "launch_unsupported", "a new tab here would not start Claude in the same store");
-  const tabs = options.tabs ?? { create: tabCreate, start: agentLaunch, close: tabClose };
+  const tabs = options.tabs ?? { create: tabCreate, close: tabClose };
   if (run.late) return timedOut();
   try {
-    options.agentResume?.take(sessionId);
+    options.agentResume?.take("claude", sessionId);
     const created = await tabs.create({ workspaceId, cwd, ...(store.env === null ? {} : { env: store.env }) });
     const abandon = async () => { await tabs.close(created.tab.tab_id); return timedOut(); };
     if (run.late) return await abandon();
-    const launched = await tabs.start(created.root_pane.pane_id, { kind: "claude", args: ["--resume", sessionId] });
+    const agent = { kind: "claude", args: ["--resume", sessionId] };
+    const launched = await (options.tabs ? options.tabs.start(created.root_pane.pane_id, agent)
+      : agentLaunch(created.root_pane.pane_id, agent, undefined, undefined, { resumeLock: lock }));
     if (run.late) return await abandon();
     if (launched.agent_started) {
       const landed = await startedStore(created.root_pane.pane_id, store.dir, options, () => run.late);
