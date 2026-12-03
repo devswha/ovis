@@ -82,8 +82,13 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
           if (mine !== reads) return;
           if (view?.kind !== "signed-in" || view.pcs === null || signedIn === undefined) { accountRows = []; byAccount = new Map(); return; }
           const devices = await indexedDeviceStore.list();
-          // a newer read began, or the account changed (a sign-out, another account), while the pairings were read: its word stands
-          if (mine !== reads || account.state !== view) return;
+          // a newer read began while the pairings were read: its word stands
+          if (mine !== reads) return;
+          // the sign-in changed meanwhile (a sign-out, another account): nothing of the account read before stays listed
+          if (account.state !== view) {
+            if (account.signedInAs?.account !== signedIn.account) { accountRows = []; byAccount = new Map(); }
+            return;
+          }
           const saved = new Set(devices.filter((device) => device.device_id !== null).map((device) => device.server_id));
           byAccount = new Map(key === null ? [] : accountOpenablePcs(view.pcs, { account: signedIn.account, devices, now: Date.now() }).map((target) => [target.server_id, { target, account: signedIn.account }]));
           // a PC of the account that finished joining it, with a key and relay its id vouches for; a pairing here lists it already

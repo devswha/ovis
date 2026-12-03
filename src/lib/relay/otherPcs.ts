@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { HerdrIdentity, Machine, MachineEvent } from "../../../shared/machines.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../account/myPcs.ts";
+import { ACCOUNT_SESSION_EVENT } from "../account/store.ts";
 import { machineWithPaneStatus } from "../snapshot.ts";
 import { CarrierDownError, type EventSourceLike, type Transport, type WebSocketLike } from "../transport.ts";
 
@@ -131,6 +132,7 @@ export class OtherPcs {
   private readonly messageListeners = new Set<MachineMessageListener>();
   private shown: readonly Machine[] = [];
   private accountShown: readonly AccountOtherPc[] = [];
+  private disposed = false;
   private readonly stopVisibility: () => void;
 
   constructor(private readonly deps: OtherPcsDeps) {
@@ -164,6 +166,8 @@ export class OtherPcs {
     const account = this.deps.account;
     if (account === undefined) return Promise.resolve();
     return account.read().then(() => {
+      // a read that ends after the list was disposed opens nothing again
+      if (this.disposed) return;
       const rows = account.rows();
       // a newer read of the account is the newer look an account PC that failed to open gets (it has no check of its own)
       let retried = false;
@@ -231,6 +235,7 @@ export class OtherPcs {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopVisibility();
     for (const id of [...this.connections.keys()]) this.close(id);
     for (const retry of this.retries.values()) retry.cancel?.();
@@ -434,7 +439,7 @@ const NO_ACCOUNT_PCS: readonly AccountOtherPc[] = [];
 /**
  * The account's PCs with no pairing on this device (OtherPcs.accountPcs): read as the page opens, the list folded away
  * too (the PC whose pane is shown may be one of them), then again each time the list comes into sight and when the
- * account's PCs change.
+ * account's PCs or the sign-in change.
  */
 export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readonly AccountOtherPc[] {
   const rows = useSyncExternalStore(pcs?.subscribe ?? noSubscription, pcs?.accountPcs ?? (() => NO_ACCOUNT_PCS));
@@ -447,8 +452,13 @@ export function useAccountOtherPcs(pcs: OtherPcs | null, shown: boolean): readon
   useEffect(() => {
     if (pcs === null) return;
     const changed = (): void => { void pcs.readAccount(); };
+    // the account's PCs changed, or the sign-in did (a sign-out, another account): read again
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
-    return () => window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
+    window.addEventListener(ACCOUNT_SESSION_EVENT, changed);
+    return () => {
+      window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
+      window.removeEventListener(ACCOUNT_SESSION_EVENT, changed);
+    };
   }, [pcs]);
   return rows;
 }

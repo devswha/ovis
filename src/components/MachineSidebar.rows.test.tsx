@@ -9,6 +9,7 @@ import { SettingsProvider, SIDEBAR_FILTER_STORAGE_KEY } from "../lib/settings.ts
 import { useRosterState } from "../lib/useMachineRoster.ts";
 import { installOtherPcs, OtherPcs, useAccountOtherPcs, type OtherPcEvents } from "../lib/relay/otherPcs.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT } from "../lib/account/myPcs.ts";
+import { ACCOUNT_SESSION_EVENT } from "../lib/account/store.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 
 const actions = new Proxy({}, { get: () => () => {} }) as AppActions;
@@ -230,7 +231,7 @@ it("lists the account's PCs this device has no pairing for on a PC's page of the
   }
 });
 
-it("reads the account's PCs once as a PC's page opens with its list folded away, again when the list shows, and when the account's PCs change", async () => {
+it("reads the account's PCs once as a PC's page opens with its list folded away, again when the list shows, and when the account's PCs or the sign-in change", async () => {
   let reads = 0;
   const others = new OtherPcs({
     open: async () => { throw new Error("not in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
@@ -246,6 +247,9 @@ it("reads the account's PCs once as a PC's page opens with its list folded away,
   expect(reads).toBe(2);
   await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
   expect(reads).toBe(3);
+  // a sign-out or another account read again, so nothing of the account before stays listed
+  await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); });
+  expect(reads).toBe(4);
 });
 
 it("folds an unreachable group and an off link together at the end of the PC list", async () => {

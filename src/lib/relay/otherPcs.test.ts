@@ -367,3 +367,22 @@ it("offers an account PC that failed to open again after the next read of the ac
   expect(row(h, "a")).toBeDefined();
   expect(h.opened).toEqual(["a", "a", "a", "a"]);
 });
+
+it("opens nothing again for a read of the account that ends after the list was disposed", async () => {
+  const h = harness({ rows: () => [{ server_id: "a", name: "PC a", relay: "wss://relay.ovis.sh", open: true, off: false }], read: async () => {} });
+  h.refuse.add("a");
+  h.list.setCandidates([pc("a")]);
+  h.list.setFolded(otherPcId("a"), false);
+  await h.settle();
+  h.runTimers();
+  await h.settle();
+  h.runTimers();
+  await h.settle();
+  expect(h.opened).toEqual(["a", "a", "a"]);
+  h.refuse.delete("a");
+  const read = h.list.readAccount();
+  h.list.dispose();
+  await read;
+  await h.settle();
+  expect(h.opened).toEqual(["a", "a", "a"]);
+});
