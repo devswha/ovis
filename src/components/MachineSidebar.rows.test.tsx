@@ -257,6 +257,23 @@ it("reads the account's PCs once as a PC's page opens with its list folded away,
   expect(reads).toBe(5);
 });
 
+it("reads the account's PCs again the first time a PC's page opened in a background tab shows", async () => {
+  let reads = 0;
+  const others = new OtherPcs({
+    open: async () => { throw new Error("not in this test"); }, events: () => () => {}, hidden: () => false, onVisibility: () => () => {},
+    setTimeout: () => () => {}, storage: null, foldKey: (id) => id,
+    account: { rows: () => [], read: async () => { reads += 1; } },
+  });
+  let state: DocumentVisibilityState = "hidden";
+  Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => state });
+  function Probe() { useAccountOtherPcs(others, false); return null; }
+  await page.render(createElement(Probe));
+  expect(reads).toBe(1);
+  state = "visible";
+  await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+  expect(reads).toBe(2);
+});
+
 it("folds an unreachable group and an off link together at the end of the PC list", async () => {
   const checked: string[] = [];
   const unreachable: Machine = { ...lab, state: "reconnecting", error: "ssh: connect to host lab port 22: No route to host" };
