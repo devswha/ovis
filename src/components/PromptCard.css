@@ -243,6 +243,24 @@
   overflow-wrap: anywhere;
 }
 
+/* an approval answered in another app: its link, drawn as a chat link */
+.prompt-card-question a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--text-dim);
+  text-underline-offset: var(--space-1);
+}
+
+.prompt-card-question a:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+@media (hover: hover) {
+  .prompt-card-question a:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
 .prompt-card-words {
   display: contents;
 }

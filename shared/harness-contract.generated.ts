@@ -33,6 +33,11 @@ export interface Machine {
 
 export interface Harness {
   capabilities: Capabilities;
+  external?: {
+    default_model?: string;
+    label: string;
+    usage: "none" | "tokens" | "tokens+cost" | (string & {});
+  };
   installed: boolean | null;
   kind: string;
   presets?: ("accept-edits" | "auto" | "full-access" | "read-only" | (string & {}))[];
@@ -163,6 +168,7 @@ export interface SessionRef {
 }
 
 export interface SessionState {
+  external_wait?: "T3 Code" | (string & {});
   on?: "approval" | "auth" | "question" | (string & {});
   question?: ChildQuestion;
   state: "done" | "gone" | "idle" | "waiting_human" | "waiting_parent" | "working" | (string & {});
@@ -175,6 +181,27 @@ export interface ChildQuestion {
   id: string;
   multiple: boolean;
   prompt: Untrusted;
+}
+
+export interface FapRequest {
+  approval_kind?: "command" | "file_change" | "other" | "permission" | "question" | (string & {});
+  blocking: true;
+  options?: ({
+    name: string;
+    option_id: string;
+    option_kind?: "allow_always" | "allow_once" | "reject_always" | "reject_once" | (string & {});
+  })[];
+  ovis: {
+    accepts_text?: boolean;
+    description?: Untrusted;
+    multiple?: boolean;
+    options?: Untrusted[];
+    question?: ChildQuestion;
+    title?: Untrusted;
+  };
+  request_id: string;
+  request_kind: "elicitation" | "permission" | (string & {});
+  title: string;
 }
 
 export interface SendAccepted {
@@ -284,6 +311,7 @@ export interface TerminalWire {
       "accept-edits"?: PresetLaunch;
       auto?: PresetLaunch;
     };
+    resume_args?: string[];
     via?: "codex-server" | (string & {});
     write_args?: string[];
   };

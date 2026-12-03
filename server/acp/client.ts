@@ -54,6 +54,8 @@ export class KeeperClient {
   private offeredPromptContent: readonly string[] = [];
   get promptContent(): readonly string[] { return this.offeredPromptContent; }
   turn: AcpTurn | null = null;
+  externalWait: { readonly seq: number; readonly where: "T3 Code"; readonly url?: string } | null = null;
+  externalApproval = false;
   agentGone = false;
   malformedRows = 0;
   private mode: "acp" | "terminal" | "switching" = "acp";
@@ -63,7 +65,7 @@ export class KeeperClient {
   get status(): "working" | "blocked" | "idle" | "done" | "unknown" {
     if (!this.connected || this.agentGone || this.mode !== "acp" || !this.session) return "unknown";
     const question = this.questions.current;
-    return this.approvals.size || question && !question.parent ? "blocked" : question || this.turn?.running ? "working" : this.turn?.stopReason ? "done" : "idle";
+    return this.waitsForApproval || question && !question.parent ? "blocked" : question || this.turn?.running ? "working" : this.turn?.stopReason ? "done" : "idle";
   }
   /** the keeper ended and no connection could be made again */
   keeperGone = false;
@@ -133,6 +135,7 @@ export class KeeperClient {
   pending(): AcpApproval[] {
     return [...this.approvals.values()].sort((a, b) => a.seq - b.seq);
   }
+  get waitsForApproval(): boolean { return this.approvals.size > 0 || this.externalWait !== null; }
 
   /** A request to the agent through the keeper. Rejects on an error answer, and when the connection ends first. */
   async request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -271,6 +274,7 @@ export class KeeperClient {
       this.answers.close();
       this.prompts.clear();
       this.turn = null;
+      this.externalWait = null;
     }
     if (entry.message === null) { this.malformedRows++; return false; }
     const changed = this.row(entry.row, entry.message) || this.history.plan !== previousPlan;
@@ -282,7 +286,8 @@ export class KeeperClient {
   private row(row: Row, message: Message): boolean {
     const method = text(message.method);
     const params = record(message.params) ?? {};
-    if ((method === "session/update" || method === "session/request_permission" || method === "session/prompt" || method === "elicitation/create")
+    if ((method === "session/update" || method === "session/request_permission" || method === "session/prompt" || method === "elicitation/create"
+      || method === "_ovis/external_wait" || method === "_ovis/external_wait_end")
       && (!this.history.session || params.sessionId !== this.history.session)) return false;
     switch (row.dir) {
       case "to-client":
@@ -330,8 +335,20 @@ export class KeeperClient {
         ...(caps?.embeddedContext === true ? ["resource"] : []),
       ];
     }
+    if (message.id === undefined && method === "_ovis/external_wait" && this.turn?.running
+      && params.reason === "approval" && params.where === "T3 Code") {
+      const parsed = typeof params.url === "string" && params.url.length <= 2048 ? URL.parse(params.url) : null;
+      const url = parsed && ["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password ? parsed.href : null;
+      this.externalWait = { seq: row.seq, where: params.where, ...(url && { url }) };
+      return true;
+    }
+    if (message.id === undefined && method === "_ovis/external_wait_end" && this.externalWait) {
+      this.externalWait = null;
+      return true;
+    }
     if (method === null && typeof message.id === "string" && message.id === this.opening) {
       this.opening = undefined;
+      if (typeof message.result?.protocolVersion === "number") this.externalApproval = record(message.result._meta)?.ovisExternalApproval === true;
       if (message.error) this.sessionError = { code: typeof message.error.code === "number" ? message.error.code : 0, message: text(message.error.message) ?? "error" };
       this.model = text(record(message.result?.models)?.currentModelId) ?? this.model;
       this.sessionMode = text(record(message.result?.modes)?.currentModeId) ?? this.sessionMode;
@@ -380,6 +397,7 @@ export class KeeperClient {
       return true;
     }
     if (method !== null || typeof message.id !== "string" || !this.prompts.delete(message.id)) return false;
+    if (this.prompts.size === 0) this.externalWait = null;
     const error = record(message.error);
     const stopReason = text(record(message.result)?.["stopReason"]);
     const total = record(message.result?.usage)?.totalTokens;
@@ -416,12 +434,13 @@ export class KeeperClient {
       case "_keeper/agent_exit":
         this.agentGone = method === "_keeper/agent_exit";
         this.prompts.clear();
+        this.externalWait = null;
         if (this.turn?.running) this.turn = { ...this.turn, running: false };
         return true;
       case "_keeper/resolved": {
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "answered");
         this.answers.acknowledge(id, text(params["by"]), text(params["optionId"]));
         return true;
       }
@@ -432,7 +451,7 @@ export class KeeperClient {
       case "_keeper/auto_answered":
         if (id === null) return false;
         this.approvals.delete(id);
-        this.questions.remove(id);
+        this.questions.remove(id, "cancelled");
         this.answers.settle(id, "gone");
         return true;
       default:

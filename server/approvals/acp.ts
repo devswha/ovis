@@ -79,10 +79,21 @@ export function acpCard(harness: string, approval: AcpApproval): InteractiveProm
   };
 }
 
+/** ACP's option kinds in the same order as the card's visible choices. */
+export const acpCardKinds = (approval: AcpApproval) => choices(approval).options.map(({ kind }) =>
+  kind === "allow_once" || kind === "allow_always" || kind === "reject_once" || kind === "reject_always" ? kind : undefined);
+
 /** The card a pane's ACP child shows now: its oldest open request, or none. */
 export function acpPrompt(child: { harness: string; client: KeeperClient }): InteractivePrompt | null {
   const oldest = child.client.pending()[0];
   if (oldest) return acpCard(child.harness, oldest);
+  const external = child.client.externalWait;
+  if (external) {
+    const question = own("Answer it in T3 Code");
+    return { id: `acp.external.${external.seq}`, agent: child.harness, kind: "approval",
+      title: englishOf(TITLE), question: englishOf(question), body: null, options: [], multi_select: false,
+      custom_option_index: null, ...(external.url && { external_url: external.url }), own_text: { title: TITLE, question } };
+  }
   const q = child.client.questions.current;
   if (!q || q.parent) return null;
   const field = q.field;
@@ -105,7 +116,7 @@ export function acpPrompt(child: { harness: string; client: KeeperClient }): Int
 export async function answerAcpPrompt(child: { harness: string; client: KeeperClient }, body: PromptAnswer): Promise<"answered" | "changed" | "invalid"> {
   const { prompt_id: promptId, option_index: optionIndex } = body;
   if (promptId.startsWith("question.")) {
-    if (child.client.pending().length || child.client.status !== "blocked") return "changed";
+    if (child.client.waitsForApproval || child.client.status !== "blocked") return "changed";
     if (body.custom_text !== undefined && typeof body.custom_text !== "string") return "invalid";
     const indices = body.option_indices ?? (optionIndex === undefined || body.custom_text !== undefined && optionIndex === child.client.questions.current?.field?.choices.length ? [] : [optionIndex]);
     if (!Array.isArray(indices)) return "invalid";

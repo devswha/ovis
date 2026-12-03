@@ -153,6 +153,19 @@ async function withFailingCard(prompt: InteractivePrompt, run: (card: { sent: Pr
   }
 }
 
+it("opens the external approval in T3 without giving it any answer controls", async () => {
+  const url = "https://app.t3.codes/thread/fixture";
+  const prompt: InteractivePrompt = {
+    id: "external", agent: "t3code", kind: "approval", title: "Permission request", question: "Answer it in T3 Code",
+    body: null, options: [], multi_select: false, custom_option_index: null, external_url: url,
+  };
+  await withFailingCard(prompt, async ({ root, sent }) => {
+    expect(root().querySelector(".prompt-card-question a")?.getAttribute("href")).toBe(url);
+    expect(root().querySelectorAll("button:not(.prompt-card-fold), input")).toHaveLength(0);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("a failed answer's Retry never sends a selection the user has since changed", () => {
   const buttonWith = (root: HTMLElement, className: string) => root.querySelectorAll<HTMLButtonElement>(`button.${className}`);
   const checkboxes = (root: HTMLElement) => root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
