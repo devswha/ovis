@@ -127,15 +127,20 @@ export function processRows(table: string, unit: number): ProcessRow[] {
   });
 }
 
-/** each process's parent and resident memory from its `status`, which counts it in kB whatever the kernel's page size */
+/**
+ * Each process's parent and the memory it holds of its own from its `status` (in kB whatever the kernel's page size): its
+ * anonymous and shared-memory pages, without the program's file pages every browser process maps, which its resident
+ * memory counts once in each (a page of many sites, a process each, seemed to use several times what it does). Read
+ * from `status`, which a sandboxed renderer that cannot be inspected still shows.
+ */
 function linuxRows(proc: string): ProcessRow[] {
   return readdirSync(proc).flatMap((name): ProcessRow[] => {
     if (!/^\d+$/.test(name)) return [];
     try {
       const status = readFileSync(join(proc, name, "status"), "utf8");
       const parent = Number(/^PPid:\s+(\d+)/m.exec(status)?.[1]);
-      // a kernel thread has no resident memory of its own
-      const kib = Number(/^VmRSS:\s+(\d+) kB/m.exec(status)?.[1] ?? 0);
+      // a kernel thread has none of its own
+      const kib = Number(/^RssAnon:\s+(\d+) kB/m.exec(status)?.[1] ?? 0) + Number(/^RssShmem:\s+(\d+) kB/m.exec(status)?.[1] ?? 0);
       return Number.isSafeInteger(parent) ? [[Number(name), parent, kib * 1024]] : [];
     } catch {
       return [];
@@ -146,7 +151,7 @@ function linuxRows(proc: string): ProcessRow[] {
 const run = promisify(execFile);
 const WINDOWS_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize)\" }";
 
-/** the resident memory of `root` and every process below it: from /proc on Linux, ps on a Mac, the process list on Windows; null where it cannot be read */
+/** the memory of `root` and every process below it: its own on Linux (/proc), resident on a Mac (ps) and Windows (the process list); null where it cannot be read */
 export async function processTreeMemory(root: number, platform: string = process.platform, proc = "/proc"): Promise<number | null> {
   try {
     if (platform === "linux") return existsSync(join(proc, String(root))) ? treeMemory(root, linuxRows(proc)) : null;
@@ -325,8 +330,12 @@ class Running {
     return next;
   }
 
+  /** told of each tab that becomes a launch's */
+  onAdopt: (targetId: string) => void = () => {};
+
   async adopt(targetId: string, grant: string): Promise<void> {
     this.owners.set(targetId, grant);
+    this.onAdopt(targetId);
     if (!this.targets.has(targetId)) {
       const { targetInfo } = await this.pipe.send("Target.getTargetInfo", { targetId }) as { targetInfo: TargetInfo };
       this.targets.set(targetId, targetInfo);
@@ -817,7 +826,7 @@ export class ServerBrowser {
     if (!running || !running.owners.has(targetId) || info === undefined || running.picturing.has(targetId)) return null;
     if (info.url !== "about:blank" && !decide(info.url, running.policy()).allowed) return null;
     const session = this.ownSession(running, targetId);
-    // a tab held by a dialog answers no picture: it is given up after PICTURE_WAIT_MS, never held as long as the request
+    // a tab that does not answer (its page busy in a long script) gives no picture: it is given up after PICTURE_WAIT_MS, never held as long as the request
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((done) => { timer = setTimeout(() => done(null), PICTURE_WAIT_MS); });
     running.picturing.add(targetId);
@@ -826,7 +835,7 @@ export class ServerBrowser {
     void taking.then((picture) => {
       running.picturing.delete(targetId);
       // a session the browser ended (its renderer gone) is made anew for the next picture
-      if (picture === null && running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      if (picture === null) this.dropOwnSession(running, targetId, session);
     });
     try {
       return await Promise.race([taking, late]);
@@ -897,7 +906,7 @@ export class ServerBrowser {
     };
     const run = () => send().catch((error: unknown) => {
       // a session the browser ended (its renderer gone) is made anew for the next input
-      if (running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      this.dropOwnSession(running, targetId, session);
       throw error;
     });
     const done = (running.inputs.get(targetId) ?? Promise.resolve()).then(run);
@@ -938,14 +947,33 @@ export class ServerBrowser {
   private ownSession(running: Running, targetId: string): Promise<string> {
     let session = running.pictures.get(targetId);
     if (session === undefined) {
-      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then((answer) => answer["sessionId"] as string);
+      session = running.pipe.send("Target.attachToTarget", { targetId, flatten: true }).then(async (answer) => {
+        const sessionId = answer["sessionId"] as string;
+        running.own.set(sessionId, (message) => this.ownEvent(running, targetId, message));
+        // its page's dialogs and file choosers come to this session (ownEvent)
+        await running.pipe.send("Page.enable", {}, sessionId);
+        // one the page opened before (a popup's, at its first script) is told to no one: it is cancelled now
+        void running.pipe.send("Page.handleJavaScriptDialog", { accept: false }, sessionId).catch(() => {});
+        return sessionId;
+      });
       running.pictures.set(targetId, session);
-      session.then((sessionId) => running.own.set(sessionId, (message) => this.ownEvent(running, targetId, message)), () => running.pictures.delete(targetId));
+      session.catch(() => running.pictures.delete(targetId));
     }
     return session;
   }
 
+  /** a session of the server's own the browser ended: forgotten and let go of, so only the one made anew answers the tab's dialogs */
+  private dropOwnSession(running: Running, targetId: string, session: Promise<string>): void {
+    if (running.pictures.get(targetId) !== session) return;
+    running.pictures.delete(targetId);
+    void session.then((sessionId) => {
+      running.own.delete(sessionId);
+      return running.pipe.send("Target.detachFromTarget", { sessionId });
+    }).catch(() => {});
+  }
+
   private ownEvent(running: Running, targetId: string, message: CdpMessage): void {
+    if (message.method === "Page.javascriptDialogOpening") return this.answerDialog(running, message);
     const holder = running.holds.holder(targetId);
     if (message.method !== "Page.fileChooserOpened" || holder === null) return;
     const params = message.params as { backendNodeId: number; mode: string };
@@ -956,6 +984,18 @@ export class ServerBrowser {
     for (const listener of this.chooserListeners) listener(targetId, holder, chooser);
   }
 
+  /**
+   * A page's dialog (an alert, a confirm, a prompt, a question before leaving it) is answered at once: nobody sees it on
+   * the PC, and while it is up its agent's commands and the tab's pictures wait. An alert and a leave question are
+   * accepted, a confirm and a prompt cancelled: never "OK" to a question like "Delete everything?". The agent's tool shows
+   * it the dialog it met; the tool's instructions say it was answered (server/browser-cdp.ts BROWSER_INSTRUCTIONS).
+   */
+  private answerDialog(running: Running, message: CdpMessage): void {
+    const { type } = message.params as { type: string };
+    // the agent's own tool may have answered it first: then there is none to answer
+    void running.pipe.send("Page.handleJavaScriptDialog", { accept: type === "alert" || type === "beforeunload" }, message.sessionId).catch(() => {});
+  }
+
   /** while a person holds a tab its page's file choosers come to them, not to a dialog nobody sees on the PC */
   private async intercept(running: Running, targetId: string, held: boolean): Promise<void> {
     if (!held) {
@@ -964,7 +1004,6 @@ export class ServerBrowser {
       running.choosers.delete(targetId);
     }
     const sessionId = await this.ownSession(running, targetId);
-    if (held) await running.pipe.send("Page.enable", {}, sessionId);
     await running.pipe.send("Page.setInterceptFileChooserDialog", { enabled: held }, sessionId);
   }
 
@@ -1035,6 +1074,8 @@ export class ServerBrowser {
       if (running.targets.has(tab)) void this.intercept(running, tab, holder !== null).catch((error: unknown) => console.warn(`The server's browser could not ${holder === null ? "stop taking" : "take"} a tab's file choosers: ${error instanceof Error ? error.message : String(error)}`));
     });
     const running: Running = new Running(pipe, proxy, policy, holds, this.options.dir, this.now, downloads, (grant) => this.paneOf(grant), this.options.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES, this.options.maxDownloads ?? MAX_DOWNLOADS);
+    // the server's own session on each agent's tab from the start: it answers the page's dialogs (answerDialog)
+    running.onAdopt = (targetId) => void this.ownSession(running, targetId).catch(() => {});
     void pipe.exited.then(() => {
       proxy.stop();
       this.ended(running);
@@ -1086,10 +1127,10 @@ export class ServerBrowser {
     else if (now - running.idleSince >= IDLE_MS) return this.close();
     const pid = running.pipe.pid;
     const used = pid === undefined ? null : await (this.options.memory ?? processTreeMemory)(pid);
-    if (used !== null && used > MEMORY_CAP) await this.closeHeaviest(running);
+    if (used !== null && used > MEMORY_CAP) await this.closeHeaviest(running, used);
   }
 
-  private async closeHeaviest(running: Running): Promise<void> {
+  private async closeHeaviest(running: Running, used: number): Promise<void> {
     let heaviest: { targetId: string; used: number } | null = null;
     for (const targetId of running.owners.keys()) {
       try {
@@ -1099,6 +1140,9 @@ export class ServerBrowser {
         if (heaviest === null || usedSize > heaviest.used) heaviest = { targetId, used: usedSize };
       } catch {}
     }
-    if (heaviest) await running.pipe.send("Target.closeTarget", { targetId: heaviest.targetId }).catch(() => {});
+    if (heaviest === null) return;
+    // its agent finds the tab gone: what closed it is said here
+    console.warn(`The server's browser uses ${(used / 1024 ** 3).toFixed(1)} GiB, over its ${MEMORY_CAP / 1024 ** 3} GiB cap: it closes its heaviest tab`);
+    await running.pipe.send("Target.closeTarget", { targetId: heaviest.targetId }).catch(() => {});
   }
 }
