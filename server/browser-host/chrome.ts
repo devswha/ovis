@@ -244,13 +244,15 @@ export class ChromeSocket extends CdpLink {
       socket.addEventListener("close", () => { clearTimeout(timer); failed(new Error("The browser refused the connection (remote debugging is off, or it was not allowed).")); }, { once: true });
     });
     const link = new ChromeSocket(socket);
-    // one that let Ovis in but never answers is let go of, never waited for
+    // one that let Ovis in but never answers is let go of, never waited for: within the time any start has, however long
+    // the person had to let it in
+    const answerMs = Math.min(ms, START_MS);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stop: (() => void) | undefined;
     try {
       await Promise.race([
         link.send("Browser.getVersion"),
-        new Promise((_, late) => { timer = setTimeout(() => late(new Error(`The browser did not answer within ${ms / 1000} s.`)), ms); }),
+        new Promise((_, late) => { timer = setTimeout(() => late(new Error(`The browser did not answer within ${answerMs / 1000} s.`)), answerMs); }),
         new Promise((_, stopped) => { stop = () => stopped(new Error("Ovis stopped waiting for it.")); if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true }); }),
       ]);
     } catch (error) {
