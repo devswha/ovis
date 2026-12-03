@@ -1,6 +1,6 @@
 import type { AgentStatus } from "../../shared/protocol.ts";
 import { forkAlert, forkNotificationIcon, forkNotificationState, refreshForkNotificationState, requestForkNotificationPermission } from "../fork/friends/notifications.ts";
-import { ENDED_NOTIFICATION_BODY, paneNotificationTag, statusNotificationBody } from "../../shared/notify-policy.ts";
+import { ENDED_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY } from "../../shared/notify-policy.ts";
 import { callNative, hasNativePlugin, nativeAlerts, PUSH_PLUGIN } from "./nativeApp.ts";
 
 /**
@@ -83,12 +83,12 @@ export async function requestNotificationPermission(): Promise<NotificationState
  * `new Notification()`, and the worker's notificationclick (public/sw.js) selects the
  * pane. The constructor is the fallback for a page without a worker.
  */
-async function show(paneId: string, title: string, body: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
+async function show(paneId: string | null, title: string, body: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
   if (await forkAlert(paneId, title, body, machineId, workspaceId)) return;
   if (typeof globalThis.Notification === "undefined") return;
   if (globalThis.Notification.permission !== "granted") return;
   if (typeof document !== "undefined" && !document.hidden) return;
-  const tag = paneNotificationTag(paneId, machineId);
+  const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
   const alertId = crypto.randomUUID();
   const options: NotificationOptions = { body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId }, icon: forkNotificationIcon(machineId, paneId) };
   try {
@@ -144,4 +144,9 @@ export function showPaneStatusNotification(paneId: string, title: string, status
 
 export function showPaneEndedNotification(paneId: string, title: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
   return show(paneId, title, ENDED_NOTIFICATION_BODY, onClick, machineId, workspaceId);
+}
+
+/** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, named `title` */
+export function showTerminalsLostNotification(title: string, machineId = "local"): Promise<void> {
+  return show(null, title, TERMINALS_LOST_NOTIFICATION_BODY, undefined, machineId);
 }

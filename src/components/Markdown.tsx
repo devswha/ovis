@@ -2,7 +2,7 @@ import { Visualization } from "./Visualization.tsx";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { BookOpen, Check, Copy, ImageOff, Maximize2 } from "lucide-react";
 
-import { foldCode, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
+import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
 import { CodeFileName, FilePathLink, linkFilePaths } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../shared/fileUri.ts";
@@ -371,11 +371,13 @@ function List({ block }: { block: ListBlock }) {
   let widest = first + block.items.length - 1;
   if (block.ordered) for (const item of block.items) if (item.number !== undefined && item.number > widest) widest = item.number;
   const digits = block.ordered ? String(widest).length : 1;
+  // a task's box hangs in the indent too, so a list holding one is indented for it (ChatView.css)
+  const tasks = block.items.some((item) => item.checked !== undefined);
   const t = useT();
   const id = useId();
   const draw = useContext(MarkdownTextContext);
   return (
-    <Tag className="markdown-list" start={block.ordered ? block.start : undefined} style={digits > 1 ? { "--markdown-list-digits": digits } as CSSProperties : undefined}>
+    <Tag className={tasks ? "markdown-list markdown-task-list" : "markdown-list"} start={block.ordered ? block.start : undefined} style={digits > 1 ? { "--markdown-list-digits": digits } as CSSProperties : undefined}>
       {block.items.map((item, index) => (
         <li key={index} value={block.ordered ? item.number : undefined} className={item.checked === undefined ? undefined : "markdown-task"} {...draw?.piece(`${id}-${index}`)}>
           {/* a task's box shows its state; the agent's text owns it, so it cannot be ticked here. Drawn,
@@ -493,14 +495,15 @@ function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
   })}</>;
 }
 
-export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false }: {
+/** `streaming`: the text is a reply still arriving, its last line drawn as it will read once whole (healStreamingMarkdown). */
+export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false, streaming = false }: {
   children: string; className?: string; html?: boolean; skills?: SkillMatcher | null;
-  visualizations?: boolean;
+  visualizations?: boolean; streaming?: boolean;
 }) {
   const images = useContext(InlineImagesContext);
   const held = images !== null && images.text === children ? images : null;
-  const blocks = useMemo(() => held === null ? parseMarkdown(children, 0, html, visualizations)
-    : imagesOutOfCode(parseMarkdown(held.source, 0, html, visualizations), held), [children, held, html, visualizations]);
+  const blocks = useMemo(() => held === null ? parseMarkdown(streaming ? healStreamingMarkdown(children) : children, 0, html, visualizations)
+    : imagesOutOfCode(parseMarkdown(held.source, 0, html, visualizations), held), [children, held, html, visualizations, streaming]);
   // always a provider, which passes on the names around it when it has none of its own: the pane's skill names
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot

@@ -112,7 +112,7 @@ afterEach(() => { machineEventsClock.now = realNow; });
 
 function managerStandIn() {
   const listeners = new Set<(event: MachineEvent) => void>();
-  const manager = { subscribe: (listener: (event: MachineEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } } as unknown as MachineManager;
+  const manager = { subscribe: (listener: (event: MachineEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, ownWindowDrives: () => false } as unknown as MachineManager;
   return {
     manager, emit: (event: MachineEvent) => { for (const listener of [...listeners]) listener(event); }, listening: () => listeners.size,
     newest: () => { const listener = [...listeners].at(-1); return () => listener !== undefined && listeners.has(listener); },
@@ -484,7 +484,7 @@ describe("a device's Omarchy theme", () => {
     const streams: { events: MachineEvent[]; reader: ReadableStreamDefaultReader<Uint8Array>; abort: AbortController }[] = [];
     const open = async (device: string) => {
       const abort = new AbortController();
-      const response = await handleMachineRequest(from(device, "events", { signal: abort.signal }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, themes);
+      const response = await handleMachineRequest(from(device, "events", { signal: abort.signal }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, false, themes);
       const stream = { events: [] as MachineEvent[], reader: response.body!.getReader(), abort };
       streams.push(stream);
       return stream;
@@ -499,14 +499,14 @@ describe("a device's Omarchy theme", () => {
       expect(await next(laptop)).toEqual({ type: "omarchy-theme", theme: null });
       expect(await next(phone)).toEqual({ type: "omarchy-theme", theme: null });
 
-      const sent = await handleMachineRequest(from("100.96.150.40", "omarchy-theme?name=catppuccin-latte", { method: "PUT", body: colorsToml }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, themes);
+      const sent = await handleMachineRequest(from("100.96.150.40", "omarchy-theme?name=catppuccin-latte", { method: "PUT", body: colorsToml }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, false, themes);
       expect(sent.status).toBe(200);
       const told = await next(laptop);
       expect(told).toMatchObject({ type: "omarchy-theme", theme: { name: "catppuccin-latte", mode: "light", colors: { accent: "#a1b2c3" } } });
       // nothing more on the phone's stream: its next read waits
       expect(await Promise.race([phone.reader.read().then(() => "told"), Bun.sleep(50).then(() => "quiet")])).toBe("quiet");
 
-      const refused = await handleMachineRequest(from("100.96.150.40", "omarchy-theme", { method: "PUT", body: 'mode = "dark"\n' }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, themes);
+      const refused = await handleMachineRequest(from("100.96.150.40", "omarchy-theme", { method: "PUT", body: 'mode = "dark"\n' }), manager, undefined, undefined, false, undefined, undefined, undefined, undefined, false, false, undefined, false, undefined, false, themes);
       expect(refused.status).toBe(400);
       expect(new OmarchyThemeStore(stateDir).get("100.96.150.40")).toEqual((told as Extract<MachineEvent, { type: "omarchy-theme" }>).theme);
       expect(new OmarchyThemeStore(stateDir).get("100.101.250.35")).toBeNull();
@@ -523,7 +523,7 @@ it("answers every roster read, the verified one too, without a PC's own agent_re
     agents: [{ pane_id: "pA", agent: "codex", agent_status: "working", tokens: { quota: "SECRET" } }],
     agent_refs: [{ pane_id: "pA", agent: "codex", agent_status: "done", tokens: { quota: "SECRET" } }] };
   const remote = { id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot } as unknown as Machine;
-  const manager = { list: () => [remote], verifySourceBoot: async () => ({ boot_id: "R" }) } as unknown as MachineManager;
+  const manager = { list: () => [remote], verifySourceBoot: async () => ({ boot_id: "R" }), ownWindowDrives: () => false } as unknown as MachineManager;
   const rows = { rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} };
   const herdrSidebar = { get: () => rows, subscribe: () => () => {} };
   for (const query of ["", "?compact_agents=1", "?verify_source_boot=remote"]) {
@@ -540,7 +540,7 @@ it("tells an account-joined device this PC's own row alone, without a hidden val
     agents: [{ pane_id: "pA", agent: "codex", agent_status: "working", tokens: { quota: "SECRET" } }] };
   const row = (id: string) => ({ id, name: id, kind: id === "local" ? "local" : "ssh", enabled: true, state: "connected", error: null, snapshot }) as unknown as Machine;
   let proved = 0;
-  const manager = { list: () => [row("local"), row("other-pc")], verifySourceBoot: async () => { proved++; return { boot_id: "R" }; } } as unknown as MachineManager;
+  const manager = { list: () => [row("local"), row("other-pc")], verifySourceBoot: async () => { proved++; return { boot_id: "R" }; }, ownWindowDrives: () => false } as unknown as MachineManager;
   const herdrSidebar = { get: () => ({ rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} }), subscribe: () => () => {} };
   const ask = (query: string) => handleMachineRequest(new Request(`http://127.0.0.1/api/machines${query}`), manager,
     undefined, undefined, false, herdrSidebar, undefined, undefined, undefined, false, false, undefined, true);

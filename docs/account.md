@@ -39,10 +39,10 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
    PCs) holds one ECDSA P-256 key for the account, made by WebCrypto as non-extractable and kept in
    its own IndexedDB database (`ovis-account`). On every PC of the account that key is the device's
    `relay_public_key`, and `AUTH` signs with it as with any device key.
-3. **A PC holds no account key and signs nothing.** Only clients sign records. A coding agent that
-   runs as the user on a PC therefore cannot add a device to the account's other PCs. The desktop
-   app is both a PC and a client, so an agent on that machine could drive the app's key: that risk is
-   known, and every admission is announced on every device so it shows.
+3. **A PC server holds no account key and signs no records.** Only clients sign records. The
+   desktop app's own window also signs relay challenges for PCs it opens in the sidebar, without
+   handing its private key to the server. A coding agent running as the local user could drive
+   the app itself: that risk is known, and every admission is announced on every device so it shows.
 4. **Records are signed one by one.** `add`, `remove` and `link` each carry their own signature;
    there is no chain, order or first record. A PC applies an `add` or `remove` only when its signer
    is a current account member with drive access in that PC's `devices.json`. A `link` needs no
@@ -50,8 +50,19 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 5. **Removal is permanent until the PC says otherwise.** `remove` revokes the device and leaves a
    tombstone for its key. No account record clears a tombstone; only a pairing or revoke done on
    that PC does. A replayed `add` for a removed key is refused.
+   In **Manage account → My devices**, removing a registered sign-in key ends its sign-in and
+   removes that key from the account's snapshot. After confirmation the app also sends the PC
+   pairing removal for that same key where it has account membership. Pairings under independent
+   keys keep their own **Disconnect** action on the PC; a matching name never proves a matching key.
+   A device may remove one registered before it only if `GET /v1/devices` advertises
+   `older_device_removal: true` and the recent two-step sign-in checks below pass. Otherwise
+   there is no Remove action on that registration (`403 older_device_removal_disabled`).
+   This targeted removal does not freeze the devices registered after the lost one.
 6. **A signer adds only keys it checked itself**, by comparing digits or from a QR code, never a key
-   the account service handed it.
+   the account service handed it. Releasing a PC's hold on a key already on the account's list is
+   not an `add`. An older device already let in to drive this PC, through the account's list or paired on this PC
+   itself, can press **Allow** without comparing digits (a device a member of the account added does not). Its signed
+   `allow` releases only that request for that key on that PC; it grants no membership elsewhere.
 7. **The account service can hide records, never forge them.** It stores the PC directory
    (`server_id`, a name, the PC's relay public key and the relay it is reached through; no account
    or device keys), a mailbox of signed records per PC, and admission requests. First-link
@@ -273,8 +284,9 @@ One rule for every way in: a pairing code, comparing digits, and joining through
   after pairing are exactly those two calls.
 - **A code can name the account it is for** ([A code made for an account](#a-code-made-for-an-account)):
   its devices wait to link in the same way, and only a link into that account makes one a device.
-- **Every admission is announced** on every device connected to the PC: the new device's name and who
-  approved it.
+- Each PC journals its admissions. An account sign-in notice replaces the per-PC list admission
+  only for the same key. A list admission outside the feed stays visible. Pairing notices still
+  name the device and who approved it.
 
 `GET /api/relay/pairings` lists the waiting requests: with their `digits` on the PC itself, and with
 `choices` (three sets of digits, no `digits`) for an account member through the relay, which also
@@ -1253,24 +1265,78 @@ this way. All other comparison paths still require their original digits.
 ### The desktop app
 
 The desktop app's sign-in registers a key of its own, as the phone app's and app.ovis.sh's do
-(`signin_key`, named "Ovis Desktop (Mac)", "(Windows)" or "(Linux)"), and its window opens the
-account's other PCs with it, on each PC's page of the app's own server (`/s/<server_id>/`): the same
-page code as app.ovis.sh, which reaches that PC through the relay, end to end encrypted, and signs in
-as a device the PC's account list names. No PC has to add the window, and a PC it opens this way is
-not added to the app's own PC either (that would list it again, to watch only). The sidebar lists
-the PCs the key may open by itself (the same ones app.ovis.sh opens without a tap), each checked
-through the relay when the list is read.
+(`signin_key`, named "Ovis Desktop (Mac)", "(Windows)" or "(Linux)"). The account PCs it can
+open without approval appear as expandable rows in the same sidebar, with their workspaces, agents,
+and tabs. Several can stay open at once without switching pages. A PC already added another way
+keeps its existing row. If a connection does not open this way, the sidebar can still offer the
+PC's link (`/s/<server_id>/`).
 
-Only the app's window reaches a relay: its own session adds Ovis's relays (and a staging app's
-`OVIS_RELAY_URL`) to `connect-src` of its server's pages, and `blob:` to `media-src` and
-`frame-src`, while the server's header, which a browser, a LAN device or Portal gets, stays as
-it is (`app/electron/src/relayPages.ts`). The app's server also answers each PC page's `~render`
-with the render host app.ovis.sh serves there (`shared/render-host.ts`), under the agent page's own
-sandboxed policy, so a page an agent wrote on that PC draws in the window. A PC on a self-hosted relay
-does not open there. The window
-holds a PC's relay session only while it is open: closing it leaves that PC's page. The service takes
-a key only within ten minutes of a sign-in, so an app signed in before this asks once, in the
-sidebar, to sign in again.
+The app's server carries each connection to that PC, encrypted from server to server, over a direct
+route when available or through the relay. The window signs each new connection's challenge with its
+own key and never gives the private key to the server; it has 7 seconds to answer, inside the 10 the
+other PC waits for a connection's setup. The server accepts only a signature by the key the PC was
+opened with. An open with another sign-in key first closes and removes everything the previous key
+opened. The server keeps the temporary rows only in memory, under an ID taken from each PC's
+`server_id`, so a PC opened again keeps its place in the sidebar.
+
+Only the app's own window reaches these PCs. The app makes a secret for each launch, gives it to the
+server it starts, and adds it (`x-ovis-window`) to every request its own window sends to that
+server. The three routes the window uses (`POST /api/machines/relay/account/open`,
+`GET /api/machines/relay/account/signs` and `POST /api/machines/relay/account/sign`) answer 403
+`own_window_only` to any request without that secret, including another program on the same PC
+that reaches the server's loopback address. Such a caller, a paired phone, and a browser get 403
+`read_only` for any write to those PCs. They do not see those PCs in `GET /api/machines`, in the
+machine events, or in what agents list. A server started without the secret answers no caller as
+the own window. The window drives a PC only when that PC admitted the key to drive. When it admitted
+the key only to watch, the window watches too.
+
+When the window stops listening for challenges, the server closes and removes those connections
+after 15 seconds without a listener. Revoking the device on the other PC still closes its session.
+A hidden window (closed to the tray, minimized, or on a Mac covered by another app) keeps listening
+for 10 minutes, so a short trip to another app comes back to the same live PCs; after that it stops
+and the PCs go. A pane shown on one of those PCs stays selected while the PC is gone: when the
+window shows again it opens the PC once more and the pane comes back, marked as reconnecting
+meanwhile, and only a PC not back within 20 seconds of that moves the window to this PC.
+
+The service takes a key only within ten minutes of a sign-in, so an app signed in before it
+registered a key asks once, in the sidebar, to sign in again.
+
+### The hosted app and the phone apps
+
+app.ovis.sh and the phone apps have no server of their own, so on a PC's page (`/s/<server_id>/`)
+the page itself opens the other PCs this device is paired with, each on an end-to-end encrypted
+relay session of its own, with the key this device keeps for that PC (`src/lib/relay/otherPcs.ts`).
+Each is a row of the same sidebar tree as the page's own PC, under the ID `shell-pc-<server_id>`,
+with that PC's workspaces, agents and tabs. Requests, sockets and event streams for that row go to
+that PC directly, as its own `local` (a read receipt for its pane too); the page's PC never carries
+them and never sees that row, and a row of the page's PC under such an ID is dropped. Each row is
+driven or watched as that PC admitted this device, and shows that PC's own state (its herdr's error
+included). A PC the front page's check found off, and one whose session did not open after two more
+tries (2 and 6 seconds later), keeps its link to its own page (`/s/<server_id>/`) until a newer check
+answers. Its menu changes only this device's view (Hide): renaming or removing it belongs to that PC.
+
+Signed in, the page lists the account's other PCs too, read from the account when the sidebar shows:
+one this device has no pairing for opens on its row through the account key, as its own page would
+open it, where the account's way in holds for it (`accountOpenablePcs`); any other is its link. One
+the account has not heard from in 15 minutes is in the sidebar's one muted "N PCs off" fold with the
+page PC's own PCs that are off. The page PC's add of the account's PCs to itself leaves out every PC
+the page lists, so no PC is listed twice. Adding a PC is the sidebar's last row and the header's PC
+menu, which open Add PC (`/#add`) with Back to the PC: the phone has no list of PCs to pick from.
+
+The page's pane is kept for every PC's page of the hosted app alike (`ovis:selection`, with the PC whose
+page kept it): opened on another PC's page, it names the same PC as that page does (its own PC is
+`local`, any other its `shell-pc-<server_id>` row).
+
+What it costs a phone is kept small:
+
+- A PC's row starts folded, and only an unfolded PC (or the one whose pane is shown) has a session.
+  The one whose pane is shown is unfolded unless the person folded it before.
+- At most 3 other PCs are connected at once, a folded PC still in its 2 minutes included: unfolding a
+  fourth folds the one unfolded longest ago, and ends a folded one's session first.
+- A folded PC's session ends 2 minutes after it was folded, so a quick fold and unfold opens nothing.
+- Every other PC's session ends as soon as the page is hidden (the app in the background, the tab
+  switched away) and opens again when it shows.
+- A row's `+` on a PC with no session unfolds it and opens New workspace once it is connected.
 
 ### Adding a PC over SSH
 
@@ -1457,6 +1523,42 @@ is what authenticates the PC.
 
 ### Turning Step 2 off
 
+**Settings → PCs & devices → Require approval for new devices** is a separate, per-PC
+switch, off by default. Off keeps the existing ten-second join hold and first-device
+exception for new arrivals. On, each new listed key waits for explicit approval, including the first key.
+Turning the switch off does not release a device already waiting for approval.
+An unpublished notice still has no timer; the outstanding approval has its own random
+request ID and survives a restart. Already admitted devices keep their access. A retry
+uses the same rate-limited mailbox pull as other pending sign-ins.
+
+On this PC, press **Allow** or **Decline**. Decline revokes the key on this PC only;
+reading the account list again does not let it back in. The own-window route
+`POST /api/account/approval` accepts `{ "key", "request" }` to allow or
+`{ "key", "decline" }` to revoke, with the current request ID in either case.
+A stale decision answers `409 request_changed` and changes nothing. Alternatively, on an older device of the
+account, check the device, system, location, time and PC, then press **Allow**. The
+requesting app posts its request to `POST /v1/approval-requests`; other devices read
+`GET /v1/approval-requests`. `POST /v1/approval-requests/allow` queues the signed reply
+in that PC's mailbox. Its signature covers the UTF-8 JSON array
+`["ovis-account-allow/1", account, server_id, key, request, signer, issued_at]` (no
+whitespace), ECDSA P-256/SHA-256, raw signature in unpadded base64url. The PC accepts
+it for five minutes and only for the matching pending request, after a whole snapshot
+confirms both keys eligible and the signer strictly older. The signer must already have
+a live, non-waiting listed row here or a usable drive pairing made on this PC. A device
+waiting for its own approval cannot approve another. Only the PC knows this local state:
+the account service shows candidate requests by account order, and queuing an `allow`
+does not mean that the PC accepted it. If a signed reply from an older eligible account key
+to a still-waiting request expires in transit or fails the PC's local access checks, the PC
+keeps the device out and saves a new request ID. On its next connection attempt, the waiting app learns
+that ID and posts it, so eligible devices can answer a fresh card. An old reply cannot
+answer the new request. If no existing device qualifies, use the PC's own screen.
+An approval never overrides a local
+denial. A signer clock up to 60 seconds ahead is accepted. An older app that understands
+account holds but does not offer `account-approval-1` sees `catching_up` and does not notify
+other devices: approve on this PC's own screen or update the waiting app. A client without
+account hold codes gets `internal_error`, not a revoked-key refusal.
+This switch neither replaces strict mode nor enables Step 2 when it is off.
+
 Phones paired before Step 2 keep their existing connection across upgrades and offline restarts,
 subject to the PC's local denials. The old credential does not confer Step 2 authority before a
 whole snapshot. If the account service disables Step 2, a listed PC gets `step2_off` on its snapshot
@@ -1633,7 +1735,8 @@ OAuth's authorization code flow with PKCE, `S256` only:
    loopback redirect `http://127.0.0.1:<port>/callback`: the PC serves that path as the app's page,
    which hands the return to the tab that started the sign-in over a `BroadcastChannel` of its origin,
    and that tab redeems it with the verifier it kept. Every other window keeps the device flow.
-6. `POST /v1/signout` (Bearer) answers 204 and ends that sign-in's family.
+6. `POST /v1/signout` (Bearer) answers 204, ending that sign-in's family and retiring its
+   registered device key, if any, in one transaction. A later sign-in registers a new key.
 
 `GET /v1/providers` (no sign-in) answers `{ "providers": ["github", "google"], "device": ["github",
 "google"], "device_page": ["github", "google"], "email_link": true }`: the sign-ins this service is set up for, those of
@@ -1763,14 +1866,32 @@ Clients:
 
 | request | body | answer |
 |---|---|---|
-| `GET /v1/pcs` | | `{ "pcs": [{ "server_id", "label", "public_key", "relay", "added_at", "last_seen_at" }] }` |
+| `GET /v1/pcs` | | `{ "pcs": [{ "server_id", "label", "public_key", "relay", "added_at", "last_seen_at" }] }`; also `approval_waiting: true` when the caller has an older registered key and a candidate request on a current listing, otherwise absent. This is not proof of access to the PC. |
+| `POST /v1/approval-requests` | `{ "server_id", "key", "request", "os"? }` | `{ "ok": true }`: the waiting sign-in announces its own registered key and the PC-issued request ID; retries within ten minutes do not ring again |
+| `GET /v1/approval-requests` | | `{ "requests": [{ "request", "server_id", "key", "pc", "label", "os", "city", "country", "at" }] }`: unanswered requests for the current listing seen by an older registered key; `at` is ISO UTC. Only the target PC checks that the signer was already let in there. |
+| `POST /v1/approval-requests/allow` | signed `allow`: `{ "kind", "account", "server_id", "key", "request", "signer", "issued_at", "signature" }` | `{ "queued": 1 }`: queue the reply for this PC and mark this ID answered. Only the PC releases the hold. A signed reply for the current request from an older eligible account key renews the request if it expires in transit or fails local access checks. A bad signature does not change the card. |
 | `PUT /v1/pcs/{server_id}` | `{ "label", "public_key", "relay", "challenge_id"?, "proof"? }` | `{ "pc": … }`: adds or renames a PC in the directory. 400 `server_key_mismatch` unless `public_key` (X25519, 64 hex) gives `server_id` (`deriveServerId`), 400 `invalid_relay` unless `relay` is a `wss:` origin. For 30 days after the PC left the account (`POST /v1/pcs/{server_id}/leave`, sent by `ovis logout` with the PC's proof), 409 `pc_left` with `left_at` unless the body carries the PC's own fresh proof (`/api/account/pc-proof`; 401 `proof_invalid` when it fails), which lists it again and ends the mark. The app then says **Sign in on this PC to add it again** |
 | `DELETE /v1/pcs/{server_id}` | | `204` |
 | `POST /v1/records` | `{ "server_ids": [...], "record" }` | `{ "queued": n }`: puts a signed record of the caller's account in that account's mailbox for each listed PC; the service checks only its shape and signature. 429 `mailbox_full` past 1000 records waiting for one PC |
 | `GET /v1/admissions` | | `{ "admissions": [{ "key", "label", "server_id", "at", "os", "country", "city" }] }`: this account's admissions of the last 10 minutes, with who is asking (below). Before it signs an `add` for a device a PC showed it, the approving client checks that PC and key are listed here |
 | `POST /v1/admissions` | `{ "server_id", "label", "key", "os"? }` | `{ "id" }`: the signed-in device says it waits at that PC with its account key (`key`); rings the account's other clients (push), and reaches that PC's mailbox for 10 minutes |
-| `POST /v1/signout` | | `204`: ends this sign-in's tokens |
-| `POST /v1/signout/all` | `{}` | `204`: ends every sign-in of the account, this one and device codes' included, and the codes not yet redeemed; rings the account's other clients. The PCs and registered device keys stay. 403 `reauth_required` unless this sign-in was made in the last 10 minutes; 403 `web_sign_in_required` for a device code's sign-in. Manage account offers it as **Sign out every device**: on `reauth_required` the phone app signs in again in place and goes on, and a browser signs in again by redirect, whose return goes on for the same account only |
+| `GET /v1/devices` | | `{ "devices": […], "device_removal": true, "methods_version" }`: registered keys in registration order (`no`, `key`, optional `label`, `registered_at`, `signed_in`, `removed`). Only `older_device_removal: true` enables removing earlier registrations. `current` identifies this sign-in; `last_used_day` is the last UTC day a PC reported using that key. `os` comes from the registration notice described under Push below and may be null, including once the notice expires. A device explicitly removed from this list carries its signed `removal` record. |
+| `POST /v1/devices/remove` | `{ "record": <signed block or self-remove> }` | `200 { "id" }`: the signer's live registration must belong to this sign-in. A newer target is blocked as usual. An older target requires an own sign-in no more than ten minutes old and positive evidence of two factors on **that login**, not just an account setting (`403 reauth_required` or `two_step_required`). A refresh does not restart the clock. A signed self-remove ends only its own sign-in. |
+| `POST /v1/signout` | | `204`: ends this sign-in's tokens and marks its registered key removed. Other sign-ins and separately paired credentials are unchanged. |
+| `POST /v1/signout/all` | `{}` | `204`: ends every sign-in of the account, this one and device codes' included, and the codes not yet redeemed; rings the account's other clients. The caller's key is retired; PCs and other keys' registration rows stay. 403 `reauth_required` unless this sign-in was made in the last 10 minutes; 403 `web_sign_in_required` for a device code's sign-in. Manage account offers it as **Sign out every device**: on `reauth_required` the phone app signs in again in place and goes on, and a browser signs in again by redirect, whose return goes on for the same account only |
+
+An explicit device removal rings the account's subscribed devices once, including the removed
+device's subscription as it stood before the write. The app asks connected PCs to pull after the
+account confirms; other online PCs learn the removal on their existing five-minute read. A PC
+offline at removal learns it on reconnect. The original **Not me** action remains older-to-newer
+only. Both the Ovis sign-in and Google's signed `auth_time` must be within the window. The Google
+method must have belonged to the account for at least 24 hours, even when linked on purpose
+(`403 method_settling`). Linking a method does not itself supply a qualifying sign-in.
+Only a Google sign-in again for an older device removal asks for fresh authentication (`max_age=0`); a freshly issued token is
+not proof of fresh authentication. Enabling this capability requires checking real Google delivery of both `amr` (including `mfa`) and `auth_time` on staging. An absent claim,
+GitHub's account-level two-step setting and Apple's enrollment requirement do not attest that.
+On a freshness refusal, **Sign in again** uses the app's usual in-place or browser redirect flow;
+the device to remove is chosen again after the return.
 
 `DELETE /v1/pcs/{server_id}` removes the PC from the account for good, however it was added. The PC
 leaves the account at its next read of the account service: its snapshot is refused `not_listed`,
@@ -1810,10 +1931,29 @@ Push (the doorbell), per signed-in device:
 | `PUT /v1/push` | `{ "endpoint", "keys": { "p256dh", "auth" } }` | `204`: this device's subscription, one per signed-in device (a new one replaces it) |
 | `DELETE /v1/push` | | `204` |
 
-The service rings the account's other subscribed devices when a PC joins the directory and on
-`POST /v1/admissions`. Every ring is the same payload,
+The service rings the account's other subscribed devices when a PC joins the directory, on an
+ordinary `POST /v1/admissions`, and when `POST /v1/devices` registers a new key. Repeating a
+registration for the same key does not ring again. Every ring is the same payload,
 `{ "pane_id": null, "title": "Ovis", "body": "Your Ovis account has news", "tag": "ovis-account" }`,
-with nothing about which device or PC: the app asks its PCs.
+with nothing about which device or PC.
+
+**A new device signed in** appears on the account's other devices, even before the new device
+opens a PC. The card shows its name and OS, approximate network location, registration time and
+sign-in method. **That was me** closes the card here and sends **It's me** to each connected PC
+with an open list admission for this account and key. Each PC decides its own notice; a PC that
+did not accept the answer still offers its own controls. A seen notice alone is not a decision.
+Only a device with an older registered key offers **Not me**: its signed block removes the key,
+ends that sign-in and goes to connected PCs. An offline PC learns it on its next account read.
+A service from before these notices keeps the existing per-PC prompts.
+
+`GET /v1/admissions?include=device-signins` keeps `admissions` and adds `device_signins`:
+`[{ no, key, label, os, country, city, at, provider, revoked }]`. A revoked key no longer gets
+a sign-in card. The read is authenticated and scoped
+to this account and to registrations after this device joined. It returns at most the latest
+32 within seven days. The service derives the city from the registration request's network data;
+it never stores or returns the IP address. Unknown
+name, OS or location fields are null. A client sends `os` on `POST /v1/devices` only when its
+challenge answered `accepts_os: true`, so older services still register it.
 
 The phone apps put one ([native-app.md](native-app.md#push-in-the-app), `src/lib/account/doorbell.ts`): signed in,
 with notifications already allowed (it never asks for them; turning a PC's alerts on, which does, puts it too), the
@@ -1836,6 +1976,7 @@ The PC, by server proof:
 | request | body | answer |
 |---|---|---|
 | `POST /v1/pc/challenge` | `{ "server_id", "public_key" }` | `{ "challenge_id", "frame" }` |
+| `POST /v1/pc/mailbox` (optional request context) | same proof and mailbox fields as below, plus `"with_approval_requests": true` | also `approval_requests: [{ "request", "created_at", "os", "country", "city" }]` for unanswered requests on the matching listing, with a live target sign-in. `created_at` is Unix milliseconds. Absent without the flag; display only, not permission to connect. On HTTP 400 the PC retries the same page with fresh proof and omits the flag until restart. |
 | `POST /v1/pc/mailbox` | `{ "server_id", "challenge_id", "proof", "account", "ack" }` | `{ "records": [{ "seq", "record" }], "more", "admissions": [{ "key", "label", "at" }] }`: `admissions` lists that account's admissions for this PC made in the last 10 minutes, on every pull until they age out. Asked `with_listing_id: true`, it also answers `listing_id` (the listing it holds this PC under, null for none it confirms) and `listing_admitted` (whether that listing stands on a one-press admission this PC took; a service from before the field omits it) |
 
 `public_key` is the PC's relay key (64 hex); the service refuses it unless it gives `server_id`

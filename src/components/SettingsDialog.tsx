@@ -14,7 +14,9 @@ import { SettingsQuery, settingsQueryWords, useTouchPhone } from "./SettingsCont
 import { useSettings } from "../lib/settings.ts";
 import type { UpdatesModel } from "../lib/updates.ts";
 import type { UserError } from "../lib/userError.ts";
-import { type HerdrCoreFacts, type HerdrRuntimeFacts, type Machine, type MachineSettings } from "../../shared/machines.ts";
+import { LOCAL_MACHINE, type HerdrCoreFacts, type HerdrRuntimeFacts, type Machine, type MachineSettings } from "../../shared/machines.ts";
+import { DESKTOP_APP_UPDATES } from "../../shared/update.ts";
+import { ownWindowHere } from "../lib/account/addThisPc.ts";
 import { fetchMemory, machineRequest } from "../lib/api.ts";
 import type { PushActionResult } from "../lib/pushHealth.ts";
 import type { HealthAuth } from "../../shared/protocol.ts";
@@ -65,6 +67,8 @@ export interface SettingsDialogProps {
   herdrRuntime?: "herdr" | "herdr-core" | null;
   herdrCore?: HerdrCoreFacts | null;
   herdrRuntimeFacts?: HerdrRuntimeFacts | null;
+  /** this PC's own core takes hc's restore_screen (shared/machines.ts HerdrIdentity) */
+  herdrRestoreScreen?: boolean;
   picturesByDefault?: boolean;
   bootId?: string | null;
   onServerRestarted?: () => void;
@@ -209,7 +213,7 @@ function matchedGroups(result: Element | null, words: readonly string[]): string
   return [...groups.filter(holdsAll), ...groups.filter((group) => !holdsAll(group))].map((group) => group.dataset["section"]).filter((name): name is string => name !== undefined);
 }
 
-function OpenSettingsDialog({ section = null, linkPage = null, linkSection = null, onPage, onClose, onUsageLogin, onOpenPane, actions, updates, auth, herdrVersion, herdrRuntime = null, herdrCore = null, herdrRuntimeFacts = null, picturesByDefault = false, bootId = null, onServerRestarted, security, onEnableNotifications, saveError, savePaused, saveRetrying, onRetrySave, overPreview = false, machines = [], assistantMachines, opensAll, withdrawn, projectFolder = null }: SettingsDialogProps) {
+function OpenSettingsDialog({ section = null, linkPage = null, linkSection = null, onPage, onClose, onUsageLogin, onOpenPane, actions, updates, auth, herdrVersion, herdrRuntime = null, herdrCore = null, herdrRuntimeFacts = null, herdrRestoreScreen = false, picturesByDefault = false, bootId = null, onServerRestarted, security, onEnableNotifications, saveError, savePaused, saveRetrying, onRetrySave, overPreview = false, machines = [], assistantMachines, opensAll, withdrawn, projectFolder = null }: SettingsDialogProps) {
   const t = useT();
   const narrow = useNarrow();
   const [restored] = useState(() => shownBy(settingsEntry(window.history.state)));
@@ -410,11 +414,14 @@ function OpenSettingsDialog({ section = null, linkPage = null, linkSection = nul
       case "memory": return <MemorySettings view={memory.view} loadError={memory.error} reload={loadMemory} watching={auth?.role === "watch"} />;
       case "shortcuts": return <ShortcutsPage />;
       // after every device went, its own pairing included, a browser asks the server where it stands: the roster answers, or the gate does
-      case "runtime": return <ThisPcRuntime version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} />;
+      case "runtime": return <ThisPcRuntime version={herdrVersion} runtime={herdrRuntime} core={herdrCore} facts={herdrRuntimeFacts} bootId={bootId} onServerRestarted={onServerRestarted} onOpenPane={onOpenPane} restoreScreen={herdrRestoreScreen} />;
       case "environments": return <DevicesPage opensAll={opensAll} withdrawn={withdrawn} auth={auth} security={security} onSignOut={actions.lock} onRevokedAll={actions.refresh} openAddPc={actions.openAddPc} connectPc={actions.connectPc} onHome={onClose}
         machines={machines} pcSettings={pcSettings} pcSettingsError={pcSettingsError} onPcSettings={(patch) => void updatePcSettings(patch)} />;
       case "agent-calls": return <AgentCallsPage watching={auth?.role === "watch"} />;
-      case "browser": return <BrowserPage />;
+      // on another device the browsers listed are this PC's, so its name is said; a server that is part of the desktop
+      // app (its update status says so) has that app's built-in browser for its Ovis browser
+      case "browser": return <BrowserPage pcName={auth === null || ownWindowHere(auth) ? null : machines.find((machine) => machine.id === LOCAL_MACHINE)?.name ?? null}
+        appPc={updates.status?.blocked_reason === DESKTOP_APP_UPDATES} />;
       case "permissions": return <PermissionsPage watching={auth?.role === "watch"} />;
       case "models": return <ModelsPage />;
       case "usage": return <>

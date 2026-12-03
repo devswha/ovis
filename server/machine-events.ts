@@ -21,11 +21,16 @@ export interface MachineEventDocument {
   /** Bound to this browser's device address at admission: POST /api/machines/open reaches only the windows on the device that asks. */
   open?: { subscribe(listener: (event: MachineEvent) => void): () => void };
   /** A page nobody sees takes only what an in-app alert reads (server/hidden-events.ts). */
-  hidden?: ReturnType<typeof hiddenEvents>;
+  background?: ReturnType<typeof hiddenEvents>;
+  /**
+   * PCs this document never names: for anyone but the desktop app's own window, the account PCs that window opened
+   * (MachineManager.ownWindowDrives). Its rows and their messages are left out.
+   */
+  hidden?: (machineId: string) => boolean;
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */
-export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, omarchyTheme, open, hidden }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
+export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, omarchyTheme, open, hidden, background }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
   const stops: Array<() => void> = [];
   let active = true;
   let lastRoster: string | null = null;
@@ -44,9 +49,10 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       toldSidebar = encoded;
       tell(event);
     };
-    const sendRoster = (machines: Machine[], force = false) => {
-      roster = machines;
-      if (hidden && !hidden.sendsRoster(machines, force)) return;
+    const sendRoster = (all: Machine[], force = false) => {
+      const machines = hidden ? all.filter((machine) => !hidden(machine.id)) : all;
+      roster = all;
+      if (background && !background.sendsRoster(machines, force)) return;
       const shown = withoutHiddenTokens(rows, machines);
       const incoming = reportedTokenValues(shown);
       sendSidebar(reported, incoming);
@@ -58,7 +64,8 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     };
     stops.push(manager.subscribe((event) => {
       if (event.type === "machines") { sendRoster(event.machines); return; }
-      if (hidden && !hidden.sendsMessage(event)) return;
+      if ("machine_id" in event && hidden?.(event.machine_id)) return;
+      if (background && !background.sendsMessage(event)) return;
       tell(event.type === "machine-message" && event.message.type === "snapshot"
         ? { ...event, message: { ...event.message, snapshot: snapshotWithoutHiddenTokens(rows, event.message.snapshot) } }
         : event);
@@ -71,8 +78,10 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     sendSidebar(reported);
     if (herdrSidebar) stops.push(herdrSidebar.subscribe((next) => { rows = next; if (roster) sendRoster(roster, true); else sendSidebar(reported); }));
     if (seen) {
-      tell({ type: "seen", finishes: seen.list() });
-      stops.push(seen.subscribe((finish) => tell({ type: "seen", finishes: [finish] })));
+      // a PC hidden from this caller is told nothing of, its read receipts included
+      const shown = (finish: SeenFinish): boolean => !hidden?.(finish.pc);
+      tell({ type: "seen", finishes: seen.list().filter(shown) });
+      stops.push(seen.subscribe((finish) => { if (shown(finish)) tell({ type: "seen", finishes: [finish] }); }));
     }
     if (omarchyTheme) {
       const sendTheme = (theme: OmarchyTheme | null) => tell({ type: "omarchy-theme", theme });

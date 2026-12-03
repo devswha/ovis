@@ -22,11 +22,12 @@ describe("hiddenEvents", () => {
     expect(hidden.sendsRoster([machine({}, "p1")])).toBe(false);
   });
 
-  it("sends a pane's status and exit, not its focus or layout", () => {
+  it("sends status, exits and terminal loss, not a pane's focus or layout", () => {
     const hidden = hiddenEvents();
     const of = (type: string) => hidden.sendsMessage({ type: "machine-message", machine_id: "local", message: { type } as never });
     expect(of("pane-status")).toBe(true);
     expect(of("pane-exited")).toBe(true);
+    expect(of("terminals-lost")).toBe(true);
     expect(of("pane-focused")).toBe(false);
     expect(of("session-changed")).toBe(false);
     expect(of("snapshot")).toBe(false);

@@ -36,7 +36,7 @@ export const DISPATCH_MUTATIONS = {
     "/api/devices/pair", "/api/devices/pair/start", "/api/devices/pair/cancel", "/api/devices/revoke-all", "/api/devices/joins/seen",
     "/api/devices/tailnet-nodes/block", "/api/devices/tailnet-nodes/answer",
     "/api/account/link", "/api/account/enroll", "/api/account/introduce", "/api/account/records",
-    "/api/account/relay-account", "/api/account/one-press", "/api/account/move", "/api/account/pc-proof", "/api/account/ssh-add", "/api/alerts/webhook", "/api/alerts/webhook/test",
+    "/api/account/relay-account", "/api/account/one-press", "/api/account/approval", "/api/account/move", "/api/account/pc-proof", "/api/account/ssh-add", "/api/alerts/webhook", "/api/alerts/webhook/test",
     "/api/push/subscribe", "/api/push/status", "/api/push/test", "/api/runtime",
     "/api/runtime/move", "/api/runtime/move/install", "/api/runtime/move/stop", "/api/runtime/move/stop-all",
     "/api/updates/install", "/api/updates/check", "/api/updates/cancel", "/api/herdr/update",
@@ -51,7 +51,17 @@ export const DISPATCH_MUTATIONS = {
     "/api/auth", "/api/usage/accounts", "/api/cliproxy", "/api/cliproxy/login"],
 } as const;
 
+/**
+ * The browser this PC runs for its agents (server/browser-host/routes.ts, live.ts), whose paths carry a tab's or a
+ * download's id: its tabs, their pictures and live view, and what they downloaded are read as a pane's screen is (the
+ * desktop window's tree and an account's phone show them beside that PC's panes), and the files a person holding a tab
+ * gives its file chooser drive it. What the agents did in a browser (`steps`) is read as their tabs are.
+ */
+export const SERVER_BROWSER_READS = /^\/api\/browser\/(?:tabs(?:\/[A-Za-z0-9_-]{1,64}\/picture)?|results(?:\/[A-Za-z0-9_-]{1,64})?|live|steps|own)$/;
+export const SERVER_BROWSER_DRIVES = /^\/api\/browser\/tabs\/[A-Za-z0-9_-]{1,64}\/(?:files(?:\/\d{1,2})?|front)$/;
+
 export function dispatchMutationRegistered(method: string, pathname: string): boolean {
+  if ((method === "PUT" || method === "POST") && SERVER_BROWSER_DRIVES.test(pathname)) return true;
   const row = pathname.replace(/^\/api\/devices\/[0-9a-f]{16}$/, "/api/devices/:id");
   return Object.entries(DISPATCH_MUTATIONS).some(([verb, paths]) => verb === method && paths.some(path => path === row));
 }

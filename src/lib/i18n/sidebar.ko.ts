@@ -51,7 +51,6 @@ export const SIDEBAR_KO: Record<string, string> = {
   "No workspaces yet": "아직 워크스페이스가 없습니다",
   "Workspace name": "워크스페이스 이름",
   "Reorder workspace {name}": "워크스페이스 {name} 순서 바꾸기",
-  "Drag to reorder · Alt+↑/↓": "끌어서 순서 바꾸기 · Alt+↑/↓",
   "Resize sidebar": "사이드바 너비 조절",
   "Resize PCs and Agents": "PC와 에이전트 높이 조절",
   "More for {title}": "{title} 더보기",
@@ -87,4 +86,5 @@ export const SIDEBAR_KO: Record<string, string> = {
   "Stopped": "멈춤",
   "Stop agents it called ({count})": "부른 에이전트 모두 멈추기 ({count})",
   "Some agents it called were not stopped. Try again.": "부른 에이전트 일부를 멈추지 못했습니다. 다시 시도하세요.",
+  "Close tab ({n} panes)": "탭 닫기 (패널 {n}개)",
 };

@@ -1,7 +1,8 @@
 # Terminal input
 
-The terminal keeps xterm.js and the herdr-owned PTY. Mobile input improvements live at the
-input boundary; the terminal screen is still rendered from the attach stream.
+libghostty runs the terminal (Ovis draws its rows, `src/lib/ghostty/`) and herdr owns the PTY. Keys, composition and the mouse go through
+`src/lib/terminalInput/`, adapted from xterm.js. Mobile input improvements live at that input
+boundary; the terminal screen is still rendered from the attach stream.
 
 ## Input modes and drafts
 
@@ -313,8 +314,7 @@ In these examples, `\x20` denotes one trailing space byte.
 
 ![After: five correct PTY results](screenshots/safari-ime/safari-ime-after.png)
 
-The [comparison data](screenshots/safari-ime/comparison.json) retains the expected and actual
-strings with their build revisions. To regenerate after building each checkout:
+To regenerate comparison artifacts after building each checkout:
 
 ```sh
 UI_EVIDENCE_DIR=evidence/safari-ime \

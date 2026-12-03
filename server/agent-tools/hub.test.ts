@@ -112,7 +112,7 @@ it("the MCP relay lists the FAP calls and still answers Ovis's fap/1 and ovis-ha
   relay.stdin.end();
   const replies = (await new Response(relay.stdout).text()).trim().split("\n").map(line => JSON.parse(line)).sort((a, b) => a.id - b.id);
   expect(await relay.exited).toBe(0);
-  expect(replies[0].result.tools.map((tool: { name: string }) => tool.name)).toEqual(["harnesses", "devices", "thread_list", "thread_read", "thread_create", "thread_send", "thread_rename",
+  expect(replies[0].result.tools.map((tool: { name: string }) => tool.name)).toEqual(["harnesses", "devices", "thread_list", "thread_read", "sessions", "thread_create", "thread_send", "thread_rename", "request_answer",
     "thread_interrupt", "thread_close", "models", "thread_set_model", "thread_set_reasoning"]);
   expect(replies[1].result.structuredContent).toMatchObject({ contract: "ovis-harness/0", error: { code: "unknown_session" } });
   expect(replies[2].result.structuredContent).toMatchObject({ contract: "fap/1", error: { code: "unknown_session" } });
@@ -238,7 +238,7 @@ it("depth holds from another process that uses the child's token", async () => {
   expect(response.result.structuredContent).toMatchObject({ error: { code: "depth_exceeded" } });
   expect(await call("send", { session: "t1", task: "x" }, readFileSync(child.tokenFile, "utf8"))).toMatchObject({ error: { code: "ancestor_target" } });
 });
-it("a child of a harness given the built-in browser starts with its endpoint and Playwright MCP, and its token goes when the start fails", async () => {
+it("a child of a harness given the built-in browser starts with its endpoint and only its own door, which carries the browser calls, and its token goes when the start fails", async () => {
   hub.close();
   const issued: string[] = [], dropped: string[] = [], bound: string[] = [];
   const acp = new AcpChildren(join(dir, "acp"));
@@ -258,7 +258,6 @@ it("a child of a harness given the built-in browser starts with its endpoint and
   } finally { started.mockRestore(); }
   expect(issued).toEqual(["codex"]);
   expect(given?.env).toMatchObject({ OVIS_BROWSER_CDP_URL: "http://127.0.0.1:4321", OVIS_BROWSER_TOKEN_FILE: "/state/browser-tokens/codex-k.token" });
-  expect(given?.mcpServers?.map((server) => server.name)).toEqual(["ovis-agent", "ovis-browser"]);
-  expect(given?.mcpServers?.[1]?.args).toEqual(["browser-cdp", "--endpoint", "http://127.0.0.1:4321", "--token-file", "/state/browser-tokens/codex-k.token", "--", "npx", "-y", "@playwright/mcp@0.0.86"]);
+  expect(given?.mcpServers?.map((server) => server.name)).toEqual(["ovis-agent"]);
   expect([dropped, bound]).toEqual([["codex-k"], []]);
 });

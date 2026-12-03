@@ -21,7 +21,7 @@ export function hiddenEvents() {
     },
     /** A PC's own message goes when an alert reads it; focus, layout and snapshots wait for the page to be shown. */
     sendsMessage(event: MachineEvent): boolean {
-      return event.type !== "machine-message" || event.message.type === "pane-status" || event.message.type === "pane-exited";
+      return event.type !== "machine-message" || event.message.type === "pane-status" || event.message.type === "pane-exited" || event.message.type === "terminals-lost";
     },
   };
 }

@@ -1,6 +1,22 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `92bc6cd5a0174a218325b81a12146af20a56fcfc`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `2be89a0245081eaa39d32b55e91aa31139b9b1f1`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+
+## Upstream sync to 2be89a024
+
+| Conflicts | Resolution |
+| --- | --- |
+| `changelog.d/chat-image-labels.md`, `src/components/ChatTurn.test.ts`, `src/components/ChatTurn.tsx`, `src/components/ChatWork.tsx`, `src/components/Composer.tsx`, `src/components/Markdown.tsx`, `src/components/SentWaiting.tsx`, `src/lib/uploadedImages.test.ts`, `src/lib/uploadedImages.ts` | Use upstream's image labels, preview cache, tests and release note. Keep the fork's reply speech, streaming word fade and send motion, including the pending row's height. |
+| `scripts/ci-browser-timings.json`, `scripts/ci-browser.test.ts` | Take the new timing order and drop upstream's retired checks. Keep the fork's manual tab mark check out of the timed lane. |
+| `server/collector.ts`, `server/core/status.ts` | Keep friend attribution and the workspace of a moved pane, alongside terminal keeper loss events. |
+| `server/dispatch.ts`, `server/index.ts`, `server/machine-api.ts`, `server/machine-events.ts`, `server/machines.ts` | Keep device-scoped theme and open events, Pi voice, pane views, PR routes and source bundle identity. Keep window-scoped PC admission and redaction separate from the fork's background event filter, which also passes terminal loss. |
+| `shared/preferences.ts`, `src/components/SettingsDialog.tsx`, `src/lib/settings.legacy-fixture.ts`, `src/lib/settings.ts` | Keep fork settings and their migrations beside the browser and terminal restore settings. Use the new Agents list preference with a fallback for older fork devices. |
+| `site/demo/transport.ts` | Keep fork demo routes with upstream's route table and fictional PC data. |
+| `src/App.tsx`, `src/lib/useMachineRoster.ts` | Keep the fork's hidden pane roster, Computer view, office and assistant, alongside upstream PC rows and browser controls. |
+| `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx`, `src/components/Sidebar.tsx` | Keep Computer, footer, helper folds, office and friend faces with upstream's list switch, PC reorder and workspace agent menus. The shared agent menu now hooks up Hide and Speak replies for both lists. |
+| `src/lib/notifications.ts`, `src/lib/useAlertSignals.ts` | Keep friend icons, native notices and helper mutes. Use upstream window names and the PC-wide terminal loss alert, with the app icon for pane-less alerts. |
+
+`f4da96f94` replaces the fork's image labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`. `239b661fb` replaces the fork's automatic Agents list suppression with a setting. A saved explicit choice wins over the old behavior. The root lockfile came from upstream and passes a frozen Bun install.
 
 ## Upstream sync to 92bc6cd5a
 
@@ -350,14 +366,13 @@ No push, PR, deployment, merge, generated-source edit or Bigpowers state/spec ar
 
 ## Helper folds in the workspace tree
 
-Kind: user preference over upstream behaviour (pile B), triggered only by the user's own stored upstream
-settings: Settings → Fold helpers under their agent (`foldHelpers`) together with Agents under workspaces
-(`sidebarAgentTree`). Both stay off by default; with either off the sidebar is upstream's.
+Kind: user preference over upstream behaviour (pile B), triggered by Fold helpers under their agent
+(`foldHelpers`) together with Agents under workspaces (`sidebarAgentTree`). Both stay off by default.
+Upstream's Hide the Agents list now owns list visibility. If the device has no explicit choice yet,
+`loadSettings` keeps the fork's old behavior when both choices were on. The Agents list and divider
+are hidden, so the PCs section fills the space; the filter, footer and inbox entry stay.
 
 With both on:
-- The Agents list and its divider are not drawn (above or below the PCs): the workspace tree already lists
-  each agent. The PCs section takes the whole height, also from a divider dragged earlier; filter, footer
-  and inbox entry stay.
 - Each workspace's agents list a helper right under its agent (a helper's helper under that helper), by
   `parent_pane_id`; a helper whose agent is in another workspace stays a normal row. The agent's picture is
   the fold caret (`ForkHelpersFace`) and its title gets the hidden helpers' "+N" (`ForkFoldCount`). A blocked
@@ -380,13 +395,13 @@ Hooks in upstream files:
 - `src/components/Sidebar.tsx`: one import, one `useForkTree(...)` call, `renderAgentRow` takes `ForkTreeAgent`,
   `forkTree.tab(tabName)` in `place`, `{...entry.forkTree}` on the row's `<li>`, `forkTree.face(...)` and
   `forkTree.count(...)` in the row, and `forkTree.rows(workers)` before the map.
-- `src/components/MachineSidebar.tsx`: one import, `forkTreeOn(settings) ? null :` before `agentList`, and
-  `agentList &&` on its two `SidebarSplit`s.
+- `src/lib/settings.ts`: `loadSettings` falls back to `foldHelpers && sidebarAgentTree` before the new
+  Hide the Agents list setting is written. An explicit false shows the list again.
 - `src/components/AgentSidebar.tsx`: one import, and `forkAgentsRoster(settings, ...)` around `agentRoster(...)` in
   the `roster` memo (with `settings.foldHelpers` in its deps).
 
 Upstream candidate: folding the workspace tree's helpers like the Agents list could suit upstream as part of
-Fold helpers under their agent; dropping the Agents list and the tab name are Ricardo's own layout.
+Fold helpers under their agent; dropping the tab name is Ricardo's own layout.
 
 ## Phone drawer icons
 

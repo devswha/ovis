@@ -125,7 +125,7 @@ export const nativeAlertsState = (): Promise<NativeAlertsState> => alertsCall("a
 export const requestNativeAlerts = (): Promise<NativeAlertsState> => alertsCall("requestAlerts");
 
 /** `friend`: the pane's workspace's friend, the notification's picture (HerdrShellPlugin.alert). */
-export interface NativeAlert { title: string; body: string; tag: string; pane_id: string; machine_id: string; workspace_id?: string; friend?: Friend }
+export interface NativeAlert { title: string; body: string; tag: string; pane_id: string | null; machine_id: string; workspace_id?: string; friend?: Friend }
 
 export async function showNativeAlert(alert: NativeAlert): Promise<void> {
   await bridge()?.nativePromise?.("HerdrShell", "alert", { ...alert });

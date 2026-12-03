@@ -24,11 +24,13 @@ import { setTransport } from "../transport.ts";
 import { takeEntryUrl, watchNavigation } from "./boot.ts";
 import { nativeDirectSocket, nativeDirectTailnet } from "./directSocket.ts";
 import { enrollmentOf, indexedDeviceStore, indexedPendingPush, ServerIdentityChangedError, type RelayDevice } from "./device.ts";
-import { holdWaitMs } from "./joinHold.ts";
+import { approvalAskDue, holdWaitMs } from "./joinHold.ts";
 import { signInEntry, failureOf, forgedOffer, forgetsDevice, iosBrowserTab, keyMismatch, offerOf, pairsAgainWithoutKey, shellEntry, sheetContext, keepSheetContext, typedJoin, keepTypedJoin, oldDashboardHash, keepConfirmedPc, takeConfirmedPc, keepDeviceOnlyPc, deviceOnlyPc, keepConfirmedSignIn, confirmedSignIn, markRemovedPc, keepPairingReturn, takePairingReturn, offerDigest, keepTypedCode, typedCode } from "./shellState.ts";
 import { setPcNewness, type PcNewness } from "./newPcHere.ts";
 import type { AccountView, Attempt, RelayShellMount, RelayShellState, SheetJoin } from "./shellState.ts";
 import { openRelayTransport, type RelayTransport } from "./transport.ts";
+import { installOtherPcs, routedTransport } from "./otherPcs.ts";
+import { shellOtherPcs } from "./otherPcsShell.ts";
 import { offerFromCode, shellRelayOf, TypedCodeError } from "./pairCode.ts";
 import { ADMISSION_WAIT_MS, ConsentChangedError, createAccountController } from "./accountController.ts";
 import { keepShellAccount } from "../account/hostedSignIn.ts";
@@ -353,7 +355,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   // the PC page this shell opens acts on the account through these: Settings → Devices and PCs → Manage account
   keepShellAccount(account.enabled ? {
     signOut: account.signOut, leave: account.leave,
-    signInAgain: (provider) => account.signInAgain(provider, entry.serverId ?? undefined),
+    signInAgain: (provider, purpose) => account.signInAgain(provider, entry.serverId ?? undefined, purpose),
     signInAgainForMethod: (shown, add) => account.signInAgainForMethod(shown, add, entry.serverId ?? undefined),
     signOutEverywhere: (confirmed) => account.signOutEverywhere(entry.serverId ?? undefined, confirmed),
     freshSignIn: account.freshSignIn,
@@ -748,6 +750,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
       console.warn("Ovis: this session was not written to the device's record of its PCs", error instanceof Error ? error.name : error);
     }
   };
+  let lastApproval: { request: string; asked: number } | undefined;
   const failed = async (error: unknown, attempt: Attempt): Promise<void> => {
     if (last !== attempt) return;
     comparison = null;
@@ -778,6 +781,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
         case "wait": {
           show({ kind: "connecting", name: attempt.offer.name ?? null, hold: step.hold });
           if (step.hold.reason === "frozen") return;
+          if (step.hold.reason === "approval" && attempt.accountOpen && approvalAskDue(lastApproval, step.hold.request, Date.now())) {
+            lastApproval = { request: step.hold.request, asked: Date.now() };
+            void account.askListedApproval(attempt.offer.server_id, step.hold.request, attempt.accountOpen)
+              .catch((reason: unknown) => console.warn("Ovis: could not notify the other devices", reason instanceof Error ? reason.name : reason));
+          }
           const remainingMs = holdWaitMs(step.hold, Date.now()) ?? 0;
           const retryMs = attempt.holdRetryMs ?? HOLD_RETRY_MIN_MS;
           // The refusal closes the channel, so retry to learn if It's me ended the hold early (OD3).
@@ -919,6 +927,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
           transport = null;
           app?.unmount();
           app = null;
+          installOtherPcs(null);
           updates.cancel();
           void failed(error, last);
         },
@@ -1013,7 +1022,10 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     // the pairing's own page opened the PC: a later load of it acts as whoever is signed in then
     keepDeviceOnlyPc(null);
     keepConfirmedSignIn(null);
-    setTransport(opened);
+    // the sidebar's other PCs, each on a session of its own (otherPcs.ts): their requests leave this PC's carrier
+    const others = shellOtherPcs({ label, directSocket, directTailnet, account });
+    installOtherPcs(others);
+    setTransport(routedTransport(opened, others));
     shell?.unmount(); shell = null;
     app = mount.renderApp(); account.armRefresh();
     registerPending(attempt.offer.server_id);
