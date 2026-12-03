@@ -104,6 +104,29 @@ it("tells an agent the person's browser still asks them to allow Ovis, and lets 
   }
 }, 10_000);
 
+it("answers a browser discovery while the person's browser asks, and stops without waiting for their answer", async () => {
+  // a browser that never gets the person's answer
+  const browser = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) });
+  const portFile = join(root, "DevToolsActivePort"), tokensDir = join(root, "tokens"), key = `claude-${"a".repeat(32)}`, token = "A".repeat(43);
+  writeFileSync(portFile, `${browser.port}\n/devtools/browser/abc\n`);
+  mkdirSync(tokensDir, { mode: 0o700 });
+  writeFileSync(join(tokensDir, `${key}.token`), token, { mode: 0o600 });
+  writeFileSync(join(tokensDir, `${key}.pane`), "pa", { mode: 0o600 });
+  const host = new ServerBrowser({ dir: join(root, "browser"), tokensDir, program: () => null, attach: () => ({ id: "chrome", name: "Chrome", portFile }), enabled: () => true, allowWaitMs: 200,
+    rules: { policy: () => ({ blocked: [], ovis: [] }), ownAddresses: () => [] } });
+  await host.start();
+  try {
+    // what Playwright's connectOverCDP asks first
+    const version = await fetch(`http://127.0.0.1:${host.door.address}/${token}/json/version`);
+    expect(version.status).toBe(503);
+    expect(await version.text()).toMatch(/Chrome is asking the person to allow Ovis/);
+  } finally {
+    // within the test's 10 s, far under the two minutes the asking would go on for
+    await host.stop(false);
+    browser.stop(true);
+  }
+}, 10_000);
+
 it("says the person's browser refused when it closes the connection before letting Ovis in", async () => {
   // a browser that turned remote debugging off, or whose person pressed Cancel on its allow prompt
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 403 }) });

@@ -13,7 +13,7 @@ import { useLocale, useT } from "../lib/i18n.ts";
 import { agentName } from "../lib/runtimeMove.ts";
 import { useSettings } from "../lib/settings.ts";
 import { BROWSER_TOOL_AGENTS, BUILT_IN_BROWSER_TOOL, isBrowserToolAgent } from "../../shared/browser-tools.ts";
-import { OVIS_AGENT_BROWSER } from "../../shared/browser-own.ts";
+import { OVIS_AGENT_BROWSER, ownBrowser } from "../../shared/browser-own.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { downloadServerBrowserResult, serverBrowserPicture, showServerBrowserTab, type ServerBrowserResult, type ServerBrowserTab } from "../lib/serverBrowser.ts";
 import type { AgentStatus, BrowserStep } from "../../shared/protocol.ts";
@@ -127,6 +127,9 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
   // the agents told to browse here (Settings → Browser → Browser tool), so it is plain which one opens its pages in this panel
   const { settings } = useSettings();
   const users = BROWSER_TOOL_AGENTS.filter((agent) => settings.agentBrowserTools[agent] === BUILT_IN_BROWSER_TOOL).map(agentName);
+  // the person's own browser agents use: named by the PC's server once it holds it, before that by this PC's setting
+  const thisPc = server === null || server.machineId === "local";
+  const ownName = own ?? (thisPc ? ownBrowser(settings.agentBrowser)?.name ?? null : null);
   // the selected pane's agent told to browse here but started without the tool (before the setting, or from a terminal):
   // its own browser tools are all it has, so the person is told to start a new one rather than wonder why it browses elsewhere
   const [lookup, setLookup] = useState<{ readonly paneId: string; readonly hasTool: boolean } | null>(null);
@@ -175,11 +178,11 @@ export function BrowserSidePanel({ browser, server = null, pane, agentOf, onOpen
         </h2>
         {without !== null && <p className="browser-side-empty" role="status">{t("This {agent} was started without the Ovis browser, so it uses its own browser tools. Start a new {agent} from Ovis to give it this one.", { agent: without })}</p>}
         {cards.length === 0
-          ? <p className="browser-side-empty">{own !== null
+          ? <p className="browser-side-empty">{ownName !== null
             // the person's own browser, chosen for agents: the tool to choose is named after it (Settings → Browser)
-            ? users.length === 0 || server?.machineId !== "local"
-              ? t("No agent browses in your {browser} yet: choose “Your {browser}” as its browser tool in Settings → Browser.", { browser: own })
-              : t("{agents} browses in your {browser} from its next start. Ask it to open a page.", { agents: users.join(", "), browser: own })
+            ? users.length === 0 || !thisPc
+              ? t("No agent browses in your {browser} yet: choose “Your {browser}” as its browser tool in Settings → Browser.", { browser: ownName })
+              : t("{agents} browses in your {browser} from its next start. Ask it to open a page.", { agents: users.join(", "), browser: ownName })
             : users.length === 0 || server !== null
             ? t("No agent uses this browser yet: choose Ovis built-in browser as its browser tool in Settings → Browser.")
             : t("{agents} browses here from its next start. Ask it to open a page.", { agents: users.join(", ") })}</p>

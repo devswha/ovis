@@ -827,8 +827,8 @@ export class ServerBrowser {
   private leftOpen: { portFile: string; tabs: string[] } | null = null;
   /** the person's browser (its DevToolsActivePort file) the running launch is of; null for one Ovis starts */
   private runningFor: string | null = null;
-  /** the person's browser while it asks them to let Ovis in (its Allow prompt) */
-  private asking: OwnAttach | null = null;
+  /** the person's browser while it asks them to let Ovis in (its Allow prompt), and what stops that wait when it is let go of */
+  private asking: { browser: OwnAttach; abort: AbortController } | null = null;
 
   constructor(private options: ServerBrowserOptions) {
     this.now = options.now ?? Date.now;
@@ -868,6 +868,8 @@ export class ServerBrowser {
   close(): Promise<void> {
     const running = this.running;
     this.running = null;
+    // a browser still asking the person to let Ovis in is not waited for: the next one chosen starts at once
+    this.asking?.abort.abort();
     this.ended(this.current);
     if (running === null) return this.closing;
     // the next start waits for it: the profile is this one's until its process ended
@@ -1256,11 +1258,11 @@ export class ServerBrowser {
   private back(): CdpBack {
     return {
       version: async () => {
-        const version = await (await this.ensure()).pipe.send("Browser.getVersion") as { product: string; userAgent: string; jsVersion: string };
+        const version = await (await this.forAgent()).pipe.send("Browser.getVersion") as { product: string; userAgent: string; jsVersion: string };
         return { product: version.product, userAgent: version.userAgent, jsVersion: version.jsVersion };
       },
       open: (grant: AgentGrant, send: CdpSend) => new Client(() => this.forAgent(), grant, send, () => existsSync(join(this.options.tokensDir, `${grant.grant}.token`)), () => this.running),
-      pages: async (grant: AgentGrant): Promise<CdpPage[]> => (await this.ensure()).pagesOf(grant.grant).map((info) => ({ id: info.targetId, title: info.title, url: info.url })),
+      pages: async (grant: AgentGrant): Promise<CdpPage[]> => (await this.forAgent()).pagesOf(grant.grant).map((info) => ({ id: info.targetId, title: info.title, url: info.url })),
     };
   }
 
@@ -1282,7 +1284,7 @@ export class ServerBrowser {
     } finally {
       clearTimeout(timer);
     }
-    if (this.asking !== null) throw refused(ownAsking(this.asking.name));
+    if (this.asking !== null) throw refused(ownAsking(this.asking.browser.name));
     return running;
   }
 
@@ -1324,13 +1326,14 @@ export class ServerBrowser {
     if (attach !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
-      this.asking = attach;
+      const asking = { browser: attach, abort: new AbortController() };
+      this.asking = asking;
       try {
-        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS);
+        pipe = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, asking.abort.signal);
       } catch (error) {
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
       } finally {
-        if (this.asking === attach) this.asking = null;
+        if (this.asking === asking) this.asking = null;
       }
     } else {
       proxy = new PolicyProxy(rules);
