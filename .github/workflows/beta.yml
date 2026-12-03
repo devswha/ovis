@@ -110,7 +110,8 @@ jobs:
             echo "The nightly APK of $SHA is published."
           else
             # A strict descendant has more reachable commits. Reruns keep the same code for the same commit.
-            echo "version_code=$(git rev-list --count "$SHA")" >> "$GITHUB_OUTPUT"
+            count=$(git rev-list --count "$SHA")
+            echo "version_code=$count" >> "$GITHUB_OUTPUT"
             echo "android=build" >> "$GITHUB_OUTPUT"
           fi
       - name: Find the Rust PTY host
@@ -382,10 +383,13 @@ jobs:
           path: ${{ runner.temp }}/android/Ovis-android-nightly-*.apk
           if-no-files-found: error
   # No checkout or repository code on the runner that holds the Nightly key. The Play key is never used.
+  # The key's secrets live in the environment nightly-signing, whose deployment branches are main alone
+  # (docs/native-app.md), and the signed APK must carry the one Nightly certificate that installs over the last.
   android-sign:
     needs: [pick, android]
     if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    environment: nightly-signing
     timeout-minutes: 10
     permissions: {}
     steps:
@@ -398,6 +402,7 @@ jobs:
           NIGHTLY_KEYSTORE: ${{ secrets.ANDROID_NIGHTLY_KEYSTORE_BASE64 }}
           NIGHTLY_PASSWORD: ${{ secrets.ANDROID_NIGHTLY_KEYSTORE_PASSWORD }}
           NIGHTLY_VERSION_CODE: ${{ needs.pick.outputs.android_version_code }}
+          NIGHTLY_CERT_SHA256: 8c785c533cc4fd1593330726d19e9197542363edc9857858400b057a4eb62bdb
         run: |
           set -euo pipefail
           : "${NIGHTLY_KEYSTORE:?Set ANDROID_NIGHTLY_KEYSTORE_BASE64}"
@@ -421,10 +426,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/android"
           "$tools/zipalign" -P 16 4 "${apks[0]}" "$signing/aligned.apk"
           "$tools/apksigner" sign --ks "$signing/nightly.p12" --ks-type PKCS12 --ks-key-alias nightly \
-            --ks-pass env:NIGHTLY_PASSWORD --key-pass env:NIGHTLY_PASSWORD \
+            --ks-pass env:NIGHTLY_PASSWORD --key-pass env:NIGHTLY_PASSWORD --v4-signing-enabled false \
             --out "$RUNNER_TEMP/android/${apks[0]}" "$signing/aligned.apk"
           cd "$RUNNER_TEMP/android"
-          "$tools/apksigner" verify "${apks[0]}"
+          certs=$("$tools/apksigner" verify --print-certs "${apks[0]}")
+          if [ "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest: ' <<< "$certs")" != 1 ] ||
+             ! grep -qx "Signer #1 certificate SHA-256 digest: $NIGHTLY_CERT_SHA256" <<< "$certs"; then
+            echo "::error::The APK is not signed with the Nightly certificate alone, so it would not install over the last Nightly." >&2
+            exit 1
+          fi
           sha256sum "${apks[0]}" > "${apks[0]}.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -469,17 +479,18 @@ jobs:
             gh release create android-nightly --prerelease --latest=false --target "$SHA" --title "Android nightly" --notes "$notes"
           fi
           assets=$(gh release view android-nightly --json assets --jq '.assets[].name')
-          if grep -qx "$apk" <<< "$assets"; then
-            # an earlier run of this commit stopped after its upload: keep that APK, finish the rest
-            grep -qx "$apk.sha256" <<< "$assets" || gh release upload android-nightly "$apk.sha256"
-          else
-            for other in $(sed -n 's/^Ovis-android-nightly-[0-9]\{8\}-\([0-9a-f]\{9\}\)\.apk$/\1/p' <<< "$assets"); do
-              if [ "$(gh api "repos/$GH_REPO/compare/$other...$SHA" --jq .status)" != ahead ]; then
-                echo "The release holds $other, which $SHA does not follow: left as it is." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-            done
-            # new names: the APK there now stays until this one is up
+          # every other APK there must be older, also when this commit's own APK is already up (a later run that
+          # stopped before its cleanup leaves two): a Nightly never goes back to a lower version code
+          for other in $(sed -n 's/^Ovis-android-nightly-[0-9]\{8\}-\([0-9a-f]\{9\}\)\.apk$/\1/p' <<< "$assets"); do
+            [ "$other" != "${SHA:0:9}" ] || continue
+            if [ "$(gh api "repos/$GH_REPO/compare/$other...$SHA" --jq .status)" != ahead ]; then
+              echo "The release holds $other, which $SHA does not follow: left as it is." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          # an earlier run of this commit that stopped after both uploads keeps its APK; one that stopped between them
+          # gets this APK with its own checksum. New names: the APK there now stays until this one is up
+          if ! grep -qx "$apk" <<< "$assets" || ! grep -qx "$apk.sha256" <<< "$assets"; then
             gh release upload android-nightly "$apk" "$apk.sha256" --clobber
           fi
           gh release edit android-nightly --prerelease --latest=false --title "Android nightly $day (${SHA:0:9})" --notes "$notes"

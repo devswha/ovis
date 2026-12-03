@@ -953,12 +953,16 @@ account comes back to `ovis://account/callback`, the one address the account ser
 the store app claims too: with both installed, pick Ovis Nightly when Android asks which app opens
 it (Tailscale and SSH PCs need no sign-in).
 
-Before enabling signed Nightly publication, create and securely back up a Nightly-only PKCS#12
-keystore with alias `nightly`. On the upstream repository, configure Actions secrets
-`ANDROID_NIGHTLY_KEYSTORE_BASE64` (base64 of the keystore) and `ANDROID_NIGHTLY_KEYSTORE_PASSWORD`
-(the password shared by the PKCS#12 store and key). Missing secrets
-stop Nightly publication without replacing the current APK. After the switch, start a new Beta
-run instead of rerunning one from before the signing change.
+The Nightly key is a Nightly-only PKCS#12 keystore with alias `nightly`, kept with an offline copy.
+Its secrets `ANDROID_NIGHTLY_KEYSTORE_BASE64` (base64 of the keystore) and
+`ANDROID_NIGHTLY_KEYSTORE_PASSWORD` (the password shared by the store and the key) belong to the
+GitHub environment `nightly-signing`, whose deployment branches are `main` alone, never to the
+repository: `gh secret set <name> --env nightly-signing --repo devswha/ovis < <file>`. `android-sign`
+refuses an APK whose certificate is not the one in its `NIGHTLY_CERT_SHA256`, so a key put into the
+secrets by mistake fails the run; a new key means a new fingerprint there, and every tester
+uninstalls once more. Missing secrets stop Nightly publication without replacing the current APK. A
+Nightly built in GitHub Actions without `OVIS_NIGHTLY_VERSION_CODE` fails, so a rerun of a Beta run
+from before the signing job cannot publish a debug-signed APK: start a new Beta run instead.
 
 What was checked on 2026-10-19, on an Android 16 (API 36) emulator against a server on an
 isolated herdr session. Taps and typing were real touches through `adb shell input`; the pages
