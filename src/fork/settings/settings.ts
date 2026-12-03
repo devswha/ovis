@@ -1,7 +1,9 @@
 import { isPiVoice, type PiVoice } from "../../../shared/pi-voice.ts";
+import { RECEIPT_RESUME_ID } from "../../../shared/receipt-resume.ts";
 import { SPEECH_DEFAULT_VOICE, SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 
 import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
+import { RECEIPT_RESUME_STORAGE_KEY } from "../../lib/receiptResume.ts";
 
 /** How the wide app moves between its places: upstream's inbox rail and sidebar row, or the rail in both. */
 export const NAVIGATIONS = ["upstream", "rail"] as const;
@@ -117,9 +119,17 @@ export function migrateForkSettings(raw: unknown): unknown {
 const STORAGE_KEY = "ovis:fork-settings";
 export function loadForkSettings(fallback: ForkSettings): ForkSettings {
   try {
-    const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    // Before this setting, a device with saved fork choices always drew typed paths as chips.
-    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
+    const storage = window.localStorage;
+    const stored = storage.getItem(STORAGE_KEY);
+    if (stored !== null) {
+      const raw: unknown = JSON.parse(stored);
+      return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
+    }
+    // A previously connected browser already has a receipt ID, even if it never saved settings.
+    // Record the choice before a new browser connects and generates its own ID.
+    const typedImageChips = fallback.typedImageChips || RECEIPT_RESUME_ID.test(storage.getItem(RECEIPT_RESUME_STORAGE_KEY) ?? "");
+    try { storage.setItem(STORAGE_KEY, JSON.stringify({ typedImageChips })); } catch { /* use the choice for this page */ }
+    return { ...fallback, typedImageChips };
   } catch { return fallback; }
 }
 
