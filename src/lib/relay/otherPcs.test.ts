@@ -187,6 +187,15 @@ it("unfolds the PC whose pane is shown unless the person folded it on this page,
   expect(h.list.folded(otherPcId("a"))).toBe(false);
 });
 
+it("unfolds a PC the person unfolded and the limit then folded, once it is picked", () => {
+  const h = harness();
+  h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
+  for (const id of ["a", "b", "c", "d"]) h.list.setFolded(otherPcId(id), false);
+  expect(h.list.folded(otherPcId("a"))).toBe(true);
+  h.list.setInUse(otherPcId("a"));
+  expect(h.list.folded(otherPcId("a"))).toBe(false);
+});
+
 it("lists the account's PCs this device has no pairing for, read again on request, and tells the change once", async () => {
   let rows = [{ server_id: "a", name: "Desk", relay: "wss://relay.ovis.sh", open: true, off: false }];
   let reads = 0;

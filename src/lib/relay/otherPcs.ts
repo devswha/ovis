@@ -112,8 +112,8 @@ export class OtherPcs {
   private readonly folds = new Map<string, boolean>();
   /** unfolded PCs, the one unfolded longest ago first */
   private readonly unfolded: string[] = [];
-  /** the rows the person folded or unfolded on this page: theirs to keep, never undone by the PC coming into use */
-  private readonly chosen = new Set<string>();
+  /** the rows the person folded on this page (and has not unfolded since): theirs to keep when the PC comes into use */
+  private readonly foldedByPerson = new Set<string>();
   private readonly connections = new Map<string, Connection>();
   /** what each PC last showed, kept while its session is closed: a folded row draws nothing of it, an unfolded one greys it */
   private readonly lastSelf = new Map<string, Machine>();
@@ -193,7 +193,7 @@ export class OtherPcs {
   };
 
   setFolded(machineId: string, folded: boolean): void {
-    this.chosen.add(machineId);
+    if (folded) this.foldedByPerson.add(machineId); else this.foldedByPerson.delete(machineId);
     if (this.folded(machineId) === folded && (folded || this.unfolded.at(-1) === machineId)) return;
     this.keepFold(machineId, folded);
     this.reconcile();
@@ -210,7 +210,7 @@ export class OtherPcs {
     const next = machineId !== null && otherPcServer(machineId) !== null ? machineId : null;
     if (next === this.inUse) return;
     this.inUse = next;
-    if (next !== null && !this.chosen.has(next) && this.folded(next)) {
+    if (next !== null && !this.foldedByPerson.has(next) && this.folded(next)) {
       this.folds.set(next, false);
       this.unfolded.push(next);
     }
