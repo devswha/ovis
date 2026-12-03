@@ -1,5 +1,5 @@
 /**
- * xterm reads no CSS, so `terminalTheme()` mirrors the
+ * The terminal (src/lib/ghostty/) reads no CSS, so `terminalTheme()` mirrors the
  * `--term-*` tokens of each theme for PaneTerminal's theme object.
  */
 
@@ -87,6 +87,7 @@ export interface Settings {
   sidebarContext: boolean;
   foldHelpers: boolean;
   sidebarAgentTree: boolean;
+  sidebarHideAgentsList: boolean;
   pcLoad: boolean | null;
   agentOrder: AgentOrder;
   agentGroups: boolean;
@@ -98,6 +99,8 @@ export interface Settings {
   /** Settings -> Experimental -> OMP on macOS herdr-core: the server reads an omp pane's chat from the session its omp holds open, through lsof (server/omp.ts ompHeldOpen); off, the chat there falls back to the terminal */
   ompHeldFiles: boolean;
   restoreReplacedServer: boolean;
+  /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (server/herdr-core/restore-screen.ts) */
+  restoreLostScreen: boolean;
   lockedAgents: string[];
   agentNamedGroups: boolean;
   agentGroupNames: string[];
@@ -246,10 +249,10 @@ export type DiffStyle = (typeof DIFF_STYLES)[number];
  * Settings field in the projection makes a new field require an explicit collection decision. */
 type TelemetrySourceSettings = Omit<Settings,
   "keyBarExtras" | "keyBarItems" | "keyBarCustomItems" | "keyBarOwnKeys" | "keyBarCustomStyle" | "shortcutOverrides" | "herdrPrefixKeys" | "terminalFontFamily" | "chatFontFamily" | "uiFontFamily"
-  | "quickReplies" | "agentLocks" | "lockedAgents" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "builtInBrowser" | "browserBlockedSites" | "claudeLaunchMode" | "codexLaunchMode"
+  | "quickReplies" | "agentLocks" | "lockedAgents" | "opencodeParentEnds" | "ompHeldFiles" | "restoreReplacedServer" | "restoreLostScreen" | "agentNamedGroups" | "agentGroupNames" | "agentGroupOf" | "usageOrder" | "usageHidden" | "fileOpen" | "filesPanel" | "webLinks" | "reuseExternalLinkTab" | "builtInBrowser" | "browserBlockedSites" | "claudeLaunchMode" | "codexLaunchMode"
   | "claudeLaunchModel" | "claudeLaunchEffort" | "codexLaunchModel" | "codexLaunchEffort" | "agentBrowserTools"
   | "agentHarnessTool" | "piApprovals" | "agentPermissions" | "agentModels"
-  | "followHerdrFocus" | "sidebarPeek" | "phoneInbox" | "sidebarBackgroundWorkspaces" | "codexDrag" | "memoryNotes" | "composerArtifacts" | "composerPasteSend" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "foldHelpers" | "pcLoad"
+  | "followHerdrFocus" | "sidebarPeek" | "phoneInbox" | "sidebarBackgroundWorkspaces" | "codexDrag" | "memoryNotes" | "composerArtifacts" | "composerPasteSend" | "composerBtw" | "terminalMirrorWrap" | "sidebarFilter" | "sidebarContext" | "sidebarAgentTree" | "sidebarHideAgentsList" | "foldHelpers" | "pcLoad"
   | "expandThinking" | "foldWork" | "customThemes" | "markdownStyle" | "autoTabNames" | "voiceEngine" | "agentGroups" | "agentGroupSort" | "terminalImages" | "terminalAttachButton"
   | "terminalKeyboardOnRequest" | "terminalFoldKeyBar" | "chatKeyRow" | "terminalDoubleTapPaste" | "keyBarHaptics" | "terminalSecretField" | "fileFontSize" | "fileFontBase" | "editTextFiles" | "reopenFileOnReturn" | "phoneTabs">;
 
@@ -319,7 +322,7 @@ export function telemetrySettingsSnapshot(settings: Settings): TelemetrySettings
 
 export const SETTING_SCOPE = {
   theme: "shared", palette: "shared", darkTheme: "shared", lightTheme: "shared", markdownStyle: "shared", language: "shared", sidebarRows: "shared", agentOrder: "shared",
-  agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared", builtInBrowser: "shared", browserBlockedSites: "shared",
+  agentMarks: "shared", agentLocks: "shared", lockedAgents: "shared", opencodeParentEnds: "shared", ompHeldFiles: "shared", restoreReplacedServer: "shared", restoreLostScreen: "shared", agentNamedGroups: "shared", agentGroupNames: "shared", agentGroupOf: "shared", autoSendQueued: "shared", autoTabNames: "shared", showThinking: "shared", quickReplies: "shared", builtInBrowser: "shared", browserBlockedSites: "shared",
   showQuickReplies: "shared", showUsage: "shared", usageCount: "shared",
   usageGlance: "shared", usageOrder: "shared", usageHidden: "shared", defaultView: "device", suggestionChip: "device",
   terminalInputMode: "device", keyBarExtras: "device", keyBarItems: "device", keyBarCustomItems: "device", keyBarOwnKeys: "device", keyBarCustomStyle: "device", shortcutOverrides: "device", herdrPrefixKeys: "device", density: "device", phoneTabs: "device",
@@ -350,6 +353,7 @@ export const SETTING_SCOPE = {
   sidebarContext: "device",
   foldHelpers: "device",
   sidebarAgentTree: "device",
+  sidebarHideAgentsList: "device",
   pcLoad: "device",
   agentGroups: "device", agentGroupSort: "device",
   keepScreenOn: "device", alertsOn: "device", alertInput: "device", alertDone: "device", alertSound: "device",
@@ -387,6 +391,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarContext: false,
   foldHelpers: false,
   sidebarAgentTree: false,
+  sidebarHideAgentsList: false,
   pcLoad: null,
   agentOrder: "waiting",
   agentGroups: false,
@@ -396,6 +401,7 @@ export const DEFAULT_SETTINGS: Settings = {
   opencodeParentEnds: false,
   ompHeldFiles: false,
   restoreReplacedServer: false,
+  restoreLostScreen: false,
   lockedAgents: [],
   agentNamedGroups: false,
   agentGroupNames: [],
@@ -606,6 +612,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     sidebarContext: typeof record["sidebarContext"] === "boolean" ? record["sidebarContext"] : DEFAULT_SETTINGS.sidebarContext,
     foldHelpers: typeof record["foldHelpers"] === "boolean" ? record["foldHelpers"] : DEFAULT_SETTINGS.foldHelpers,
     sidebarAgentTree: typeof record["sidebarAgentTree"] === "boolean" ? record["sidebarAgentTree"] : DEFAULT_SETTINGS.sidebarAgentTree,
+    sidebarHideAgentsList: typeof record["sidebarHideAgentsList"] === "boolean" ? record["sidebarHideAgentsList"] : DEFAULT_SETTINGS.sidebarHideAgentsList,
     pcLoad: typeof record["pcLoad"] === "boolean" ? record["pcLoad"] : null,
     agentOrder: record["agentOrder"] === "waiting" || record["agentOrder"] === "workspace" || record["agentOrder"] === "activity" ? record["agentOrder"] : DEFAULT_SETTINGS.agentOrder,
     agentGroups: typeof record["agentGroups"] === "boolean" ? record["agentGroups"] : DEFAULT_SETTINGS.agentGroups,
@@ -615,6 +622,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     opencodeParentEnds: typeof record["opencodeParentEnds"] === "boolean" ? record["opencodeParentEnds"] : DEFAULT_SETTINGS.opencodeParentEnds,
     ompHeldFiles: typeof record["ompHeldFiles"] === "boolean" ? record["ompHeldFiles"] : DEFAULT_SETTINGS.ompHeldFiles,
     restoreReplacedServer: typeof record["restoreReplacedServer"] === "boolean" ? record["restoreReplacedServer"] : DEFAULT_SETTINGS.restoreReplacedServer,
+    restoreLostScreen: typeof record["restoreLostScreen"] === "boolean" ? record["restoreLostScreen"] : DEFAULT_SETTINGS.restoreLostScreen,
     lockedAgents: Array.isArray(record["lockedAgents"])
       ? [...new Set(record["lockedAgents"].filter((key): key is string => typeof key === "string" && key.length > 0))].slice(0, MAX_PINS)
       : [...DEFAULT_SETTINGS.lockedAgents],
@@ -771,6 +779,7 @@ export const COMPOSER_BTW_STORAGE_KEY = "ovis:composer-btw";
 export const SIDEBAR_CONTEXT_STORAGE_KEY = "ovis:sidebar-context";
 export const FOLD_HELPERS_STORAGE_KEY = "ovis:fold-helpers";
 export const SIDEBAR_AGENT_TREE_STORAGE_KEY = "ovis:sidebar-agent-tree";
+export const SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY = "ovis:sidebar-hide-agents-list";
 export const PHONE_INBOX_STORAGE_KEY = "ovis:phone-inbox";
 /**
  * Settings are saved whole, so `enterSends: true` in ovis:settings was written by any change at all,
@@ -872,6 +881,7 @@ const SEPARATE_STORAGE_KEYS: readonly (readonly [keyof Settings, string])[] = [
   ["sidebarContext", SIDEBAR_CONTEXT_STORAGE_KEY],
   ["foldHelpers", FOLD_HELPERS_STORAGE_KEY],
   ["sidebarAgentTree", SIDEBAR_AGENT_TREE_STORAGE_KEY],
+  ["sidebarHideAgentsList", SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY],
   ["phoneInbox", PHONE_INBOX_STORAGE_KEY],
   ["terminalImages", TERMINAL_IMAGES_STORAGE_KEY],
   ["terminalAttachButton", TERMINAL_ATTACH_BUTTON_STORAGE_KEY],
@@ -943,6 +953,7 @@ export function loadSettings(): Settings {
     sidebarContext: readBool(SIDEBAR_CONTEXT_STORAGE_KEY, DEFAULT_SETTINGS.sidebarContext),
     foldHelpers: readBool(FOLD_HELPERS_STORAGE_KEY, DEFAULT_SETTINGS.foldHelpers),
     sidebarAgentTree: readBool(SIDEBAR_AGENT_TREE_STORAGE_KEY, DEFAULT_SETTINGS.sidebarAgentTree),
+    sidebarHideAgentsList: readBool(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY, DEFAULT_SETTINGS.sidebarHideAgentsList),
     phoneInbox: readChosen(PHONE_INBOX_STORAGE_KEY),
     terminalImages: readChosen(TERMINAL_IMAGES_STORAGE_KEY) ?? (readChosen(LEGACY_TERMINAL_IMAGES_STORAGE_KEY) === true ? true : null),
     terminalAttachButton: readBool(TERMINAL_ATTACH_BUTTON_STORAGE_KEY, DEFAULT_SETTINGS.terminalAttachButton),

@@ -36,6 +36,7 @@
           "-c",
           "approvals_reviewer=\"user\""
         ],
+        "resume_args": ["resume", "{session}"],
         "via": "codex-server"
       },
       "mode": {
@@ -72,7 +73,7 @@
         },
         "sdk": {
           "from": "0.169.0",
-          "below": "0.172.0"
+          "below": "0.174.0"
         }
       }
     }

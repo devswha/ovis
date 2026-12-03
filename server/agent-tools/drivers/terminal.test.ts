@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { HcError } from "../../herdr-core/connection.ts";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
@@ -9,6 +10,7 @@ import { RunStore, type Run } from "../runs.ts";
 import type { FapCore } from "./core.ts";
 import { FapEvents } from "../events.ts";
 import { INTERRUPT_GUARDS, SEND_GUARDS, TerminalDriver, type Guard, type TerminalApprovals } from "./terminal.ts";
+import { ContentMessage } from "../fap-content.ts";
 
 /** An hc core that keeps terminals in memory: the test sets each one's status and turn number as the TUI would report them. */
 class FakeCore implements FapCore {
@@ -23,7 +25,12 @@ class FakeCore implements FapCore {
   duringSend: () => void = () => {};
   constructor() { this.terminals.set("t1", this.make("t1", { [SPACE]: "w1", [TAB]: "tab1", "ovis.workspace": "Repo" })); }
   private make(address: string, labels: Record<string, string>): Terminal {
-    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } } as unknown as Terminal;
+    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, pid: 7, reported: false, status: null, turn: 0, rows: 40, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } } as unknown as Terminal;
+  }
+  /** hc brought a kept terminal back after a loss: a shell under a new pid, its labels kept */
+  restart(address: string) {
+    const t = this.terminals.get(address)!;
+    this.terminals.set(address, { ...t, argv: ["/bin/bash"], pid: 8, reported: false, status: null, foreground: { argv: ["/bin/bash"], cwd: "/", name: "bash", pid: 8 } });
   }
   report(address: string, state: string | null, turn?: number, kind?: string) {
     const t = this.terminals.get(address)!;
@@ -106,6 +113,29 @@ const opened = async () => {
 const user = (text: string, at: number): ConversationTurn => ({ role: "user", ts: new Date(at).toISOString(), parts: [{ kind: "text", text }] });
 const said = (text: string): ConversationTurn => ({ role: "assistant", ts: null, parts: [{ kind: "text", text }] });
 
+it.skipIf(process.platform === "win32")("types a private chat-style image mention into Claude once for the same key", async () => {
+  const row = await opened();
+  core.terminals.set(row.terminal, { ...core.terminals.get(row.terminal)!, cwd: dir });
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  const content = ContentMessage.parse([{ type: "text", text: "look" }, { type: "image", mime_type: "image/png", data: bytes.toString("base64") }]);
+  expect(content).toBeInstanceOf(ContentMessage);
+  const args = { task: "look", key: "picture", content };
+  const previous = process.env["OVIS_PASTE_DIR"];
+  delete process.env["OVIS_PASTE_DIR"];
+  try {
+    expect(await driver.send(row, args)).toMatchObject({ kind: "accepted", duplicate: false });
+    expect(await driver.send(row, args)).toMatchObject({ kind: "accepted", duplicate: true });
+  } finally {
+    if (previous !== undefined) process.env["OVIS_PASTE_DIR"] = previous;
+  }
+  const files = readdirSync(join(dir, ".ovis")).filter(file => file.endsWith(".png"));
+  expect(files).toHaveLength(1);
+  const path = join(dir, ".ovis", files[0]!);
+  expect(readFileSync(path)).toEqual(bytes);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(core.sent).toEqual([{ terminal: row.terminal, text: `look @${path} ` }]);
+});
+
 describe("open", () => {
   it("runs the real TUI under its parent, pinned to its ordinary mode, with no note typed into the parent", async () => {
     const row = await opened();
@@ -114,6 +144,22 @@ describe("open", () => {
     expect(row.hooked).toBeTrue();
     expect(rebound).toEqual([[`fap-${row.id}`, row.terminal]]);
     expect(driver.ref(row)).toMatchObject({ drive: "terminal", tier: "B", real_tui: "attached", owner: "agent", place: { workspace_id: "w1", tab_id: "tab1" }, version: "2.1.330", agent_session_id: "s1" });
+  });
+  it("keeps the child's pane through a lost holder, and takes the shell hc brings back there for the child's end", async () => {
+    const row = await opened();
+    expect(core.runs[0]).toMatchObject({ keep: true });
+    const token = join(dir, "tokens", `${row.run}.token`);
+    expect([await driver.ready(row), existsSync(token)]).toEqual([true, true]);
+    // lost, before hc starts the shell: no program there
+    core.terminals.set(row.terminal, { ...core.terminals.get(row.terminal)!, pid: null });
+    expect(await driver.ready(row)).toBeFalse();
+    core.restart(row.terminal);
+    expect(await driver.ready(row)).toBeFalse();
+    expect(await driver.state(row)).toEqual({ state: "gone", turn: null });
+    // the shell has the child's environment, its token file too: the child's run is over
+    expect(existsSync(token)).toBeFalse();
+    expect(await driver.send(row, { task: "go on" })).toMatchObject({ error: { code: "unknown_session" } });
+    expect(core.sent).toEqual([]);
   });
   it("places a child in a new tab of the caller's own workspace, and nowhere else", async () => {
     const row = await open({ place: { workspace: "w1", name: "reviewer" } });
@@ -175,6 +221,17 @@ describe("send", () => {
     versionOut = "omp 1.0.0";
     expect(await open("omp", "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77")).toMatchObject({ error: { code: "unsupported" } });
     expect(core.runs).toHaveLength(1);
+  });
+  it("resumes in place with the ordinary mode, including on Codex versions that normally use an app server", async () => {
+    const session = "5f3c1a2e-8b44-4d0e-9a51-2c8e6f0b1d77";
+    const launch = (kind: string, resume_session: string) => driver.open({ run, kind, cwd: dir, key: runs.reserve(1), args: { resume_session }, regranted: () => null });
+    expect(await launch("claude", session)).toMatchObject({ drive: "terminal" });
+    expect(core.runs.at(-1)?.argv).toEqual(["/bin/claude", "--settings", "/hooks.json", "--permission-mode", "default", "--resume", session]);
+    versionOut = "codex-cli 0.171.0";
+    expect(await launch("codex", session)).toMatchObject({ drive: "terminal" });
+    expect(core.runs.at(-1)?.argv).toEqual(["/bin/codex", "--sandbox", "workspace-write", "--ask-for-approval", "on-request", "-c", 'approvals_reviewer="user"', "resume", session]);
+    expect(await launch("claude", "--continue")).toMatchObject({ error: { code: "unsupported" } });
+    expect(core.runs).toHaveLength(2);
   });
   it("pins Claude Code's own mode for a lead's accept-edits child, holds its sends to that mode, and refuses a preset the agent has no mode for", async () => {
     // what Claude Code 2.1.330's hook told for each launch mode, recorded live: the pinned values are those
@@ -251,6 +308,13 @@ describe("send", () => {
     expect(row.turns).toEqual([]);
     core.sendAnswer = { turn: 0, status: "idle", started: null };
     expect(await driver.send(row, { task: "hi" })).toMatchObject({ receipt: { delivery: "typed" } });
+  });
+  it("types only while the child still says what the checks read, never into a shell that took its place", async () => {
+    const row = await opened();
+    // hc held the send for a person's draft, and the program there stopped saying idle (a shell keep started after a loss)
+    core.sendAnswer = new HcError("status_mismatch", "t2 is silent, not idle");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "busy" } });
+    expect([core.sentIf, row.turns]).toEqual([["idle"], []]);
   });
 });
 
