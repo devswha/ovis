@@ -16,7 +16,7 @@ function step(value: unknown): BrowserStep[] {
   const row = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
   const at = row["at"], call = row["call"];
   if (typeof at !== "number" || !Number.isFinite(at) || typeof call !== "string" || !CALLS.has(call)) return [];
-  return [{ at, call: call as BrowserStepCall, target: text(row["target"]), title: text(row["title"]) ?? "", address: text(row["address"]) ?? "" }];
+  return [{ at, call: call as BrowserStepCall, target: text(row["target"]), title: text(row["title"]) ?? "", address: text(row["address"]) ?? "", tab: text(row["tab"]) }];
 }
 
 /** the PC's answer as this page reads it; null when it is no list of panes */
@@ -37,12 +37,19 @@ export function useBrowserSteps(machineId: string | null): ReadonlyMap<string, B
     setSteps(new Map());
     if (machineId === null) return;
     let alive = true;
+    // reads may overlap on a slow link: only an answer newer than the one shown replaces it
+    let asked = 0, shown = 0;
     const read = () => {
       if (document.visibilityState === "hidden") return;
-      // a PC that tells no steps (an older one) answers no list: its cards show without a line
+      const ask = ++asked;
+      // a PC that tells no steps (an older one) or refuses them answers no list: its cards show without a line
       void apiFetch(machinePath(machineId, "browser/steps"), { cache: "no-store" })
-        .then(async (answer) => answer.ok ? browserSteps(await answer.json()) : null)
-        .then((panes) => { if (alive && panes !== null) setSteps(new Map(panes.map((pane) => [pane.pane, pane]))); }, () => {});
+        .then(async (answer) => answer.ok ? browserSteps(await answer.json()) ?? [] : [])
+        .then((panes) => {
+          if (!alive || ask < shown) return;
+          shown = ask;
+          setSteps(new Map(panes.map((pane) => [pane.pane, pane])));
+        }, () => {});
     };
     read();
     const timer = setInterval(read, SERVER_BROWSER_POLL_MS);

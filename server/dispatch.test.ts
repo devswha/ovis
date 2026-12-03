@@ -410,6 +410,9 @@ it.each(["paired owner", "watching device", "open LAN visitor", "portal visitor"
     // past the access check, a PC whose browser is off (or that has none) answers that it runs none
     const passed = response?.status === 404 && (await response.json() as { error?: { code?: string } }).error?.code === "no_server_browser";
     expect(passed).toBe(principal === "paired owner" || principal === "watching device" || principal === "bridge token on a PC with a token");
+    // what the agents did in a browser: to the same readers, answered whether or not the PC's own browser is on
+    const steps = await handleRequest(new Request(`http://127.0.0.1:${app.port}/api/browser/steps`, { headers }), ctx);
+    expect(steps?.status === 200).toBe(passed);
     // another PC's cards through this one: refused to the same visitors before anything is forwarded
     const remote = await handleRequest(new Request(`http://127.0.0.1:${app.port}/api/machines/remote/browser/tabs`, { headers }), ctx);
     expect(remote?.status === 403).toBe(principal === "open LAN visitor" || principal === "portal visitor");
@@ -484,7 +487,7 @@ it("tells a watching device what the agents did in a browser, on a PC whose own 
   const store = app.context.services.devices;
   const watcher = store.pair(store.startPairing().code, "Watcher", "watch");
   if (!watcher) throw new Error("Fixture pairing failed");
-  const panes = [{ pane: "w1:p1", agent: "claude", steps: [{ at: 1, call: "open" as const, target: null, title: "Shop", address: "https://shop.test/" }] }];
+  const panes = [{ pane: "w1:p1", agent: "claude", steps: [{ at: 1, call: "open" as const, target: null, title: "Shop", address: "https://shop.test/", tab: "T1" }] }];
   const ctx: ServerContext = { ...app.context, services: { ...app.context.services, browserSteps: () => panes }, requestIP: () => ({ address: "192.168.1.10" }), timeout: () => {}, upgrade: () => { throw new Error("Unexpected WebSocket upgrade"); } };
   const ask = (method: string) => handleRequest(new Request(`http://127.0.0.1:${app.port}/api/browser/steps`, { method, headers: { host: `127.0.0.1:${app.port}`, cookie: `ovis_device=${watcher.token}` } }), ctx);
   try {

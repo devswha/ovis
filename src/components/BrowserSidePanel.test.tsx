@@ -298,6 +298,40 @@ test("gives each agent one card: the page of its newest step pictured, one line 
   expect(codex.querySelector(".browser-side-card-status")).toBeNull();
 });
 
+test("pictures the tab of the newest step by its id, two tabs at one address told apart, and no other tab's picture meanwhile", async () => {
+  jest.useRealTimers();
+  let newest = "T1";
+  let letGo: () => void = () => {};
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path.endsWith("/browser/steps")) return Response.json({ panes: [{ pane: "w1:p1", agent: "claude", steps: [{ at: Date.now(), call: "tab_select", target: null, title: `Order ${newest}`, address: "https://shop.test/order", tab: newest }] }] });
+    const tab = /tabs\/(T\d)\/picture$/.exec(path)?.[1];
+    // the second tab's picture comes only once let go
+    if (tab === "T2") await new Promise<void>((done) => { letGo = done; });
+    return new Response(new Uint8Array([0xff, 0xd8, tab === "T1" ? 1 : 2, 0xff, 0xd9]), { headers: { "content-type": "image/jpeg" } });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const opened: string[] = [];
+  const tabs = ["T1", "T2"].map((id) => ({ id, title: `Order ${id}`, address: "https://shop.test/order", owner: "w1:p1", agent: "claude" }));
+  await page.render(createElement(SettingsProvider, { children: createElement(BrowserSidePanel, { browser: null, server: { machineId: "p620", name: "P620", tabs }, pane: null, agentOf: () => null, onOpen: () => {}, onOpenServer: (id: string) => opened.push(id) }) }));
+  const picture = () => page.container.querySelector<HTMLImageElement>("article.browser-side-card img")?.getAttribute("src") ?? null;
+  // the pictures and the steps come on their own, outside any act: the card is watched until it shows what is awaited
+  const shows = (check: () => boolean) => check() ? Promise.resolve() : new Promise<void>((done, failed) => {
+    const timer = setTimeout(() => { watch.disconnect(); failed(new Error("never shown")); }, 5000);
+    const watch = new page.window.MutationObserver(() => { if (check()) { clearTimeout(timer); watch.disconnect(); done(); } });
+    watch.observe(page.container as unknown as Parameters<typeof watch.observe>[0], { childList: true, subtree: true, attributes: true, characterData: true });
+  });
+  await shows(() => picture() === "data:image/jpeg;base64,/9gB/9k=");
+  // the agent moves to the other tab at the same address: the card follows it by its id, its picture not yet come
+  newest = "T2";
+  await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+  await shows(() => page.one(".browser-side-card-line").textContent === "Switching to Order T2");
+  expect(picture()).toBeNull();
+  await act(async () => { page.one<HTMLButtonElement>(".browser-side-card-open").click(); });
+  expect(opened).toEqual(["T2"]);
+  letGo();
+  await shows(() => picture() === "data:image/jpeg;base64,/9gC/9k=");
+});
+
 test("tells a card's page where its PC tells no steps, as an older one", async () => {
   answerSteps(404);
   install(stub(async () => view));

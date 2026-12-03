@@ -247,6 +247,15 @@ const stepAddress = (url: unknown): string => {
     return "";
   }
 };
+/** a title without the query and fragment of an address in it: a page may title itself with its whole address */
+const stepTitle = (title: string): string => title.replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1");
+/** a key the panel may name: a named key, or a chord with a command key; never a character typed, as a PIN typed key by key */
+const namedKey = (chord: string): string | null => {
+  const literalPlus = chord.endsWith("+");
+  const parts = (literalPlus ? chord.slice(0, -1) : chord).split("+").filter((part) => part !== "");
+  const key = literalPlus ? "+" : parts.pop() ?? "";
+  return Object.hasOwn(KEYS, key) || parts.some((part) => part !== "Shift") ? chord : null;
+};
 const TAB_STEPS: Record<string, BrowserStepCall> = { new: "tab_new", select: "tab_select", close: "tab_close" };
 const pageTitle = (answer: Json): string | null => {
   const title = answer["title"];
@@ -264,7 +273,7 @@ function before(kept: Kept, name: string, params: Json): Before | null {
     // never the text typed or the values chosen: a field's name only
     case "ovis_browser_type": return on("type");
     case "ovis_browser_select": return on("select");
-    case "ovis_browser_press": return { call: "press", target: String(params["key"]), title };
+    case "ovis_browser_press": return { call: "press", target: namedKey(String(params["key"])), title };
     case "ovis_browser_wait": return { call: "wait", target: null, title };
     case "ovis_browser_open": return { call: "open", target: null, title: null };
     case "ovis_browser_back": return { call: "back", target: null, title: null };
@@ -356,12 +365,16 @@ export class BrowserCalls {
 
   /** keeps a call that worked as its pane's step; one that only repeats the step before it (a page read again) moves it on */
   private step(caller: BrowserCaller, step: Before, answer: Json, at: number): void {
-    const title = cut(step.title ?? pageTitle(answer) ?? "", STEP_TITLE_CHARS);
-    const next: BrowserStep = { at, call: step.call, target: step.target === null ? null : cut(step.target, STEP_TARGET_CHARS), title, address: step.call === "tab_close" ? "" : stepAddress(answer["url"]) };
+    const title = cut(stepTitle(step.title ?? pageTitle(answer) ?? ""), STEP_TITLE_CHARS);
+    const tab = step.call === "tab_close" || typeof answer["tab"] !== "string" ? null : answer["tab"];
+    const next: BrowserStep = { at, call: step.call, target: step.target === null ? null : cut(step.target, STEP_TARGET_CHARS), title, address: tab === null ? "" : stepAddress(answer["url"]), tab };
     const pane = this.stepsOf.get(caller.pane) ?? { pane: caller.pane, agent: null, steps: [] };
-    pane.agent = caller.agent ?? (caller.kind === TERMINAL_GRANT ? null : caller.kind);
+    const agent = caller.agent ?? (caller.kind === TERMINAL_GRANT ? null : caller.kind);
+    // another agent in the pane (a new one started there) has none of the one before's steps
+    if (pane.agent !== agent) pane.steps = [];
+    pane.agent = agent;
     const last = pane.steps.at(-1);
-    if (last && last.call === next.call && last.target === next.target && last.title === next.title && last.address === next.address) last.at = at;
+    if (last && last.call === next.call && last.target === next.target && last.title === next.title && last.address === next.address && last.tab === next.tab) last.at = at;
     else pane.steps = [...pane.steps, next].slice(-STEPS_PER_PANE);
     this.stepsOf.delete(caller.pane);
     this.stepsOf.set(caller.pane, pane);

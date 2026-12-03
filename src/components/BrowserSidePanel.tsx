@@ -78,10 +78,11 @@ function agentCards(tabs: readonly CardTab[], steps: ReadonlyMap<string, { agent
       cards.set(key, { key, agent: tab.agent ?? told?.agent ?? null, tabs: [tab], steps: told?.steps ?? [] });
     }
   }
-  // the tab of its newest step first, else the one it opened last
+  // the tab of its newest step first (by its id where the browser lists its tabs by it, else by its address), else the one it opened last
   for (const card of cards.values()) {
-    const at = card.steps[0]?.address;
-    const current = at ? card.tabs.findIndex((tab) => bare(tab.address) === at) : -1;
+    const newest = card.steps[0];
+    const byId = newest?.tab ? card.tabs.findIndex((tab) => tab.key === newest.tab) : -1;
+    const current = byId >= 0 ? byId : newest?.address ? card.tabs.findIndex((tab) => bare(tab.address) === newest.address) : -1;
     const first = current >= 0 ? current : card.tabs.length - 1;
     card.tabs = [card.tabs[first]!, ...card.tabs.filter((_, index) => index !== first)];
   }
@@ -232,7 +233,7 @@ export function stepLine(step: BrowserStep, t: Translate): string {
     case "hover": return target ? t("Pointing at “{target}” on {page}", { target, page }) : t("Pointing on {page}", { page });
     case "type": return target ? t("Typing in “{target}” on {page}", { target, page }) : t("Typing on {page}", { page });
     case "select": return target ? t("Choosing in “{target}” on {page}", { target, page }) : t("Choosing on {page}", { page });
-    case "press": return t("Pressing {key} on {page}", { key: target, page });
+    case "press": return target ? t("Pressing {key} on {page}", { key: target, page }) : t("Pressing a key on {page}", { page });
     case "wait": return t("Waiting on {page}", { page });
     case "screenshot": return t("Taking a screenshot of {page}", { page });
     case "tab_new": return t("Opening a new tab");
@@ -243,7 +244,10 @@ export function stepLine(step: BrowserStep, t: Translate): string {
 
 /** a live picture of `tab`: taken when the page settles and every few seconds after; main takes it on request and keeps none */
 function useTabPicture(tab: CardTab): string | null {
-  const [picture, setPicture] = useState<string | null>(null);
+  // a picture is its tab's: another tab shown in the card has none until its own comes
+  const [taken, setTaken] = useState<{ key: string; picture: string | null }>({ key: tab.key, picture: null });
+  const key = tab.key;
+  const setPicture = (picture: string | null) => setTaken({ key, picture });
   useEffect(() => {
     if (tab.loading) return;
     let alive = true;
@@ -269,7 +273,7 @@ function useTabPicture(tab: CardTab): string | null {
     document.addEventListener("visibilitychange", shown);
     return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", shown); };
   }, [tab.key, tab.loading, tab.address]);
-  return picture;
+  return taken.key === tab.key ? taken.picture : null;
 }
 
 /**
@@ -303,7 +307,7 @@ function AgentTabsCard({ card, now, when }: { card: AgentCard; now: number; when
         {tab.close && <button type="button" className="icon-button browser-side-card-close" aria-label={t("Close tab")} title={t("Close tab")} onClick={tab.close}><X aria-hidden="true" /></button>}
       </header>
       {tab.open
-        ? <button type="button" className="browser-side-card-open" aria-label={t("Open {name}", { name: pageName })} title={tab.address} onClick={tab.open}>{shot}</button>
+        ? <button type="button" className="browser-side-card-open" aria-label={`${t("Enlarge · take control")}: ${pageName}`} title={tab.address} onClick={tab.open}>{shot}</button>
         : <div className="browser-side-card-open" title={tab.address}>{shot}</div>}
       {past.length > 0
         ? <button type="button" className="browser-side-card-doing" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}><ChevronRight aria-hidden="true" />{doing}</button>
