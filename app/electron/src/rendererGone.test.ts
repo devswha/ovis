@@ -5,7 +5,12 @@ function window() {
   const done: number[] = [];
   const pending: { run: () => void; at: number }[] = [];
   let clock = 0;
-  const gone = rendererGone(() => done.push(clock), () => clock, (run, ms) => { pending.push({ run, at: clock + ms }); });
+  const window = rendererGone(() => done.push(clock), () => clock, (run, ms) => {
+    const due = { run, at: clock + ms };
+    pending.push(due);
+    return () => { pending.splice(pending.indexOf(due), 1); };
+  });
+  const gone = window.gone, loaded = window.loaded;
   const later = (ms: number) => {
     clock += ms;
     for (const due of pending.filter((each) => each.at <= clock)) {
@@ -13,7 +18,7 @@ function window() {
       due.run();
     }
   };
-  return { done, gone, later };
+  return { done, gone, loaded, later };
 }
 
 describe("rendererGone", () => {
@@ -40,6 +45,16 @@ describe("rendererGone", () => {
     expect(gone({ reason: "crashed" })).toBe(RELOAD_GAP_MS - 5000);
     later(RELOAD_GAP_MS - 5000);
     expect(done).toEqual([0, RELOAD_GAP_MS, 2 * RELOAD_GAP_MS]);
+  });
+
+  it("loads nothing more once the page loaded meanwhile (the person reloaded it)", () => {
+    const { done, gone, loaded, later } = window();
+    gone({ reason: "crashed" });
+    later(1000);
+    gone({ reason: "crashed" });
+    loaded();
+    later(RELOAD_GAP_MS);
+    expect(done).toEqual([0]);
   });
 
   it("does nothing when the renderer ends cleanly", () => {

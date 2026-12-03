@@ -423,7 +423,7 @@ function createWindow(): void {
   });
   window.on("closed", () => { window = null; cancelHide = null; });
   guard(window.webContents);
-  window.webContents.on("did-finish-load", () => tellLink(true));
+  window.webContents.on("did-finish-load", () => { tellLink(true); gone.loaded(); });
   window.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
       loadingTo = details.url;
@@ -444,7 +444,7 @@ function createWindow(): void {
   });
   window.webContents.on("render-process-gone", (_event, details) => {
     if (quitting) return;
-    const wait = gone(details);
+    const wait = gone.gone(details);
     if (wait !== null) updateLog(`The window's page stopped (${details.reason}, exit code ${details.exitCode}): it loads again${wait > 0 ? ` in ${Math.ceil(wait / 1000)} s` : ""}.`);
   });
   void window.loadFile(connectPage);
