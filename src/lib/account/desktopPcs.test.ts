@@ -140,14 +140,18 @@ it("keeps the signs stream through a short trip to another app, closes it once h
   const streams: AbortSignal[] = [];
   const offeredOn: number[] = [];
   let hidden = false;
-  // the return window's timers, run by the test; every other timer runs as it would
-  const away: (() => void)[] = [];
-  const original = globalThis.setTimeout;
+  // the return window's timers, run by the test as their time comes, and cancelled as the page cancels them; every other
+  // timer runs as it would
+  const away = new Map<number, () => void>();
+  let nextTimer = 1e9;
+  const original = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
   const timers = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: unknown[]) => {
     if (ms !== AWAY_KEEP_MS) return original(callback, ms, ...rest);
-    away.push(callback);
-    return original(() => {}, 0);
-  }) as typeof setTimeout);
+    away.set(++nextTimer, callback);
+    return nextTimer;
+  }) as unknown as typeof setTimeout);
+  const clears = spyOn(globalThis, "clearTimeout").mockImplementation(((id?: number) => { if (!away.delete(id as number)) originalClear(id); }) as typeof clearTimeout);
+  const timeComes = () => act(async () => { for (const [id, expire] of [...away]) { away.delete(id); expire(); } });
   await withDesktopLink((path, init) => {
     if (path === `${relayApi}/signs` && init?.signal) {
       streams.push(init.signal);
@@ -168,19 +172,21 @@ it("keeps the signs stream through a short trip to another app, closes it once h
     });
     await act(async () => { checked.resolve(answered); });
     expect(offeredOn).toEqual([1]);
-    // another app over the window, then back: the PCs never closed, so nothing is offered again
+    // another app over the window, then back: the PCs never closed, so nothing is offered again, even once the return
+    // window the trip started would have ended
     await show(false);
     await show(true);
+    await timeComes();
     expect(streams.map((signal) => signal.aborted)).toEqual([false]);
     expect(offeredOn).toEqual([1]);
     // hidden for the whole return window: the stream goes, and the PCs with it (the server's 15 s later)
     await show(false);
-    await act(async () => { away.at(-1)?.(); });
+    await timeComes();
     expect(streams.map((signal) => signal.aborted)).toEqual([true]);
     await show(true);
     expect(streams.map((signal) => signal.aborted)).toEqual([true, false]);
     expect(offeredOn).toEqual([1, 2]);
-  }).finally(() => timers.mockRestore());
+  }).finally(() => { timers.mockRestore(); clears.mockRestore(); });
 });
 
 it("opens an answered PC on the window's server, and opens it again after the signs stream reconnects", async () => {
