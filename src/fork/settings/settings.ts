@@ -1,10 +1,8 @@
 import { isPiVoice, type PiVoice } from "../../../shared/pi-voice.ts";
-import { RECEIPT_RESUME_ID } from "../../../shared/receipt-resume.ts";
 import { SPEECH_DEFAULT_VOICE, SPEECH_VOICES, type SpeechVoice } from "../../../shared/speech.ts";
 
 import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
-import { RECEIPT_RESUME_STORAGE_KEY } from "../../lib/receiptResume.ts";
-import { predatesImageChipsSetting } from "./imageChips.ts";
+import { keepLegacyImageChips } from "./imageChips.ts";
 
 /** How the wide app moves between its places: upstream's inbox rail and sidebar row, or the rail in both. */
 export const NAVIGATIONS = ["upstream", "rail"] as const;
@@ -126,8 +124,7 @@ export function loadForkSettings(fallback: ForkSettings): ForkSettings {
       const raw: unknown = JSON.parse(stored);
       return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, typedImageChips: true, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
     }
-    const priorConnection = RECEIPT_RESUME_ID.test(storage.getItem(RECEIPT_RESUME_STORAGE_KEY) ?? "") && predatesImageChipsSetting(storage);
-    return { ...fallback, typedImageChips: fallback.typedImageChips || priorConnection };
+    return { ...fallback, typedImageChips: fallback.typedImageChips || keepLegacyImageChips(storage) };
   } catch { return fallback; }
 }
 

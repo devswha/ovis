@@ -9,17 +9,21 @@ import { openPage } from "../../lib/page.fixture.ts";
 import { WAITING_HINT_MS } from "../../lib/sentWaiting.ts";
 import { loadSettings, SettingsProvider, useSettings, type Settings } from "../../lib/settings.ts";
 import { storeSelection } from "../../lib/useSplitView.ts";
+import { rememberImageChipsDefault } from "../settings/imageChips.ts";
 
-it("keeps a fresh device on upstream's default after its first connection", async () => {
+it("keeps a fresh device on upstream's default after connecting and viewing a pane", async () => {
   const page = openPage();
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: page.window.localStorage });
   try {
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.length).toBe(0);
+    rememberImageChipsDefault();
     const entry = "../../lib/receiptResume.ts";
     const receipt: typeof import("../../lib/receiptResume.ts") = await import(`${entry}?fork-image-chips`);
     expect(receipt.receiptResumeId()).toBe(page.window.localStorage.getItem(receipt.RECEIPT_RESUME_STORAGE_KEY)!);
+    storeSelection("local", "w1:p1");
+    rememberImageChipsDefault();
     expect(loadSettings().typedImageChips).toBe(false);
     expect(page.window.localStorage.getItem("ovis:fork-settings")).toBeNull();
   } finally {
@@ -37,6 +41,10 @@ it.each(["saved settings", "only a previous connection", "only a pane kept by th
     else {
       storeSelection("local", "w1:p1");
       page.window.localStorage.clear();
+      expect(loadSettings().typedImageChips).toBe(true);
+      expect(page.window.localStorage.length).toBe(0);
+      rememberImageChipsDefault();
+      page.window.sessionStorage.clear();
     }
     const typed = "/home/me/typed.png";
     const upload = "/work/.ovis/shot-20261202-080100-0a1b2c3e.png";
