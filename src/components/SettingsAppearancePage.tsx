@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ALargeSmall, ArrowDownUp, ChevronLeft, ChevronRight, CircleDot, FileText, Filter, Gauge, Inbox, Languages, Layers, ListTree, MessageSquare, MousePointer2, Palette, PanelLeft, PanelTop, Rows3, Search, Shapes, Smartphone, SquareTerminal, SunMoon, Tag, Type } from "lucide-react";
 
 import { Markdown } from "./Markdown.tsx";
-import { CHAT_FONT_MAX, CHAT_FONT_MIN, chatFontSize, DEFAULT_SETTINGS, MARKDOWN_STYLES, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, phoneInboxOn, useSettings, uiFontSize, type MarkdownStyle } from "../lib/settings.ts";
+import { CHAT_FONT_MAX, CHAT_FONT_MIN, chatFontSize, DEFAULT_SETTINGS, MARKDOWN_STYLES, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, hidesAgentsList, phoneInboxOn, useSettings, uiFontSize, type MarkdownStyle } from "../lib/settings.ts";
 import { isThemeId, pickTheme, rowFor, THEME_IDS, type Mode, type ThemeId } from "../lib/themes.ts";
 import { chosenTheme, customRow, customRowId, type CustomTheme } from "../lib/customThemes.ts";
 import { LANGUAGE_NAMES, LANGUAGE_SETTINGS, useT, type Translate } from "../lib/i18n.ts";
@@ -293,6 +293,7 @@ function MarkdownStylePicker() {
 
 export function AppearancePage() {
   const { settings, update } = useSettings();
+  const hideAgentsList = hidesAgentsList(settings);
   const t = useT();
   const phone = useTouchPhone();
   return (
@@ -353,7 +354,7 @@ export function AppearancePage() {
       </SettingsRow>}
     </SettingsGroup>
 
-    <SettingsFold kind="more" keys={["autoTabNames", "sidebarFilter", ...(phone ? [] : ["sidebarPeek"] as const), "phoneInbox", "sidebarBackgroundWorkspaces", "sidebarContext", "sidebarAgentTree", ...(settings.sidebarAgentTree ? ["sidebarHideAgentsList"] as const : []), ...(settings.sidebarAgentTree && settings.sidebarHideAgentsList ? [] : ["sidebarListSwitch"] as const), "foldHelpers", "agentMarks", "statusIndicators", "fileFontSize"]}>
+    <SettingsFold kind="more" keys={["autoTabNames", "sidebarFilter", ...(phone ? [] : ["sidebarPeek"] as const), "phoneInbox", "sidebarBackgroundWorkspaces", "sidebarContext", "sidebarAgentTree", ...(settings.sidebarAgentTree ? ["sidebarHideAgentsList"] as const : []), ...(hideAgentsList ? [] : ["sidebarListSwitch"] as const), "foldHelpers", "agentMarks", "statusIndicators", "fileFontSize"]}>
       <SettingsGroup title={t("Sidebar")} section="sidebar-more">
         <SettingsRow icon={Tag} label={t("Name tabs from the first message")} description={t("On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.")} reset={["autoTabNames"]}>
           <Toggle label={t("Name tabs from the first message")} checked={settings.autoTabNames} onChange={(autoTabNames) => update({ autoTabNames })} />
@@ -376,11 +377,11 @@ export function AppearancePage() {
         <SettingsRow icon={ListTree} label={t("Agents under workspaces")} description={t("On this device, the PCs list shows each workspace's agents under it.")}>
           <Toggle label={t("Agents under workspaces")} checked={settings.sidebarAgentTree} onChange={(sidebarAgentTree) => update({ sidebarAgentTree })} />
         </SettingsRow>
-        {settings.sidebarAgentTree && <SettingsRow icon={ListTree} label={t("Hide the Agents list")}>
-          <Toggle label={t("Hide the Agents list")} checked={settings.sidebarHideAgentsList} onChange={(sidebarHideAgentsList) => update({ sidebarHideAgentsList })} />
+        {settings.sidebarAgentTree && <SettingsRow icon={ListTree} label={t("Hide the Agents list")} reset={["sidebarHideAgentsList"]}>
+          <Toggle label={t("Hide the Agents list")} checked={hideAgentsList} onChange={(sidebarHideAgentsList) => update({ sidebarHideAgentsList })} />
         </SettingsRow>}
         {/* with the Agents list hidden the sidebar has one list already: no switch between lists (settings.ts) */}
-        {!(settings.sidebarAgentTree && settings.sidebarHideAgentsList) && <SettingsRow icon={PanelTop} label={t("List switch atop the sidebar")} description={t("On this device, a row at the top of the sidebar shows All, only Workspaces or only Agents.")}>
+        {!hideAgentsList && <SettingsRow icon={PanelTop} label={t("List switch atop the sidebar")} description={t("On this device, a row at the top of the sidebar shows All, only Workspaces or only Agents.")}>
           <Toggle label={t("List switch atop the sidebar")} checked={settings.sidebarListSwitch} onChange={(sidebarListSwitch) => update({ sidebarListSwitch })} />
         </SettingsRow>}
         <FoldHelpersRow />

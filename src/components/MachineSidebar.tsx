@@ -34,7 +34,7 @@ import "./Machines.css";
 import "./SidebarSections.css";
 import { t, useT } from "../lib/i18n.ts";
 import { asksChoice, FoundHerdrChoices } from "./FoundHerdrChoices.tsx";
-import { shownSidebarLists, useSettings } from "../lib/settings.ts";
+import { hidesAgentsList, shownSidebarLists, useSettings } from "../lib/settings.ts";
 import { ComputerButton } from "../fork/computer/ComputerButton.tsx";
 import { FoldedBranches } from "../fork/sidebar/FoldedBranches.tsx";
 import { fullHeightOffice } from "../fork/settings/settings.ts";
@@ -287,7 +287,7 @@ export function MachineSidebar(props: Props) {
   const roster = props.allMachines ?? props.machines;
   // an agent row's own items under its workspace, from the state the Agents list changes (agentOwnMenu.ts)
   const ownMenu = useAgentOwnMenu(props.machines, props.watching === true);
-  const hideAgentsList = settings.sidebarAgentTree && settings.sidebarHideAgentsList;
+  const hideAgentsList = hidesAgentsList(settings);
   const listId = useId();
   const machineList = useRef<HTMLDivElement>(null);
   useEdgeFades(machineList);
