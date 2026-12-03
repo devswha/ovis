@@ -554,17 +554,12 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     const promptCheckpoint = options.openCodeState?.checkpoint();
     const read = opencodeAgents.beginRead();
     const before = sidebarTurns.checkpoint();
-    const snapshot = remoteHc
-      ? await (async () => {
-        const raw = await sessionSnapshot();
-        if (before.size) for (const pane of raw.panes) if ((agentRead.get(pane.pane_id) ?? 0) <= read) sidebarTurns.observe(pane, before);
-        return raw;
-      })()
-      : await readOmoSnapshot(async () => {
-        const raw = await sessionSnapshot();
-        if (before.size) for (const pane of raw.panes) if ((agentRead.get(pane.pane_id) ?? 0) <= read) sidebarTurns.observe(pane, before);
-        return raw;
-      }, omo);
+    const readRaw = async () => {
+      const raw = await sessionSnapshot();
+      if (before.size) for (const pane of raw.panes) if ((agentRead.get(pane.pane_id) ?? 0) <= read) sidebarTurns.observe(pane, before);
+      return raw;
+    };
+    const snapshot = remoteHc ? await readRaw() : await readOmoSnapshot(readRaw, omo);
     if (!remoteHc) {
       await gjc.refresh(snapshot.panes);
       for (const pane of snapshot.panes) if (letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) letta.ended(pane.pane_id);
