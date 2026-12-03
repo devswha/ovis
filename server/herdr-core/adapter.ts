@@ -505,9 +505,13 @@ const REMOTE_PANE_READ_SNAPSHOT_MS = 5_000;
 const CHECKOUT_FACTS_WAIT_MS = 2_000;
 
 /** hc events that leave every terminal where it is, live and at its turn */
-const PLACE_KEEPING_EVENTS = new Set(["status", "title", "foreground", "size"]);
-/** hc events that may end one terminal, start it anew or count a turn there; any other moves every place (a label, a document) */
-const TERMINAL_EVENTS = new Set(["turn", "created", "finished", "removed", "lost", "restarted"]);
+const PLACE_KEEPING_EVENTS = new Set(["title", "foreground", "size"]);
+/**
+ * hc events that may count a turn for the terminal they name and change nothing else's place (hc may count one
+ * while it replays a holder's output, telling only the status). Any other may move every place: a label, a
+ * document, and a terminal that starts or ends, beside whose tab its children are placed.
+ */
+const TURN_EVENTS = new Set(["turn", "status"]);
 
 /**
  * Where each pane of the latest read of the core is (its workspace and tab) and its turn (`revision`), for `pane.read`.
@@ -516,8 +520,8 @@ const TERMINAL_EVENTS = new Set(["turn", "created", "finished", "removed", "lost
  * a second for 10 screens. From here a screen costs one `terminal.read`.
  *
  * A pane is answered from here only while hc's events would have said otherwise: an events subscription of this adapter
- * heard the core since before that read began, and no event since named the pane as ended, started anew or at another
- * turn, nor changed a label or a document, which place every pane. On another machine's core a read younger than
+ * heard the core since before that read began, no turn or status was told for the pane since, and no terminal started
+ * or ended and no label or document changed, which place every pane. On another machine's core a read younger than
  * REMOTE_PANE_READ_SNAPSHOT_MS is taken as well, events or not (#5227).
  */
 class PanePlaces {
@@ -531,7 +535,7 @@ class PanePlaces {
   private readonly named = new Map<string, number>();
   private kept: { from: number; at: number; panes: Map<string, PaneInfo> } | null = null;
 
-  constructor(private readonly recentMs: number | null, private readonly now: () => number = Date.now) {}
+  constructor(private readonly recentMs: number | null) {}
 
   /** a read of the core begins: what it finds is kept with this stamp */
   begin(): number {
@@ -541,7 +545,7 @@ class PanePlaces {
   /** the panes a read begun at `from` found; one begun before the read kept already is older and is not kept */
   keep(from: number, panes: readonly PaneInfo[]): void {
     if (this.kept && from < this.kept.from) return;
-    this.kept = { from, at: this.now(), panes: new Map(panes.map((pane) => [pane.pane_id, pane])) };
+    this.kept = { from, at: Date.now(), panes: new Map(panes.map((pane) => [pane.pane_id, pane])) };
     for (const [terminal, at] of this.named) if (at <= from) this.named.delete(terminal);
   }
 
@@ -549,7 +553,7 @@ class PanePlaces {
   hear(event: HcEvent): void {
     if (PLACE_KEEPING_EVENTS.has(event.type)) return;
     this.count++;
-    if (event.terminal !== undefined && TERMINAL_EVENTS.has(event.type)) this.named.set(event.terminal, this.count);
+    if (event.terminal !== undefined && TURN_EVENTS.has(event.type)) this.named.set(event.terminal, this.count);
     else this.all = this.count;
   }
 
@@ -564,7 +568,7 @@ class PanePlaces {
     const kept = this.kept;
     if (!kept) return undefined;
     const heard = this.hearing > 0 && this.all <= kept.from && (this.named.get(paneId) ?? 0) <= kept.from;
-    if (!heard && (this.recentMs === null || this.now() - kept.at >= this.recentMs)) return undefined;
+    if (!heard && (this.recentMs === null || Date.now() - kept.at >= this.recentMs)) return undefined;
     return kept.panes.get(paneId);
   }
 }
