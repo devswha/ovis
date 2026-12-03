@@ -112,6 +112,8 @@ export class OtherPcs {
   private readonly folds = new Map<string, boolean>();
   /** unfolded PCs, the one unfolded longest ago first */
   private readonly unfolded: string[] = [];
+  /** the rows the person folded or unfolded on this page: theirs to keep, never undone by the PC coming into use */
+  private readonly chosen = new Set<string>();
   private readonly connections = new Map<string, Connection>();
   /** what each PC last showed, kept while its session is closed: a folded row draws nothing of it, an unfolded one greys it */
   private readonly lastSelf = new Map<string, Machine>();
@@ -191,6 +193,7 @@ export class OtherPcs {
   };
 
   setFolded(machineId: string, folded: boolean): void {
+    this.chosen.add(machineId);
     if (this.folded(machineId) === folded && (folded || this.unfolded.at(-1) === machineId)) return;
     this.keepFold(machineId, folded);
     this.reconcile();
@@ -199,14 +202,15 @@ export class OtherPcs {
   }
 
   /**
-   * The PC whose pane the page shows: kept connected while it is, and unfolded unless the person folded or unfolded its
-   * row before, so its workspaces show under it as the page's own PC's do.
+   * The PC whose pane the page shows: kept connected while it is, and unfolded unless the person folded its row on this
+   * page, so its workspaces show under it as the page's own PC's do (a fold the limit made, or one kept from an earlier
+   * page, gives way to showing the PC picked).
    */
   setInUse(machineId: string | null): void {
     const next = machineId !== null && otherPcServer(machineId) !== null ? machineId : null;
     if (next === this.inUse) return;
     this.inUse = next;
-    if (next !== null && this.keptFold(next) === null && this.folded(next)) {
+    if (next !== null && !this.chosen.has(next) && this.folded(next)) {
       this.folds.set(next, false);
       this.unfolded.push(next);
     }
@@ -234,11 +238,6 @@ export class OtherPcs {
     this.listeners.clear();
     this.messageListeners.clear();
     this.pushListeners.clear();
-  }
-
-  /** the fold the person left on a row ("1" folded, "0" unfolded), or null where they never changed it */
-  private keptFold(machineId: string): string | null {
-    try { return this.deps.storage?.getItem(this.deps.foldKey(machineId)) ?? null; } catch { return null; }
   }
 
   private keepFold(machineId: string, folded: boolean): void {

@@ -159,10 +159,11 @@ it("opens a PC kept unfolded from an earlier page as soon as it is listed", asyn
   expect(h.opened).toEqual(["a"]);
 });
 
-it("unfolds the PC whose pane is shown unless the person folded it, keeps it connected folded or not, and counts it in the three", async () => {
+it("unfolds the PC whose pane is shown unless the person folded it on this page, keeps it connected folded or not, and counts it in the three", async () => {
   const h = harness();
-  h.storage.set("fold:shell-pc-b", "1");
   h.list.setCandidates([pc("a"), pc("b"), pc("c"), pc("d")]);
+  // the person folds b on this page (memory alone, as on a page without storage, would do as well)
+  h.list.setFolded(otherPcId("b"), true);
   h.list.setInUse(otherPcId("a"));
   await h.settle();
   expect(h.open()).toEqual(["a"]);
@@ -181,6 +182,9 @@ it("unfolds the PC whose pane is shown unless the person folded it, keeps it con
   h.list.setInUse("local");
   h.runTimers();
   expect(h.open().sort()).toEqual(["c", "d"]);
+  // a fold the limit made is no fold of the person's: picked again, a shows its workspaces
+  h.list.setInUse(otherPcId("a"));
+  expect(h.list.folded(otherPcId("a"))).toBe(false);
 });
 
 it("lists the account's PCs this device has no pairing for, read again on request, and tells the change once", async () => {

@@ -22,17 +22,19 @@ import { openRelayTransport } from "./transport.ts";
  */
 export function shellOtherPcs({ label, directSocket, directTailnet, account }: { label: string; directSocket?: ((url: string) => RelaySocket) | undefined; directTailnet?: (() => boolean) | undefined; account?: ShellAccount | undefined }): OtherPcs {
   const direct = directSocket ? { directSocket, ...(directTailnet ? { directTailnet } : {}) } : {};
-  // the account's PCs as last read: the rows, and the ones its key opens with what to open them by
+  // the account's PCs as the newest read found them: the rows, and the ones the account's key opens, by the account read
   let accountRows: readonly AccountOtherPc[] = [];
-  let byAccount = new Map<string, { readonly target: ProbeTarget; readonly key: SignInKey }>();
+  let byAccount = new Map<string, { readonly target: ProbeTarget; readonly account: string }>();
+  let reads = 0;
   const deps: OtherPcsDeps = {
     open: async (serverId, signal, fatal) => {
       const device = await indexedDeviceStore.get(serverId);
       if (device !== undefined && device.device_id !== null) return openRelayTransport(offerOf(device), { store: indexedDeviceStore, label, signal, onFatal: fatal, ...direct });
-      const opens = byAccount.get(serverId);
-      if (opens === undefined) throw new Error("not paired on this device");
+      // the key signed in now, of the account that listed the PC: a sign-out or another account since opens nothing
+      const opens = byAccount.get(serverId), key = account?.openKey ?? null;
+      if (opens === undefined || key === null || key.account !== opens.account || account?.signedInAs?.account !== opens.account) throw new Error("not paired on this device");
       const offer = { v: 1 as const, server_id: serverId, server_public_key: opens.target.server_public_key, relay: opens.target.relay, ...(opens.target.name ? { name: opens.target.name } : {}) };
-      return openRelayTransport(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, opens.key.key)), accountOpensAll: true, label, signal, onFatal: fatal, ...direct });
+      return openRelayTransport(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, key.key)), accountOpensAll: true, label, signal, onFatal: fatal, ...direct });
     },
     events: (machineId, transport, events) => {
       let self: Machine | undefined;
@@ -74,12 +76,16 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account }: {
       account: {
         rows: () => accountRows,
         read: async () => {
+          const mine = ++reads;
           await account.reread();
           const view = account.state, signedIn = account.signedInAs, key = account.openKey;
+          if (mine !== reads) return;
           if (view?.kind !== "signed-in" || view.pcs === null || signedIn === undefined) { accountRows = []; byAccount = new Map(); return; }
           const devices = await indexedDeviceStore.list();
+          // a newer read began, or the account changed (a sign-out, another account), while the pairings were read: its word stands
+          if (mine !== reads || account.state !== view) return;
           const saved = new Set(devices.filter((device) => device.device_id !== null).map((device) => device.server_id));
-          byAccount = new Map(key === null ? [] : accountOpenablePcs(view.pcs, { account: signedIn.account, devices, now: Date.now() }).map((target) => [target.server_id, { target, key }]));
+          byAccount = new Map(key === null ? [] : accountOpenablePcs(view.pcs, { account: signedIn.account, devices, now: Date.now() }).map((target) => [target.server_id, { target, account: signedIn.account }]));
           // a PC of the account that finished joining it, with a key and relay its id vouches for; a pairing here lists it already
           accountRows = view.pcs.flatMap((pc) => pc.paired || pc.joined !== true || pc.join === undefined || saved.has(pc.server_id) ? []
             : [{ server_id: pc.server_id, name: pc.name, relay: pc.join.relay, open: byAccount.has(pc.server_id), off: pc.state === "offline" }]);
