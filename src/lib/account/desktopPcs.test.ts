@@ -4,6 +4,7 @@ import { FakeAccountService, WEB_REDIRECT } from "../../../shared/account-servic
 import type { Machine } from "../../../shared/machines.ts";
 import { base64url } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
+import { bounded } from "../../../server/relay/test-helpers.ts";
 import { ShellPcs } from "../../components/ShellPcs.tsx";
 import { openPage } from "../page.fixture.ts";
 import { SettingsProvider } from "../settings.ts";
@@ -139,6 +140,8 @@ const answered = { kind: "answered", route: "relay", rttMs: 1 } as const;
 it("keeps the signs stream through a short trip to another app, closes it once hidden for AWAY_KEEP_MS, and re-offers its PC when shown", async () => {
   const streams: AbortSignal[] = [];
   const offeredOn: number[] = [];
+  // each offer arrives after its stream's ready line is read: the test waits for it, not for a turn of the loop
+  const offers = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let hidden = false;
   // the return window's timers, run by the test as their time comes, and cancelled as the page cancels them; every other
   // timer runs as it would
@@ -159,6 +162,7 @@ it("keeps the signs stream through a short trip to another app, closes it once h
     }
     if (path === `${relayApi}/open`) {
       offeredOn.push(streams.length);
+      offers[offeredOn.length - 1]?.resolve();
       return Response.json({ machine: { id: "account-office" } });
     }
     return new Response(null, { status: 404 });
@@ -171,6 +175,7 @@ it("keeps the signs stream through a short trip to another app, closes it once h
       doc.dispatchEvent(new page.window.Event("visibilitychange"));
     });
     await act(async () => { checked.resolve(answered); });
+    await bounded(offers[0]!.promise);
     expect(offeredOn).toEqual([1]);
     // another app over the window, then back: the PCs never closed, so nothing is offered again, even once the return
     // window the trip started would have ended
@@ -185,6 +190,7 @@ it("keeps the signs stream through a short trip to another app, closes it once h
     expect(streams.map((signal) => signal.aborted)).toEqual([true]);
     await show(true);
     expect(streams.map((signal) => signal.aborted)).toEqual([true, false]);
+    await bounded(offers[1]!.promise);
     expect(offeredOn).toEqual([1, 2]);
   }).finally(() => { timers.mockRestore(); clears.mockRestore(); });
 });
