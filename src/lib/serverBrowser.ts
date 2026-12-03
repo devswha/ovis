@@ -90,7 +90,9 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
   // asked only of a PC that says it runs one with its setting on, once it has said so: one turned off is asked nothing
   const hosts = useRunsBrowser(candidate, sessions);
   const machineId = hosts ? candidate : null;
-  const [state, setState] = useState<ServerBrowserState | null>(null);
+  // kept with the PC it was read from: another PC's tabs are never shown as this one's, not even for the render before the effect
+  const [kept, setKept] = useState<{ machineId: string | null; state: ServerBrowserState | null }>({ machineId: null, state: null });
+  const setState = useCallback((state: ServerBrowserState | null) => setKept({ machineId, state }), [machineId]);
   const readNow = useRef<(() => void) | null>(null);
   useEffect(() => {
     setState(null);
@@ -146,7 +148,7 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
     read();
     document.addEventListener("visibilitychange", read);
     return () => { alive = false; readNow.current = null; clearTimeout(timer); document.removeEventListener("visibilitychange", read); };
-  }, [machineId]);
+  }, [machineId, setState]);
   // the browser turned on here is asked for at once, not after the slower wait of one turned off
   const { settings: { builtInBrowser } } = useSettings();
   const wasOn = useRef(builtInBrowser);
@@ -154,7 +156,7 @@ export function useServerBrowserTabs(candidate: string | null, sessions?: Machin
     if (builtInBrowser && !wasOn.current) readNow.current?.();
     wasOn.current = builtInBrowser;
   }, [builtInBrowser]);
-  return state;
+  return kept.machineId === machineId ? kept.state : null;
 }
 
 /**

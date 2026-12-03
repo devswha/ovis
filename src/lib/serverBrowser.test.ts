@@ -241,6 +241,29 @@ test("switching from a PC whose browser is on to one whose browser is off asks t
   expect(requested.filter((path) => path.includes("/machines/off/"))).toEqual([]);
 });
 
+// #5263 review: the panel drew the first PC's tabs under the second one's id for a render, and asked it for their steps
+function Seen({ machineId, sessions, seen }: { machineId: string; sessions: MachineSessionRegistry; seen: string[] }) {
+  const state = useServerBrowserTabs(machineId, sessions);
+  seen.push(`${machineId}:${state === null ? "none" : state.tabs.length}`);
+  return null;
+}
+
+test("never shows one PC's tabs as another's, not even for the render after switching", async () => {
+  setTransport({ ...savedTransport, fetch: async (input) => answer(String(input)) });
+  const socket = (on: boolean) => ({ hostsBrowser: () => true, runsBrowser: () => on, offersBrowserDownload: () => false, on: () => () => {} });
+  const sockets: Record<string, ReturnType<typeof socket>> = { on: socket(true), off: socket(false) };
+  const sessions = { peek: (id: string) => sockets[id] ? { socket: sockets[id] } : undefined, retainMachines: () => {}, closeAll: () => {} } as unknown as MachineSessionRegistry;
+  const seen: string[] = [];
+  const draw = (machineId: string) => page.render(createElement(SettingsProvider, null, createElement(Seen, { machineId, sessions, seen })));
+
+  await draw("on");
+  await flushMicrotasks();
+  expect(seen.at(-1)).toBe("on:1");
+  await draw("off");
+  await flushMicrotasks();
+  expect(seen.filter((entry) => entry.startsWith("off:"))).not.toContain("off:1");
+});
+
 test("serverBrowserPicture cancels unread bodies on non-OK and non-JPEG responses", async () => {
   let cancelled = 0;
   const makeResponse = (status: number, contentType: string) => new Response(
