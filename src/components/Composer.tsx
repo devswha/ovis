@@ -247,6 +247,8 @@ export function Composer({
   /** `from`: the box's text this one was edited from, which with `how` says where its labels went */
   const drafted = useCallback((value: string, from?: string, how?: BoxEdit) => images.current.labels.draft(value, from, how), []);
   const text = useMemo(() => boxed(saved), [boxed, saved, draftKey]);
+  // what Send checks against the cap: each image's label goes out as its longer path
+  const outgoing = drafted(text);
   // each time the terminal disconnects: a send that waited for the lock goes only on the connection it was pressed on (#2369)
   const drops = useRef(0);
   const wasConnected = useRef(connected);
@@ -727,10 +729,10 @@ export function Composer({
   // polite region (the status line shows it; a line that appears with its words is not announced)
   const wasFull = useRef(false);
   useEffect(() => {
-    const full = composerFull(text.length, MAX_COMPOSER_CHARS);
+    const full = composerFull(outgoing.length, MAX_COMPOSER_CHARS);
     if (full && !wasFull.current) announce(t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }));
     wasFull.current = full;
-  }, [announce, t, text]);
+  }, [announce, t, outgoing]);
 
   const setTextAndCaret = useCallback((nextText: string, nextCaret: number) => {
     const limitedText = nextText.slice(0, MAX_COMPOSER_CHARS);
@@ -1459,7 +1461,7 @@ export function Composer({
   useShownCount("composer_suggestion", settings.suggestionChip && offered !== null && text === "", machineId);
   const dictating = dictation.voice.state === "starting" || dictation.voice.state === "recording";
   useEffect(() => { if (dictating) tally(() => usageCounters.paneUse("composer_voice", machineId)); }, [dictating, machineId]);
-  const hint = composerStatusHint({ uploading, connected, text, noRoom: roomless !== undefined });
+  const hint = composerStatusHint({ uploading, connected, text: outgoing, noRoom: roomless !== undefined });
   const paneModel = usePaneModel(paneId, agent, metadata, !viewOnly && agent !== null, agentStatus);
   const { model: shownModel, effort: shownEffort } = paneModel.shown;
   const listedModel = paneModel.state?.models.find((choice) => choice.id === shownModel);
@@ -1476,7 +1478,7 @@ export function Composer({
   const usageAccessible = usage === undefined ? "" : `${t("Subscription usage")}: ${usageName(usage)}, ${usageRecorded ? `${usageRecorded.join(", ")}, ` : ""}${usageDetail.replaceAll("\n", ", ")}`;
   const hintText = hint === null ? null
     : hint === "no-room" ? t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(roomless?.missing ?? 0) })
-    : hint === "near-limit" ? composerFull(text.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - text.length })
+    : hint === "near-limit" ? composerFull(outgoing.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - outgoing.length })
     : hint === "uploading" ? t("Uploading file…") : offlineSentence;
   const failed = note !== null && typeof note === "object" && "failure" in note ? note : null;
   const failedReason = failed === null ? null : failureReason(failed.failure);
