@@ -1548,6 +1548,7 @@ export function PaneTerminal({
           connectedBefore={connectedBefore}
           answerHint={viewOnly ? t("View only") : answering === null ? null
             : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…") : answerHint(answering)}
+          cardId={answering?.id ?? null}
           suggestion={chatPrompt?.pane !== paneId && chatSuggestion?.pane === paneId ? chatSuggestion.value : null}
           restored={chatPrompt?.pane !== paneId && chatRestored?.pane === paneId ? chatRestored.value : null}
           notices={composerNotices}

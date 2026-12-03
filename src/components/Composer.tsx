@@ -104,6 +104,8 @@ export interface ComposerProps {
   backgroundWait?: boolean;
   metadata?: ConversationMetadata | null;
   answerHint?: string | null;
+  /** the question card open now (its prompt's id): a send's refusal of a reply that is none of its options goes with it */
+  cardId?: string | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
   /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
@@ -191,6 +193,7 @@ export function Composer({
   backgroundWait = false,
   metadata,
   answerHint = null,
+  cardId = null,
   waitingAnswer = null,
   suggestion = null,
   restored = null,
@@ -419,13 +422,18 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | DraftRefusal | UploadFailure | null>(null);
-  // a note that came while a card was open (a reply that is none of its options) is about that card: it goes once the
-  // card is answered or another takes its place. One there before the card stays
-  const noteCard = useRef<{ note: typeof note; card: string | null }>({ note: null, card: null });
+  // a send's refusal while a card was open (a reply that is none of its options) is about that card: it goes once the
+  // card is answered or another takes its place. Any other note stays
+  const openCard = useRef(cardId);
+  const cardNote = useRef<{ note: string; card: string } | null>(null);
+  const keepCardNote = (result: string): void => { cardNote.current = openCard.current === null ? null : { note: result, card: openCard.current }; };
   useEffect(() => {
-    if (noteCard.current.note !== note) noteCard.current = { note, card: answerHint };
-    else if (note !== null && noteCard.current.card !== null && noteCard.current.card !== answerHint) setNote(null);
-  }, [note, answerHint]);
+    openCard.current = cardId;
+    const kept = cardNote.current;
+    if (kept === null || kept.card === cardId) return;
+    cardNote.current = null;
+    setNote((current) => current === kept.note ? null : current);
+  }, [cardId]);
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -1141,6 +1149,7 @@ export function Composer({
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
+      if (typeof result === "string") keepCardNote(result);
       if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
@@ -1276,6 +1285,7 @@ export function Composer({
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
+      if (typeof result === "string") keepCardNote(result);
       if (typeof result !== "boolean") setNote(typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {

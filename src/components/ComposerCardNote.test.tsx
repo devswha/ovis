@@ -46,8 +46,8 @@ afterEach(async () => {
   saved.clear();
 });
 
-const props = (answerHint: string | null, result: ReturnType<ComposerProps["onSend"]>): ComposerProps =>
-  ({ paneId: pane, agent: "claude", agentStatus: "blocked", connected: true, autoFocus: false, answerHint, onSend: () => result, onAbort() {}, onUploadImage: async () => "" });
+const props = (card: string | null, result: ReturnType<ComposerProps["onSend"]>): ComposerProps =>
+  ({ paneId: pane, agent: "claude", agentStatus: "blocked", connected: true, autoFocus: false, answerHint: card === null ? null : CARD, cardId: card, onSend: () => result, onAbort() {}, onUploadImage: async () => "" });
 const shownNote = () => page.container.querySelector(".composer-note-text")?.textContent ?? null;
 
 async function send(value: string): Promise<void> {
@@ -60,7 +60,7 @@ async function send(value: string): Promise<void> {
 }
 
 it("drops the refusal of a reply that was none of a card's options once the card is answered", async () => {
-  await page.render(<Composer {...props(CARD, REFUSAL)} />);
+  await page.render(<Composer {...props("card-1", REFUSAL)} />);
   await send("maybe");
   expect(shownNote()).toBe(REFUSAL);
   // the card was answered by pressing it: none is open any more
@@ -68,18 +68,27 @@ it("drops the refusal of a reply that was none of a card's options once the card
   expect(shownNote()).toBeNull();
 });
 
-it("drops it when another card takes the place of the one it was about", async () => {
-  await page.render(<Composer {...props(CARD, REFUSAL)} />);
+it("drops it when another card takes the place of the one it was about, with the same options to type", async () => {
+  await page.render(<Composer {...props("card-1", REFUSAL)} />);
   await send("maybe");
-  await page.render(<Composer {...props("Type 1–3 to choose…", REFUSAL)} />);
+  await page.render(<Composer {...props("card-2", REFUSAL)} />);
   expect(shownNote()).toBeNull();
+});
+
+it("keeps a refusal that is not the card's own, and its Send it, when the card is answered", async () => {
+  const held = { note: "Not sent: Claude Code's input box in the terminal already holds “draft”.", draft: "draft" };
+  await page.render(<Composer {...props("card-1", held)} />);
+  await send("maybe");
+  await page.render(<Composer {...props(null, held)} />);
+  expect(shownNote()).toBe(held.note);
+  expect(page.container.querySelector(".composer-note-action")?.textContent).toBe("Send it");
 });
 
 it("keeps a note that was there before the card opened when the card goes", async () => {
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   await send("hello");
   expect(shownNote()).toBe("The agent is busy.");
-  await page.render(<Composer {...props(CARD, "The agent is busy.")} />);
+  await page.render(<Composer {...props("card-1", "The agent is busy.")} />);
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   expect(shownNote()).toBe("The agent is busy.");
 });
