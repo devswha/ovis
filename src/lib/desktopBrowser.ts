@@ -121,12 +121,13 @@ function useBrowserFeatures<T>(machineId: string | null, given: MachineSessionRe
   const sessions = given ?? provided;
   const socket = machineId === null ? undefined : sessions?.peek(machineId)?.socket;
   const readNow = useCallback((): T | null => socket === undefined ? null : read(socket), [socket, read]);
-  const [value, setValue] = useState(readNow);
+  // kept with the socket it was read from: another PC's word is never this one's, not even for the render before the effect
+  const [kept, setKept] = useState(() => ({ socket, value: readNow() }));
   useEffect(() => {
-    setValue(readNow());
-    return socket?.on((message) => { if (message.type === "features" || message.type === "snapshot") setValue(readNow()); });
+    setKept({ socket, value: readNow() });
+    return socket?.on((message) => { if (message.type === "features" || message.type === "snapshot") setKept({ socket, value: readNow() }); });
   }, [socket, readNow]);
-  return value;
+  return kept.socket === socket ? kept.value : readNow();
 }
 
 /**

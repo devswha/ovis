@@ -223,6 +223,24 @@ test("a PC whose browser is turned off is not asked anything until it says it is
   expect(page.one("output").textContent).toBe("none");
 });
 
+test("switching from a PC whose browser is on to one whose browser is off asks the second one nothing", async () => {
+  const requested: string[] = [];
+  setTransport({ ...savedTransport, fetch: async (input) => { requested.push(String(input)); return answer(String(input)); } });
+  const socket = (on: boolean) => ({ hostsBrowser: () => true, runsBrowser: () => on, offersBrowserDownload: () => false, on: () => () => {} });
+  const sockets: Record<string, ReturnType<typeof socket>> = { on: socket(true), off: socket(false) };
+  const sessions = { peek: (id: string) => sockets[id] ? { socket: sockets[id] } : undefined, retainMachines: () => {}, closeAll: () => {} } as unknown as MachineSessionRegistry;
+  const draw = (machineId: string) => page.render(createElement(SettingsProvider, null, createElement(Harness, { machineId, sessions })));
+
+  await draw("on");
+  await flushMicrotasks();
+  expect(requested.filter((path) => path.includes("/machines/on/"))).toHaveLength(2);
+
+  await draw("off");
+  await flushMicrotasks();
+  await advance(SERVER_BROWSER_DISABLED_POLL_MS * 2);
+  expect(requested.filter((path) => path.includes("/machines/off/"))).toEqual([]);
+});
+
 test("serverBrowserPicture cancels unread bodies on non-OK and non-JPEG responses", async () => {
   let cancelled = 0;
   const makeResponse = (status: number, contentType: string) => new Response(
