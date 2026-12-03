@@ -419,6 +419,13 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | DraftRefusal | UploadFailure | null>(null);
+  // a note that came while a card was open (a reply that is none of its options) is about that card: it goes once the
+  // card is answered or another takes its place. One there before the card stays
+  const noteCard = useRef<{ note: typeof note; card: string | null }>({ note: null, card: null });
+  useEffect(() => {
+    if (noteCard.current.note !== note) noteCard.current = { note, card: answerHint };
+    else if (note !== null && noteCard.current.card !== null && noteCard.current.card !== answerHint) setNote(null);
+  }, [note, answerHint]);
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   const [boxWidth, setBoxWidth] = useState(0);
