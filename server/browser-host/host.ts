@@ -1330,7 +1330,7 @@ export class ServerBrowser {
     if (this.running !== null && this.runningFor !== wanted) void this.close();
     if (this.running === null) {
       this.runningFor = wanted;
-      this.running = this.launch();
+      this.running = this.launch(this.options.attach?.() ?? null);
     }
     const running = this.running;
     // a start that failed is tried again by the next command
@@ -1338,9 +1338,24 @@ export class ServerBrowser {
     return running;
   }
 
-  private async launch(): Promise<Running> {
+  /**
+   * Starts the browser chosen when it was asked for (`attach`, the person's own; null for one Ovis starts), whatever is
+   * chosen while the one before still closes. The person's browser counts as connecting from this moment until it is
+   * set up: what never starts one does not wait on it, and letting it go (close) stops it before it connects too
+   */
+  private async launch(attach: OwnAttach | null): Promise<Running> {
+    const attaching = attach === null ? null : { browser: attach, abort: new AbortController(), since: Date.now(), asking: true };
+    if (attaching !== null) this.attaching = attaching;
+    try {
+      return await this.startFor(attach, attaching);
+    } finally {
+      if (attaching !== null && this.attaching === attaching) this.attaching = null;
+    }
+  }
+
+  private async startFor(attach: OwnAttach | null, attaching: { browser: OwnAttach; abort: AbortController; since: number; asking: boolean } | null): Promise<Running> {
     await this.closing;
-    const attach = this.options.attach?.() ?? null;
+    if (attaching?.abort.signal.aborted) throw refused(ownUnreachable(attaching.browser.name, "Ovis stopped waiting for it"));
     const program = attach === null ? this.options.program() : null;
     if (attach === null && program === null) throw refused("This PC has no Chrome or Edge for the Ovis browser: download Chrome for Testing in Ovis's Settings, under Browser.");
     const profile = join(this.options.dir, "profile");
@@ -1358,21 +1373,15 @@ export class ServerBrowser {
     };
     const rules: ProxyRules = { ...this.options.rules, policy };
     let pipe: CdpLink, proxy: PolicyProxy | null = null;
-    // the person's browser Ovis connects to, until it is set up below
-    let attaching: { browser: OwnAttach; abort: AbortController; since: number; asking: boolean } | null = null;
-    const attached = () => { if (attaching !== null && this.attaching === attaching) this.attaching = null; };
-    if (attach !== null) {
+    if (attach !== null && attaching !== null) {
       ports = this.door.address === null ? [] : [this.door.address];
       if (!existsSync(attach.portFile)) throw refused(ownUnreachable(attach.name, "it is closed, or not opened to agents"));
-      const connecting = { browser: attach, abort: new AbortController(), since: Date.now(), asking: true };
-      attaching = connecting;
-      this.attaching = connecting;
+      const connecting = attaching;
       let link: ChromeSocket;
       try {
         // let in, it asks no more: one that then does not answer is a browser not answering, not the person's ask
         link = await ChromeSocket.connect(attach.portFile, this.options.attachMs ?? ATTACH_MS, connecting.abort.signal, () => { connecting.asking = false; });
       } catch (error) {
-        attached();
         throw refused(ownUnreachable(attach.name, error instanceof Error ? error.message : String(error)));
       }
       // one that stops answering while it is set up below is let go of the same way: every command waiting fails
@@ -1430,13 +1439,11 @@ export class ServerBrowser {
         }
       }
     } catch (error) {
-      attached();
       // a browser that would not be set up goes (its proxy with it), and the profile is free once its process ended
       pipe.close();
       await pipe.exited;
       throw error;
     }
-    attached();
     this.current = running;
     return running;
   }
