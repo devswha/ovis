@@ -12,7 +12,8 @@
  * `task-notification`, a timer's `cron-fire` — displayed or not: that begins a new parent
  * turn. Everything else gjc writes (custom bookkeeping, model notices) is no turn's business.
  * A tool call named `ask` holds a question for the user open until its result arrives, an
- * error result included: while one is open the pane reads INPUT, whatever the turn does.
+ * error result included, or the next user prompt (a question interrupted by a kill or restart
+ * writes no result): while one is open the pane reads INPUT, whatever the turn does.
  *
  * The status replaces herdr's for the pane only once a turn record was actually read and the
  * read is current: an empty, missing, unreadable or half-written transcript proves nothing,
