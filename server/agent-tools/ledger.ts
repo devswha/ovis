@@ -21,6 +21,8 @@ export interface ToolChild {
   /** Absent on rows written before fap/1: those are ACP children started by an agent run. */
   readonly drive?: Wire;
   readonly native?: NativeThread;
+  /** An attached ACP child's confirmed mode; null until its launch passes the keeper's gate. */
+  readonly acpMode?: string | null;
   readonly principal?: AuditRecord["principal"];
   /** where a terminal child shows; an ACP child follows its parent's tab */
   readonly place?: SessionRef["place"];
@@ -86,10 +88,11 @@ export interface TermTurn {
 export interface Report { readonly id: number; readonly at: string; readonly text: string; readonly key?: string }
 /** the reports kept per child, and the most bytes they may take: the oldest go first */
 const REPORTS_KEPT = 64, REPORT_BYTES = 256 * 1024;
-type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote" | "grant">;
+type Launch = Pick<ToolChild, "run" | "starter" | "parent" | "harness" | "version" | "created" | "drive" | "principal" | "place" | "hooked" | "machine" | "remote" | "grant" | "acpMode">;
 function isLaunch(v: unknown): v is Launch {
   return isRecord(v) && ["run","starter","parent","harness"].every(k => typeof v[k] === "string") && typeof v.created === "number"
     && (v.version === undefined || typeof v.version === "string")
+    && (v.acpMode === undefined || v.drive === "acp" && (v.acpMode === null || typeof v.acpMode === "string" && v.acpMode !== ""))
     && (v.drive === undefined || v.drive === "acp" || v.drive === "sdk" || v.drive === "terminal" || v.drive === "fap") && (v.principal === undefined || v.principal === "agent" || v.principal === "pane" || v.principal === "device" || v.principal === "pc")
     && (v.machine === undefined || typeof v.machine === "string") && (v.grant === undefined || typeof v.grant === "string") && (v.remote === undefined || isRecord(v.remote) && typeof v.remote.address === "string")
     && (v.hooked === undefined || typeof v.hooked === "boolean") && (v.sdk === undefined || typeof v.sdk === "boolean")

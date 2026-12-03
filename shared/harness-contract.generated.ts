@@ -14,6 +14,11 @@ export interface Machine {
 
 export interface Harness {
   capabilities: Capabilities;
+  external?: {
+    default_model?: string;
+    label: string;
+    usage: "none" | "tokens" | "tokens+cost" | (string & {});
+  };
   installed: boolean | null;
   kind: string;
   presets?: ("accept-edits" | "auto" | "full-access" | "read-only" | (string & {}))[];

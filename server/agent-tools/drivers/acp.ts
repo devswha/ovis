@@ -2,7 +2,8 @@ import { refuse, isRecord } from "../../../shared/harness-tool.ts";
 import { parseVersion } from "../../../shared/agent-catalog.ts";
 import { AcpStartFailed, AcpUnavailable, type AcpChildren } from "../../acp/children.ts";
 import { KeeperDisconnected, KeeperRequestError } from "../../acp/client.ts";
-import { harnessVersionExecutable, resolveHarness, type HarnessCommand } from "../harnesses.ts";
+import { NO_MODES, allowsDelegatedMode, harnessVersionExecutable, resolveHarness, widerAcpModes, type HarnessCommand } from "../harnesses.ts";
+import { acpSpec, type AcpSpec } from "../fap-specs.ts";
 import type { Ledger, ToolChild } from "../ledger.ts";
 import { PANE_RUN, PEER_RUN, type RunStore } from "../runs.ts";
 import { ChildTurns, childRef, childState, delegatedMode } from "../turns.ts";
@@ -18,6 +19,7 @@ interface AcpDriverOptions {
   readonly runs: RunStore;
   readonly now: () => number;
   readonly resolve?: (kind: string) => HarnessCommand | null;
+  readonly specsDir?: string;
   /** the stdio MCP server that hands a child's own run its tools */
   readonly tools: (tokenFile: string) => { name: string; command: string; args: string[]; env: never[] };
   readonly address: string;
@@ -43,7 +45,10 @@ export class AcpDriver implements SessionDriver {
     });
   }
   dispose(): void { this.off(); this.turns.close(); }
-  opens(kind: string): boolean { return (this.options.resolve ?? resolveHarness)(kind) !== null; }
+  private resolve(kind: string, spec: AcpSpec | undefined): HarnessCommand | null {
+    return spec || !this.options.resolve ? resolveHarness(kind, spec) : this.options.resolve(kind);
+  }
+  opens(kind: string): boolean { return this.resolve(kind, acpSpec(kind, this.options.specsDir)) !== null; }
   private child(row: ToolChild) {
     const child = this.options.acp.forPane(row.terminal);
     return child && child.id === row.id ? child : null;
@@ -106,42 +111,49 @@ export class AcpDriver implements SessionDriver {
   }
   async open({ run, kind, cwd, key, args, regranted, browser }: Launch): Promise<ToolChild | Refusal> {
     const { acp, ledger, runs } = this.options;
-    const command = (this.options.resolve ?? resolveHarness)(kind);
+    const spec = acpSpec(kind, this.options.specsDir);
+    const command = this.resolve(kind, spec);
     if (!command) return refuse("start_failed", "This harness has no supported ACP adapter.");
     const launch = { ...command, cwd, env: { ...command.env, ...browser?.env, OVIS_AGENT_SOCKET: this.options.address, OVIS_AGENT_TOKEN_FILE: key.tokenFile } };
     let started: { id: string } | null = null;
     try {
-      const executable = harnessVersionExecutable(kind, command);
+      const executable = spec ? undefined : harnessVersionExecutable(kind, command);
       const output = executable === undefined ? null : await acp.versionOutput(executable, launch);
       const changed = regranted();
       if (changed) { key.cancel(); return changed; }
       const version = output === null ? undefined : parseVersion(output, "reported") ?? undefined;
       const intent = { run: key.id, parent: run.self, starter: run.id, harness: kind, version, created: this.options.now(), drive: "acp" as const,
-        principal: run.harness === PANE_RUN ? "pane" as const : run.harness === PEER_RUN ? "pc" as const : "agent" as const };
+        principal: run.harness === PANE_RUN ? "pane" as const : run.harness === PEER_RUN ? "pc" as const : "agent" as const, ...(spec && { acpMode: null }) };
       if (typeof args.key === "string") runs.rememberStart(run.id, args.key, key.id);
       ledger.begin(intent);
       const child = await acp.start({ ...launch, harness: kind, ...(run.self && { parentPane: run.self }), runId: key.id, mcpServers: [this.options.tools(key.tokenFile)], askEveryTime: true });
       started = child;
       this.options.signInNeeded.delete(kind);
-      const modeSet = command.setMode === undefined || await child.client.request("session/set_mode", { sessionId: child.client.session, modeId: command.setMode }, AbortSignal.timeout(5000))
+      const { client } = child;
+      const opening = client.initialPermissions?.mode ?? NO_MODES;
+      const pinned = spec ? command.setMode ?? opening : undefined;
+      const wider = spec && widerAcpModes(spec, client.configOptions ?? []);
+      const allowed = !wider || (command.setMode !== NO_MODES && [opening, client.sessionMode ?? NO_MODES, pinned ?? opening]
+        .every(mode => allowsDelegatedMode(kind, mode, wider)));
+      const modeSet = allowed && (command.setMode === undefined || await client.request("session/set_mode", { sessionId: client.session, modeId: command.setMode }, AbortSignal.timeout(5000))
         .then(() => true, (error: unknown) => {
           if (error instanceof KeeperRequestError || error instanceof KeeperDisconnected) return false;
           throw error;
-        });
-      const startMode = modeSet ? delegatedMode(kind, child.client) : null;
+        }));
+      const startMode = modeSet ? delegatedMode(kind, client, pinned) : null;
       const permitted = startMode !== null && await child.client.request("_keeper/tool_check",
         { sessionId: child.client.session, expectedMode: startMode }, AbortSignal.timeout(5000)).catch((error: unknown) => {
         if (error instanceof KeeperRequestError || error instanceof KeeperDisconnected) return false;
         throw error;
       });
-      if (permitted !== true || delegatedMode(kind, child.client) !== startMode) {
+      if (startMode === null || permitted !== true || delegatedMode(kind, client, pinned) !== startMode) {
         key.cancel();
         await acp.stop(child.id);
         ledger.finish(key.id);
         runs.forgetFailedStart(run.id, key.id);
         return refuse("not_granted", "The child's starting permissions could not be confirmed.");
       }
-      const row: ToolChild = { ...intent, id: child.id, terminal: child.terminal, created: this.options.now(), held: false, turns: [] };
+      const row: ToolChild = { ...intent, ...(spec && { acpMode: startMode }), id: child.id, terminal: child.terminal, created: this.options.now(), held: false, turns: [] };
       ledger.children.set(child.terminal, row); ledger.save();
       this.turns.watch(child);
       ledger.finish(key.id);

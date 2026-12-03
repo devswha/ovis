@@ -27,15 +27,14 @@ export function childState(child: AcpChild, row?: ToolChild, parent = false): Se
   }
   return { state: !client.connected || client.turn?.running ? "working" : client.turn ? "done" : "idle", turn };
 }
-export function delegatedMode(harness: string, client: KeeperClient): string | null {
+export function delegatedMode(harness: string, client: KeeperClient, pinned?: string | null): string | null {
   const opened = client.initialPermissions;
+  if (pinned === null || !opened || opened.allowAll === true || client.allowAll === true || (harness === "copilot" && client.allowAll !== false)) return null;
+  if (pinned !== undefined) return client.sessionMode === (pinned === NO_MODES ? null : pinned) ? pinned : null;
   // a harness without modes reports none, at the start and since; the keeper checks the same at every prompt
-  const unmoded = UNASKED_HARNESSES.includes(harness) && opened?.mode === null && client.sessionMode === null;
-  const initial = unmoded ? { ...opened, mode: NO_MODES } : opened;
-  if (!initial?.mode || !allowsDelegatedMode(harness, initial.mode) || (!unmoded && client.sessionMode !== initial.mode)
-    || initial.allowAll === true || client.allowAll === true
-    || (harness === "copilot" && client.allowAll !== false)) return null;
-  return initial.mode;
+  const unmoded = UNASKED_HARNESSES.includes(harness) && opened.mode === null && client.sessionMode === null;
+  const initial = unmoded ? NO_MODES : opened.mode;
+  return initial && allowsDelegatedMode(harness, initial) && (unmoded || client.sessionMode === initial) ? initial : null;
 }
 
 export class ChildTurns {
@@ -83,7 +82,7 @@ export class ChildTurns {
     this.events?.emit({ session: row.terminal, type: "state", state: { state: state.state, turn: state.turn, ...(state.on && { on: state.on }) } });
   }
   async send(child: AcpChild, row: ToolChild, args: Record<string, unknown>) {
-    const expectedMode = delegatedMode(row.harness, child.client);
+    const expectedMode = delegatedMode(row.harness, child.client, row.acpMode);
     if (expectedMode === null) return refuse("not_granted", "Child permission mode is not allowed.");
     const key = typeof args.key === "string" ? args.key : null;
     const accepted = (n: number, duplicate: boolean, receipt?: object) => answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${n}`, key, duplicate, ...(receipt && { receipt }) });
@@ -131,7 +130,7 @@ export class ChildTurns {
   }
   async answerQuestion(child: AcpChild, row: ToolChild, args: Record<string, unknown>) {
     const client = child.client, session = row.terminal;
-    const expectedMode = delegatedMode(row.harness, client);
+    const expectedMode = delegatedMode(row.harness, client, row.acpMode);
     if (expectedMode === null) return refuse("not_granted", "Child permission mode is not allowed.");
     if (client.pending().length) return refuse("waiting_human", "Only a person can answer a permission request.");
     if (row.held || client.holdGeneration !== null || client.status === "unknown") return refuse("taken_over", "ACP does not own this conversation.");
