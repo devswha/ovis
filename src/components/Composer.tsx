@@ -861,13 +861,14 @@ export function Composer({
     const attached: string[] = [];
     for (const [index, { id, path, name }] of waiting.entries()) {
       if (removedAttachments.current.has(id)) continue;
-      if ([...unfinished.current].some((other) => other < id && !removedAttachments.current.has(other))) {
+      // the box shows an image as its label, and the message sends its path (lib/imageLabels.ts); another file goes in as its path
+      const labelled = labelsUpload(machineId, path);
+      // only a label waits for the uploads picked before it, so labels number in pick order; a path goes in at once
+      if (labelled && [...unfinished.current].some((other) => other < id && !removedAttachments.current.has(other))) {
         waitingMentions.current.push(...waiting.slice(index));
         break;
       }
       const place = places.current.get(id);
-      // the box shows an image as its label, and the message sends its path (lib/imageLabels.ts); another file goes in as its path
-      const labelled = labelsUpload(machineId, path);
       const n = labelled ? images.current.labels.next(drafted(textRef.current)) : 0;
       const mention = labelled ? `${imageLabel(n)} ` : imageMention(path);
       /** where this path went in, once it went in */
