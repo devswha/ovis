@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { HcError } from "../../herdr-core/connection.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
@@ -10,6 +10,7 @@ import { RunStore, type Run } from "../runs.ts";
 import type { FapCore } from "./core.ts";
 import { FapEvents } from "../events.ts";
 import { INTERRUPT_GUARDS, SEND_GUARDS, TerminalDriver, type Guard, type TerminalApprovals } from "./terminal.ts";
+import { ContentMessage } from "../fap-content.ts";
 
 /** An hc core that keeps terminals in memory: the test sets each one's status and turn number as the TUI would report them. */
 class FakeCore implements FapCore {
@@ -111,6 +112,29 @@ const opened = async () => {
 };
 const user = (text: string, at: number): ConversationTurn => ({ role: "user", ts: new Date(at).toISOString(), parts: [{ kind: "text", text }] });
 const said = (text: string): ConversationTurn => ({ role: "assistant", ts: null, parts: [{ kind: "text", text }] });
+
+it.skipIf(process.platform === "win32")("types a private chat-style image mention into Claude once for the same key", async () => {
+  const row = await opened();
+  core.terminals.set(row.terminal, { ...core.terminals.get(row.terminal)!, cwd: dir });
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  const content = ContentMessage.parse([{ type: "text", text: "look" }, { type: "image", mime_type: "image/png", data: bytes.toString("base64") }]);
+  expect(content).toBeInstanceOf(ContentMessage);
+  const args = { task: "look", key: "picture", content };
+  const previous = process.env["OVIS_PASTE_DIR"];
+  delete process.env["OVIS_PASTE_DIR"];
+  try {
+    expect(await driver.send(row, args)).toMatchObject({ kind: "accepted", duplicate: false });
+    expect(await driver.send(row, args)).toMatchObject({ kind: "accepted", duplicate: true });
+  } finally {
+    if (previous !== undefined) process.env["OVIS_PASTE_DIR"] = previous;
+  }
+  const files = readdirSync(join(dir, ".ovis")).filter(file => file.endsWith(".png"));
+  expect(files).toHaveLength(1);
+  const path = join(dir, ".ovis", files[0]!);
+  expect(readFileSync(path)).toEqual(bytes);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(core.sent).toEqual([{ terminal: row.terminal, text: `look @${path} ` }]);
+});
 
 describe("open", () => {
   it("runs the real TUI under its parent, pinned to its ordinary mode, with no note typed into the parent", async () => {

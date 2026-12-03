@@ -4,6 +4,7 @@ import { LineStream } from "./connections.ts";
 import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
 import { validArgs } from "./guards.ts";
 import { schemaProblem, strictProblem } from "./json-schema.ts";
+import { ContentMessage, MAX_MESSAGE_BYTES, messageTooLarge } from "./fap-content.ts";
 
 /**
  * The FAP calls as the Sisyphus Labs FAP spec names them (docs/fap.md), each answered by Ovis's own fap/1 calls through
@@ -19,7 +20,7 @@ export interface FaceChild { readonly name: string; readonly created: number; re
   readonly structured?: boolean }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
-  exec(verb: string, args: Json): Promise<Json>;
+  exec(verb: string, args: Json, content?: ContentMessage, defer?: boolean): Promise<Json>;
   /** the session a thread selector names: an address, or the caller's own child by its name or a unique prefix */
   resolve(thread: string): string | Failure;
   child(session: string): FaceChild | null;
@@ -38,6 +39,7 @@ export interface FacePort {
   wire?(harness: string, wire: unknown): string | null;
   /** how a harness would answer a json_schema on the wire a create names (FAP structured_output), or null where it cannot open */
   structured?(harness: string, wire: unknown): { mode: "native" | "prompted"; strict: boolean } | null;
+  content?(harness: string): readonly string[];
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
   /** the turn id a queued turn id of the caller's own child was sent as; null while it waits, or for any other id */
@@ -133,8 +135,6 @@ export function faceCalls(verbs: readonly string[]): FapCallName[] {
   return [...names, ...BROWSER_CALLS.filter(has)];
 }
 
-const MAX_MESSAGE_BYTES = 32_768;
-const tooLarge = (message: string) => fail("message_too_large", `The message is ${Buffer.byteLength(message)} bytes; the limit is ${MAX_MESSAGE_BYTES}.`, "Write the long part to a file and name the file in the message.");
 /** what a FAP agent is handed in its environment, as the spec lists them */
 const PRESETS = ["full-access", "auto", "accept-edits", "read-only"];
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -147,14 +147,20 @@ export const givenArgs = (args: unknown): unknown => isRecord(args) ? Object.fro
 /**
  * Why a face call cannot run as asked, or null (spec: Schema): a call Ovis does not offer is `unsupported` with
  * `details.op`, a parameter the call does not take is `invalid_arguments` with `details.unknown` and `details.accepted`.
- * Content blocks (spec: Content) are the spec's own parameter Ovis does not take yet: `unsupported`, as the spec's host
- * table asks of a host that leaves them out, with `details.param`.
  */
 export function callProblem(verb: unknown, args: unknown): Failure | null {
   const schema = verb === "events" ? FAP_STREAM_SCHEMAS.events : fapCallName(verb) ? FAP_CALL_SCHEMAS[verb] : null;
   if (!schema) return typeof verb === "string" && verb !== "" ? fail("unsupported", `Ovis does not offer ${verb}.`, "Call one of the calls scope lists.", { op: verb }) : fail("invalid_arguments", "Name a call.");
-  if ((verb === "thread_create" || verb === "thread_send") && isRecord(args) && Object.hasOwn(args, "content")) {
-    return fail("unsupported", "Ovis does not take content blocks yet.", "Send the text as message (thread_create: prompt), and name a file in it for anything else.", { op: verb, param: "content" });
+  if ((verb === "thread_create" || verb === "thread_send") && isRecord(args)) {
+    const { content, ...rest } = args;
+    if (validArgs(schema, rest)) {
+      const choices = verb === "thread_create" ? [rest.prompt, content] : [rest.message, content, rest.answer];
+      const count = choices.filter(value => value !== undefined).length;
+      if (count !== 1) return fail("invalid_arguments", `Send ${verb === "thread_create" ? "prompt or content" : "message, content or answer"}, not a combination.`);
+      if (content === undefined) return null;
+      const parsed = ContentMessage.parse(content);
+      return parsed instanceof ContentMessage ? null : parsed;
+    }
   }
   if (validArgs(schema, args)) return null;
   const accepted = Object.keys(schema.properties);
@@ -180,7 +186,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
           capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: h.fork === true, usage: fap?.usage ?? "none", presets: fap ? PRESETS : Array.isArray(h.presets) ? h.presets : ["read-only"], reasoning: fap ? LEVELS : [],
             models: fap ? "free" : "listed", placement: "local", structured_output: structured.mode, ...(structured.strict && { strict_schema: true }),
-            live_reconfigure: caps.model_switch === "session" },
+            live_reconfigure: caps.model_switch === "session", content: port.content?.(String(h.kind)) ?? [] },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
       });
       // the spec names a rejected spec file's `path`; Ovis's own `file` stays for its earlier callers
@@ -193,7 +199,9 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         ovis: { reach: m.reach, versions: m.versions } })) });
     }
     case "thread_create": {
-      if (typeof params.prompt === "string" && Buffer.byteLength(params.prompt) > MAX_MESSAGE_BYTES) return tooLarge(params.prompt);
+      if (typeof params.prompt === "string" && Buffer.byteLength(params.prompt) > MAX_MESSAGE_BYTES) return messageTooLarge(Buffer.byteLength(params.prompt));
+      const content = params.content === undefined ? undefined : ContentMessage.parse(params.content);
+      if (content && !(content instanceof ContentMessage)) return content;
       const preset = params.permission_preset;
       // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment; a terminal
       // child's launch pins the agent's own mode for accept-edits and auto, where its harness lists them
@@ -220,7 +228,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
           : preset === "full-access" ? { mode: "write" } : ownMode && { permission_preset: preset },
-      });
+      }, content, settings);
       if (refused(r)) return fromRefusal(r);
       const ref = isRecord(r.session) ? r.session as unknown as SessionRef : null;
       const opened = ref?.address ?? "";
@@ -234,8 +242,8 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         if (refused(set)) warnings.push(`The thread started, but its ${field === "effort" ? "reasoning level" : "model"} was not set: ${String(isRecord(set.error) ? set.error.message : "refused")}`);
       }
       let sent = isRecord(r.sent) ? r.sent : null;
-      if (settings && typeof params.prompt === "string" && opened) {
-        const first = await port.exec("send", { session: opened, task: params.prompt, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }) });
+      if (settings && (typeof params.prompt === "string" || content) && opened) {
+        const first = await port.exec("send", { session: opened, ...(typeof params.prompt === "string" && { task: params.prompt }), ...(params.idempotency_key !== undefined && { key: params.idempotency_key }) }, content);
         if (refused(first)) warnings.push(`The thread started, but its prompt was not sent: ${String(isRecord(first.error) ? first.error.message : "refused")}`);
         else sent = first;
       }
@@ -249,14 +257,16 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
     }
     case "thread_send": {
       if (params.expected_turn_id !== undefined) return fail("unsupported", "Ovis sends no message into a turn named by its id.", "Leave expected_turn_id out.");
-      if ((params.message === undefined) === (params.answer === undefined)) return fail("invalid_arguments", "Send a message, or (Ovis) an answer to the child's question.");
+      if ([params.message, params.content, params.answer].filter(value => value !== undefined).length !== 1) return fail("invalid_arguments", "Send a message, content, or (Ovis) an answer to the child's question.");
       if (isRecord(params.answer)) {
         const r = await port.exec("send", { session, answer: params.answer });
         return refused(r) ? fromRefusal(r) : ok({ thread: session, answered: r.kind === "answered", ovis: body(r) });
       }
-      const message = String(params.message);
-      if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) return tooLarge(message);
-      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), delivery: params.delivery ?? "auto" });
+      const content = params.content === undefined ? undefined : ContentMessage.parse(params.content);
+      if (content && !(content instanceof ContentMessage)) return content;
+      const message = typeof params.message === "string" ? params.message : undefined;
+      if (message !== undefined && Buffer.byteLength(message) > MAX_MESSAGE_BYTES) return messageTooLarge(Buffer.byteLength(message));
+      const r = await port.exec("send", { session, ...(message !== undefined && { task: message }), ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), delivery: params.delivery ?? "auto" }, content);
       if (refused(r)) return fromRefusal(r);
       // the delivery is what the agent confirmed, or that the message waits behind the running turn; not what was asked
       const delivery = r.delivery === "steer" || r.delivery === "follow_up" ? r.delivery : "new_turn";

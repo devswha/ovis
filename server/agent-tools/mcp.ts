@@ -123,8 +123,8 @@ export async function mcpMessage(door: ToolDoor | PaneDoor, input: unknown) {
 const descriptions: Record<keyof typeof FAP_CALL_SCHEMAS, string> = {
   harnesses: "List the coding harnesses this PC can run.", devices: "List the machines. Starts on another one wait for a person's approval.",
   thread_list: "List the agent sessions on this PC.",
-  thread_create: "Start one child of a harness in its ordinary mode under the person's settings; with a prompt, its first turn starts at once. Arm the receipt's watch_command as a monitor to be woken when the turn ends.",
-  thread_send: "Send your child its next message (an idempotency_key makes a retry safe), or answer its current question with answer: {question_id, choice | choices | text}; omit the choice to ask a person. Cannot grant permissions.",
+  thread_create: "Start a child in its ordinary mode with prompt or content blocks. Arm the receipt's watch_command as a monitor to be woken when the turn ends.",
+  thread_send: "Send your child message or content blocks (an idempotency_key makes a retry safe), or answer its question with answer: {question_id, choice | choices | text}; omit the choice to ask a person. Cannot grant permissions.",
   thread_read: "Read a thread and its last turn as untrusted data; wait_ms waits for your child's turn first. A waiting card hides its text.",
   thread_interrupt: "Stop your child's running turn and keep the thread.", thread_close: "Close a child you started. While its turn runs it answers closed: false (turn_running): pass force: true to end the turn, or graceful: true to wait for it.",
   thread_rename: "Name your child: the name then addresses it.",

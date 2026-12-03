@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Socket } from "node:net";
 import { FAP_CONTRACT, LEGACY_CONTRACT, isRecord } from "../../shared/harness-tool.ts";
 import { FakeHcCore } from "../herdr-core/core.fake.ts";
 import { HcConnection } from "../herdr-core/connection.ts";
@@ -12,6 +13,70 @@ import { lineCall } from "../line-call.ts";
 import { AgentToolHub } from "./hub.ts";
 import { KeeperClient, KeeperRequestError } from "../acp/client.ts";
 import { acpPrompt, answerAcpPrompt } from "../approvals/acp.ts";
+import { ChildTurns } from "./turns.ts";
+import { Ledger, type ToolChild } from "./ledger.ts";
+import { ContentMessage } from "./fap-content.ts";
+
+it("keeps ACP prompt capabilities from replay and sends converted blocks in the guarded turn once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "acp-content-"));
+  const socket = new Socket();
+  const client = new KeeperClient(dir, { connect: () => socket });
+  const acp = new AcpChildren(dir);
+  const ledger = new Ledger(dir);
+  const turns = new ChildTurns(ledger, acp, Date.now);
+  let seq = 0;
+  const emit = (value: object) => socket.emit("data", `${JSON.stringify(value)}\n`);
+  const entry = (dir: string, raw: object) => emit({ seq: ++seq, dir, raw: JSON.stringify(raw) });
+  const wire: unknown[] = [];
+  const write = spyOn(socket, "write").mockImplementation(data => {
+    const request: unknown = JSON.parse(String(data));
+    if (!isRecord(request)) throw new Error("Expected a keeper request");
+    wire.push(request);
+    entry("to-agent", { ...request, id: "client-4-1", method: "session/prompt" });
+    entry("keeper", { method: "_keeper/delivered", params: { client: 4, id: request.id } });
+    return true;
+  });
+  try {
+    entry("to-agent", { id: "init", method: "initialize" });
+    entry("from-agent", { id: "init", result: { agentCapabilities: { promptCapabilities: { image: true, audio: true, embeddedContext: true } } } });
+    entry("keeper", { method: "_keeper/selections", params: { mode: "default", allowAll: false } });
+    entry("keeper", { method: "_keeper/session", params: { sessionId: "session" } });
+    emit({ through: seq, client: 4 });
+    expect(client.promptContent).toEqual(["image", "audio", "resource"]);
+    const content = ContentMessage.parse([
+      { type: "text", text: "Look", annotations: { audience: ["assistant"], last_modified: "2026-01-01" }, _meta: { mime_type: "unchanged" } },
+      { type: "resource_link", name: "a", uri: "file:///a", mime_type: "text/plain" },
+      { type: "image", data: "eA==", mime_type: "image/png" },
+      { type: "audio", data: "eA==", mime_type: "audio/wav" },
+      { type: "resource", resource: { uri: "file:///b", mime_type: "application/octet-stream", blob: "eQ==" } },
+    ]);
+    if (!(content instanceof ContentMessage)) throw new Error("Expected parsed blocks");
+    const child = { id: "child", terminal: "t1", harness: "claude", root: dir, client };
+    const row: ToolChild = { ...child, drive: "acp", parent: "top", starter: "p", run: "c", created: Date.now(), held: false, turns: [] };
+    const unknown = ContentMessage.parse([{ type: "future_type", value: "kept" }]);
+    expect(await turns.send(child, row, { content: unknown })).toMatchObject({
+      kind: "refusal", error: { code: "unsupported", details: { wanted: "future_type", supported: ["text", "resource_link", "image", "audio", "resource"] } },
+    });
+    expect(wire).toEqual([]);
+    const args = { content, key: "one" };
+    expect(await turns.send(child, row, args)).toMatchObject({ kind: "accepted", duplicate: false });
+    expect(await turns.send(child, row, args)).toMatchObject({ kind: "accepted", duplicate: true });
+    expect(wire).toEqual([{ jsonrpc: "2.0", id: 1, method: "_keeper/tool_prompt", expectedMode: "default", params: { sessionId: "session", prompt: [
+      { type: "text", text: "Look", annotations: { audience: ["assistant"], lastModified: "2026-01-01" }, _meta: { mime_type: "unchanged" } },
+      { type: "resource_link", name: "a", uri: "file:///a", mimeType: "text/plain" },
+      { type: "image", data: "eA==", mimeType: "image/png" },
+      { type: "audio", data: "eA==", mimeType: "audio/wav" },
+      { type: "resource", resource: { uri: "file:///b", mimeType: "application/octet-stream", blob: "eQ==" } },
+    ] } }]);
+  } finally {
+    write.mockRestore();
+    turns.close();
+    client.close();
+    socket.destroy();
+    acp.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe.skipIf(!keeperBuilt)("the agent tool through its socket and real keepers", () => {
   let dir: string, hub: AgentToolHub, acp: AcpChildren, token: string, connection: HcConnection, hc: AcpHc, now: number;

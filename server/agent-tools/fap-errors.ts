@@ -31,6 +31,8 @@ const CODES: Readonly<Record<string, readonly [string, string?]>> = {
 /** A fap/1 refusal as the spec's error; `code` overrides the mapped one (a model the agent does not offer, say). */
 export function fromRefusal(reply: Json, code?: string, next_action?: string): Failure {
   const error = isRecord(reply.error) ? reply.error : {};
+  if (isRecord(error.details) && error.details.reason === "content_unsupported")
+    return fail("unsupported", String(error.message), typeof error.next_action === "string" ? error.next_action : undefined, error.details);
   const ovis = typeof error.code === "string" ? error.code : "unavailable";
   const reason = typeof error.reason === "string" ? error.reason : ovis === "unavailable" ? "delivery_unknown" : undefined;
   // a pinned spec that changed is its own spec code; any other reason refines Ovis's mapped one

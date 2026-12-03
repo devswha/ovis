@@ -75,6 +75,8 @@ export interface ToolChild {
  */
 export interface TermTurn {
   base: number; at: number; text: string;
+  /** Images get freshly generated paths, so their idempotency key compares the original blocks instead. */
+  content_hash?: string;
   began: string | null; hook: "ended" | "failed" | null; hook_at?: number; ended_at: number | null;
   end_from?: "sdk" | "hook" | "terminal"; turn_end?: "strong" | "weak"; told_start?: boolean;
   /** sent as data through the agent's own server (turn/start), whose end for this turn alone ends it while it is up */
@@ -102,6 +104,7 @@ const isQueuePart = (v: Record<string, unknown>) => (v.queue === undefined || Ar
 /** A terminal turn as saved: every fact its end is decided from, so that one missing is never read as one that came. */
 function isTermTurn(term: unknown): boolean {
   return isRecord(term) && typeof term.text === "string" && typeof term.base === "number" && typeof term.at === "number"
+    && (term.content_hash === undefined || typeof term.content_hash === "string")
     && (term.began === null || typeof term.began === "string") && (term.hook === null || term.hook === "ended" || term.hook === "failed")
     && (term.ended_at === null || typeof term.ended_at === "number");
 }

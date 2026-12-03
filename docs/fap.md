@@ -78,9 +78,22 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   spec's details. Ovis's refusals map onto the spec's codes: refusals of
   a person's rule (owner protection, take-over, the policy, depth, time and rate limits, a waiting
   card) are `scope_denied`, an unknown session `not_found`, a call that may have reached the agent
-  `device_unavailable` with `reason: delivery_unknown`. Content blocks ([Content][content]) are not
-  taken yet: `content` on `thread_create` or `thread_send` answers `unsupported` with
-  `details.param: "content"`.
+  `device_unavailable` with `reason: delivery_unknown`.
+- **Content blocks** ([Content][content]): use `content` instead of `prompt` on `thread_create`
+  or `message` on `thread_send`. `harnesses` lists extra block types in `capabilities.content`.
+  ACP children take `image`, `audio` and embedded `resource` only when their own `initialize`
+  answer offers them; the harness row shows the latest connected child's capabilities, or none
+  until Ovis has seen them. A local Claude Code terminal takes PNG, JPEG, GIF and WebP through
+  the chat's private paste files. Other terminals, attached FAP spec agents and another PC's
+  children take only text and resource links. On text-only paths Ovis joins their text and link
+  URIs by blank lines; a terminal without verified multiline input refuses the whole prompt
+  rather than typing separate messages. A block the child cannot take answers `unsupported`
+  with `details.reason: content_unsupported`. If a send would need to queue blocks, Ovis refuses it with
+  `content_queue_unsupported` so the caller can wait and send them intact.
+  The limits are 5 MiB decoded per block, 20 MiB decoded per message and 32,768 bytes of joined
+  text. The direct HTTP `POST /api/fap` server ceiling is 64 MiB for the encoded body, including
+  the envelope; the local socket also admits content calls within a shared 64 MiB request budget.
+  A device still starts threads in Ovis and sends to ACP children from their chat, not this route.
 - **Safety**: a person's terminal (`ovis.owner=user`) and a child a person took over refuse an
   agent's send, interrupt and close; only a person answers a permission card (G8); a start on
   another PC waits for the owner's card or his Always allow (G3); a person's device acts as that
@@ -178,7 +191,7 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   `thread_create`'s `device` over Ovis's own route, and an answer lost there is `delivery_unknown`
   whether or not the call went out. A harness row's `capabilities` holds
   only what Ovis can say (`steer`, `resume`, `fork`, `presets`, `placement`, `live_reconfigure`,
-  `structured_output`, `strict_schema`); the rest of Ovis's flags are under `ovis.capabilities`.
+  `structured_output`, `strict_schema`, `content`); the rest of Ovis's flags are under `ovis.capabilities`.
 - **Files** ([Receipts][receipts], "The result file"): `result_path`, `events_path` and `watch_command` come only for the caller's own children
   on this PC (a child on another PC tells its turns there), and are deleted when the child is closed.
   The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller

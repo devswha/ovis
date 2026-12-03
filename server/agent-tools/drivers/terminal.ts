@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { HARNESS_LIMITS, answer, isRecord, refuse } from "../../../shared/harness-tool.ts";
 import { meetsMinVersion, parseVersion } from "../../../shared/agent-catalog.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../shared/launch-rules.ts";
@@ -22,6 +22,9 @@ import type { FapCore } from "./core.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
 import { schemaPrompt, strictProblem } from "../json-schema.ts";
+import { contentOf, contentRefusal, MAX_CONTENT_BLOCK_BYTES } from "../fap-content.ts";
+import { imageMention } from "../../../shared/attachments.ts";
+import { PasteImageError, pastedImage, pastedImagePath, storePastedImage } from "../../paste.ts";
 
 /** The `place.workspace` a lead names for a new workspace of the child's own (FAP design 11.6). */
 export const NEW_WORKSPACE = "new";
@@ -170,6 +173,7 @@ interface SendCheck {
   readonly row: ToolChild; readonly task: string; readonly agent: TerminalWire; readonly t: Terminal | null;
   /** the caller's own text, before any line a schema adds: a key's retry is the same task whichever way it goes */
   readonly given?: string;
+  readonly contentHash?: string;
   readonly last: ToolChild["turns"][number] | undefined; readonly duplicate: ToolChild["turns"][number] | undefined; readonly now: number;
   readonly approvals: TerminalApprovals | null; readonly settled: () => boolean | Promise<boolean>;
   /** empties the TUI's input box of the task our own interrupt put back, or refuses over any other text there */
@@ -207,7 +211,13 @@ export const SEND_GUARDS: readonly Guard<SendCheck>[] = [
     return !hasNoControlCharacters(body) || /[\r\n]/.test(body) || c.task.length > Math.min(MAX_FIRST_MESSAGE_CHARS, c.agent.input.max_chars)
       ? refuse("bad_request", (c.multiline ? "A task for this agent is at most 20000 characters with no control characters but line breaks."
         : "A terminal task is one line of at most 20000 characters with no control characters.") + (c.given !== undefined && c.given !== c.task ? " The thread's json_schema line counts toward it." : "")) : null; } },
-  { id: "key_reused", stage: "before", check: c => c.duplicate?.term && ![c.task, c.given, c.given !== undefined && c.row.schema ? schemaPrompt(c.given, c.row.schema) : undefined].includes(c.duplicate.term.text) ? refuse("bad_request", "This key was used for another task.") : null },
+  { id: "key_reused", stage: "before", check: c => {
+    const saved = c.duplicate?.term;
+    if (!saved) return null;
+    const same = saved.content_hash !== undefined || c.contentHash !== undefined ? saved.content_hash === c.contentHash
+      : [c.task, c.given, c.given !== undefined && c.row.schema ? schemaPrompt(c.given, c.row.schema) : undefined].includes(saved.text);
+    return same ? null : refuse("bad_request", "This key was used for another task.");
+  } },
   { id: "time_limit", stage: "after", check: c => c.now - c.row.created >= childLimitMs(c.row) ? refuse("time_limit", "This child no longer takes new work.") : null },
   { id: "turn_running", stage: "after", check: async c => c.last && c.last.end === null && !(await c.settled()) ? refuse("busy", "The child's turn is still running.") : null },
   { id: "not_at_prompt", stage: "after", check: c => !c.sdk && c.t?.status?.state !== "idle" && c.t?.status?.state !== "done" ? refuse("busy", "The child is not at its prompt.") : null },
@@ -236,6 +246,14 @@ export const INTERRUPT_GUARDS: readonly Guard<InterruptCheck>[] = [
  */
 export class TerminalDriver implements SessionDriver {
   readonly wire = "terminal" as const;
+  content(kind: string): readonly string[] {
+    return !this.options.machine && kind === "claude" ? ["image"] : [];
+  }
+  private multiline(kind: string, version: string | undefined): boolean {
+    const window = terminalWire(kind)?.tested.multiline;
+    return terminalWire(kind)?.input.multiline === "bracketed" && version !== undefined && window !== undefined
+      && meetsMinVersion(version, window.from) && !meetsMinVersion(version, window.below);
+  }
   private readonly told = new Map<string, string>();
   /** self-started turns at rest whose end the hook has not told, with a look again pending */
   private readonly restChecks = new WeakSet<ToolChild["turns"][number]>();
@@ -409,6 +427,11 @@ export class TerminalDriver implements SessionDriver {
     const changed = regranted();
     if (changed) { key.cancel(); return changed; }
     const version = output === null ? undefined : parseVersion(output, "reported") ?? undefined;
+    const content = contentOf(args);
+    if (content && !this.multiline(kind, version) && /[\r\n]/.test(content.text)) {
+      key.cancel();
+      return refuse("unsupported", "This terminal cannot safely send a message with several lines.", "multiline_unsupported");
+    }
     const uid = randomBytes(8).toString("hex");
     const pending = `fap-${uid}`;
     const modeArgs = write ? wire.launch.write_args! : preset ? preset.args : wire.launch.mode_args;
@@ -547,18 +570,37 @@ export class TerminalDriver implements SessionDriver {
     const agent = person ? personWire(row.harness) : wireOf(row.harness);
     if (!agent) return refuse("unsupported", "This agent cannot be driven in a terminal.");
     // the versions a paste of several lines was recorded on, not the wire's whole tested window
-    const window = terminalWire(row.harness)?.tested.multiline;
-    const multiline = agent.input.multiline === "bracketed" && !!row.version && !!window && meetsMinVersion(row.version, window.from) && !meetsMinVersion(row.version, window.below);
+    const multiline = this.multiline(row.harness, row.version);
     // a line break is one LF where several lines may go; a CRLF is the same break, a lone CR is still refused
+    const content = contentOf(args);
+    const unsupported = content?.unsupported(row.harness, this.content(row.harness));
+    if (unsupported) return contentRefusal(unsupported);
     const given = multiline ? String(args.task).replaceAll("\r\n", "\n") : String(args.task), key = typeof args.key === "string" ? args.key : null;
+    if (content && !multiline && /[\r\n]/.test(given)) return refuse("unsupported", "This terminal cannot safely send a message with several lines.", "multiline_unsupported");
     const sdk = this.server(row)?.serving(row.terminal) === true;
     // a thread's schema: the agent's own server holds the answer to a strict one; otherwise the prompt asks for it, and is
     // checked as sent (a schema can reach a terminal child its create did not hold to the strict form: an ACP start that fell here)
     const native = sdk && row.schema !== undefined && strictProblem(row.schema) === null;
-    const task = !native && row.schema ? schemaPrompt(given, row.schema) : given;
     const t = await this.options.core.get(row.terminal);
     const last = row.turns.at(-1);
-    const c: SendCheck = { row, task, agent, t, last, duplicate: key === null ? undefined : row.turns.find(x => x.key === key), now: this.options.now(),
+    const duplicate = key === null ? undefined : row.turns.find(x => x.key === key);
+    const pictures = [];
+    try {
+      for (const block of content?.blocks ?? []) {
+        if (block.type !== "image") continue;
+        // The chat's paste takes raster pictures only. Other uploads are files, not images.
+        if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(String(block.mime_type))) return refuse("bad_request", "This terminal takes PNG, JPEG, GIF or WebP pictures.");
+        pictures.push(pastedImage({ contentType: String(block.mime_type), dataBase64: String(block.data) }, MAX_CONTENT_BLOCK_BYTES));
+      }
+    } catch (error) {
+      if (error instanceof PasteImageError) return refuse("bad_request", error.message);
+      throw error;
+    }
+    const typed = pictures.length === 0 ? given : [given, pictures.map(image => imageMention(pastedImagePath(t?.cwd, image))).join("")].filter(Boolean).join(" ");
+    if (content && !typed.trim()) return refuse("bad_request", "A terminal message needs text or a picture.");
+    const contentHash = content && pictures.length > 0 ? createHash("sha256").update(JSON.stringify(content.blocks)).digest("hex") : undefined;
+    const task = !native && row.schema ? schemaPrompt(typed, row.schema) : typed;
+    const c: SendCheck = { row, task, agent, t, last, duplicate, now: this.options.now(), ...(contentHash && { contentHash }),
       approvals: this.options.approvals, settled: () => last !== undefined && t !== null && this.settle(row, last, t),
       freeInput: () => this.freeInput(row, last), sdk, multiline, given };
     const guards = (this.options.guards?.send ?? SEND_GUARDS).filter(guard => !person || !PERSON_SKIPS.has(guard.id));
@@ -571,7 +613,8 @@ export class TerminalDriver implements SessionDriver {
     if (row.held) return refuse("taken_over", "A person took this session over while the send was being checked.");
     if (row.turns.at(-1) !== last) return refuse("busy", "Another turn began while the send was being checked.");
     if (signal?.aborted) return refuse("unavailable", "The request ended before anything was typed.");
-    const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null } };
+    for (const image of pictures) storePastedImage(t?.cwd, image);
+    const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null, term: { base: t?.turn ?? 0, at: this.options.now(), text: task, began: null, hook: null, ended_at: null, ...(contentHash && { content_hash: contentHash }) } };
     row.turns.push(turn); this.options.ledger.save();
     const confirmSidebar = sendingToSidebar(this.options.sidebar, row);
     if (c.sdk) {

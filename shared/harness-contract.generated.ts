@@ -1,5 +1,24 @@
 /** Generated from shared/harness-contract.schema.json by bun run generate:types. */
 
+export interface FapContentBlock {
+  _meta?: Record<string, unknown>;
+  annotations?: {
+    audience?: ("assistant" | "user" | (string & {}))[];
+    last_modified?: string;
+    priority?: number;
+  };
+  data?: string;
+  description?: string;
+  mime_type?: string;
+  name?: string;
+  resource?: unknown;
+  size?: number;
+  text?: string;
+  title?: string;
+  type: string;
+  uri?: string;
+}
+
 export interface Machine {
   id: string;
   name: string;

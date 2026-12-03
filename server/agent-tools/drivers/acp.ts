@@ -8,6 +8,7 @@ import { PANE_RUN, PEER_RUN, type RunStore } from "../runs.ts";
 import { ChildTurns, childRef, childState, delegatedMode } from "../turns.ts";
 import type { FapEvents } from "../events.ts";
 import type { Interrupted, Launch, Refusal, SessionDriver } from "./driver.ts";
+import { contentOf, contentRefusal } from "../fap-content.ts";
 
 /** how long an interrupt watches the turn end after `session/cancel` */
 const INTERRUPT_MS = 10_000;
@@ -47,6 +48,10 @@ export class AcpDriver implements SessionDriver {
   private child(row: ToolChild) {
     const child = this.options.acp.forPane(row.terminal);
     return child && child.id === row.id ? child : null;
+  }
+  content(row: ToolChild): readonly string[] | null {
+    const client = this.child(row)?.client;
+    return client?.connected && !client.agentGone && !client.terminalReady ? client.promptContent : null;
   }
   async ready(row: ToolChild, signal: AbortSignal): Promise<boolean> {
     const child = this.child(row);
@@ -140,6 +145,14 @@ export class AcpDriver implements SessionDriver {
         ledger.finish(key.id);
         runs.forgetFailedStart(run.id, key.id);
         return refuse("not_granted", "The child's starting permissions could not be confirmed.");
+      }
+      const unsupported = contentOf(args)?.unsupported(kind, child.client.promptContent);
+      if (unsupported) {
+        key.cancel();
+        await acp.stop(child.id);
+        ledger.finish(key.id);
+        runs.forgetFailedStart(run.id, key.id);
+        return contentRefusal(unsupported);
       }
       const row: ToolChild = { ...intent, id: child.id, terminal: child.terminal, created: this.options.now(), held: false, turns: [] };
       ledger.children.set(child.terminal, row); ledger.save();

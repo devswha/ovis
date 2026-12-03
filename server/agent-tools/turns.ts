@@ -5,6 +5,8 @@ import { receiptOf, type Ledger, type ToolChild } from "./ledger.ts";
 import type { FapEvents } from "./events.ts";
 import { HARNESS_LIMITS, UNASKED_HARNESSES, answer, harnessStopReason, refuse } from "../../shared/harness-tool.ts";
 import type { SessionRef, SessionState, Untrusted } from "../../shared/harness-contract.generated.ts";
+import { contentOf, contentRefusal } from "./fap-content.ts";
+import { schemaPrompt } from "./json-schema.ts";
 
 export function untrusted(from: string, text: string): Untrusted {
   const bytes = Buffer.from(text);
@@ -91,6 +93,9 @@ export class ChildTurns {
     if (child.client.pending().length) return refuse("waiting_human", "A person must answer the child's card.");
     const duplicate = key && row.turns.find(t => t.key === key);
     if (duplicate) return duplicate.seq === null ? refuse("unavailable", "Delivery of the original prompt is unconfirmed.") : accepted(duplicate.n, true);
+    const content = contentOf(args);
+    const unsupported = content?.unsupported(row.harness, child.client.promptContent);
+    if (unsupported) return contentRefusal(unsupported);
     if (this.now() - row.created >= HARNESS_LIMITS.child_minutes * 60_000) {
       await this.acp.markTimeLimit(child.id);
       return refuse("time_limit", "This child no longer takes new work.");
@@ -100,7 +105,8 @@ export class ChildTurns {
     const turn: ToolChild["turns"][number] = { key, n, seq: null, end: null };
     row.turns.push(turn);
     this.ledger.save();
-    try { await child.client.submit(String(args.task), expectedMode); }
+    const prompt = content ? [...content.acp(), ...(row.schema ? [{ type: "text", text: schemaPrompt("", row.schema).trimStart() }] : [])] : String(args.task);
+    try { await child.client.submit(prompt, expectedMode); }
     catch (error) {
       if (error instanceof KeeperRequestError && [-32004,-32002,-32005].includes(error.code)) {
         row.turns = row.turns.filter(t => t !== turn);
