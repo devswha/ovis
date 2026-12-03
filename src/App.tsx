@@ -120,6 +120,7 @@ import { useBrowserLinkTabs, useDesktopBrowser, useShownBrowserTab } from "./lib
 import { attachPickedElement } from "./lib/browserPick.ts";
 import { useServerBrowserPanel } from "./lib/serverBrowser.ts";
 import { BrowserPanel } from "./components/BrowserPanel.tsx";
+import { useAgentTabReveal } from "./lib/agentTabReveal.ts";
 import { BrowserTabsGroup } from "./components/BrowserTabsGroup.tsx";
 import { WebPanelContext } from "./lib/webPanel.ts";
 import { RepoDiffViewer } from "./components/RepoDiffViewer.tsx";
@@ -556,6 +557,11 @@ export function App() {
   const browserShown = browserTabs !== null && filePanelAvailable && !inMode && (browserTab === "new" || shownBrowserTab !== null) && webPage === null && !(viewing !== null && fileDocked);
   // another PC's agent tab watched in the same place, which a web page or a docked file takes back when opened after it
   const liveShown = liveTab !== null && filePanelAvailable && !inMode && !browserShown && webPage === null && !(viewing !== null && fileDocked);
+  // the right panel's cards of the agents' tabs; a tab the selected pane's agent opens takes their place while nothing else is there
+  const browserCardsShown = (desktopBrowser !== null || serverBrowserTabs !== null) && filePanelAvailable && !inMode && !browserShown && !liveShown;
+  const agentTabRoom = browserCardsShown && webPage === null && !(viewing !== null && fileDocked);
+  useAgentTabReveal(browserTabs, selectedMachineId === "local" ? selectedPane?.pane_id ?? null : null, agentTabRoom && serverBrowserTabs === null, openBrowserTab);
+  useAgentTabReveal(serverBrowserTabs, selectedPane?.pane_id ?? null, agentTabRoom, openServerTab);
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
     && !drawerOpen && !settingsOpen && !newSessionOpen
     && !(filesOpen && !filesDocked) && !machineDialog && !paletteOpen && !diffViewing && !(viewing && !fileDocked)
@@ -1451,7 +1457,7 @@ export function App() {
         {webPage !== null && !(viewing !== null && fileDocked) &&
           <WebPanel key={webPage} url={webPage} docked={filePanelAvailable} covered={webDialogCover} onClose={closeWebPage} panelStart={filePanelAvailable ? <FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} /> : undefined} />}
         {/* a tab open beside the pane takes the right panel's place: both would squeeze the conversation */}
-        {(desktopBrowser !== null || serverBrowserTabs !== null) && filePanelAvailable && !inMode && !browserShown && !liveShown && browserSidePanel(false)}
+        {browserCardsShown && browserSidePanel(false)}
         {liveShown && liveTab !== null && <ServerBrowserLive key={`${selectedMachineId}:${liveTab.id}`} machineId={selectedMachineId} pcName={selectedMachineId === "local" ? null : selectedMachine?.name ?? null}
           tab={liveTab} onClose={closeServerTab} panelStart={<FilePanelResizer width={filePanelWidth} onResize={setFilePanelWidth} />} />}
         {browserShown && <BrowserPanel tab={shownBrowserTab} covered={dialogCover || webDialogCover} onOpened={setOpeningTab} onClose={() => setBrowserTab(null)}

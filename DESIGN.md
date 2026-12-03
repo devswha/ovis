@@ -3612,6 +3612,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   **You have control** in `--accent` while a person holds the tab.
 - Empty sections say what will show there in one dim line. The panel never polls the browser:
   it follows main's change events.
+- A tab the selected pane's agent opens after the list came takes the panel's place at once, as
+  pressing its card does (`lib/agentTabReveal.ts`), the way T3 Code's browser panel shows the page its
+  agent opens: an agent typed in a terminal (`ovis browser`) otherwise left one small card to find.
+  Only while the place shows the cards alone: a file, a web page or a tab there stays, and a tab
+  that came meanwhile, another pane's and the person's own stay cards. The same holds for a PC's
+  own browser below.
 - A PC that runs a browser of its own for its agents (no desktop app there; it lists the
   `server-browser` feature) fills the same panel on every device that opens it, a phone or the desktop
   app looking at that PC included: its agents' tabs, read every 4 s while the panel can show
