@@ -15,6 +15,13 @@ await withLiveBrowser({ tempPrefix: "ovis-text-edit-" }, async ({ root, origin, 
   mkdirSync(project);
   const created = await createWorkspace({ cwd: project, label: "ovis-test-text-edit" });
   const pane = created.root_pane.pane_id;
+  // the harness's server was up before this workspace existed: open the viewer only once the server lists its pane
+  await openPage({ url: origin, timeoutMs: 30_000, checkErrors: false }, async ({ page }) => {
+    await page.waitForFunction(async (id) => {
+      const { snapshot } = await (await fetch("/api/session")).json() as { snapshot: { panes: { pane_id: string }[] } };
+      return snapshot.panes.some((candidate) => candidate.pane_id === id);
+    }, pane, { polling: 250 });
+  });
 
   const withViewer = async (
     width: number,
