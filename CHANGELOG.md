@@ -42,6 +42,16 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5184](https://github.com/devswha/ovis/pull/5184) by @bjonathan)
 
 ### Changed
+- The message box shows a pasted, picked or dropped image as `[Image #N]` where it went in, instead of
+  the uploaded file's path, as Claude Code's prompt does. The agent still receives the path, and a
+  saved draft keeps it across a reload. Editing a label so it no longer reads `[Image #N]` takes its
+  image out of the message, and Remove on the image takes its label out of the text.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
+- A sent chat message shows each image it names as the same `[Image #N]` label where it was put,
+  instead of the uploaded file's path. The label opens the image, its thumbnail above the message
+  carries the same number, and the row shown right after sending draws them the same way. A message
+  that is only an image shows its thumbnail without an empty bubble.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
 - An alert names the window its pane is in, when herdr has a name for it: the in-app card, the system
   notification and the push say `distark_config · ovis` rather than the project alone, so the
   sessions of one project send alerts telling them apart.
@@ -60,6 +70,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5234](https://github.com/devswha/ovis/pull/5234))
 
 ### Fixed
+- An image just sent from this page shows in its message at once, instead of a loading placeholder
+  for a moment while it was fetched again from the PC.
+  ([#5216](https://github.com/devswha/ovis/pull/5216) by @ricardofelixb)
 - Antigravity background tasks leave the active count when Ovis reads their completion notices.
   ([#5259](https://github.com/devswha/ovis/pull/5259) by @ITCJ)
 - A message sent to Agy with a terminal prompt's icons pasted in (Nerd Font private-use characters,
