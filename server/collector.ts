@@ -1,4 +1,4 @@
-import type { AgentStatus, CoreStatusTime, HerdrPane } from "../shared/protocol.ts";
+import type { AgentStatus, CoreStatusTime, HerdrPane, TabInfo } from "../shared/protocol.ts";
 import { focusFromMove, HerdrError, sessionSnapshot, subscribeEvents, type EventFrame, type Subscription } from "./herdr/client.ts";
 
 /**
@@ -66,8 +66,9 @@ export interface StatusCollectorHandlers {
    * `askedAt`: when it was asked for (`Date.now()`).
    * `created`: the status each pane this snapshot reads first began with, from its creation frame, for web push alone
    * (the panes' baseline is this snapshot's, as for any pane)
+   * `tabs`: the windows those panes are in, whose names web push adds to an alert (shared/notify-policy.ts)
    */
-  onBaseline: (panes: readonly HerdrPane[], newer: ReadonlySet<string>, askedAt: number, created: ReadonlyMap<string, AgentStatus>) => void;
+  onBaseline: (panes: readonly HerdrPane[], newer: ReadonlySet<string>, askedAt: number, created: ReadonlyMap<string, AgentStatus>, tabs: readonly TabInfo[]) => void;
   onResync?: (panes: readonly HerdrPane[], newer: ReadonlySet<string>, askedAt: number) => void;
   onReconciled?: (panes: readonly HerdrPane[]) => void;
   onPaneEnded: (paneId: string) => void;
@@ -78,6 +79,12 @@ export interface StatusCollectorHandlers {
    */
   onPaneClosed?: (paneId: string) => void;
   onPaneMoved?: (previousPaneId: string, paneId: string, status: AgentStatus) => void;
+  /**
+   * herdr-core's holder died and took every terminal's program with it (an OOM killer, hc 0.1.23): each
+   * terminal also closes or comes back as a shell, without a "terminal ended" alert of its own. Told once
+   * per terminal it ended, in one burst.
+   */
+  onHolderLost?: () => void;
   onStructureChange: () => void;
   /**
    * A herdr that died closes it, while its socket file can stay behind; a file replaced meanwhile names none.
@@ -88,7 +95,7 @@ export interface StatusCollectorHandlers {
 
 export interface StatusCollectorDeps {
   subscribe: typeof subscribeEvents;
-  snapshot: () => Promise<{ panes: HerdrPane[] }>;
+  snapshot: () => Promise<{ panes: HerdrPane[]; tabs?: readonly TabInfo[] }>;
   reconnectMinMs: number;
   reconnectMaxMs: number;
   backstopMs: number;
@@ -132,6 +139,7 @@ export function parseStatusFrame(frame: EventFrame): { paneId: string; status: A
 
 export type StructureEvent =
   | { kind: "pane-ended"; paneId: string }
+  | { kind: "holder-lost" }
   | { kind: "structure-changed"; closed?: string; moved?: { previousPaneId: string; paneId: string; status: AgentStatus; agent: string | null }; created?: { paneId: string; status: AgentStatus }; scopedClose?: true };
 
 export function parseFocusFrame(frame: EventFrame): string | null {
@@ -144,6 +152,8 @@ export function parseStructureFrame(frame: EventFrame): StructureEvent | null {
   switch (data?.type) {
     case "pane_exited":
       return typeof data.pane_id === "string" ? { kind: "pane-ended", paneId: data.pane_id } : null;
+    case "holder_lost":
+      return { kind: "holder-lost" };
     case "pane_closed":
       return typeof data.pane_id === "string" ? { kind: "structure-changed", closed: data.pane_id } : { kind: "structure-changed" };
     case "pane_moved":
@@ -398,7 +408,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
         born.delete(paneId);
       }
       for (const [paneId, began] of born) if (began.seq <= askedAt && !paneIds.includes(paneId)) born.delete(paneId);
-      handlers.onBaseline(snapshot.panes, newer, askedTime, created);
+      handlers.onBaseline(snapshot.panes, newer, askedTime, created, snapshot.tabs ?? []);
       for (const pane of snapshot.panes) if (!displayAgents.has(pane.pane_id)) displayAgents.set(pane.pane_id, pane.display_agent ?? null);
       const resynced = resync !== null && resync === statusGeneration && statusSubscription !== null;
       if (resynced) {
@@ -505,6 +515,7 @@ export function startStatusCollector(handlers: StatusCollectorHandlers, override
         born.delete(parsed.paneId);
         handlers.onPaneEnded(parsed.paneId);
       }
+      else if (parsed.kind === "holder-lost") handlers.onHolderLost?.();
       else {
         // a move inside one workspace keeps the pane ID: its subscription and status history stay as they are
         if (parsed.moved !== undefined && parsed.moved.previousPaneId !== parsed.moved.paneId) {

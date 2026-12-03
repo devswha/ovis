@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { grantedPanes, tokenOwner } from "../shared/browser-cdp-door.ts";
 import * as herdr from "./herdr/client.ts";
+import { HERDR_CORE, serveRuntime } from "./runtime/capabilities.ts";
 import * as shellAgent from "./shell-agent.ts";
-import { agentLaunch, builtInBrowserFor, dropBuiltInBrowserLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
+import { agentLaunch, browserGrantForPane, builtInBrowserFor, dropBuiltInBrowserLaunch, forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken, readBrowserToolSetting, withBrowserTool } from "./agent-launch.ts";
 import * as discovery from "./herdr-core/discovery.ts";
 import * as terminalEnv from "./herdr-core/terminal-env.ts";
 import { HcConnection } from "./herdr-core/connection.ts";
@@ -72,6 +73,21 @@ describe("the built-in browser as an agent's browser tool", () => {
     forgetBuiltInBrowserToken("p7");
     expect(existsSync(againToken)).toBe(false);
     expect(existsSync(again[again.indexOf("--mcp-config") + 1]!)).toBe(false);
+  });
+
+  it("leaves out a tool npx would start where this PC has no npx, rather than giving the agent one that cannot start", () => {
+    host(true);
+    const path = process.env["PATH"];
+    process.env["PATH"] = mkdtempSync(join(tmpdir(), "no-npx-"));
+    dirs.push(process.env["PATH"]);
+    serveRuntime(HERDR_CORE);
+    try {
+      expect(give("claude", ["--model", "opus"], "p9")).toEqual(["--model", "opus"]);
+      expect(withBrowserTool("codex", [], "linux")).toEqual([]);
+      // on the herdr runtime, whose terminals' PATH this server does not read, the tool is still given
+      serveRuntime(null);
+      expect(give("codex", [], "p10")?.[0]).toBe("-c");
+    } finally { process.env["PATH"] = path; serveRuntime(null); }
   });
 
   it("passes Codex the same as -c settings", () => {
@@ -187,6 +203,53 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(grantedPanes(tokensDir)).toEqual([{ pane: "w2:p1", kind: "claude" }]);
     moveBuiltInBrowserToken("w2:p1", "w3:p1");
     expect(ownerOf(token)).toBe("w3:p1");
+  });
+
+  it("gives the browser calls a pane's own grant, kept while the pane lives with no agent in it, and its launch's grant where it has one", () => {
+    host(true);
+    const launched = tokenOf(give("claude", [], "p1")!);
+    const reused = browserGrantForPane("claude", "p1");
+    expect(typeof reused === "object" && reused.token).toBe(readFileSync(launched, "utf8"));
+    // a process of the pane itself takes the grant this server gave the agent it started there, so both drive the same tabs
+    expect(browserGrantForPane("terminal", "p1", { born: 7 })).toEqual(reused);
+    // but never one left from before this server ran: it may be an earlier pane's at this address
+    const { tokensDir } = host(true);
+    mkdirSync(tokensDir, { recursive: true });
+    writeFileSync(join(tokensDir, `claude-${"b".repeat(32)}.token`), "t".repeat(43));
+    writeFileSync(join(tokensDir, `claude-${"b".repeat(32)}.pane`), "p8");
+    const ownGrant = browserGrantForPane("terminal", "p8", { born: 7 });
+    expect(typeof ownGrant === "object" && ownGrant.key).toMatch(/^terminal-/);
+    expect(existsSync(join(tokensDir, `claude-${"b".repeat(32)}.token`))).toBe(true);
+    const shell = browserGrantForPane("terminal", "p2");
+    if (typeof shell !== "object") throw new Error(`no grant: ${shell}`);
+    expect(shell).toMatchObject({ url: ENDPOINT, key: expect.stringMatching(/^terminal-[0-9a-f]{32}$/) });
+    keepBuiltInBrowserTokens(new Set(["p1"]), Date.now() + 1000, new Set(["p1", "p2"]));
+    expect(browserGrantForPane("terminal", "p2")).toEqual(shell);
+    keepBuiltInBrowserTokens(new Set(["p1"]), Date.now() + 2000, new Set(["p1"]));
+    expect(browserGrantForPane("terminal", "p2")).not.toEqual(shell);
+  });
+
+  it("keeps a pane's own grant past its agent's exit and for that pane only, never for a later pane at its address", () => {
+    host(true);
+    const first = browserGrantForPane("terminal", "p4", { born: 100 });
+    if (typeof first !== "object") throw new Error("no grant: " + first);
+    expect(browserGrantForPane("terminal", "p4", { born: 100 })).toEqual(first);
+    forgetBuiltInBrowserToken("p4", true);
+    expect(browserGrantForPane("terminal", "p4", { born: 100 })).toEqual(first);
+    const later = browserGrantForPane("terminal", "p4", { born: 200 });
+    expect(typeof later === "object" && later.key).not.toBe(first.key);
+    forgetBuiltInBrowserToken("p4");
+    expect(browserGrantForPane("terminal", "p4", { born: 200 })).not.toEqual(later);
+  });
+
+  it("refuses the browser calls while the browser is off or the agent's choice is None", () => {
+    host(false);
+    expect(browserGrantForPane("terminal", "p2")).toBe("off");
+    const { dir } = host(true);
+    readBrowserToolSetting(() => ({ codex: "none" }), join(dir, "browser tools"), { door: join(dir, "cdp.json"), enabled: () => true, tokensDir: join(dir, "browser-tokens"), command: ["/opt/ovis/ovis-server", "browser-cdp"] });
+    expect(browserGrantForPane("codex", "p3")).toBe("not_chosen");
+    expect(browserGrantForPane("terminal", "p3", { agent: "codex" })).toBe("not_chosen");
+    expect(typeof browserGrantForPane("claude", "p3")).toBe("object");
   });
 
   it("keeps a moved pane's agent on its token, so a later pane given the old id never meets it", () => {

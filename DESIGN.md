@@ -1478,7 +1478,19 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   menu (below).
   An agent row selects its pane. Its `⋯` (drawn as a workspace row's is) opens its menu with
   Pin agent or Unpin agent and Mute alerts or Unmute alerts; a right-click opens the same menu at
-  the pointer and leaves the focus where it was.
+  the pointer and leaves the focus where it was. After a divider come the items of the tab the agent
+  sits in (#4250, `agentTabMenu.ts`), in the tab row's order: **Move to workspace…** for a one-pane
+  tab where the PC's layout moves tabs (it turns the menu into the workspaces it can go to, the tab
+  row's second level, and moves the tab with `moveTabToWorkspace` as the palette does), **New tab with
+  agent…** in the row's workspace, **Rename tab** where the PC's layout renames, and **Close tab**
+  unless a locked agent is in that tab (**Close tab (2 panes)** for a split tab, which closes whole),
+  so an agent seen in the sidebar is moved, renamed or closed without opening it first, as the Claude and ChatGPT apps
+  rename or delete a conversation from its row. Rename and Close select the row's pane and ask its
+  tab row as the command palette does (`renameTabOf` / `closeTabOf`, lib/useRenameRequest.ts keeps a
+  request aimed at the pane being selected), so the inline rename, the confirmation (which names a
+  split tab's other panes) and the lock check are the tab row's own. Move tab left / right stay in
+  the tab row, where they have a meaning. A watching device sees the tab's items disabled, as Mute
+  alerts is, and no Close tab, which it could not send; so does a device that only views the row's PC.
   Mute alerts is one switch for every alert channel (web push, the in-app alert, the chime and
   the tab notification) and every browser and device of the server: the list of muted panes is
   shared with the pins (`muted_panes` in shared/preferences.ts), keyed by the PC and the pane as
@@ -3606,12 +3618,29 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the pages the selected Claude Code pane published (`GET /api/pane/artifacts`, the Artifacts
   chip's own read). A file row shows it in its folder; nothing is opened. Each row: icon,
   name, `kind · size · time` in `--fs-xs` `--text-dim`.
-- **Tabs the agents use** (`에이전트가 쓰는 탭`): one card per agent-profile tab, title and **x**
-  (closes the tab), a 96px picture main takes on request when the page settles (only of a tab it
-  draws) and keeps nowhere, then `<agent> is using it` (the agent of the pane that opened it), or
-  **You have control** in `--accent` while a person holds the tab.
-- Empty sections say what will show there in one dim line. The panel never polls the browser:
-  it follows main's change events.
+- **Tabs the agents use** (`에이전트가 쓰는 탭`): one card per agent (the pane that opened its tabs; a tab of
+  no known pane is a card of its own). Its head: the agent's name, then **Using the browser** (`조작 중`,
+  a `--status-working` dot) for a minute after its last step, or **You have control** in `--accent` while
+  a person holds its tab, and **x** (closes the tab). Then a 132px picture of the tab of its newest step
+  (else the one it opened last), taken on request when the page settles and kept nowhere, its site at
+  the foot and **Enlarge · take control** (`크게 · 제어 가져오기`): pressing it opens the tab large. Under
+  it one line of what the agent does now, with its time, built from its newest browser call
+  (`GET /api/browser/steps`): the call, the element's name in the agent's last outline, the page's
+  title, as `Clicking “First post” on News`; never the text it typed or an address's query. A chevron
+  unfolds its earlier steps (a PC keeps 20 a pane, for 32 panes). Its other tabs follow as rows. It
+  follows the step line of ChatGPT's agent mode and Claude in Chrome: the screen on top, what it does
+  in words under it, every command folded away. A PC that tells no steps (an older one) shows the
+  tab's title in the line.
+- Empty sections say what will show there in one dim line. The panel never polls the desktop app's
+  browser: it follows main's change events. The agents' steps are read from the PC that drives the
+  browser for them every 4 s while the panel shows a tab, whichever browser that is.
+- A tab the selected pane's agent opens after the list came takes the panel's place at once, as
+  pressing its card does (`lib/agentTabReveal.ts`), the way T3 Code's browser panel shows the page its
+  agent opens: an agent typed in a terminal (`ovis browser`) otherwise left one small card to find.
+  Only while the place shows the cards alone: a file, a web page or a tab there stays, the docked
+  Files browser keeps the cards (a tab's wider panel beside it would leave the conversation no
+  room), and a tab that came meanwhile, another pane's and the person's own stay cards. The same holds for a PC's
+  own browser below.
 - A PC that runs a browser of its own for its agents (no desktop app there; it lists the
   `server-browser` feature) fills the same panel on every device that opens it, a phone or the desktop
   app looking at that PC included: its agents' tabs, read every 4 s while the panel can show
@@ -3628,8 +3657,16 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   **Keep watching** (`계속 보기`) in the holder line, and ends after 30; why a watch ended is one line
   under the header. Same idea as the Claude app's computer-use view: the agent's screen beside the
   conversation, watched, not driven.
-- Settings → Browser, an agent's browser tool with **Ovis built-in browser** chosen says under its command,
-  in one `.settings-condition` line, how many of that agent's running launches hold the browser now
+- Settings → Browser, an agent's browser tool row shows no start command: Ovis adds the tool only to an agent
+  it starts (the built-in browser's with an endpoint and token it fills in then), so a copied command did
+  nothing, and a person who pasted one into an agent typed in a terminal was misled. One `.settings-condition`
+  line takes its place. For the built-in browser: agents Ovis starts get it as tools, and one typed in a terminal
+  uses the `ovis browser` command. For Playwright MCP or Chrome DevTools MCP: agents Ovis starts (**+**,
+  **New worktree**) get the tool, and the agent's own command (`claude`, `codex`) typed in a terminal does not;
+  nothing can add an MCP server there without changing the agent's own settings, which Ovis never does. It follows
+  Claude Code's `/mcp`: a tool is named with who has it, never shown as a command line to copy.
+- With **Ovis built-in browser** chosen, a second `.settings-condition` line says how many of that agent's
+  running launches hold the browser now
   (read from main when the row opens and when the window comes back to the front, never polled), or
   that none does yet and a new one has to be started from Ovis. Claude Code's `/mcp` list follows the
   same idea: a configured server is not shown as working until a running session has it.
@@ -3875,7 +3912,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   Markdown. Safe rich HTML accompanies it for formatted paste; the explicit MD and TXT actions
   still copy the whole answer. This follows ordinary browser selection and the Claude/ChatGPT
   distinction between selecting text and copying an answer, rather than T3 Code's Markdown-first
-  selection behavior. No extra setting is needed.
+  selection behavior. Rendered KaTeX formulas are the one exception: because KaTeX draws both
+  offscreen MathML (`application/x-tex` annotation) and visual HTML spans, native selection copies
+  broken, duplicated glyphs. Selections touching a rendered formula instead read its TeX source
+  without mutating the live DOM or `Selection` (following KaTeX's `copy-tex` extension and
+  ChatGPT/Claude math copy), wrapped as Markdown math: `$…$` inline (`\(…\)` when `$` cannot
+  hold it) and `$$…$$` for display, so a paste renders as the same formula. No extra setting is
+  needed.
 - Markdown supports headings, lists (a task item `- [x]` / `- [ ]` shows a checked or empty box in
   place of its bullet, not clickable), links, quotes, tables, inline/fenced code and code-copy
   actions.
@@ -4168,13 +4211,40 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   further in. An agent row is a one-line workspace row's height: its mark, the title the Agents list
   gives it, its live name and its tab's name where the workspace has several, its background and plan
   counts, the context ring while Context left on agent rows is on, and its state in the rows' trailing
-  cell (NOT RESTORED for a pane herdr could not bring back, as on a workspace row). It opens its pane as the Agents row does; its pin, mute and group
-  stay in the Agents list's menu, which stays as it is. The selected agent's row takes the selection's
+  cell (NOT RESTORED for a pane herdr could not bring back, as on a workspace row). It opens its pane as the Agents row does. Its `⋯` (on hover, focus or an open menu, and
+  always on a touch screen, as a workspace row's) and a right-click open the Agents row's menu
+  (#4250): the agent's own items (Pin, Lock, the named groups, Mute alerts; `agentOwnMenu.ts`, one hook
+  over the same pins, locks, mutes and settings, so both lists change one state), then the tab's. The selected agent's row takes the selection's
   fill (and the forced-colors bar) from its workspace's row, so one row is filled. Under the filter
   only the agents it keeps are listed, the selection's as context; a folded worktree group, a folded
   PC and an offline PC treat them as they treat the rows they hang from. Conductor and the Codex app
   list a project's sessions under it the same way; Ovis keeps herdr's workspace as the parent and the
-  flat Agents list beside it.
+  flat Agents list beside it. **Hide the Agents list** (`sidebarHideAgentsList`, device-only and off
+  by default) removes that separate list and its divider while the tree is on, leaving the PCs list
+  the space; unlike Zed's separate project-grouped Threads Sidebar, the workspace tree keeps the
+  agent rows and their menus in the PCs list. Those menus then leave out what only the hidden list
+  shows: the named groups, and Pin unless Agent locks is on (a pin is then the way to a lock).
+- Settings → Appearance → **List switch atop the sidebar** (`sidebarListSwitch`, device-only and off by default, so
+  the sidebar stays as it is until someone asks for it) adds a switch atop the sidebar (`.sidebar-lists`, the device setting
+  `sidebarLists`, `shownSidebarLists` in settings.ts) that picks its lists. Hide the Agents list wins over it: with that on the
+  sidebar has one list already, so the switch is neither offered nor drawn. The switch picks
+  **All** (the PCs and workspaces list and the Agents list, as before, and the default),
+  **Workspaces** (the PCs list alone) or **Agents** (the Agents list alone). It is drawn as T3 Code
+  and Herdr Desktop's Better Sidebar mod draw theirs: text tabs aligned to the start, only the chosen
+  one filled, the Agents count in a hairline chip, and at the row's end a `+` (`.sidebar-lists-new`,
+  named New tab with agent…) that opens the new-tab dialog for the open agent's workspace, with the
+  same target as that workspace row's New tab with agent…, kept in reach when the workspaces are out of sight; it is
+  disabled while nothing on a connected PC is open, the PC is view-only, or the device only watches.
+  One list alone takes the sidebar's height, with no split (`.is-workspaces-only`,
+  `.is-agents-only`). The PCs list alone lists each workspace's agents under it whatever Agents under
+  workspaces says, as Better Sidebar's Spaces tab does: it would show no agent otherwise. The Agents
+  list alone has no heading of its own, since the switch names it, so it never folds, and it lists
+  its agents in their state groups (Needs you, Working, Done, Idle, their headings in the state
+  colors) whatever Settings → Agents order says, as T3 Code's thread list does (named groups, when
+  Settings has them and hold an agent, stand in for the state groups, as they do in By state); PC rows and their
+  states show in All and Workspaces, while Agents alone keeps what only those rows said in sight: a PC waiting
+  for its first Connect stands above the agents with its notice, and a lost connection's error and Retry take
+  the list's top, as with the inbox shown. Each tab is a finger's width on a coarse pointer (#5131).
 - While the tree is on, a workspace row with agents under it is a fold (#3771), as a project row is in
   the Codex app and T3 Code: a click, Enter or Space folds or unfolds what hangs under it and opens
   nothing (the agent rows open panes), so a phone's drawer stays open while one folds a way to the
@@ -5499,7 +5569,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   the relay). It is off by default: one switch for the home network and the Tailscale carrier, since both are a
   listener on this PC, and a person who wants the faster path turns it on; the relay never moves a connection off
   itself unasked. Settings search finds it by Wi-Fi, Tailscale, LAN, same Wi-Fi or home network (`keywords`, in each
-  language), whichever line it shows.
+  language), whichever line it shows. While it is on and this PC's firewall keeps phones off its port
+  (`direct.firewall` in `GET /api/relay`, `server/relay/firewall.ts`), one more line under it says so ("A firewall on
+  this PC is blocking port 7319:", or "may be blocking" where the rules cannot be read, as ufw's) with the one command
+  for this PC's system and Copy (`CommandToCopy`, cut to one line; the whole command is copied). No panel, no new row,
+  nothing changed for the person: they run the command. The line goes once a phone on the home network has come in
+  directly. None of the coding-agent apps diagnose a firewall; this follows Plex's Remote Access, which says the port
+  it cannot be reached on and what to open, in the setting it concerns.
 - My devices (`MyPcRows` in SettingsDevicesPage.tsx, then `components/DevicesPanel.tsx`): this PC
   first (its name and a **This PC** pill in the accent; no ID line), then
   the PCs this app shows (a neutral **PC** pill and their state; one that is not connected is
@@ -5688,8 +5764,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   same screen as the front page) is the desktop's Add a connection tabs holding only the ways in: the sign-in signed out
   (under Reach your PCs from anywhere with your Ovis account, and over Tailscale and SSH need no sign-in), the PC's QR
   (its code in a browser), a Tailscale address (with Tailscale off on the phone, under Open Tailscale, for an address on
-  the home network), user@host. A PC page's More → Connect a PC opens My PCs
-  (`/#add`) with Back to that PC and its row marked In use now. A launch opens the PC this device opened last unless its
+  the home network), user@host. A PC page's Add PC (the sidebar's last row, the header's PC menu) and its More →
+  Connect a PC open Add PC itself (`/#add`), with Back to that PC: the sidebar there lists every PC of the account, the
+  ones this device opens as trees and the off ones in one muted fold, so a phone is never sent to a list of PCs to pick
+  from (owner, 2026-12-03, as the Codex app and T3 Code keep every project in the sidebar). A launch opens the PC this device opened last unless its
   check finds it off (the relay had nobody for it), then the next saved PC not found off (`launchOrder`, at most
   four, two at a time; signed in with none saved here or every saved one found off, the account's PC opened last, else the one seen most
   recently that has a way to join and is not off, on its own page with its join card; a check still running after four seconds, or one the relay refused, opens that PC, and when its
@@ -6338,6 +6416,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - One at a time; a newer one folds the current one away first. Tap opens the pane; a drag or flick
   up puts it away; it leaves by itself 3.6s after its text shows, and waits while touched.
 - Not for the pane already open, and not while the app is hidden (system notifications cover that).
+- Its name is the alert's, and so the system notification's and the push's (shared/notify-policy.ts
+  `withWindowName`): the pane's as its sidebar row says it (its label, its own title, its terminal's
+  title, then the folder it was opened in) and, when herdr has a name for its window (a renamed
+  tab, "ovis"), that name after it: `distark_config · ovis`. A window herdr names by its place in
+  the row adds nothing (judged by its place, as the tab strip does: shared/tab-name.ts), and a
+  window named as the pane already is says it once. A project with several sessions sends one
+  alert per session, and the name says which.
 - Reduced motion: it fades in and out where it rests, without falling or spreading.
 
 ### Alerts health notice (`.update-notice.is-alerts`)

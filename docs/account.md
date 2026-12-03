@@ -39,10 +39,10 @@ are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
    PCs) holds one ECDSA P-256 key for the account, made by WebCrypto as non-extractable and kept in
    its own IndexedDB database (`ovis-account`). On every PC of the account that key is the device's
    `relay_public_key`, and `AUTH` signs with it as with any device key.
-3. **A PC holds no account key and signs nothing.** Only clients sign records. A coding agent that
-   runs as the user on a PC therefore cannot add a device to the account's other PCs. The desktop
-   app is both a PC and a client, so an agent on that machine could drive the app's key: that risk is
-   known, and every admission is announced on every device so it shows.
+3. **A PC server holds no account key and signs no records.** Only clients sign records. The
+   desktop app's own window also signs relay challenges for PCs it opens in the sidebar, without
+   handing its private key to the server. A coding agent running as the local user could drive
+   the app itself: that risk is known, and every admission is announced on every device so it shows.
 4. **Records are signed one by one.** `add`, `remove` and `link` each carry their own signature;
    there is no chain, order or first record. A PC applies an `add` or `remove` only when its signer
    is a current account member with drive access in that PC's `devices.json`. A `link` needs no
@@ -1265,24 +1265,78 @@ this way. All other comparison paths still require their original digits.
 ### The desktop app
 
 The desktop app's sign-in registers a key of its own, as the phone app's and app.ovis.sh's do
-(`signin_key`, named "Ovis Desktop (Mac)", "(Windows)" or "(Linux)"), and its window opens the
-account's other PCs with it, on each PC's page of the app's own server (`/s/<server_id>/`): the same
-page code as app.ovis.sh, which reaches that PC through the relay, end to end encrypted, and signs in
-as a device the PC's account list names. No PC has to add the window, and a PC it opens this way is
-not added to the app's own PC either (that would list it again, to watch only). The sidebar lists
-the PCs the key may open by itself (the same ones app.ovis.sh opens without a tap), each checked
-through the relay when the list is read.
+(`signin_key`, named "Ovis Desktop (Mac)", "(Windows)" or "(Linux)"). The account PCs it can
+open without approval appear as expandable rows in the same sidebar, with their workspaces, agents,
+and tabs. Several can stay open at once without switching pages. A PC already added another way
+keeps its existing row. If a connection does not open this way, the sidebar can still offer the
+PC's link (`/s/<server_id>/`).
 
-Only the app's window reaches a relay: its own session adds Ovis's relays (and a staging app's
-`OVIS_RELAY_URL`) to `connect-src` of its server's pages, and `blob:` to `media-src` and
-`frame-src`, while the server's header, which a browser, a LAN device or Portal gets, stays as
-it is (`app/electron/src/relayPages.ts`). The app's server also answers each PC page's `~render`
-with the render host app.ovis.sh serves there (`shared/render-host.ts`), under the agent page's own
-sandboxed policy, so a page an agent wrote on that PC draws in the window. A PC on a self-hosted relay
-does not open there. The window
-holds a PC's relay session only while it is open: closing it leaves that PC's page. The service takes
-a key only within ten minutes of a sign-in, so an app signed in before this asks once, in the
-sidebar, to sign in again.
+The app's server carries each connection to that PC, encrypted from server to server, over a direct
+route when available or through the relay. The window signs each new connection's challenge with its
+own key and never gives the private key to the server; it has 7 seconds to answer, inside the 10 the
+other PC waits for a connection's setup. The server accepts only a signature by the key the PC was
+opened with. An open with another sign-in key first closes and removes everything the previous key
+opened. The server keeps the temporary rows only in memory, under an ID taken from each PC's
+`server_id`, so a PC opened again keeps its place in the sidebar.
+
+Only the app's own window reaches these PCs. The app makes a secret for each launch, gives it to the
+server it starts, and adds it (`x-ovis-window`) to every request its own window sends to that
+server. The three routes the window uses (`POST /api/machines/relay/account/open`,
+`GET /api/machines/relay/account/signs` and `POST /api/machines/relay/account/sign`) answer 403
+`own_window_only` to any request without that secret, including another program on the same PC
+that reaches the server's loopback address. Such a caller, a paired phone, and a browser get 403
+`read_only` for any write to those PCs. They do not see those PCs in `GET /api/machines`, in the
+machine events, or in what agents list. A server started without the secret answers no caller as
+the own window. The window drives a PC only when that PC admitted the key to drive. When it admitted
+the key only to watch, the window watches too.
+
+When the window stops listening for challenges, the server closes and removes those connections
+after 15 seconds without a listener. Revoking the device on the other PC still closes its session.
+A hidden window (closed to the tray, minimized, or on a Mac covered by another app) keeps listening
+for 10 minutes, so a short trip to another app comes back to the same live PCs; after that it stops
+and the PCs go. A pane shown on one of those PCs stays selected while the PC is gone: when the
+window shows again it opens the PC once more and the pane comes back, marked as reconnecting
+meanwhile, and only a PC not back within 20 seconds of that moves the window to this PC.
+
+The service takes a key only within ten minutes of a sign-in, so an app signed in before it
+registered a key asks once, in the sidebar, to sign in again.
+
+### The hosted app and the phone apps
+
+app.ovis.sh and the phone apps have no server of their own, so on a PC's page (`/s/<server_id>/`)
+the page itself opens the other PCs this device is paired with, each on an end-to-end encrypted
+relay session of its own, with the key this device keeps for that PC (`src/lib/relay/otherPcs.ts`).
+Each is a row of the same sidebar tree as the page's own PC, under the ID `shell-pc-<server_id>`,
+with that PC's workspaces, agents and tabs. Requests, sockets and event streams for that row go to
+that PC directly, as its own `local` (a read receipt for its pane too); the page's PC never carries
+them and never sees that row, and a row of the page's PC under such an ID is dropped. Each row is
+driven or watched as that PC admitted this device, and shows that PC's own state (its herdr's error
+included). A PC the front page's check found off, and one whose session did not open after two more
+tries (2 and 6 seconds later), keeps its link to its own page (`/s/<server_id>/`) until a newer check
+answers. Its menu changes only this device's view (Hide): renaming or removing it belongs to that PC.
+
+Signed in, the page lists the account's other PCs too, read from the account when the sidebar shows:
+one this device has no pairing for opens on its row through the account key, as its own page would
+open it, where the account's way in holds for it (`accountOpenablePcs`); any other is its link. One
+the account has not heard from in 15 minutes is in the sidebar's one muted "N PCs off" fold with the
+page PC's own PCs that are off. The page PC's add of the account's PCs to itself leaves out every PC
+the page lists, so no PC is listed twice. Adding a PC is the sidebar's last row and the header's PC
+menu, which open Add PC (`/#add`) with Back to the PC: the phone has no list of PCs to pick from.
+
+The page's pane is kept for every PC's page of the hosted app alike (`ovis:selection`, with the PC whose
+page kept it): opened on another PC's page, it names the same PC as that page does (its own PC is
+`local`, any other its `shell-pc-<server_id>` row).
+
+What it costs a phone is kept small:
+
+- A PC's row starts folded, and only an unfolded PC (or the one whose pane is shown) has a session.
+  The one whose pane is shown is unfolded unless the person folded it before.
+- At most 3 other PCs are connected at once, a folded PC still in its 2 minutes included: unfolding a
+  fourth folds the one unfolded longest ago, and ends a folded one's session first.
+- A folded PC's session ends 2 minutes after it was folded, so a quick fold and unfold opens nothing.
+- Every other PC's session ends as soon as the page is hidden (the app in the background, the tab
+  switched away) and opens again when it shows.
+- A row's `+` on a PC with no session unfolds it and opens New workspace once it is connected.
 
 ### Adding a PC over SSH
 

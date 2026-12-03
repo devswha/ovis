@@ -1689,6 +1689,35 @@ describe("the hosted front page", () => {
       }
     });
 
+    it("says a scanned sign-in QR code signs a PC in, and opens nothing, on any account service and offline too", async () => {
+      let scanned = "";
+      const assigned: string[] = [];
+      (window.location as unknown as { assign: (href: string) => void }).assign = (href) => { assigned.push(href); };
+      const called: string[] = [];
+      const capacitor = Object.getOwnPropertyDescriptor(globalThis, "Capacitor");
+      Object.defineProperty(globalThis, "Capacitor", { configurable: true, value: {
+        isNativePlatform: () => true, getPlatform: () => "ios",
+        PluginHeaders: [{ name: "HerdrShell", methods: [{ name: "open" }] }, { name: "CapacitorBarcodeScanner", methods: [{ name: "scanBarcode" }] }],
+        nativePromise: async (plugin: string, method: string) => { called.push(`${plugin}.${method}`); return method === "scanBarcode" ? { ScanResult: scanned } : {}; },
+      } });
+      try {
+        // a page with no account service named (a build with accounts off): the link is known by its shape alone
+        await mount({ ...props({ kind: "empty", account: { kind: "signed-in", provider: "google", error: null, pcs: [] } }), scoped: false, onSignIn: none });
+        await openAdd();
+        for (const [qr, offline] of [["https://account.ovis.sh/link?code=ABCD-EFGH", false], ["https://account-staging.example.workers.dev/link?code=WXYZ-2345", true]] as const) {
+          scanned = qr;
+          Object.defineProperty(window.navigator, "onLine", { configurable: true, writable: true, value: !offline });
+          await act(async () => { element<HTMLButtonElement>('button[data-action="scan-qr"]').click(); });
+          expect([qr, all('[role="alert"]').map(textOf)]).toEqual([qr, ["That QR code signs a PC in to an Ovis account, and adds no PC here. To finish that sign-in, scan it with the phone's camera app."]]);
+        }
+        expect(called).toEqual(["CapacitorBarcodeScanner.scanBarcode", "CapacitorBarcodeScanner.scanBarcode"]);
+        expect(assigned).toEqual([]);
+      } finally {
+        if (capacitor) Object.defineProperty(globalThis, "Capacitor", capacitor);
+        else Reflect.deleteProperty(globalThis, "Capacitor");
+      }
+    });
+
     it("hands SSH from the SSH tab's first field to the phone app's own SSH screen, with Add by address under it, and offers no SSH in a browser", async () => {
       const called: string[] = [];
       const shown = { ...props({ kind: "empty", account: { kind: "signed-in", provider: "google", error: null, pcs: [] } }), scoped: false, onSignIn: none } satisfies RelayShellProps;
@@ -1728,53 +1757,50 @@ describe("the hosted front page", () => {
       }
     });
 
-    it("opens My PCs when asked by its address (/#add), and types a code in its Add PC signed out, coming back to it after", async () => {
+    it("opens Add PC itself when asked by its address (/#add), types a code there signed out, and goes back to the PC it came from", async () => {
       (window.location as { hash?: string }).hash = "#add";
+      const went: string[] = [];
+      (window.history as { back: () => void }).back = () => { went.push("back"); };
       sessionStorage.setItem(ADD_PC_FROM_KEY, `/s/${ids.desk}/`);
       const shown = { ...props({ kind: "list", devices: [device(ids.desk, "p620", AP)], account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, addEntry: true };
       await mount(shown);
-      expect(title()).toBe("Your PCs");
+      expect(view()).toBe("add-pc");
       expect(back()).toHaveLength(1);
-      await openAdd();
       await typeCode("ABCDE-12345");
       // the lookup and a failure stay in Add PC's own field
       await browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, { ...shown, state: { kind: "code-entry", failure: "no-pc" } }) }));
       expect(view()).toBe("add-pc");
       expect(all<HTMLInputElement>('input[name="code"]')).toHaveLength(1);
-      // Cancel: back on Add PC, whose Back is the list that still goes back to the PC
+      // Cancel: back on Add PC, whose Back goes back to the PC page, not to a list of PCs to pick from
       await browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, shown) }));
       expect(view()).toBe("add-pc");
       await act(async () => { back()[0]!.click(); });
-      expect(view()).toBe("my-pcs");
-      expect(back()).toHaveLength(1);
+      expect(went).toEqual(["back"]);
     });
 
     it("takes a code typed in /#add's Add PC on to the pairing dialog once it found its PC, signed in too", async () => {
       (window.location as { hash?: string }).hash = "#add";
       const shown = { ...signedIn(four()), addEntry: true };
       await mount(shown);
-      await openAdd();
+      expect(view()).toBe("add-pc");
       await typeCode("ABCDE-12345");
       await browser.render(createElement(SettingsProvider, { children: createElement(RelayShell, { ...shown, state: { kind: "code-compare", offer: { v: 1, server_id: ids.mini, server_public_key: "k", relay: AP, code: "ABCDE-12345", name: "Mac mini" } } }) }));
       expect(dialog().getAttribute("data-pair-dialog")).toBe("compare");
     });
 
-    it("marks on /#add the PC it was opened from In use now instead of its state, and its Back goes back to that PC, leaving My PCs without one", async () => {
+    it("opens no list of PCs to pick from on /#add, signed in: Add PC's Back goes back to the PC it was opened from, the mark serving that opening alone", async () => {
       (window.location as { hash?: string }).hash = "#add";
       const went: string[] = [];
       (window.history as { back: () => void }).back = () => { went.push("back"); };
       sessionStorage.setItem(ADD_PC_FROM_KEY, `/s/${ids.home}/`);
       await mount({ ...signedIn(four()), addEntry: true });
-      expect(title()).toBe("Your PCs");
-      expect(rowTexts()).toEqual([["relay", "Desk PCRelayOn"], ["relay", "MacBookRelay"], ["relay", "Home serverRelayIn use now"], ["relay", "Mac miniRelayOn"]]);
-      // the mark serves that one opening alone
+      expect(view()).toBe("add-pc");
       expect(sessionStorage.getItem(ADD_PC_FROM_KEY)).toBeNull();
       await act(async () => { back()[0]!.click(); });
       expect(went).toEqual(["back"]);
-      // the front page it leaves for is My PCs, with no Back and no mark, and never the dashboard
+      // the front page it leaves for is My PCs, with no Back and no mark
       expect(back()).toHaveLength(0);
       expect(title()).toBe("Your PCs");
-      expect(rowTexts().map(([, text]) => text)).toContain("Home serverRelayOff");
     });
 
     const forgets = () => all<HTMLButtonElement>('button[data-action="forget-pc"]').filter(shown);

@@ -6,6 +6,8 @@
  */
 export const MACHINES_JA: Record<string, string> = {
   "Inbox": "受信トレイ",
+  "1 PC off": "オフの PC 1 台",
+  "{count} PCs off": "オフの PC {count} 台",
   "{where} refused the SSH connection: the PC may be off, or nothing answers on that port.": "{where} が SSH 接続を拒否しました。PC の電源が切れているか、そのポートで応答するものがない可能性があります。",
   "{where} is not a name this web server can look up: check the address.": "{where} はこのウェブサーバーが解決できない名前です。アドレスを確認してください。",
   "{where} did not answer in time: check that the PC is on and reachable.": "{where} が時間内に応答しませんでした。PC の電源が入っていて到達できるか確認してください。",
@@ -108,6 +110,8 @@ export const MACHINES_JA: Record<string, string> = {
   "Clear filter": "絞り込みを消去",
   "Close filter": "絞り込みを閉じる",
   "No workspaces or agents match": "一致するワークスペースやエージェントはありません",
+  "No agents match": "一致するエージェントはありません",
+  "No agents match on the PCs that answered": "応答した PC には一致するエージェントはありません",
   "No workspaces or agents match on the PCs that answered": "応答した PC には一致するワークスペースやエージェントはありません",
   "Try other words, or clear the filter.": "別の言葉で探すか、絞り込みを消去してください。",
   "Updating this PC's Ovis": "この PC の Ovis を更新しています",
@@ -170,4 +174,6 @@ export const MACHINES_JA: Record<string, string> = {
   "Running the official installer…": "公式インストーラーを実行しています…",
   "Starting Ovis there…": "そのPCでOvisを起動しています…",
   "Connecting to that PC's Ovis…": "そのPCのOvisに接続しています…",
+  "Workspaces|sidebar lists": "ワークスペース",
+  "Sidebar lists": "サイドバーの一覧",
 };
