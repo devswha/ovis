@@ -189,6 +189,7 @@ run_script scripts/droplet-demo-regression.ts
 run_script scripts/phone-glass-header-demo-regression.ts
 run_script scripts/fork-preferences-regression.ts
 run_script scripts/fork-features-regression.ts
+run_script scripts/fork-hidden-demo-regression.ts
 run_script scripts/fork-tab-alignment-demo-regression.ts
 run_script scripts/fork-grouped-tabs-demo-regression.ts
 run_script scripts/fork-rail-demo-regression.ts
