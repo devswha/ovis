@@ -542,7 +542,8 @@ const reads = (cwd: string): Record<string, () => unknown> => ({
 
 function shippedRoutes(): string[] {
   const paths = new Set<string>();
-  for (const file of files("server/**/*.ts").filter((name) => !/\.test\.ts$|\.fake\.ts$/.test(name))) {
+  // Fork-owned local routes are exercised separately, without herdr.
+  for (const file of files("server/**/*.ts").filter((name) => !name.startsWith("server/fork/") && !/\.test\.ts$|\.fake\.ts$/.test(name))) {
     for (const match of stripComments(read(file)).matchAll(/["'`](\/api\/[A-Za-z0-9_\-/]+)["'`]/g)) paths.add(match[1]!.replace(/\/$/, ""));
   }
   return [...paths].sort();
