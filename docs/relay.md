@@ -884,6 +884,13 @@ it, and the identity reset is refused.
    time gives it the full 15-second answer deadline again; answered clients have no such deadline.
    Lost buffered frames after a relay eviction close the phone `1012` when its data socket
    attaches or the phone sends again.
+   When its connection drops, the phone connects again after 0.25 seconds, as a direct connection
+   does, then after a step twice as long after each failed attempt, up to 30 seconds; from the
+   2-second step on, each wait is drawn between half and one and a half times the step (so at most
+   45 seconds), so phones that one relay restart dropped do not come back in step. A retry armed
+   while the page is hidden waits at least 1 second, and showing the page connects at once. After an
+   attempt the relay held for a PC that is away, a page on screen asks again after 1 second; a hidden
+   one keeps its growing wait ([`src/lib/relay/transport.ts`](../src/lib/relay/transport.ts)).
 3. **Handshake.** The phone and the PC run the Noise NK handshake over those sockets, with the PC's
    public key from the QR code.
 4. **Admission.** Inside the encrypted channel they speak Ovis Mux v1. The phone sends `HELLO`; the
@@ -986,9 +993,10 @@ oversized frame ends the session before anything in it is parsed.
 - **WebSockets.** A message may be up to 1 MiB (a larger one closes the socket with 1009), and text
   has to be valid UTF-8 (or the socket closes with 1007). The terminal's own flow control works as
   on a direct connection: a terminal whose reader stops acknowledging output is closed with 4008, on
-  its own socket only ([terminal flow control](terminal-flow-control.md)). A herdr-core terminal's
-  output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame per chunk hc sends, so
-  a burst is a few hundred sealed records and mux frames rather than thousands.
+  its own socket only, except a herdr-core pane's only viewer, which is held for up to 60 seconds
+  and gets the screen painted again when it reads on ([terminal flow control](terminal-flow-control.md)).
+  A herdr-core terminal's output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame
+  per chunk hc sends, so a burst is a few hundred sealed records and mux frames rather than thousands.
 
 ### Files
 
