@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
+import { forkPageLabel } from "../src/fork/settings/page.ts";
 import { JA } from "../src/lib/i18n.ja.ts";
 import { KO } from "../src/lib/i18n.ko.ts";
 import { ZH } from "../src/lib/i18n.zh.ts";
@@ -46,8 +47,9 @@ const decode = (text: string): string => text.replace(/&(amp|lt|gt|quot|rarr|nbs
  * someone to a page by an old name (#5043 renamed several) leaves them looking for a page that is not there.
  */
 function settingsLabels(): string[] {
-  const body = /const label = \(id: SettingsPage\): string => t\(([^;]+)\);/.exec(read("src/components/SettingsDialog.tsx"))?.[1] ?? "";
-  return [...body.matchAll(/(?:\?|:) "([^"]+)"/g)].map((match) => match[1]!);
+  const body = /const label = \(id: SettingsPage\): string => id === "fork" \? forkPageLabel\(t\) : t\(([^;]+)\);/.exec(read("src/components/SettingsDialog.tsx"))?.[1] ?? "";
+  const labels = Array.from(body.matchAll(/(?:\?|:) "([^"]+)"/g), (match) => match[1]!);
+  return [...labels, forkPageLabel((key) => key)];
 }
 const LABELS = settingsLabels();
 /** As the app shows a key: its translation, else the English before any `|context`. */
@@ -118,7 +120,7 @@ describe("Settings paths in the docs", () => {
 
   it("read the page names from the Settings dialog", () => {
     fail(LABELS.length >= 10 && LABELS.includes("About") ? [] : ["src/components/SettingsDialog.tsx"],
-      "This test reads the Settings pages' names from `const label = (id: SettingsPage): string => t(id === \"…\" ? \"…\" : …)` in src/components/SettingsDialog.tsx; keep that shape, or point settingsLabels() in scripts/docs.test.ts at where the names went:");
+      "This test reads the Settings pages' names from the label function in src/components/SettingsDialog.tsx and forkPageLabel in src/fork/settings/page.ts; point settingsLabels() at where the names went:");
   });
 
   // Someone following a doc looks for the page it names; a renamed page leaves them lost.
@@ -141,6 +143,7 @@ describe("Settings paths in the docs", () => {
     expect(found("Open **Settings → Devices and PCs**.")).toBe(1);
     expect(found("<strong>Settings → Phone &amp; devices</strong>")).toBe(1);
     expect(found("Settings > Terminal > Key bar")).toBe(0);
+    expect(found("Settings → Fork → Agents")).toBe(0);
     expect(found("**설정 → 정보**에서 끕니다")).toBe(0);
     expect(found("**설정 → 기기와 PC**")).toBe(1);
     expect(found("用手机 App 扫描\\u003cstrong>设置 → 手机与设备\\u003c/strong>中的二维码")).toBe(1);
