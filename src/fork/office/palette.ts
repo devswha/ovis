@@ -66,7 +66,7 @@ export const PLANT = {
 
 /** a desk's chair seen from behind, its cubicle panels and its steel desk (Desk.tsx) */
 export const CHAIR = {
-  outline: tone(-62), back: tone(-8), seat: tone(5), seatTop: tone(20), seam: tone(-18), stripe: tone(32), armShade: tone(-35), armTop: tone(25),
+  outline: tone(-28), back: tone(-8), seat: tone(5), seatTop: tone(20), seam: tone(-18), stripe: tone(32), armShade: tone(-35), armTop: tone(25),
   stem: tone(-45), wheel: tone(-70), panel: tone(40), panelLit: tone(58), panelDark: tone(18),
 } as const;
 export const STEEL = { top: tone(22), light: tone(38), front: tone(-12), shade: tone(-28), mouse: tone(60), well: tone(-45) } as const;

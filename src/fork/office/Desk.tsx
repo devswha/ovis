@@ -14,19 +14,19 @@ type Shape = readonly [number, number, number, number, string, number?, boolean?
 function Shapes({ list }: { list: readonly Shape[] }) {
   return list.map(([x, y, w, h, fill, radius = 0, top = false], i) => radius === 0
     ? <rect key={i} x={x} y={y} width={w} height={h} fill={fill} />
-    : <g key={i}><rect x={x} y={y} width={w} height={h} rx={radius} fill={fill} />{top && <rect x={x} y={y + h / 2} width={w} height={h / 2} fill={fill} />}</g>);
+    : <g key={i}><rect x={x} y={y} width={w} height={h} rx={radius} fill={fill} shapeRendering="geometricPrecision" />{top && <rect x={x} y={y + h / 2} width={w} height={h / 2} fill={fill} />}</g>);
 }
 
 /** main.js's seat: the chair seen from behind and the cubicle panels, drawn before the pet sits down */
 function backShapes(P: number, petW: number, k: (v: number) => number): Shape[] {
-  const ctr = PET_CENTER * petW, side = petW * 0.4, arm = P * 0.34, low = P * 0.84;
+  const ctr = PET_CENTER * petW, side = petW * 0.4, arm = P * 0.34, low = P * 0.84, line = Math.max(1, k(1));
   return [
-    [ctr - side - k(2), -k(12), petW * 0.8 + k(4), P * 0.9 + k(2), CHAIR.outline, 11, true], [ctr - k(15), -k(17), k(30), k(11), CHAIR.outline, 6, true],
+    [ctr - side - line, -k(10) - line, petW * 0.8 + 2 * line, P * 0.9 + line, CHAIR.outline, 10, true], [ctr - k(13) - line, -k(15) - line, k(26) + 2 * line, k(9) + line, CHAIR.outline, 6, true],
     [ctr - k(13), -k(15), k(26), k(9), CHAIR.seatTop, 5, true], [ctr - side, -k(10), petW * 0.8, P * 0.9, CHAIR.back, 9, true],
     [ctr - side + k(5), -k(1), petW * 0.8 - k(10), P * 0.9 - k(12), CHAIR.seat, 6, true], [ctr - k(1), 0, k(2), P * 0.9 - k(13), CHAIR.seam],
     [ctr - side + k(7), -k(8), petW * 0.8 - k(14), k(3), CHAIR.stripe, 2],
-    [ctr - side - k(9), arm, k(11), k(19), CHAIR.outline, 4], [ctr - side - k(7), arm + k(2), k(8), k(16), CHAIR.armShade, 3], [ctr - side - k(6), arm + k(3), k(6), k(3), CHAIR.armTop, 1],
-    [ctr + side - k(2), arm, k(11), k(19), CHAIR.outline, 4], [ctr + side - k(1), arm + k(2), k(8), k(16), CHAIR.armShade, 3], [ctr + side, arm + k(3), k(6), k(3), CHAIR.armTop, 1],
+    [ctr - side - k(7) - line, arm + k(2) - line, k(8) + 2 * line, k(16) + 2 * line, CHAIR.outline, 4], [ctr - side - k(7), arm + k(2), k(8), k(16), CHAIR.armShade, 3], [ctr - side - k(6), arm + k(3), k(6), k(3), CHAIR.armTop, 1],
+    [ctr + side - k(1) - line, arm + k(2) - line, k(8) + 2 * line, k(16) + 2 * line, CHAIR.outline, 4], [ctr + side - k(1), arm + k(2), k(8), k(16), CHAIR.armShade, 3], [ctr + side, arm + k(3), k(6), k(3), CHAIR.armTop, 1],
     [ctr - k(2), low + k(8), k(4), k(10), CHAIR.stem], [ctr - k(15), low + k(18), k(30), k(4), CHAIR.stem],
     [ctr - k(17), low + k(22), k(5), k(4), CHAIR.wheel], [ctr + k(12), low + k(22), k(5), k(4), CHAIR.wheel],
     [-k(9), arm, k(5), P * 0.62, CHAIR.panel], [-k(9), arm, k(2), P * 0.62, CHAIR.panelLit], [petW + k(4), arm, k(5), P * 0.62, CHAIR.panel], [petW + k(7), arm, k(2), P * 0.62, CHAIR.panelDark],
