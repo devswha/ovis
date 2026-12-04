@@ -55,6 +55,14 @@
   display: none;
 }
 
+/* a phone's width holds the chips of no language in one row: they wrap, so none waits past the edge unseen */
+@media (max-width: 480px) {
+  .palette-filters {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+}
+
 .palette-filter {
   position: relative;
   display: inline-flex;
