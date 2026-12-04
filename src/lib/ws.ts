@@ -787,7 +787,8 @@ export class HerdrSocket {
     socket.close();
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    this.retries = 0;
+    // this attempt is the immediate first retry: one that fails waits the backoff's first step
+    this.retries = 1;
     this.connect();
   }
 
@@ -863,7 +864,8 @@ export class HerdrSocket {
     }
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    this.retries = 0;
+    // this attempt is the immediate first retry: one that fails waits the backoff's first step
+    this.retries = 1;
     this.connectTimeouts = 0;
     this.connect();
   }

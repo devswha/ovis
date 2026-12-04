@@ -1627,7 +1627,9 @@ it("still bypasses a flapping connection's backoff on wake and resets its next r
     expect(woken).not.toBe(second);
     woken.open();
     woken.disconnect();
-    jest.advanceTimersByTime(0);
+    jest.advanceTimersByTime(249);
+    expect(FakeSocket.last).toBe(woken);
+    jest.advanceTimersByTime(1);
     expect(FakeSocket.last).not.toBe(woken);
   } finally {
     client.close();
@@ -2913,6 +2915,25 @@ it("ends a probe the hidden page paused when the reconnected bridge's snapshot d
   } finally {
     client.close();
     globalDocument.document = previous;
+    jest.useRealTimers();
+  }
+});
+
+it("waits the backoff's first step when the connection a probe drop opened at once fails too", () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["ping"]);
+  try {
+    client.wake();
+    jest.advanceTimersByTime(6_000);
+    const replacement = FakeSocket.last;
+    expect(replacement).not.toBe(socket);
+    replacement.disconnect();
+    jest.advanceTimersByTime(249);
+    expect(FakeSocket.last).toBe(replacement);
+    jest.advanceTimersByTime(1);
+    expect(FakeSocket.last).not.toBe(replacement);
+  } finally {
+    client.close();
     jest.useRealTimers();
   }
 });

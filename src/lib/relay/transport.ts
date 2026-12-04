@@ -282,6 +282,8 @@ export class RelayTransport implements Transport {
     if (this.stopped || this.channel) return Promise.resolve();
     const opening = deferred();
     this.opening = opening;
+    // a switch started on a carrier that was up says nothing of the one it opens: a failure waits its usual pause
+    this.upSince = null;
     this.begin(opening);
     return opening.promise;
   }

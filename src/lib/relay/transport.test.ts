@@ -587,6 +587,36 @@ it("reconnects a carrier that had been up a while at once, and one that dropped 
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
 });
 
+it("gives a move to a faster relay that fails its usual pause, though the carrier it left had been up a while", async () => {
+  const shown = page("visible");
+  const regional = REGIONAL_RELAYS[0]!;
+  const pings = relayStubs();
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(20);
+  first.regional.pong();
+  f.clock.advance(10);
+  first.global.pong();
+  await Promise.all([first.global.shut.promise, first.regional.shut.promise]);
+  await turns();
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY]);
+  f.clock.advance(Math.max(RERACE_EVERY_MS, RETRY_AT_ONCE_AFTER_MS));
+  f.attempts.offline = 1;
+  shown.hide();
+  shown.show();
+  const again = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([again.global.pinged.promise, again.regional.pinged.promise]);
+  f.clock.advance(4);
+  again.regional.pong();
+  f.clock.advance(136);
+  again.global.pong();
+  await bounded(f.connections[0]!.closed);
+  await expect(f.transport.connect()).rejects.toBeInstanceOf(RelayPcOfflineError);
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY, regional]);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
+});
+
 it("tries again a second after each attempt the relay held waiting for a PC that is away, so a restarted PC is reached at once", async () => {
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   f.attempts.offline = 6;
