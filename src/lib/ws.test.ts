@@ -1536,12 +1536,14 @@ it("backs off repeated short-lived opens, even when each receives a snapshot and
   const { client, socket } = liveClient([]);
   try {
     let current = socket;
-    for (const delay of [250, 500, 1000, 2000, 2000, 2500, 2500]) {
+    for (const delay of [0, 250, 500, 1000, 2000, 2000, 2500]) {
       current.disconnect();
       expect(client.state).toBe("waiting");
-      jest.advanceTimersByTime(delay - 1);
-      expect(FakeSocket.last).toBe(current);
-      jest.advanceTimersByTime(1);
+      if (delay > 0) {
+        jest.advanceTimersByTime(delay - 1);
+        expect(FakeSocket.last).toBe(current);
+      }
+      jest.advanceTimersByTime(delay > 0 ? 1 : 0);
       const next = FakeSocket.last;
       expect(next).not.toBe(current);
       next.open();
@@ -1568,7 +1570,7 @@ it("starts the retry delay over only after an open connection has stayed up for 
     short.open();
     jest.advanceTimersByTime(9_999);
     short.disconnect();
-    jest.advanceTimersByTime(499);
+    jest.advanceTimersByTime(249);
     expect(FakeSocket.last).toBe(short);
     jest.advanceTimersByTime(1);
     const stable = FakeSocket.last;
@@ -1576,9 +1578,7 @@ it("starts the retry delay over only after an open connection has stayed up for 
     stable.open();
     jest.advanceTimersByTime(10_000);
     stable.disconnect();
-    jest.advanceTimersByTime(249);
-    expect(FakeSocket.last).toBe(stable);
-    jest.advanceTimersByTime(1);
+    jest.advanceTimersByTime(0);
     expect(FakeSocket.last).not.toBe(stable);
   } finally {
     client.close();
@@ -1603,7 +1603,7 @@ it("ignores a late open from an abandoned attempt instead of replaying on the re
     expect(replacement.sent).toEqual(sent);
     expect(client.state).toBe("open");
     replacement.disconnect();
-    jest.advanceTimersByTime(499);
+    jest.advanceTimersByTime(249);
     expect(FakeSocket.last).toBe(replacement);
     jest.advanceTimersByTime(1);
     expect(FakeSocket.last).not.toBe(replacement);
@@ -1627,9 +1627,7 @@ it("still bypasses a flapping connection's backoff on wake and resets its next r
     expect(woken).not.toBe(second);
     woken.open();
     woken.disconnect();
-    jest.advanceTimersByTime(249);
-    expect(FakeSocket.last).toBe(woken);
-    jest.advanceTimersByTime(1);
+    jest.advanceTimersByTime(0);
     expect(FakeSocket.last).not.toBe(woken);
   } finally {
     client.close();
@@ -1651,12 +1649,14 @@ it("reconnects after a 3.75s server restart on main's schedule whatever the draw
         socket.disconnect();
         let current = socket;
         let elapsed = 0;
-        // the server is down for 3.75s: the attempts before that fail, the fourth finds it back
-        for (const delay of [250, 500, 1000, 2000]) {
+        // the server is down for 3.75s: the attempts before that fail, the fifth finds it back
+        for (const delay of [0, 250, 500, 1000, 2000]) {
           if (current !== socket) current.disconnect();
-          jest.advanceTimersByTime(delay - 1);
-          expect(FakeSocket.last).toBe(current);
-          jest.advanceTimersByTime(1);
+          if (delay > 0) {
+            jest.advanceTimersByTime(delay - 1);
+            expect(FakeSocket.last).toBe(current);
+          }
+          jest.advanceTimersByTime(delay > 0 ? 1 : 0);
           expect(FakeSocket.last).not.toBe(current);
           current = FakeSocket.last;
           elapsed += delay;
@@ -1680,7 +1680,7 @@ it("schedules the first jittered reconnect, at the 4s step, at the top of its wi
   const { client, socket } = liveClient([]);
   try {
     socket.disconnect();
-    for (const delay of [250, 500, 1000, 2000]) {
+    for (const delay of [0, 250, 500, 1000, 2000]) {
       jest.advanceTimersByTime(delay);
       FakeSocket.last.disconnect();
     }

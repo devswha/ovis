@@ -12,7 +12,7 @@ import { RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
 import { GLOBAL_RELAY, REGIONAL_RELAYS } from "../../../shared/relay-regions.ts";
 import type { RelayChannelOptions, RelaySocket } from "./channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
-import { DIRECT_BUDGET_MS, isFatalRelayError, openRelayTransport, RECONNECT_PC_ANSWER_MS, RelayWebSocket, RERACE_EVERY_MS, RETRY_FIRST_MS, SSE_BUFFER_LIMIT } from "./transport.ts";
+import { DIRECT_BUDGET_MS, isFatalRelayError, openRelayTransport, RECONNECT_PC_ANSWER_MS, RelayWebSocket, RERACE_EVERY_MS, RETRY_AT_ONCE_AFTER_MS, RETRY_FIRST_MS, SSE_BUFFER_LIMIT } from "./transport.ts";
 import { PING, relayStubs } from "./relayRace.fixture.ts";
 import { LIMITS_V1, MuxProtocolError } from "../../../shared/relay-mux.ts";
 import { RelayResourceTooLargeError } from "./resources.ts";
@@ -567,6 +567,22 @@ it("reconnects only the carrier with backoff from a quarter second capped at thi
   expect(f.attempts.count).toBe(11);
   expect(await (await f.transport.fetch("/api/new")).json()).toEqual({ ok: true });
   expect(f.clock.tasks.size).toBe(0);
+  await f.drop();
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+});
+
+it("reconnects a carrier that had been up a while at once, and one that dropped soon after opening after the usual pause", async () => {
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
+  f.clock.advance(RETRY_AT_ONCE_AFTER_MS);
+  await f.drop();
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([0]);
+  f.attempts.failures = 1;
+  f.clock.advance(0);
+  await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
+  await f.transport.connect();
+  f.clock.advance(RETRY_AT_ONCE_AFTER_MS - 1);
   await f.drop();
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
 });
