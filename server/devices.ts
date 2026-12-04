@@ -3091,7 +3091,11 @@ export class DeviceStore {
     // every tailnet node seen so far, and every one a row's credential came from, stays out with them
     const nodes = new Set([...this.tailnet?.seenIds() ?? [], ...this.devices.flatMap((d) => d.tailnet_nodes ?? [])]);
     this.keepOutTailnetNodes([...nodes].map((id) => ({ id })));
-    if (this.revokeAllIntent !== null) return this.revokeAllInOrder(this.revokeAllIntent, user);
+    // Before the first credential or binding, there are no admitted rows to recover across files.
+    // The registry write itself commits the gate closure; if it fails, pending first-pair cookies and codes survive.
+    if (this.revokeAllIntent !== null && (this.rawGated || this.pc?.binding() || this.joinedRows?.rows().length || existsSync(this.revokeAllPath))) {
+      return this.revokeAllInOrder(this.revokeAllIntent, user);
+    }
     this.endAccountRows("revoke_all");
     this.tombstone(this.devices, Date.now());
     const gate = this.gateClosedAt ?? this.devices[0]?.created_at ?? new Date().toISOString();
@@ -3822,7 +3826,9 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
     for (const cookie of cookies) answer.headers.append("set-cookie", cookie);
     return answer;
   }
-  const orderedRevoke = store.accountPolicyActive() && access.level === "full" && !store.canRevokeAsPc(access);
+  // A bearer takes precedence over loopback authentication. The verified, non-forwarded owner request may
+  // retry a failed disk write even when remote management is closed pending repair.
+  const orderedRevoke = store.accountPolicyActive() && access.level === "full" && !(ownWindow && access.via === "token") && !store.canRevokeAsPc(access);
   if (pathname === "/api/devices") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");

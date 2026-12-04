@@ -10,6 +10,7 @@ import { mergeRegistries } from "../state-merge.ts";
 import { rotateRelayIdentity } from "../relay/identity.ts";
 import { bounded, deferred, relayAccountFixture, relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 import { AccountHolds } from "./holds.ts";
+import { registerSnapshotPc } from "./listed-pc.test-helpers.ts";
 import { AccountMailbox, PENDING_MAX, SIGN_IN_PULL_MS, SIGN_IN_PULL_RETRY_MS } from "./mailbox.ts";
 import { AccountIntroductions, INTRODUCTION_TTL_MS } from "./introductions.ts";
 import { exportPublicKey, generateKeyPair, importPublicKey } from "../../shared/relay-e2ee.ts";
@@ -28,11 +29,14 @@ const SERVER_ID = "0123456789abcdef0123456789abcdef";
 const ACCOUNT = "acct_1";
 const guard = [["content-type", "application/json"], ["x-herdr-machine", "1"]] as const;
 const fixtures: Fixture[] = [];
+const services = new WeakMap<Fixture, FakeAccountService>();
 afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.close(); });
 
 function fixture(options: Parameters<typeof relayFixture>[1] = {}): Fixture {
-  // This suite covers the released signed-add/enrollment protocol, not whole-list Step 2.
-  const made = relayFixture(false, { accountOpensAll: false, ...options });
+  const service = new FakeAccountService();
+  service.opensAll = true;
+  const made = relayFixture(false, { accountService: { url: "https://account.test", fetch: service.fetch }, ...options });
+  if (!options.accountService) services.set(made, service);
   fixtures.push(made);
   return made;
 }
@@ -79,14 +83,29 @@ async function status(link: Link) {
 
 async function member(f: Fixture): Promise<{ device: Device; key: AccountKey; link: Link }> {
   const legacy = await relayDevice(f);
-  const key = await accountKey();
+  const key = { keys: legacy.keys, spki: legacy.publicKey };
   const before = await signedIn(f, legacy);
   expect((await post(before, "/api/account/link", { record: await linkRecord(legacy, key) })).status).toBe(200);
   const device = { keys: key.keys, publicKey: key.spki, id: legacy.id };
-  // a member acts from a session signed in with its account key; the PC's first member enrolls it, which lifts the barrier
+  const service = services.get(f);
+  if (service) {
+    await registerSnapshotPc(service, f, f.app.context.services.relay.currentIdentity() ?? rotateRelayIdentity(f.stateDir));
+    service.registerDevice(ACCOUNT, key.spki, "Member");
+    expect(await f.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+  }
   const link = await signedIn(f, device);
-  expect((await post(link, "/api/account/enroll", { account: ACCOUNT, records: [] })).status).toBe(200);
   return { device, key, link };
+}
+
+async function listedDevice(f: Fixture, key: AccountKey, label: string) {
+  const service = services.get(f);
+  const { accountMailbox, relay, accountRows } = f.app.context.services;
+  if (!service || !relay.currentIdentity()) throw new Error("Missing listed PC fixture");
+  service.registerDevice(ACCOUNT, key.spki, label);
+  expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+  const row = accountRows?.rowsByKey(key.spki)[0];
+  if (!row) throw new Error(`Snapshot did not admit ${label}`);
+  return row.id;
 }
 
 function registryRow(f: Fixture, id: string) {
@@ -101,7 +120,7 @@ test("flag off: an unkept removal does not mask an unknown enrollment signer", a
   const records = [await remove(stranger, key), await add(stranger, key)] as const;
   const results = await applyAccountRecords(devices, records, SERVER_ID, Date.now(), undefined, () => false);
   expect(results).toEqual([
-    { id: records[0].id, outcome: "refused", code: "account_unavailable" },
+    { id: records[0].id, outcome: "refused", code: "account_mismatch" },
     { id: records[1].id, outcome: "refused", code: "record_invalid" },
   ]);
 });
@@ -116,6 +135,10 @@ test("a device links its row to the account over its own session, which gives th
   expect(registryRow(f, legacy.id)).toMatchObject({ relay_public_key: key.spki, account: ACCOUNT });
   // the same session goes on, and from now on the device signs in with the account key
   expect(await status(link)).toEqual(expect.objectContaining({ account: ACCOUNT, members: 1, unlinked: [] }));
+  const service = services.get(f)!;
+  await registerSnapshotPc(service, f, f.app.context.services.relay.currentIdentity() ?? rotateRelayIdentity(f.stateDir));
+  service.registerDevice(ACCOUNT, key.spki, "Linked phone");
+  expect(await f.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
   const again = await relayConnection(f);
   expect((await again.auth({ keys: key.keys, publicKey: key.spki, id: legacy.id })).device_id).toBe(legacy.id);
 });
@@ -168,73 +191,40 @@ test("a PC left half moved lists the relay rows account removal does not reach, 
   expect(await status(link)).toEqual(expect.objectContaining({ members: 2, unlinked: [] }));
 });
 
-test("a member's add puts a device on this PC with who added it; a stranger's, another account's, a forged or a malformed one change nothing", async () => {
+test("signed adds, including a valid member signature, never admit a key absent from the snapshot", async () => {
   const f = fixture();
-  const { device, key, link } = await member(f);
-  const [joining, stranger] = [await accountKey(), await accountKey()];
+  const { key, link } = await member(f);
+  const joining = await accountKey(), stranger = await accountKey();
   const valid = await add(key, joining.spki);
-  const results = (await post(link, "/api/account/records", { records: [
-    valid, await add(stranger, (await accountKey()).spki), await add(key, (await accountKey()).spki, "acct_2"),
-    { ...await add(key, (await accountKey()).spki), label: "Forged" }, { kind: "add" },
-  ] })).body.results;
-  expect(results?.map(({ outcome, code }) => code ?? outcome)).toEqual(["applied", "signer_not_member", "account_mismatch", "signature_invalid", "record_invalid"]);
-  const added = f.app.context.services.devices.list(null).find((row) => row.label === "Mac app");
-  expect(registryRow(f, added!.id)).toMatchObject({ relay_public_key: joining.spki, account: ACCOUNT, added_by: device.id });
-  expect((await post(link, "/api/account/records", { records: [valid] })).body.results?.[0]?.outcome).toBe("unchanged");
-  const joined = await relayConnection(f);
-  expect((await joined.auth({ keys: joining.keys, publicKey: joining.spki, id: added!.id })).role).toBe("drive");
+  const results = (await post(link, "/api/account/records", { records: [valid, await add(stranger, joining.spki),
+    await add(key, joining.spki, "acct_2"), { ...valid, label: "Forged" }, { kind: "add" }] })).body.results;
+  expect(results?.map(({ code }) => code)).toEqual(["record_invalid", "record_invalid", "record_invalid", "signature_invalid", "record_invalid"]);
+  expect(f.app.context.services.devices.hasKey(joining.spki)).toBe(false);
+  const id = await listedDevice(f, joining, "Mac app");
+  expect((await (await relayConnection(f)).auth({ id, publicKey: joining.spki, keys: joining.keys })).role).toBe("drive");
 });
 
-test("a member's remove cuts the device off at once and keeps it out: its add replayed is refused until this PC pairs it again", async () => {
+test("a signed remove closes a listed session, rejects a replayed add, and permits a new independent local pairing", async () => {
   const f = fixture();
   const { key, link } = await member(f);
   const lost = await accountKey();
-  const replay = await add(key, lost.spki);
-  await post(link, "/api/account/records", { records: [replay] });
-  const lostId = f.app.context.services.devices.list(null).find((row) => row.label === "Mac app")!.id;
-  const lostLink = await relayConnection(f);
-  await lostLink.auth({ keys: lost.keys, publicKey: lost.spki, id: lostId });
-
+  const id = await listedDevice(f, lost, "Laptop");
+  const connected = await signedIn(f, { keys: lost.keys, publicKey: lost.spki, id });
   expect((await post(link, "/api/account/records", { records: [await remove(key, lost.spki)] })).body.results?.[0]?.outcome).toBe("applied");
-  expect(await bounded(lostLink.serverError)).toBe("auth_revoked");
-  expect((await post(link, "/api/account/records", { records: [replay] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "tombstoned" });
-
-  // a pairing made on this PC wins over the account's removal
-  const again = await relayConnection(f);
-  expect((await again.pair(f.app.context.services.devices.startPairing().code, lost.spki)).role).toBe("drive");
-  expect(f.app.context.services.devices.isTombstoned(lost.spki)).toBe(false);
+  expect(await bounded(connected.serverError)).toBe("auth_revoked");
+  expect((await post(link, "/api/account/records", { records: [await add(key, lost.spki)] })).body.results?.[0]?.code).toBe("record_invalid");
+  const { devices } = f.app.context.services;
+  const repaired = devices.pairRelay(devices.startPairing().code, "Re-paired here", lost.spki)!;
+  expect((await (await relayConnection(f)).auth({ id: repaired.device.id, publicKey: lost.spki, keys: lost.keys })).role).toBe("drive");
 });
 
-test("a removal's signed record stays with its tombstone and is listed in the status, verbatim, after a restart too", async () => {
-  const f = fixture();
-  const { key, link } = await member(f);
-  const lost = await accountKey();
-  await post(link, "/api/account/records", { records: [await add(key, lost.spki)] });
-  const removal = await remove(key, lost.spki);
-  expect((await post(link, "/api/account/records", { records: [removal] })).body.results?.[0]?.outcome).toBe("applied");
-  await post(link, "/api/account/records", { records: [await remove(key, lost.spki)] });
-  const second = await member(f);
-  const secondRemoval = await remove(second.key, lost.spki);
-  expect((await post(second.link, "/api/account/records", { records: [secondRemoval] })).body.results?.[0]?.outcome).toBe("unchanged");
-  const revoked = await relayDevice(f);
-  f.app.context.services.devices.revoke(revoked.id);
-  const listed = await (await link.open("/api/account/status").response).json() as { removals?: unknown };
-  expect(listed.removals).toEqual([removal, secondRemoval]);
-  expect(new DeviceStore(f.stateDir).accountRemovals() as unknown[]).toEqual([removal, secondRemoval]);
-  // a record damaged on disk is dropped, never listed altered
-  const path = join(f.stateDir, "account-tombstones.json");
-  const saved = JSON.parse(readFileSync(path, "utf8")) as { v: 1; tombstones: { records?: Record<string, unknown>[] }[] };
-  writeFileSync(path, JSON.stringify({ ...saved, tombstones: saved.tombstones.map((t) => ({ ...t, records: t.records?.map((r) => ({ ...r, signature: undefined })) })) }), { mode: 0o600 });
-  expect(new DeviceStore(f.stateDir).accountRemovals()).toEqual([]);
-});
 
-test("a member removed from the account signs nothing more here", async () => {
+test("a removed member cannot authorize a signed remove", async () => {
   const f = fixture();
-  const first = await member(f);
-  const second = await member(f);
-  await post(second.link, "/api/account/records", { records: [await remove(second.key, first.key.spki)] });
-  const late = await add(first.key, (await accountKey()).spki);
-  expect((await post(second.link, "/api/account/records", { records: [late] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "signer_not_member" });
+  const first = await member(f), second = await member(f);
+  expect((await post(first.link, "/api/account/records", { records: [await remove(first.key, second.key.spki)] })).body.results?.[0]?.outcome).toBe("applied");
+  expect(await bounded(second.link.serverError)).toBe("auth_revoked");
+  expect((await post(first.link, "/api/account/records", { records: [await remove(second.key, first.key.spki)] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "signer_not_member" });
 });
 
 test("through the relay only a member of this PC's own account names the account its relay pass is asked under", async () => {
@@ -261,45 +251,21 @@ test("the status says how the account named for this PC was signed in to, and a 
   expect(await provider()).toBe("google");
 });
 
-test("only a member enrolls this PC, and the PC applies an enrollment's removes before its adds, whatever the order sent", async () => {
+test("only a member of this account can enroll; signed removes apply but no add grants a key", async () => {
   const f = fixture();
   const { key, link } = await member(f);
   const outsider = await signedIn(f, await relayDevice(f));
   const [laptop, tablet, lost] = [await accountKey(), await accountKey(), await accountKey()];
+  await listedDevice(f, lost, "Lost phone");
   const records = [await add(laptop, tablet.spki), await add(key, lost.spki), await add(key, laptop.spki), await remove(key, lost.spki)];
   expect((await post(outsider, "/api/account/enroll", { account: ACCOUNT, records })).body.error?.code).toBe("account_required");
   expect((await post(link, "/api/account/enroll", { account: "acct_2", records })).body.error?.code).toBe("account_required");
   const results = (await post(link, "/api/account/enroll", { account: ACCOUNT, records })).body.results;
-  expect(results?.map(({ outcome, code }) => code ?? outcome)).toEqual(["applied", "tombstoned", "applied", "applied"]);
+  expect(results?.map(({ outcome, code }) => code ?? outcome)).toEqual(["record_invalid", "record_invalid", "record_invalid", "applied"]);
   const store = f.app.context.services.devices;
-  expect([store.hasKey(laptop.spki), store.hasKey(tablet.spki), store.hasKey(lost.spki)]).toEqual([true, true, false]);
+  expect([store.hasKey(laptop.spki), store.hasKey(tablet.spki), store.hasKey(lost.spki)]).toEqual([false, false, false]);
 });
 
-test("the first link holds every account add back until its member enrolls the PC, across a restart, then lets the waiting ones in", async () => {
-  const service = new FakeAccountService();
-  const f = fixture({ accountService: { url: "https://account.test", fetch: service.fetch } });
-  const identity = rotateRelayIdentity(f.stateDir);
-  const legacy = await relayDevice(f);
-  const key = await accountKey();
-  expect((await post(await signedIn(f, legacy), "/api/account/link", { record: await linkRecord(legacy, key) })).status).toBe(200);
-  const link = await signedIn(f, { keys: key.keys, publicKey: key.spki, id: legacy.id });
-  const [direct, mailed] = [await accountKey(), await accountKey()];
-  expect((await post(link, "/api/account/records", { records: [await add(key, direct.spki)] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "enrolling" });
-  const token = service.issueToken(ACCOUNT);
-  await service.fetch(new Request(`https://account.test/v1/pcs/${identity.server_id}`, { method: "PUT", headers: { authorization: `Bearer ${token}` },
-    body: JSON.stringify({ label: "PC", public_key: bytesToHex(importPublicKey(identity.public_key)), relay: "wss://relay.ovis.sh" }) }));
-  await service.fetch(new Request("https://account.test/v1/records", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ server_ids: [identity.server_id], record: await add(key, mailed.spki) }) }));
-  const mailbox = f.app.context.services.accountMailbox;
-  await mailbox.pull();
-  const store = f.app.context.services.devices;
-  expect(store.hasKey(mailed.spki)).toBe(false);
-  // the barrier is on disk: a restart keeps it
-  expect(new AccountHolds({ enrollingPath: join(f.stateDir, "account-enrolling.json") }).enrolling()).toBe(true);
-  expect((await status(link) as { enrolling?: boolean }).enrolling).toBe(true);
-  expect((await post(link, "/api/account/enroll", { account: ACCOUNT, records: [] })).status).toBe(200);
-  expect(store.hasKey(mailed.spki)).toBe(true);
-  expect((await post(link, "/api/account/records", { records: [await add(key, direct.spki)] })).body.results?.[0]?.outcome).toBe("applied");
-});
 
 test("a remove waiting for its signer keeps that key's adds out on every path; once an enrollment lets the signer in, the key is removed", async () => {
   const service = new FakeAccountService();
@@ -335,24 +301,6 @@ test("an add right behind a remove for its key in one batch meets that remove wa
   expect(f.app.context.services.devices.hasKey(mac.spki)).toBe(false);
 });
 
-test("only the member whose link brought the PC in ends its wait, and only with the last part of its enrollment", async () => {
-  const f = fixture();
-  const legacy = await relayDevice(f);
-  const key = await accountKey();
-  expect((await post(await signedIn(f, legacy), "/api/account/link", { record: await linkRecord(legacy, key) })).status).toBe(200);
-  const linker = await signedIn(f, { keys: key.keys, publicKey: key.spki, id: legacy.id });
-  const second = await relayDevice(f);
-  const secondKey = await accountKey();
-  expect((await post(await signedIn(f, second), "/api/account/link", { record: await linkRecord(second, secondKey) })).status).toBe(200);
-  const other = await signedIn(f, { keys: secondKey.keys, publicKey: secondKey.spki, id: second.id });
-  const holds = f.app.context.services.accountHolds;
-  expect((await post(other, "/api/account/enroll", { account: ACCOUNT, records: [] })).status).toBe(200);
-  expect(holds.enrolling()).toBe(true);
-  expect((await post(linker, "/api/account/enroll", { account: ACCOUNT, records: [], last: false })).status).toBe(200);
-  expect(holds.enrolling()).toBe(true);
-  expect((await post(linker, "/api/account/enroll", { account: ACCOUNT, records: [] })).status).toBe(200);
-  expect(holds.enrolling()).toBe(false);
-});
 
 test("a fresh status says so only after the PC read its whole mailbox without an error", async () => {
   let failing = true;
@@ -368,17 +316,6 @@ test("a fresh status says so only after the PC read its whole mailbox without an
   expect((await read()).fresh).toBe(true);
 });
 
-test("keys an enrollment holds stay out of every later path, while a device already here keeps its row", async () => {
-  const f = fixture();
-  const { key, link } = await member(f);
-  const [here, held] = [await accountKey(), await accountKey()];
-  await post(link, "/api/account/records", { records: [await add(key, here.spki)] });
-  expect((await post(link, "/api/account/enroll", { account: ACCOUNT, records: [await add(key, held.spki)], held: [held.spki, here.spki] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "removal_pending" });
-  expect((await post(link, "/api/account/records", { records: [await add(key, held.spki)] })).body.results?.[0]).toMatchObject({ outcome: "refused", code: "removal_pending" });
-  const store = f.app.context.services.devices;
-  expect([store.hasKey(here.spki), store.hasKey(held.spki)]).toEqual([true, false]);
-  expect(new AccountHolds({ heldPath: join(f.stateDir, "account-held.json") }).holds(held.spki)).toBe(true);
-});
 
 test("the status lists the signed adds behind the account's rows as received, and every key the PC keeps out", async () => {
   const f = fixture();
@@ -1609,11 +1546,13 @@ test("a watching member leaves the account on a PC with a remove signed by its o
 
 test("a watching member still cannot remove another device", async () => {
   const f = fixture();
-  const { key, link } = await member(f);
-  const [watcher, other] = [await accountKey(), await accountKey()];
-  const watch = await sign({ v: 1, kind: "add", account: ACCOUNT, key: watcher.spki, label: "Tablet", role: "watch", issued_at: new Date().toISOString(), id: newRecordId(), signer: key.spki }, key);
-  await post(link, "/api/account/records", { records: [watch, await add(key, other.spki)] });
+  const watch = await member(f);
+  const watcher = watch.key;
+  const store = f.app.context.services.devices;
+  expect(store.update(watch.device.id, { role: "watch" })).toMatchObject({ role: "watch" });
+  const other = await accountKey();
+  const id = await listedDevice(f, other, "Target");
   const [refused] = await applyAccountRecords(f.app.context.services.devices, [await remove(watcher, other.spki)], SERVER_ID);
   expect(refused).toMatchObject({ outcome: "refused", code: "signer_not_member" });
-  expect(f.app.context.services.devices.hasKey(other.spki)).toBe(true);
+  expect((await (await relayConnection(f)).auth({ id, keys: other.keys, publicKey: other.spki })).role).toBe("drive");
 });

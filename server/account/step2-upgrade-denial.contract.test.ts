@@ -105,7 +105,7 @@ async function fixture(history: "original" | "rollback", signer: "legacy" | "lis
     connect: () => { online = true; } };
 }
 
-test.skipIf(!available || process.platform !== "linux")("screen and recovery decisions admit the exact keys", async () => {
+test.skipIf(!available || process.platform !== "linux")("screen confirmation admits only the proved key; the retired recover command cannot admit one", async () => {
   const [approvedCopy, otherCopy] = await Promise.all([phone(), phone()]);
   const pc = await fixture("original", "legacy", [approvedCopy, otherCopy]);
   const [approvedId, otherId] = pc.importedIds;
@@ -125,7 +125,9 @@ test.skipIf(!available || process.platform !== "linux")("screen and recovery dec
       if (!request || request.action.kind !== "approve_key") throw new Error("No matching PC screen confirmation");
       if (via === "recover") {
         const answer = await askRecovery(pc.stateDir, { act: "admit", pending: request.action.pending, fingerprint: pending.fingerprint });
-        expect(answer).toHaveProperty("admitted");
+        expect(answer).toHaveProperty("error");
+        expect(devices.relayKeyOf(accountDeviceId(pc.serverId, key.spki))).toBeUndefined();
+        return null;
       } else {
         const answer = localConfirms?.answer(request.id);
         await writer.write(new TextEncoder().encode(`${JSON.stringify({ approve: request.id })}\n`));
@@ -133,7 +135,7 @@ test.skipIf(!available || process.platform !== "linux")("screen and recovery dec
       }
       const row = devices.list(null).find(row => devices.relayKeyOf(row.id) === key.spki);
       if (!row) throw new Error("Owner decision did not write a device row");
-      expect(devices.originOf(row.id)?.from).toBe(via === "screen" ? "pc" : "recover");
+      expect(devices.originOf(row.id)?.from).toBe("pc");
       return row.id;
     };
     const signedStatus = async (key: typeof screen, id: string) => {
@@ -149,17 +151,18 @@ test.skipIf(!available || process.platform !== "linux")("screen and recovery dec
     pc.connect();
     expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
     expect(await signedStatus(relay, relayRow.device.id)).toBe(200);
+    if (!screenId) throw new Error("Screen confirmation did not admit the phone");
     expect(await signedStatus(screen, screenId)).toBe(200);
-    expect(await signedStatus(priorRecovery, priorId)).toBe(200);
+    expect(priorId).toBeNull();
     expect(await signedStatus(approvedCopy, approvedId)).toBe(200);
     expect(await signedStatus(otherCopy, otherId)).toBe(200);
     const newId = await confirm(newScreen, "screen");
-    const recoverId = await confirm(recovered, "recover");
     expect(await accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+    if (!newId) throw new Error("Screen confirmation did not admit the new phone");
     expect({ existingScreen: await signedStatus(screen, screenId), newScreen: await signedStatus(newScreen, newId),
-      recovered: await signedStatus(recovered, recoverId), cookie: await credentialStatus(app.port, pc.cookie),
+      cookie: await credentialStatus(app.port, pc.cookie),
       approvedCopy: await signedStatus(approvedCopy, approvedId) })
-      .toEqual({ existingScreen: 200, newScreen: 200, recovered: 200, cookie: 200, approvedCopy: 200 });
+      .toEqual({ existingScreen: 200, newScreen: 200, cookie: 200, approvedCopy: 200 });
   } finally {
     for (const close of closes) close();
     await app.stop();
@@ -185,7 +188,7 @@ test.skipIf(!available).each(["proof-present", "proof-later"] as const)(
 );
 
 test.skipIf(!available).each(["hold", "expired", "service-off", "live"] as const)(
-  "listed signer session checks its owning store: %s", async standing => {
+  "cached eligible key remains live immediately, after 61 idle days, and during snapshot outage: %s", async standing => {
     const pc = await fixture("original", "listed");
     const app = pc.start();
     const clock = new TestClock();
@@ -207,7 +210,7 @@ test.skipIf(!available).each(["hold", "expired", "service-off", "live"] as const
         await accountMailbox.readSnapshot();
       }
       expect(devices.sessionRow(accountDeviceId(pc.serverId, pc.owner.spki))?.key ?? null)
-        .toBe(standing === "live" ? pc.owner.spki : null);
+        .toBe(pc.owner.spki);
       expect(await credentialStatus(app.port, pc.cookie)).toBe(200);
     } finally {
       wall.mockRestore();
