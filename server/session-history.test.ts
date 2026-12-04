@@ -1406,6 +1406,40 @@ describe("GET /api/sessions/history", () => {
       expect(listSessions("claude", CWD, { home, env: {} }).map((row) => row.id)).toEqual([ID(1)]);
       expect(listSessions("claude", CWD, { home, env: {}, claudeProjectName: NAME }).map((row) => row.id).sort()).toEqual([ID(1), ID(2)]);
     });
+
+    describe("a first record larger than both read windows", () => {
+      const prompt = "z".repeat(200 * 1024);
+      const first = (id: string, cwd: string) => JSON.stringify({ type: "user", cwd, sessionId: id, timestamp: "2026-10-02T09:00:00.000Z", message: { role: "user", content: prompt } });
+      const write = (folder: string, id: string, lines: string[]) => {
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, `${id}.jsonl`), `${lines.join("\n")}\n`);
+      };
+      const list = (home: string) => listSessions("claude", CWD, { home, env: {}, claudeProjectName: NAME }).map((row) => row.id).sort();
+
+      it("passes over another workspace's session in the shared named folder (regression)", () => {
+        const home = newHome();
+        write(join(home, ".claude", "projects", NAME), ID(1), [first(ID(1), "/other/project")]);
+        expect(list(home)).toEqual([]);
+      });
+
+      it("lists a named-folder session whose tail records this cwd", () => {
+        const home = newHome();
+        write(join(home, ".claude", "projects", NAME), ID(1), [
+          first(ID(1), CWD),
+          JSON.stringify({ type: "assistant", cwd: CWD, sessionId: ID(1), message: { role: "assistant", content: "ok" } }),
+        ]);
+        expect(list(home)).toEqual([ID(1)]);
+      });
+
+      it("passes over a named-folder session that shows no cwd, and keeps one in the cwd's own folder", () => {
+        const home = newHome();
+        // the named folder holds other cwds' sessions too: with no cwd in either window nothing ties this one to the pane
+        write(join(home, ".claude", "projects", NAME), ID(1), [first(ID(1), CWD)]);
+        // the cwd-derived folder keeps its fallback: a session there with no visible cwd is listed
+        write(join(home, ".claude", "projects", claudeProjectDir(CWD)), ID(2), [first(ID(2), CWD)]);
+        expect(list(home)).toEqual([ID(2)]);
+      });
+    });
   });
 
   describe("POST /api/sessions/resume", () => {

@@ -542,7 +542,7 @@ const CLAUDE_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 /** What Claude Code records as a user line that is no prompt: a slash command's echo, its output, a caveat. */
 const CLAUDE_NOT_PROMPT = /^<(?:command-|local-command-)|^Caveat: /;
 
-function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null {
+function claudeRow(scan: Scan, file: Found, cwds: readonly string[], needsCwd: boolean): Row | null {
   const id = basename(file.real, ".jsonl");
   if (!CLAUDE_SESSION.test(id)) return null;
   const records = scan.records(file);
@@ -580,6 +580,8 @@ function claudeRow(scan: Scan, file: Found, cwds: readonly string[]): Row | null
     }
     if (seenCwd !== null) for (const value of tail) absorbTitle(value);
   }
+  // a named folder is shared: only a recorded cwd ties a session found there alone to this one
+  if (needsCwd && seenCwd === null) return null;
   const title = customTitle ?? aiTitle ?? summary;
   return row("claude", id, { title, firstMessage, startedAt, updatedAt: new Date(file.mtimeMs).toISOString() });
 }
@@ -588,9 +590,13 @@ function claudeSessions(cwds: readonly string[], home: string, env: Record<strin
   const projects = join(env["CLAUDE_CONFIG_DIR"] || join(home, ".claude"), "projects");
   const scan = scanOf(budget, projects, read, readTail);
   if (scan === null) return [];
+  const derived = sessionFiles(scan, cwds.map((cwd) => join(projects, claudeProjectDir(cwd))));
+  const own = new Set(derived.map((file) => file.real));
   // a named folder can be shared by several cwds: claudeRow keeps only the sessions recorded in this one
-  const folders = [...project === null ? [] : [project], ...cwds.map((cwd) => claudeProjectDir(cwd))];
-  return rowsOf(sessionFiles(scan, folders.map((folder) => join(projects, folder))), (file) => claudeRow(scan, file, cwds));
+  const named = project === null ? [] : sessionFiles(scan, [join(projects, project)]).filter((file) => !own.has(file.real));
+  const onlyNamed = new Set(named.map((file) => file.real));
+  const files = [...derived, ...named].sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return rowsOf(files, (file) => claudeRow(scan, file, cwds, onlyNamed.has(file.real)));
 }
 
 /* ---------------------------------------------------------------------------------------------
