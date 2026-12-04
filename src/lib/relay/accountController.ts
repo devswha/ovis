@@ -764,6 +764,7 @@ export function createAccountController(mount: RelayShellMount, view: {
       // gets this client's enrollment: the account's removals first, read from its other PCs
       signal?.throwIfAborted();
       if (linking && (status.account === null || status.enrolling === true)) await planEnroll(accountStore, serverId, session.account);
+      let needsListingForNewKey = false;
       if (linking) {
         // the admission named another key than this link does: the key it names now is posted first, once. A post that
         // fails sends no link, which the PC would refuse and spend a use on
@@ -792,18 +793,27 @@ export function createAccountController(mount: RelayShellMount, view: {
         // only a marked pairing, or a PC that named its wait, sends the link again: any other link is answered once, as before
         const marked = posted !== undefined;
         const sendLink = async (sent: number): Promise<RelayDevice> => {
+          // the same sign-in, and no leave of this key begun meanwhile, or the link goes no more
+          const current = await accountStore.get("session"), leaving = await accountStore.get("leaving");
+          if (current === undefined || !sameSignIn(current, session) || Object.values(leaving ?? {}).includes(key.public_spki)) throw new DOMException("The sign-in changed while the link waited", "AbortError");
           try { return await linkThisDevice({ fetch, device: unlinked, key, account: session.account, store: enrollmentStore }); } catch (error) {
             if (!(error instanceof AccountPcError && error.code === "account_unavailable" && (marked || error.retryAfterMs !== null)) || sent >= LINK_SENDS) throw error;
             // fixed wait: the time the PC named before it asks the account service again (retry-after), bounded
             await wait(Math.min(error.retryAfterMs ?? 3_000, LINK_RETRY_MAX_MS), signal);
-            // the same sign-in, and no leave of this key begun meanwhile, or the link goes no more
-            const current = await accountStore.get("session"), leaving = await accountStore.get("leaving");
-            if (current === undefined || !sameSignIn(current, session) || Object.values(leaving ?? {}).includes(key.public_spki)) throw new DOMException("The sign-in changed while the link waited", "AbortError");
             return sendLink(sent + 1);
           }
         };
         let listAlone = false;
-        try { device = await sendLink(1); } catch (error) {
+        try {
+          // An unlisted PC cannot verify an account-only key until the directory PUT. Renew the local pairing
+          // before replacing its key, so Forget during that renewal still cancels registration.
+          if (status.account === null && unlinked.public_spki !== key.public_spki) {
+            const pcs = await account.forSignIn(session).listPcs(signal, sendAgainWhenBack({ before: sending, signal }));
+            needsListingForNewKey = !pcs.some(pc => pc.server_id === serverId);
+            if (needsListingForNewKey) { await opened.renew(); await owned(); }
+          }
+          device = await sendLink(1);
+        } catch (error) {
           // the PC lets its account's devices in by the account's signed list alone, and wrote nothing: the pairing made
           // at it is whole as it is, and the way into the account there is a member's Allow
           if (error instanceof AccountPcError && (error.code === "list_followed" || (!fresh && error.code === "replacement_needs_app"))) listAlone = true;
@@ -838,20 +848,19 @@ export function createAccountController(mount: RelayShellMount, view: {
       // Only the enrollment that brings a PC into the account lists it. Opening a PC that is in the account writes
       // nothing to the directory: the account may have removed it a moment ago, and this would put it back
       const registering = (await accountStore.get("enrolls"))?.[serverId] !== undefined;
+      const renew = async () => {
+        await opened.renew();
+        await owned();
+        if (linking) window.dispatchEvent(new Event(DEVICES_CHANGED_EVENT));
+      };
+      if ((linking || fresh) && !needsListingForNewKey) await renew();
       if (registering) {
         const listing = { label: (device.name ?? serverId.slice(0, 8)).slice(0, 48), public_key: publicKey, relay: device.relay };
         const again = sendAgainWhenBack({ before: sending, signal });
-        // listed first, so a removal this client signs from now on reaches it by mailbox too
-        // a key proof only for a pairing just made from the Add and pair confirm (`consent`): opening a saved pairing signs nothing
+        await owned();
         await account.forSignIn(session).putPc(serverId, listing, signal, again, { prove: fresh && consent != null });
       }
-      // A device-linked PC verifies its directory listing on the new key’s AUTH. Publish the verified link first.
-      // the app's session proved the old key, or none: it signs in again with the account key, so this device can approve
-      if (linking || fresh) {
-        await opened.renew();
-        assertPairing(await store.get(serverId));
-        if (linking) window.dispatchEvent(new Event(DEVICES_CHANGED_EVENT));
-      }
+      if (needsListingForNewKey) await renew();
       settled?.();
       if (registering) {
         const again = sendAgainWhenBack({ before: sending, signal });
