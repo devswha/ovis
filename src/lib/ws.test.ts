@@ -859,6 +859,40 @@ it("drops a let-go pane's compressed output still in flight and keeps the connec
   client.close();
 });
 
+it("draws nothing of a stream that first shows up while its pane is let go, even once the pane is attached again", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit"]));
+  client.attach("w1:p1", 80, 24);
+  client.detach("w1:p1");
+  const seen: unknown[] = [];
+  client.on((message) => { if (message.type === "pty-data" && message.zstd === undefined && message.data) seen.push(message); });
+  socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd: zstdFrame("old ".repeat(100)), flow: { stream_id: "old", offset: 400 } });
+  client.attach("w1:p1", 80, 24);
+  socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd: Buffer.from("the old stream's next block").toString("base64"), flow: { stream_id: "old", offset: 800 } });
+  socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd: zstdFrame("new ".repeat(100)), flow: { stream_id: "new", offset: 400 }, replay: true });
+  expect(socket.readyState).toBe(FakeSocket.OPEN);
+  expect(seen).toEqual([{ type: "pty-data", pane_id: "w1:p1", data: "new ".repeat(100), flow: { stream_id: "new", offset: 400 }, replay: true }]);
+  client.close();
+});
+
+it("attaches again when a frame's zstd is not even base64", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit"]));
+  client.attach("w1:p1", 80, 24);
+  const seen: string[] = [];
+  client.on((message) => { if (message.type === "pty-data" || message.type === "pty-exit") seen.push(message.type); });
+  socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd: "!", flow: { stream_id: "s1", offset: 10 } });
+  expect(socket.readyState).toBe(3);
+  expect(seen).toEqual([]);
+  client.close();
+});
+
 it("attaches again when a zstd frame decodes to fewer bytes than its offset moved by", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();

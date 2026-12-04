@@ -999,22 +999,22 @@ export class HerdrSocket {
   /**
    * A stream's frames all come on this connection, in order, from offset 0: each compressed one must decode to exactly
    * the bytes its offset moved by. A stream the page detached may still have frames in flight; compressed ones of those
-   * are dropped, as their decoder went with the pane.
+   * are dropped, as their decoder went with the pane, and so are those of a stream first seen while its pane is detached.
    */
   private inflate(message: Extract<ServerMessage, { type: "pty-data" }>): Extract<ServerMessage, { type: "pty-data" }> | "retired" | "broken" {
     const { zstd, ...frame } = message;
     if (!frame.flow) return zstd === undefined ? message : "broken";
     let stream = this.zstdStreams.get(frame.pane_id);
     if (stream?.stream !== frame.flow.stream_id) {
-      stream = { stream: frame.flow.stream_id, offset: 0 };
+      stream = { stream: frame.flow.stream_id, offset: 0, ...(this.attached.has(frame.pane_id) ? {} : { retired: true as const }) };
       this.zstdStreams.set(frame.pane_id, stream);
     }
     const from = stream.offset;
     stream.offset = frame.flow.offset;
     if (zstd === undefined) return message;
     if (stream.retired) return "retired";
-    if (!stream.next && opensZstdStream(zstd)) stream.next = zstdStream();
     try {
+      if (!stream.next && opensZstdStream(zstd)) stream.next = zstdStream();
       if (!stream.next) throw new Error("compressed output before its stream began");
       return { ...frame, data: stream.next(zstd, frame.flow.offset - from) };
     } catch {
