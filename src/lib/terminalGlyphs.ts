@@ -46,8 +46,6 @@ const MAX_SCALE = 1.2;
 const MAX_STRETCH = 1.1;
 const VIEW_FIT_CACHE_MAX = 4096;
 
-const DECOMPOSED = /[\p{M}\u1160-\u11ff]/u;
-
 export interface GlyphFit {
   scale: number;
   stretch: number;
@@ -210,10 +208,6 @@ export function stretchedView(base: string, stretch: string): string {
   if (room === undefined) return `${base} ${stretch}`;
   const factor = Number(stretch.match(/^scaleX\(([\d.]+)\)$/)?.[1] ?? 1);
   return `translateX(min(0px, calc(${room} - ${+(100 * factor).toFixed(4)}%))) ${stretch}`;
-}
-
-export function displayText(text: string): string {
-  return DECOMPOSED.test(text) ? text.normalize("NFC") : text;
 }
 
 export interface ViewFont { readonly family: string; readonly size: number; readonly weight?: string | number }

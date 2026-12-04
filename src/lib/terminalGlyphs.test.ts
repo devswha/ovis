@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { coversAny, displayText, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView } from "./terminalGlyphs.ts";
+import { coversAny, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView } from "./terminalGlyphs.ts";
 
 // iPhone Safari at 13px: Menlo cells are 7.84px, Hangul from Apple SD Gothic Neo 11.24px
 const IOS_CELL = 7.8367;
@@ -51,20 +51,6 @@ describe("icons fitted to their cells", () => {
     expect(iconScale([13, 13], 6.5)).toBe(0.5);
     expect(iconScale([13, 10], 6.5)).toBe(0.5);
     expect(iconScale([6], 6.5)).toBe(1);
-  });
-});
-
-describe("displayText", () => {
-  it("composes stacked marks iOS Safari would drop", () => {
-    expect(displayText("Tie\u0302\u0301ng a\u0306\u0309")).toBe("Tiếng ẳ");
-  });
-
-  it("composes decomposed Hangul into its syllables", () => {
-    expect(displayText("\u1112\u1161\u11ab\u1100\u1173\u11af")).toBe("한글");
-  });
-
-  it("keeps text without marks as it is", () => {
-    expect(displayText("한글 ﾊﾝｶｸ ㄱㅏ abc")).toBe("한글 ﾊﾝｶｸ ㄱㅏ abc");
   });
 });
 
