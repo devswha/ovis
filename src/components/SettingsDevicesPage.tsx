@@ -353,7 +353,7 @@ export function MyPcRows({ machines, account, accountPcs, accountReachable, onAc
       {children}
       {(others.length > 0 || (account !== null && fromAccount.length > 0)) && <ul className="devices-list my-pcs">
         {others.map((machine) => <ManagedPcRow key={machine.id} machine={machine} machines={machines} tail={tails.get(`machine:${machine.id}`)} outside={outside(machine)} watching={watching} onSetup={onSetup} onRemove={() => setRemoving({ machine, name: tailedName(machine.name, tails.get(`machine:${machine.id}`)) })} />)}
-        {account !== null && <AccountPcRows pcs={fromAccount} onChanged={onAccountChanged} tails={tails} />}
+        {account !== null && <AccountPcRows account={account} pcs={fromAccount} onChanged={onAccountChanged} tails={tails} />}
       </ul>}
       {removing !== null && <ConfirmDialog title={t("Remove PC {name}?", { name: removing.name })} body={t(pairedPc(removing.machine) ? "Removes this PC here. To end its access too, revoke it under Settings → PCs & devices on that PC." : "Removes this registration. Remote sessions keep running.")} confirmLabel={t("Remove PC")}
         onConfirm={async () => { await machineRequest(`/${encodeURIComponent(removing.machine.id)}`, "DELETE"); setRemoving(null); }} onClose={() => setRemoving(null)} />}

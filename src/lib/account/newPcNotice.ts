@@ -19,7 +19,7 @@ export function pcNoticeClosed(key: string): boolean {
   catch (error) { if (error instanceof DOMException) return false; throw error; }
 }
 
-export function closePcNotice(key: string): void {
-  try { localStorage.setItem(key, "1"); }
-  catch (error) { if (!(error instanceof DOMException)) throw error; }
+export function closePcNotice(key: string): boolean {
+  try { localStorage.setItem(key, "1"); return true; }
+  catch (error) { if (error instanceof DOMException) return false; throw error; }
 }

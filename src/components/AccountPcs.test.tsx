@@ -6,7 +6,7 @@ import { openPage, reactProps, type Page } from "../lib/page.fixture.ts";
 import type { MyPc } from "../lib/account/myPcs.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { AccountPcList, AccountSignIn, CheckPcsButton, accountPcStateText, listedPcStateText } from "./AccountPcs.tsx";
+import { AccountPcList, AccountPcRows, AccountSignIn, CheckPcsButton, accountPcStateText, listedPcStateText } from "./AccountPcs.tsx";
 
 const render = (node: ReturnType<typeof createElement>): string => {
   const saved = Object.getOwnPropertyDescriptor(navigator, "languages");
@@ -168,6 +168,78 @@ describe("AccountPcList", () => {
     expect(html).toContain('class="status-dot" data-state="ready" data-size="inline"');
     expect(html).toContain('class="status-dot" data-state="needs-you" data-size="inline"');
     expect(html).toContain('class="status-dot" data-state="offline" data-size="inline"');
+  });
+});
+
+describe("AccountPcRows older-PC acknowledgement", () => {
+  const ACCOUNT = "acct-test";
+  const DESK = "a".repeat(32);
+  const NOW = Date.parse("2026-11-11T00:00:00Z");
+  const admitted = "2026-11-01T00:00:00Z";
+  const older: MyPc = {
+    server_id: DESK, name: "Desk", state: "needs-approval", last_seen_at: "2026-11-10T23:59:00Z",
+    added_at: null, admitted_at: admitted, admitted_before_you: true, listed: true, joined: true, paired: false,
+    linked: false, join: { server_public_key: "key", relay: "wss://relay.example" }, accountOpen: true,
+  };
+  let page: Page;
+  let savedLocalStorage: PropertyDescriptor | undefined;
+  let savedEvent: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    page = openPage("https://pc.example/");
+    Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Ovis/0.5.15 Electron/39.2.2" });
+    savedLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    savedEvent = Object.getOwnPropertyDescriptor(globalThis, "Event");
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: page.window.localStorage });
+    Object.defineProperty(globalThis, "Event", { configurable: true, value: page.window.Event });
+  });
+  afterEach(async () => {
+    await page.close();
+    if (savedLocalStorage === undefined) Reflect.deleteProperty(globalThis, "localStorage");
+    else Object.defineProperty(globalThis, "localStorage", savedLocalStorage);
+    if (savedEvent === undefined) Reflect.deleteProperty(globalThis, "Event");
+    else Object.defineProperty(globalThis, "Event", savedEvent);
+  });
+
+  const mount = async (pc: MyPc, changed = () => {}) => {
+    await page.render(createElement(SettingsProvider, { children: createElement(AccountPcRows, { account: ACCOUNT, pcs: [pc], now: NOW, onChanged: changed }) }));
+    return page.container;
+  };
+
+  it("opens an eligible older PC only after an explicit press", async () => {
+    let changed = 0;
+    const root = await mount(older, () => { changed++; });
+    const open = page.one<HTMLButtonElement>("button");
+    expect(open.textContent).toBe("Open");
+    await act(async () => { open.click(); });
+    expect(root.querySelector("button")).toBeNull();
+    expect(changed).toBe(1);
+    expect(localStorage.getItem(`ovis:new-pc:${JSON.stringify([ACCOUNT, DESK, admitted])}`)).toBe("1");
+  });
+
+  it("requires the same trusted, confirmed, past-new-window route as the desktop opener", async () => {
+    for (const ineligible of [
+      { ...older, accountOpen: undefined },
+      { ...older, last_seen_at: null },
+      { ...older, join: undefined },
+      { ...older, new_until: "2026-11-12T00:00:00Z" },
+    ]) {
+      const root = await mount(ineligible);
+      expect(root.querySelector("button")).toBeNull();
+    }
+  });
+
+  it("keeps Open available and reports an error when acknowledgement cannot be saved", async () => {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null, setItem: () => { throw new DOMException("blocked"); } } });
+    const root = await mount(older);
+    await act(async () => { page.one<HTMLButtonElement>("button").click(); });
+    expect(page.one<HTMLButtonElement>("button").textContent).toBe("Open");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("Could not save it. Try again.");
+  });
+
+  it("does not offer the acknowledgement outside Desktop", async () => {
+    Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 Chrome/156.0" });
+    expect((await mount(older)).querySelector("button")).toBeNull();
   });
 });
 

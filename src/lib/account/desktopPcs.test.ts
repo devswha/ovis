@@ -11,6 +11,7 @@ import { SettingsProvider } from "../settings.ts";
 import { AWAY_KEEP_MS, OPEN_RETRY_MS, readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { AccountService } from "./service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "./signin.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "./myPcs.ts";
 import { ACCOUNT_SESSION_EVENT, memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
 
 const SERVICE = "https://account.example";
@@ -400,6 +401,7 @@ describe("an open retry over time (a clock of the test's own)", () => {
     times: (until: number) => Promise<void>;
     visibility: (hidden: boolean) => Promise<void>;
     directory: (targets: Target[]) => Promise<void>;
+    acknowledge: (targets: Target[]) => Promise<void>;
     results: () => { probes: string[]; opens: string[]; listed: string[] };
     setCheck: (answer: (pc: Target) => Finding) => void;
     setOpen: (ok: boolean) => void;
@@ -464,6 +466,10 @@ describe("an open retry over time (a clock of the test's own)", () => {
         },
         visibility: async (value) => { hidden = value; await act(async () => { doc.dispatchEvent(new page.window.Event("visibilitychange")); }); },
         directory: async (pcs) => { targets = pcs; await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_SESSION_EVENT)); }); },
+        acknowledge: async (pcs) => {
+          targets = pcs;
+          await act(async () => { page.window.dispatchEvent(new page.window.Event(ACCOUNT_PCS_CHANGED_EVENT)); });
+        },
         results: () => ({ probes: [...probes], opens: [...opens], listed: hook?.pcs.map((pc) => pc.name ?? "") ?? [] }),
         setCheck: (answer) => { checkResult = answer; },
         setOpen: (ok) => { willOpen = ok; },
@@ -483,6 +489,15 @@ describe("an open retry over time (a clock of the test's own)", () => {
       expect(results().listed).toEqual(["Moved Office"]);
       await times(130_000);
       expect(results().opens).toEqual([office.relay, moved.relay]);
+    });
+  });
+
+  it("reads the openable PCs again when Settings acknowledges an older account PC", async () => {
+    await scenario(async ({ acknowledge, directory, results }) => {
+      await directory([]);
+      expect(results().listed).toEqual([]);
+      await acknowledge([office]);
+      expect(results().listed).toEqual(["Office"]);
     });
   });
 
