@@ -885,11 +885,12 @@ it, and the identity reset is refused.
    Lost buffered frames after a relay eviction close the phone `1012` when its data socket
    attaches or the phone sends again.
    When its connection drops, the phone connects again after 0.25 seconds, as a direct connection
-   does, then twice as long after each failed attempt up to 30 seconds; from the 2-second wait on,
-   each wait is drawn between half and one and a half times that, so phones that one relay restart
-   dropped do not come back in step. A hidden page waits at least 1 second and connects at once when
-   it is shown again, and after an attempt the relay held for a PC that is away the phone asks again
-   after 1 second ([`src/lib/relay/transport.ts`](../src/lib/relay/transport.ts)).
+   does, then after a step twice as long after each failed attempt, up to 30 seconds; from the
+   2-second step on, each wait is drawn between half and one and a half times the step (so at most
+   45 seconds), so phones that one relay restart dropped do not come back in step. A retry armed
+   while the page is hidden waits at least 1 second, and showing the page connects at once. After an
+   attempt the relay held for a PC that is away, a page on screen asks again after 1 second; a hidden
+   one keeps its growing wait ([`src/lib/relay/transport.ts`](../src/lib/relay/transport.ts)).
 3. **Handshake.** The phone and the PC run the Noise NK handshake over those sockets, with the PC's
    public key from the QR code.
 4. **Admission.** Inside the encrypted channel they speak Ovis Mux v1. The phone sends `HELLO`; the

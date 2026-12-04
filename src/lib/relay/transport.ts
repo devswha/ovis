@@ -167,8 +167,8 @@ export const RECONNECT_PC_ANSWER_MS = 25_000;
  * (ws.ts backoffDelay), then twice as long after each failed attempt, up to 30 s. From the 2 s step on, each pause is
  * `step * (0.5 + random)`, so the phones one relay restart dropped together do not try again in lockstep. In its first
  * minute down that is about eight attempts, each one socket per relay raced, well under the relay's per-address limit
- * (relay/bun-limits.ts, 120 a minute). A hidden page waits 1 s at least: nobody is looking, and showing it reconnects at
- * once (wake).
+ * (relay/bun-limits.ts, 120 a minute). A retry armed while the page is hidden waits 1 s at least: nobody is looking, and
+ * showing it reconnects at once (wake).
  */
 export const RETRY_FIRST_MS = 250;
 const RETRY_HIDDEN_FIRST_MS = 1_000;
