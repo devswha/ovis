@@ -715,7 +715,15 @@ it("compresses a stream only for a viewer that offered zstd, keeps echo-sized ou
   const zstd = coreOutput(pane.client.frames);
   const app = zstdStream();
   const text = (frames: ReturnType<typeof coreOutput>) => frames.map((frame) => frame.data).join("");
-  expect(zstd.map((frame) => frame.zstd === undefined ? frame.data : (expect(frame.data).toBe(""), app(frame.zstd))).join("")).toBe(text(coreOutput(plain.frames)));
+  let offset = 0;
+  const decoded = zstd.map((frame) => {
+    const bytes = frame.flow!.offset - offset;
+    offset = frame.flow!.offset;
+    if (frame.zstd === undefined) return frame.data;
+    expect(frame.data).toBe("");
+    return app(frame.zstd, bytes);
+  });
+  expect(decoded.join("")).toBe(text(coreOutput(plain.frames)));
   expect(text(coreOutput(plain.frames))).toEndWith(`${seq}${"한글 출력 🚀 ".repeat(300)}x`);
   expect(zstd.filter((frame) => frame.zstd !== undefined).length).toBeGreaterThan(0);
   expect(zstd.at(-1)).toMatchObject({ data: "x" });

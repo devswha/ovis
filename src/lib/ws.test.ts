@@ -839,6 +839,42 @@ it("draws nothing of a zstd frame that will not decode and drops the connection,
   client.close();
 });
 
+it("drops a let-go pane's compressed output still in flight and keeps the connection and the other panes", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit"]));
+  client.attach("w1:old", 80, 24);
+  client.attach("w1:other", 80, 24);
+  const seen: string[] = [];
+  client.on((message) => { if (message.type === "pty-data") seen.push(`${message.pane_id} ${message.data}`); });
+  const first = "line\r\n".repeat(100);
+  socket.receive({ type: "pty-data", pane_id: "w1:old", data: "", zstd: zstdFrame(first), flow: { stream_id: "old", offset: 600 } });
+  client.detach("w1:old");
+  socket.receive({ type: "pty-data", pane_id: "w1:old", data: "", zstd: Buffer.from("the stream's next block").toString("base64"), flow: { stream_id: "old", offset: 1_200 } });
+  socket.receive({ type: "pty-data", pane_id: "w1:other", data: "", zstd: zstdFrame("other ".repeat(50)), flow: { stream_id: "other", offset: 300 } });
+  expect(socket.readyState).toBe(FakeSocket.OPEN);
+  expect(seen).toEqual([`w1:old ${first}`, `w1:other ${"other ".repeat(50)}`]);
+  client.close();
+});
+
+it("attaches again when a zstd frame decodes to fewer bytes than its offset moved by", () => {
+  const client = new HerdrSocket("ws://test/ws");
+  client.connect();
+  const socket = FakeSocket.last;
+  socket.open();
+  socket.receive(snapshot(["submit"]));
+  client.attach("w1:p1", 80, 24);
+  const seen: unknown[] = [];
+  client.on((message) => { if (message.type === "pty-data" || message.type === "pty-exit") seen.push(message); });
+  const whole = Buffer.from(zstdFrame("hello world\r\n".repeat(100)), "base64");
+  socket.receive({ type: "pty-data", pane_id: "w1:p1", data: "", zstd: whole.subarray(0, -1).toString("base64"), flow: { stream_id: "s1", offset: 1_300 } });
+  expect(seen).toEqual([]);
+  expect(socket.readyState).toBe(3);
+  client.close();
+});
+
 it("requires attachment readiness and never replays held input after a detach", () => {
   const client = new HerdrSocket("ws://test/ws");
   client.connect();

@@ -3,7 +3,7 @@ import { receiptResumeId } from "./receiptResume.ts";
 import { ACCOUNT_OPENS_ALL_CAPABILITY, type NoticeAnswer, type NoticeSeen } from "../../shared/account-devices-api.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../shared/terminal-flow.ts";
 import { promptSet } from "../../shared/secret-prompt.ts";
-import { TERMINAL_ZSTD, zstdStream } from "../../shared/terminal-zstd.ts";
+import { opensZstdStream, TERMINAL_ZSTD, zstdStream } from "../../shared/terminal-zstd.ts";
 import type { BrowserInput } from "../../shared/browser-input.ts";
 import { ConnectionTrace } from "./connectionTrace.ts";
 import { abandonNativeReads, getTransport, type Transport, type WebSocketLike } from "./transport.ts";
@@ -157,8 +157,11 @@ export class HerdrSocket {
   /** the `server-browser…` words of this connection's latest features frame (trusted or not) or snapshot: the PC's browser is the PC's, not one herdr's */
   private browserFeatures = new Set<ServerFeature>();
   private readonly outputSeen = new Set<string>();
-  /** per pane, the zstd stream of its output stream (`flow.stream_id`) on this connection */
-  private readonly zstdStreams = new Map<string, { stream: string; next: (base64: string) => string }>();
+  /**
+   * per pane, its output stream (`flow.stream_id`) on this connection: the offset it reached, its zstd decoder once
+   * compressed output began, and whether the page let the pane go (that stream's late output has nowhere to go)
+   */
+  private readonly zstdStreams = new Map<string, { stream: string; offset: number; next?: (base64: string, bytes: number) => string; retired?: true }>();
   private readonly inputReady = new Set<string>();
   private readonly leaseChanges = new Map<string, number>();
   private roleChanges = 0;
@@ -438,12 +441,12 @@ export class HerdrSocket {
       } catch {
         return;
       }
-      if (message.type === "pty-data" && message.zstd !== undefined) {
-        const { zstd, ...frame } = message;
-        const data = this.inflate(frame.pane_id, frame.flow?.stream_id ?? "", zstd);
+      if (message.type === "pty-data") {
+        const output = this.inflate(message);
+        if (output === "retired") return;
         // output that will not decode leaves the terminal unknowable: attach again for a fresh replay
-        if (data === null) { socket.close(); return; }
-        message = { ...frame, data };
+        if (output === "broken") { socket.close(); return; }
+        message = output;
       }
       if (message.type === "pong") {
         for (const [paneId, stale] of this.superseded) if (stale.fence !== null && message.id >= stale.fence) this.superseded.delete(paneId);
@@ -993,17 +996,30 @@ export class HerdrSocket {
     };
   }
 
-  private inflate(paneId: string, streamId: string, base64: string): string | null {
-    let stream = this.zstdStreams.get(paneId);
-    if (stream?.stream !== streamId) {
-      stream = { stream: streamId, next: zstdStream() };
-      this.zstdStreams.set(paneId, stream);
+  /**
+   * A stream's frames all come on this connection, in order, from offset 0: each compressed one must decode to exactly
+   * the bytes its offset moved by. A stream the page detached may still have frames in flight; compressed ones of those
+   * are dropped, as their decoder went with the pane.
+   */
+  private inflate(message: Extract<ServerMessage, { type: "pty-data" }>): Extract<ServerMessage, { type: "pty-data" }> | "retired" | "broken" {
+    const { zstd, ...frame } = message;
+    if (!frame.flow) return zstd === undefined ? message : "broken";
+    let stream = this.zstdStreams.get(frame.pane_id);
+    if (stream?.stream !== frame.flow.stream_id) {
+      stream = { stream: frame.flow.stream_id, offset: 0 };
+      this.zstdStreams.set(frame.pane_id, stream);
     }
+    const from = stream.offset;
+    stream.offset = frame.flow.offset;
+    if (zstd === undefined) return message;
+    if (stream.retired) return "retired";
+    if (!stream.next && opensZstdStream(zstd)) stream.next = zstdStream();
     try {
-      return stream.next(base64);
+      if (!stream.next) throw new Error("compressed output before its stream began");
+      return { ...frame, data: stream.next(zstd, frame.flow.offset - from) };
     } catch {
-      this.zstdStreams.delete(paneId);
-      return null;
+      this.zstdStreams.delete(frame.pane_id);
+      return "broken";
     }
   }
 
@@ -1016,7 +1032,8 @@ export class HerdrSocket {
     this.inputReady.delete(paneId);
     this.changeLease(paneId);
     this.attached.delete(paneId);
-    this.zstdStreams.delete(paneId);
+    const stream = this.zstdStreams.get(paneId);
+    if (stream) { delete stream.next; stream.retired = true; }
     this.send({ type: "detach", pane_id: paneId });
   }
 
