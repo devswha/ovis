@@ -87,8 +87,15 @@ export class Finishes {
     }
     return { ...snapshot, finish_epoch, panes: snapshot.panes.map((pane) => ({
       ...pane, finish_id: this.observe(pane.pane_id, pane.agent_status),
+      ...((pane.agent_status === "idle" && completions.failed(pane.pane_id)) || this.failedToo?.(pane) ? { turn_failed: true as const } : {}),
     })) };
   }
+
+  /**
+   * A failure the status hub was told of before the completion tracker records it (a hook's or an app-server's word):
+   * such a pane says `turn_failed` too. Read by a client only while the pane it gets is at rest (HerdrPane.turn_failed).
+   */
+  failedToo?: (pane: HerdrPane) => boolean;
 
   resync(completions: CompletionTracker, panes: readonly HerdrPane[], newer: ReadonlySet<string>): void {
     completions.resync(panes, newer);

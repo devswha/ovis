@@ -415,8 +415,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const codexAlertTurn = new Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean }>();
   const displayStatus = (paneId: string, status: AgentStatus): AgentStatus =>
     status !== "blocked" && toldFailures.has(paneId) ? "idle" : status;
+  // a snapshot's panes say a failed rest where its finishes are numbered (Finishes.snapshot), the overlay's with the tracker's
+  finishes.failedToo = (pane) => pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent;
+  // the status a client draws stays idle for a failed turn; this says why, for the ones that draw it (HerdrPane.turn_failed)
+  const failedRest = (paneId: string, shown: AgentStatus): { turn_failed?: true } =>
+    shown === "idle" && (completions.failed(paneId) || toldFailures.has(paneId)) ? { turn_failed: true } : {};
   function broadcastDisplayStatus(paneId: string, status: AgentStatus): void {
-    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)),
+    const shown = cards.status(paneId, displayStatus(paneId, status));
+    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: shown, ...failedRest(paneId, shown),
       ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   }
   function tellFailure(paneId: string, agent: "claude" | "codex"): void {
@@ -729,7 +735,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     }));
   }
   const paneStatus = (paneId: string, status: AgentStatus, about: { background_tasks?: number; plan?: PlanSummary | null; context?: PaneContext | null; core_status_time?: CoreStatusTime } = {}): ServerMessage =>
-    ({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
+    ({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)), ...failedRest(paneId, cards.status(paneId, displayStatus(paneId, status))), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   const machines = options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, relaySocket: options.relayPcSocket, relayDirectSocket: options.relayPcDirectSocket, serverId: options.serverId, tailnet: options.tailnetPcs, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) });
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));

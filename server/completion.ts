@@ -77,6 +77,11 @@ export class CompletionTracker {
     return reported;
   }
 
+  /** Whether the pane rests on a turn that ended in a failure: until it works, asks, answers or goes. */
+  failed(paneId: string): boolean {
+    return this.failedRest.has(paneId);
+  }
+
   seen(paneId: string): boolean {
     const changed = this.finished.delete(paneId);
     const current = this.reported.get(paneId);
