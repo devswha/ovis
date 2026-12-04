@@ -231,7 +231,8 @@ describe("the tailnet node list", () => {
     const nodes = new TailnetNodes(dir, null, () => at);
     at += 50;
     nodes.block([{ id: "nPhone1CNTRL" }, { id: "nTablet2CNTRL" }]);
-    at += 5 * 60_000;
+    // the owner blocks the tablet himself half a minute later: that block stays
+    at += 30_000;
     nodes.block([{ id: "nTablet2CNTRL" }]);
     nodes.liftBlockDenials([{ id: "nPhone1CNTRL", at: removedAt }, { id: "nTablet2CNTRL", at: removedAt }]);
     expect([nodes.isBlocked("nPhone1CNTRL"), nodes.isBlocked("nTablet2CNTRL")]).toEqual([false, true]);

@@ -74,8 +74,8 @@ const readNodes = (path: string): StoredTailnetNode[] | null => readPrivateList(
 const readDenials = (path: string): { id: string; at: string }[] | null => readPrivateList(path, "denials", isDenial);
 
 const time = (at: string | null) => at === null ? -Infinity : Date.parse(at);
-/** How far after a block's removal its node block was stamped: the two writes of one apply turn. */
-const BLOCK_STAMP_MS = 60_000;
+/** How far after a block's removal its node block was stamped: the two writes of one apply turn, milliseconds apart. */
+const BLOCK_STAMP_MS = 5_000;
 
 /** One node from two copies: the later block or Allow stands, and the later sighting names it. */
 function mergeNode(a: StoredTailnetNode, b: StoredTailnetNode): StoredTailnetNode {
@@ -175,7 +175,7 @@ export class TailnetNodes {
 
   /**
    * The nodes blocks ("Not me") kept out, taken back at start: a block keeps nobody out any more. Only a node whose block
-   * a block wrote (stamped within a minute of it) comes back; one blocked again later, or allowed since, is left as it is.
+   * a block wrote (stamped within seconds of it) comes back; one blocked again later, or allowed since, is left as it is.
    */
   liftBlockDenials(denials: readonly { readonly id: string; readonly at: string }[]): void {
     if (this.failure !== null || denials.length === 0) return;
