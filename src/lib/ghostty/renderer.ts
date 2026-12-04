@@ -165,10 +165,15 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
   const rebuildRows = (): void => {
     text.textContent = "";
     rowEls = [];
+    // the cache holds exactly one entry per row, the HTML that row shows: recycleScrolledRows splices it beside the rows,
+    // and a shorter cache (after the grid grew) clamped a moved row to the wrong index, leaving a row blank
+    rowHtml.length = rowCount;
     for (let y = 0; y < rowCount; y++) {
       const row = document.createElement("div");
       row.className = "ghostty-row";
-      row.innerHTML = rowHtml[y] ?? "";
+      const html = rowHtml[y] ?? "";
+      rowHtml[y] = html;
+      row.innerHTML = html;
       text.append(row);
       rowEls.push(row);
     }
@@ -387,7 +392,7 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
    * so unchanged scrolled rows keep their DOM subtrees with zero `innerHTML` reparsing or layout rebuild.
    */
   const recycleScrolledRows = (dirty: number[], nextHtml: (string | undefined)[]): boolean => {
-    if (typeof text.insertBefore !== "function" || dirty.length < 3 || rowEls.length !== rowCount || rowCount < 3) return false;
+    if (typeof text.insertBefore !== "function" || dirty.length < 3 || rowEls.length !== rowCount || rowHtml.length !== rowCount || rowCount < 3) return false;
     // Only rotate a single contiguous dirty range [top..bottom] (covers full-screen scroll and DECSTBM scroll regions).
     let top = rowCount, bottom = -1;
     for (let i = 0; i < dirty.length; i++) {
@@ -543,7 +548,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
       asked.clear();
       applyStyle();
       if (cellW > 0) measureLetterSpacing();
-      rowHtml = [];
+      // every row is painted again, and the cache keeps one entry per row
+      rowHtml = new Array<string>(rowCount);
       redrawRows();
       paintEdge();
     },
