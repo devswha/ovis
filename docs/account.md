@@ -1950,12 +1950,14 @@ registration for the same key does not ring again. Every ring is the same payloa
 `{ "pane_id": null, "title": "Ovis", "body": "Your Ovis account has news", "tag": "ovis-account" }`,
 with nothing about which device or PC.
 
-**A new device signed in** appears on the account's other desktop devices (the desktop app and a
-browser wider than a phone), even before the new device opens a PC. The phone apps and a
-phone-size touch screen do not show it: a one-tap **Not me** there was too easy to press by
-accident. They still list the new device under My devices in Settings, which removes it as
-before, and a PC's own prompt for that registration stays hidden there as it does under an open
-card. The card shows its name and OS, approximate network location, registration time and
+**A new device signed in** appears on the account's other desktop devices (the desktop app, at
+any window size, and a browser that is not a phone-size touch screen), even before the new device
+opens a PC. The iOS and Android apps (phone and tablet) and a phone-size touch screen show neither it nor a PC's own prompt for
+an account sign-in (a list admission), whether or not the account's read answered: a one-tap
+**Not me** there was too easy to press by accident. They still list the new device under My
+devices in Settings, where those apps and app.ovis.sh remove it; a browser at a PC's own
+address lists it without Remove, as before, so there it is blocked from a desktop or with Sign out
+every device. The card shows its name and OS, approximate network location, registration time and
 sign-in method. **That was me** closes the card here and sends **It's me** to each connected PC
 with an open list admission for this account and key. Each PC decides its own notice; a PC that
 did not accept the answer still offers its own controls. A seen notice alone is not a decision.

@@ -17,7 +17,7 @@ import { itsMeAnswer } from "../lib/relay/joinHold.ts";
 import { useDeviceNotices, type NoticeSocket } from "../lib/useDeviceNotices.ts";
 import { BlockOutcomes, NotMeButton } from "./BlockOutcomes.tsx";
 import { DeviceNotices } from "./DevicePairedNotice.tsx";
-import { signinNoticeClosed, type DeviceSigninFeed } from "./DeviceSigninNotice.tsx";
+import { signinNoticeClosed, useSigninNoticesShown, type DeviceSigninFeed } from "./DeviceSigninNotice.tsx";
 import { ItsMeButton } from "./JoinWait.tsx";
 
 const ANSWER_TIMEOUT_MS = 5000;
@@ -272,6 +272,7 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
   });
   const sending = useRef<AnswerLocks>(new Map());
   const refusedItsMe = useRef(new Map<string, AccountSession>());
+  const signinsShown = useSigninNoticesShown();
   const onClose = useCallback((pcId: string, noticeId: string) => {
     const key = noticeKey(pcId, noticeId);
     refusedItsMe.current.delete(key);
@@ -449,6 +450,8 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
   for (const [id, notice] of notices) {
     // The account now asks about registrations. Keep local pairings and method changes on their own paths.
     if (covered(notice) && !results.has(noticeKey(pc.id, id))) notices.delete(id);
+    // a phone tells of no account sign-in, the feed read or not (useSigninNoticesShown)
+    if (!signinsShown && notice.kind === "admit" && notice.how === "list" && !results.has(noticeKey(pc.id, id))) notices.delete(id);
     if (hidden.has(noticeKey(pc.id, id)) || (ownSpki !== undefined && notice.key === ownSpki)) notices.delete(id);
   }
   const renderOutcomes = (id: string, result: BlockResult, dismissed = false) => {

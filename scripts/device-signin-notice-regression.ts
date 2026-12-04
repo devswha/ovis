@@ -116,7 +116,8 @@ try {
           }
 
           // the read has answered and My devices has drawn from the same account: a card would be up by now
-          await signinsRead.promise;
+          await Promise.race([signinsRead.promise, new Promise((_, reject) =>
+            AbortSignal.timeout(20_000).addEventListener("abort", () => reject(new Error(`the device sign-ins read never came (${where})`))))]);
           await shot(page, name("1-no-card"));
           await page.keyboard.press("ControlOrMeta+Shift+Comma");
           await page.locator(".settings-dialog").waitFor();

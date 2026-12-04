@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 async function withDeviceNotices(
-  options: { readonly signInFeed?: boolean | ((key: string) => Response | Promise<Response>); readonly blockOffline?: () => boolean; readonly no?: number | null; readonly laptopId?: string; readonly remoteNotice?: boolean; readonly deskFeatures?: Parameters<DeviceNoticeWire["snapshot"]>[0]; readonly admission?: Partial<DeviceNotice>; readonly decline?: () => Promise<Response>; readonly role?: () => DeviceRole; readonly ownJoins?: () => Response | Promise<Response>; readonly device?: "desktop" | "phone" | "native app" },
+  options: { readonly signInFeed?: boolean | ((key: string) => Response | Promise<Response>); readonly blockOffline?: () => boolean; readonly no?: number | null; readonly laptopId?: string; readonly remoteNotice?: boolean; readonly deskFeatures?: Parameters<DeviceNoticeWire["snapshot"]>[0]; readonly admission?: Partial<DeviceNotice>; readonly decline?: () => Promise<Response>; readonly role?: () => DeviceRole; readonly ownJoins?: () => Response | Promise<Response>; readonly device?: "desktop" | "phone" | "native app" | "small touch desktop app" },
   check: (fixture: { readonly page: Page; readonly laptop: DeviceNoticeWire; readonly desk: DeviceNoticeWire;
     readonly admission: DeviceNotice; readonly registeredKey: string; readonly blockPosted: Promise<void>;
     readonly delivered: readonly BlockRecord[]; readonly servicePosts: readonly { readonly body: unknown; readonly status: number }[] }) => void | Promise<void>,
@@ -55,7 +55,7 @@ async function withDeviceNotices(
   const location = new URL("http://localhost:4880/");
   const page = openPage(location.href);
   // a phone answers the touch-screen queries; the native app is told by its Capacitor bridge, at any size
-  const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: options.device === "phone" && query.includes("(pointer: coarse)") });
+  const matchMedia = (query: string) => Object.assign(new EventTarget(), { matches: (options.device === "phone" || options.device === "small touch desktop app") && query.includes("(pointer: coarse)") });
   const wires = new Map<string, DeviceNoticeWire>();
   const delivered: BlockRecord[] = [];
   const blockPosted = Promise.withResolvers<void>();
@@ -78,7 +78,7 @@ async function withDeviceNotices(
   Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "visible" });
   Object.defineProperty(page.window.document, "hasFocus", { configurable: true, value: () => true });
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en-US"] });
-  Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: "Test" });
+  Object.defineProperty(page.window.navigator, "userAgent", { configurable: true, value: options.device === "small touch desktop app" ? "Test Electron/40.0.0" : "Test" });
   Object.defineProperty(page.window.navigator, "platform", { configurable: true, value: "Linux" });
   Object.defineProperty(page.window.navigator, "onLine", { configurable: true, value: true });
   install("localStorage", page.window.localStorage);
@@ -313,12 +313,21 @@ it("offers no sign-in card for a key another device already blocked", async () =
   });
 });
 
-it.each([["desktop", true], ["phone", false], ["native app", false]] as const)("a %s shows the sign-in card: %p (a one-tap Not me is too easy to press on a phone)", async (device, shown) => {
+it.each([["desktop", true], ["small touch desktop app", true], ["phone", false], ["native app", false]] as const)("a %s shows the sign-in card: %p (a one-tap Not me is too easy to press on a phone)", async (device, shown) => {
   await withDeviceNotices({ no: 3, signInFeed: true, device }, ({ page }) => {
     expect(page.container.querySelector("[data-device-signin]") !== null).toBe(shown);
     // the PCs' own prompts for the registration stay covered by the account's card either way
     expect(page.container.querySelector('[data-testid="device-notice"]')).toBeNull();
     expect([...page.container.querySelectorAll("button")].some(node => node.textContent === "Not me")).toBe(shown);
+  });
+});
+
+it.each([
+  ["desktop", {}, true], ["phone", {}, false], ["native app", {}, false], ["phone", { how: "code" }, true],
+] as const)("without the account's feed a %s shows a PC's prompt for %o: %p", async (device, admission, shown) => {
+  await withDeviceNotices({ no: 3, device, admission }, ({ page }) => {
+    expect(page.container.querySelector("[data-device-signin]")).toBeNull();
+    expect(page.container.querySelector('[data-testid="device-notice"]') !== null).toBe(shown);
   });
 });
 
