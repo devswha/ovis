@@ -6,9 +6,10 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { SessionHistoryAgent, SessionSnapshot } from "../shared/protocol.ts";
 import { HEAD_BYTES, HERMES_CANDIDATES, listSessions, MAX_ENTRIES, MAX_ROWS, MAX_STATS, MAX_WALK, SESSION_HISTORY_AGENTS, TAIL_BYTES } from "./session-history.ts";
-import { handleSessionHistoryRequest, handleSessionResumeRequest, type PaneProcesses, RESUME_BUDGET_S, workspaceFolder } from "./session-history-routes.ts";
+import { handleSessionContinueRequest, handleSessionHistoryRequest, handleSessionResumeRequest, type PaneProcesses, RESUME_BUDGET_S, workspaceFolder } from "./session-history-routes.ts";
 import { claudeProjectDir, claudeStoreOf, darwinProcess, forgetClaudeSessions } from "./claude-store.ts";
-import { slowMachinePath } from "./machine-api.ts";
+import { DISPATCH_MUTATIONS } from "./dispatch-routes.ts";
+import { MACHINE_PROXY_PATH, slowMachinePath } from "./machine-api.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 import { codexRolloutPath } from "./codex.ts";
 import rolloutHeaders from "./fixtures/codex-rollout-headers.json";
@@ -1887,5 +1888,135 @@ describe("GET /api/sessions/history", () => {
     expect(await codes("workspace_id=w1&agent=bash")).toEqual([400, "invalid_agent"]);
     expect(await codes("agent=codex")).toEqual([400, "missing_workspace_id"]);
     expect(await codes("workspace_id=w9&agent=codex")).toEqual([404, "workspace_not_found"]);
+  });
+});
+
+describe("POST /api/sessions/continue", () => {
+  const worktrees: string[] = [];
+  afterEach(() => {
+    for (const dir of worktrees.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const makeSnapshot = (cwd: string) => ({
+    workspaces: [{ workspace_id: "w1", worktree: null }],
+    tabs: [{ tab_id: "t1", workspace_id: "w1", number: 1 }],
+    panes: [
+      { pane_id: "p1", tab_id: "t1", workspace_id: "w1", cwd, agent: "claude" },
+      { pane_id: "p-opencode", tab_id: "t1", workspace_id: "w1", cwd, agent: "opencode", agent_session: { agent: "opencode", kind: "id", source: "opencode", value: "ses_abc12345" } },
+      { pane_id: "p-omp", tab_id: "t1", workspace_id: "w1", cwd, agent: "omp" },
+    ],
+  } as unknown as import("../shared/protocol.ts").SessionSnapshot);
+
+  const post = (body: unknown, options: Parameters<typeof handleSessionContinueRequest>[1]) =>
+    handleSessionContinueRequest(
+      new Request("http://localhost/api/sessions/continue", { method: "POST", body: JSON.stringify(body) }),
+      options,
+    );
+
+  it("is registered in DISPATCH_MUTATIONS, MACHINE_PROXY_PATH, and slowMachinePath", () => {
+    expect(DISPATCH_MUTATIONS.POST).toContain("/api/sessions/continue");
+    expect(MACHINE_PROXY_PATH.test("sessions/continue")).toBe(true);
+    expect(slowMachinePath("sessions/continue")).toBe(true);
+  });
+
+  it("continues a pane session by resolving its native transcript id and creating a tab", async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-route-")));
+    worktrees.push(cwd);
+    const createdTabs: { workspaceId: string; cwd?: string }[] = [];
+    const launches: { paneId: string; options: import("./agent-launch.ts").ContinueLaunchOptions }[] = [];
+    const response = await post(
+      { workspace_id: "w1", pane_id: "p1", target: "agy" },
+      {
+        readOnly: false,
+        continuesExecutable: async () => "/home/jimmy/.local/bin/continues",
+        snapshot: async () => makeSnapshot(cwd),
+        paneTranscript: async () => ({ source: "claude-transcript", path: join(cwd, "11111111-1111-1111-1111-111111111111.jsonl") }),
+        tabs: {
+          create: async (args) => { createdTabs.push(args); return { tab: { tab_id: "t-cont", workspace_id: "w1" }, root_pane: { pane_id: "p-cont" } } as unknown as Awaited<ReturnType<typeof import("./herdr/client.ts").tabCreate>>; },
+          start: async () => ({ agent_started: true as const }),
+          close: async () => {},
+        },
+        continueLaunch: async (paneId, options) => { launches.push({ paneId, options }); return { agent_started: true }; },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ action: "created", workspace_id: "w1", pane_id: "p-cont", agent_started: true });
+    expect(createdTabs).toEqual([expect.objectContaining({ workspaceId: "w1", cwd })]);
+    expect(launches).toEqual([{
+      paneId: "p-cont",
+      options: expect.objectContaining({
+        continuesExecutable: "/home/jimmy/.local/bin/continues",
+        sessionId: "11111111-1111-1111-1111-111111111111",
+        targetKind: "agy",
+        continuesTarget: "antigravity",
+        cwd,
+      }),
+    }]);
+  });
+
+  it("continues an explicit Session History row and maps dsh-tui -> dsh", async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-row-")));
+    worktrees.push(cwd);
+    const launches: import("./agent-launch.ts").ContinueLaunchOptions[] = [];
+    const response = await post(
+      { workspace_id: "w1", target: "dsh-tui", session: { agent: "qwen", id: "qwen-sess-42", cwd } },
+      {
+        readOnly: false,
+        continuesExecutable: async () => "/usr/local/bin/continues",
+        snapshot: async () => makeSnapshot(cwd),
+        tabs: {
+          create: async () => ({ tab: { tab_id: "t-cont", workspace_id: "w1" }, root_pane: { pane_id: "p-cont" } }) as unknown as Awaited<ReturnType<typeof import("./herdr/client.ts").tabCreate>>,
+          start: async () => ({ agent_started: true as const }),
+          close: async () => {},
+        },
+        continueLaunch: async (_paneId, options) => { launches.push(options); return { agent_started: true }; },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(launches[0]?.continuesTarget).toBe("dsh");
+    expect(launches[0]?.targetKind).toBe("dsh-tui");
+    expect(launches[0]?.sessionId).toBe("qwen-sess-42");
+  });
+
+  it("refuses read-only devices, missing continues, same agent, stale source, unsupported targets, and cleans up timed out tabs", async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-err-")));
+    worktrees.push(cwd);
+    const base = {
+      readOnly: false,
+      continuesExecutable: async () => "/usr/local/bin/continues",
+      snapshot: async () => makeSnapshot(cwd),
+      paneTranscript: async () => { throw new (await import("./conversation-shared.ts")).ConversationUnavailable("no_session_path"); },
+    };
+    const codeOf = async (res: Response) => [res.status, ((await res.json()) as { error: { code: string } }).error.code];
+
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p1", target: "codex" }, { ...base, readOnly: true }))).toEqual([403, "read_only"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p1", target: "codex" }, { ...base, continuesExecutable: async () => null }))).toEqual([409, "continues_unavailable"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p1", target: "omp" }, base))).toEqual([400, "invalid_target"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p1", target: "claude" }, base))).toEqual([400, "same_agent"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p-omp", target: "codex" }, base))).toEqual([400, "unsupported_source"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p-missing", target: "codex" }, base))).toEqual([409, "stale_source"]);
+    expect(await codeOf(await post({ workspace_id: "w1", pane_id: "p1", target: "codex" }, base))).toEqual([409, "no_session_id"]);
+
+    const closed: string[] = [];
+    const deadline = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const timed = await post(
+      { workspace_id: "w1", pane_id: "p-opencode", target: "codex" },
+      {
+        ...base,
+        deadline: deadline.promise,
+        tabs: {
+          create: async () => ({ tab: { tab_id: "t-slow", workspace_id: "w1" }, root_pane: { pane_id: "p-slow" } }) as unknown as Awaited<ReturnType<typeof import("./herdr/client.ts").tabCreate>>,
+          start: async () => ({ agent_started: true as const }),
+          close: async (tabId) => { closed.push(tabId); },
+        },
+        continueLaunch: async () => { deadline.resolve(); await release.promise; return { agent_started: true }; },
+      },
+    );
+    expect(await codeOf(timed)).toEqual([504, "continue_timed_out"]);
+    release.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closed).toEqual(["t-slow"]);
   });
 });

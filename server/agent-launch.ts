@@ -3,9 +3,10 @@ import { join, resolve } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { freeAgentName } from "./agent-name.ts";
 import { launchedAgents, STARTUP_MS } from "./launched-agents.ts";
-import { isShellAgentKind, shellAgentExecutable, startShellAgent, type ShellAgentLocator } from "./shell-agent.ts";
+import { isShellAgentKind, paneShell, plainPosixShell, shellAgentExecutable, shellCommandLine, startShellAgent, type ShellAgentLocator } from "./shell-agent.ts";
 import { cmdLauncher } from "./approvals/cmd.ts";
-import { agentStart, HerdrError, paneGet, sessionSnapshot } from "./herdr/client.ts";
+import { agentStart, HerdrError, paneGet, paneProcessInfo, paneSendKeys, paneSendText, sessionSnapshot } from "./herdr/client.ts";
+import { psQuote } from "./powershell.ts";
 import { requestFault } from "./http.ts";
 import { agentStartArgs } from "./claude-settings-file.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
@@ -583,5 +584,150 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
     };
   } finally {
     resumeLock?.[Symbol.dispose]();
+  }
+}
+
+type ContinueProcessInfo = { shell_pid?: number | null; foreground_process_group_id?: number | null; foreground_processes?: readonly { pid?: number | null; argv?: readonly unknown[] | null }[] };
+
+export interface ContinueLaunchOptions {
+  continuesExecutable: string;
+  sessionId: string;
+  targetKind: string;
+  continuesTarget: string;
+  cwd?: string | null;
+  platform?: string;
+  settingsDir?: string;
+  paneProcesses?: (paneId: string) => Promise<ContinueProcessInfo | undefined>;
+  sendText?: (paneId: string, text: string) => Promise<unknown>;
+  sendKeys?: (paneId: string, keys: string[]) => Promise<unknown>;
+  shellTimeoutMs?: number;
+  startTimeoutMs?: number;
+}
+
+const isContinuesArgv = (argv: readonly unknown[]): boolean => {
+  const words = argv.map((word) => String(word));
+  return words.some((word) => /(?:^|[\\/])continues(?:\.(?:js|cmd|bat|exe))?$/i.test(word))
+    || ((/(?:^|\/)env$/.test(words[0] ?? "")) && words.includes("resume") && words.includes("--no-tui"));
+};
+
+const isIdleShell = (info: ContinueProcessInfo | null | undefined, platform: string): boolean => {
+  const shellPid = info?.shell_pid;
+  const processes = info?.foreground_processes ?? [];
+  if (shellPid == null || processes.length !== 1) return false;
+  const [front] = processes;
+  if (front?.pid !== shellPid) return false;
+  if (platform === "win32") return true;
+  if (info?.foreground_process_group_id != null && info.foreground_process_group_id !== shellPid) return false;
+  return plainPosixShell((front.argv ?? []).map(String));
+};
+
+/**
+ * Computes Ovis's own launch flags/env for `targetKind` (approvals hook, harness tool door, built-in
+ * browser MCP) and hands off an existing session via `continues resume <id> --in <target> --no-tui`
+ * inside a fresh tab's idle shell.
+ */
+export async function continueAgentLaunch(
+  paneId: string,
+  options: ContinueLaunchOptions,
+): Promise<{ agent_started: true } | { agent_started: false; error: { code: string; message: string } }> {
+  let tool: ReturnType<typeof launchHarnessTool> = null;
+  let usedApprovals = false;
+  const browserLaunch: { grant?: BrowserGrant } = {};
+  try {
+    if (hcMachine() !== null) {
+      return { agent_started: false, error: { code: "other_machine", message: "Continue in starts only on the PC that runs Ovis" } };
+    }
+    const kind = options.targetKind;
+    const platform = options.platform ?? process.platform;
+    let args: string[] | undefined;
+    if (approvals !== null && approvals.hub.handles(kind)) {
+      const probe = await approvals.probe(kind);
+      const cmdPath = capabilities().launcher && platform !== "win32" ? probe?.executable : null;
+      const claudeCwd = kind === "claude" ? (options.cwd ?? await paneGet(paneId).then((pane) => pane.cwd ?? null, () => null)) : null;
+      args = approvals.hub.launchArgs(kind, paneId, undefined, kind !== "cmd" || cmdPath ? probe?.version ?? null : null, claudeCwd);
+      usedApprovals = true;
+    }
+    await markLocalAgentLaunch(paneId, platform);
+    await waitForBrowserDoor(kind, paneId);
+    const issue = () => {
+      const grant = builtInBrowserFor(kind, paneId);
+      if (grant !== null) {
+        browserLaunch.grant = grant;
+        holdBuiltInBrowserLaunch(grant.key);
+      }
+      return grant;
+    };
+    tool = kind === "dsh-tui" ? null : launchHarnessTool(paneId, kind, { args, platform, browsers: browserTools?.read(), builtIn: issue });
+    const builtIn = tool === null && isShellAgentKind(kind) && kind !== "dsh-tui" ? issue() : null;
+    const browserExtArgs = tool === null && builtIn && browserTools ? browserExtension(kind, join(browserTools.dir, `${kind}-${BUILT_IN_BROWSER_TOOL}-${builtIn.key}.js`), builtIn, platform) : null;
+    const launchArgs = tool?.args ?? (isShellAgentKind(kind)
+      ? (browserExtArgs !== null ? [...browserExtArgs, ...(args ?? [])] : args)
+      : configureBrowserTool(kind, args, { platform, issue }));
+    const extraArgs = launchArgs === undefined ? [] : agentStartArgs(kind, launchArgs, { platform, dir: options.settingsDir });
+    const env: Record<string, string> = {
+      CONTINUES_OVIS: "1",
+      ...(tool ? { OVIS_AGENT_SOCKET: tool.socket, OVIS_AGENT_TOKEN_FILE: tool.tokenFile } : {}),
+      ...(browserLaunch.grant && platform !== "win32"
+        ? { [BROWSER_CDP_ENV.url]: browserLaunch.grant.url, [BROWSER_CDP_ENV.tokenFile]: browserLaunch.grant.tokenFile }
+        : {}),
+    };
+    const readProcesses = options.paneProcesses ?? ((id: string) => paneProcessInfo(id));
+    const sendText = options.sendText ?? ((id: string, text: string) => paneSendText(id, text));
+    const sendKeys = options.sendKeys ?? ((id: string, keys: string[]) => paneSendKeys(id, keys));
+    const shellDeadline = Date.now() + (options.shellTimeoutMs ?? 10_000);
+    let shellInfo: ContinueProcessInfo | undefined;
+    for (;;) {
+      shellInfo = await readProcesses(paneId).catch(() => undefined);
+      if (isIdleShell(shellInfo, platform)) break;
+      if (Date.now() >= shellDeadline) {
+        throw new HerdrError("agent_pane_busy", `pane ${paneId} has no idle shell in front`);
+      }
+      await Bun.sleep(100);
+    }
+    const continuesArgs = [
+      "resume", options.sessionId, "--in", options.continuesTarget, "--no-tui",
+      ...(extraArgs.length > 0 ? ["--", ...extraArgs] : []),
+    ];
+    if (platform !== "win32") {
+      const envPairs = Object.entries(env).map(([name, value]) => `${name}=${value}`);
+      const command = shellCommandLine("posix", "/usr/bin/env", [...envPairs, options.continuesExecutable, ...continuesArgs]);
+      await sendText(paneId, `${command}\r`);
+      const startDeadline = Date.now() + (options.startTimeoutMs ?? 30_000);
+      let seenActivity = false;
+      while (Date.now() < startDeadline) {
+        const info = await readProcesses(paneId).catch(() => undefined);
+        const processes = info?.foreground_processes ?? [];
+        const idle = isIdleShell(info, platform);
+        const runningContinues = processes.some((entry) => isContinuesArgv(entry.argv ?? []));
+        if (!idle && processes.length > 0) {
+          seenActivity = true;
+          if (!runningContinues) break;
+        } else if (seenActivity && idle) {
+          throw new Error("continues exited before starting the target agent");
+        }
+        await Bun.sleep(150);
+      }
+      if (!seenActivity) throw new Error("continues did not start in the pane");
+    } else {
+      const shell = paneShell(String(shellInfo?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe"));
+      const command = shell === "cmd"
+        ? `${Object.entries(env).map(([name, value]) => `set "${name}=${value}"`).join(" && ")} && ${shellCommandLine("cmd", options.continuesExecutable, continuesArgs)}`
+        : `${Object.entries(env).map(([name, value]) => `$env:${name}=${psQuote(value)}`).join("; ")}; ${shellCommandLine("powershell", options.continuesExecutable, continuesArgs)}`;
+      await sendText(paneId, command);
+      await sendKeys(paneId, ["Enter"]);
+    }
+    await tool?.confirmed();
+    forgetLocalRun(paneId, tool?.id);
+    launchedAgents.launched(paneId, kind);
+    if (browserLaunch.grant) releaseBuiltInBrowserLaunch(browserLaunch.grant.key);
+    return { agent_started: true };
+  } catch (error) {
+    browserLaunch.grant?.revoke();
+    tool?.cancel();
+    if (usedApprovals) approvals?.hub.forget(paneId);
+    return {
+      agent_started: false,
+      error: requestFault(error, "agent_start_failed"),
+    };
   }
 }

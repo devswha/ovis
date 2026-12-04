@@ -352,6 +352,11 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Pair
  *         invalid_store_key / pane_not_in_workspace; 404 workspace_not_found / session_not_found;
  *         409 stale_source / claude_store_unknown / launch_unsupported / no_folder, each before any
  *         tab is made)
+ *  POST   /api/sessions/continue  SessionContinueRequest -> SessionContinueResponse (hands off a
+ *         pane's session or a listed session to another agent in a new tab via `continues`. 403
+ *         read_only; 400 invalid_agent / invalid_target / invalid_session_id / same_agent /
+ *         pane_not_in_workspace; 404 workspace_not_found; 409 continues_unavailable / stale_source /
+ *         no_session_id / no_folder / other_machine)
  *  GET    /api/pane/read?pane_id=&source=&format=&lines=  -> { read: PaneReadResult }
  *         (pane.read. `lines` is herdr's uint32: an integer from 0 to 4294967295 written in
  *         plain decimal digits (leading zeros allowed). Left out it is left out of the RPC, and 0
@@ -1061,7 +1066,7 @@ export type { FileKind, FileInfo, MarkdownDocument, PaneDocuments, ProjectFavico
 export type { RepoDiffScope, RepoBranchComparison, RepoDiffRefs, RepoDiffStatus, RepoDiffRepository, RepoDiffFile, RepoDiffFileList, RepoDiffFilePatch } from "./repo-diff.ts";
 export type { RepoPerson, RepoCommit, RepoLog, RepoBranch, RepoBranches, RepoCommitDetail } from "./repo-log.ts";
 
-export type { AgentKind } from "./agents.ts";
+export type { AgentKind, AgentsResponse } from "./agents.ts";
 
 export type { AgentIntegration, IntegrationsResponse } from "./integrations.ts";
 
@@ -1729,7 +1734,7 @@ export type ServerMessage =
   /** `pane_id` names the pane an error is about, when it is about one (`attach_held`) */
   | { type: "error"; code: string; message: string; pane_id?: string };
 
-export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, SessionResumeRequest, SessionResumeResponse, SessionHistoryResponse } from "./session-history.ts";
+export type { SessionHistoryAgent, SessionResumeSource, SessionHistoryRow, SessionResumeRequest, SessionResumeResponse, SessionHistoryResponse, SessionContinueRequest, SessionContinueResponse } from "./session-history.ts";
 
 /** herdr's default socket, under XDG_CONFIG_HOME when set, as herdr itself resolves it. */
 export const HERDR_SOCKET_PATH = `${process.env["XDG_CONFIG_HOME"] || `${process.env["HOME"] ?? ""}/.config`}/herdr/herdr.sock`;
