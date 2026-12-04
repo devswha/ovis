@@ -602,6 +602,12 @@ function keepsPairingOnUnlist(row: StoredDevice): boolean {
     (origin?.from === "legacy" || (origin?.from === "remote" && (origin.how === "code" || origin.how === "digits") && origin.by === null) || keptFirstLinkKey(row))));
 }
 
+/** An account removal signed before this independent local pairing cannot revoke the replacement credential. */
+export function pairedAfterRemoval(row: StoredDevice, issuedAt: string): boolean {
+  return row.before_move === undefined && keepsPairingOnUnlist(row) && row.untrusted_created_at !== row.created_at
+    && Date.parse(row.created_at) > Date.parse(issuedAt);
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What a thrown value says, for a log line; a value that cannot be told says so. */
@@ -3535,11 +3541,13 @@ export class DeviceStore {
     if (this.pc !== null && this.evidence === null) {
       this.resumeRevokeAll();
       this.assertAccountWritable();
-      const gone = this.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
+      const matches = this.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
+      const gone = matches.filter(row => !pairedAfterRemoval(row, record.issuedAt));
       const listed = this.joinedRows?.account?.() === account ? this.joinedRows.rowsByKey(key) : [];
+      if (matches.length && !gone.length && !listed.length) return false;
       const pending = readTombstones(this.pendingTombstonePath);
       if (pending === null) throw new Error("Cannot read pending device removals");
-      const marker = { key, account, record_id: record.id, removed_at: new Date(now).toISOString() };
+      const marker = { key, account, record_id: record.id, removed_at: new Date(now).toISOString(), ...(record.signed ? { records: [record.signed] } : {}) };
       const denied = this.deny([key], () => writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: [...pending, marker] }));
       this.dropWaiting([key]);
       if (denied !== null) { this.keepOut(gone); for (const row of listed) this.closeAccountSessions(row.id); throw denied; }

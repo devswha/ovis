@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseAccountDevicesFile } from "../../shared/account-snapshot.ts";
 import { isAccountKeyEncoding, isIsoTime } from "../../shared/account-records.ts";
-import { parseTombstones, readDeviceRegistry, type AccountTombstone } from "../devices.ts";
+import { pairedAfterRemoval, parseTombstones, readDeviceRegistry, type AccountTombstone } from "../devices.ts";
 import { isJsonObject } from "../http.ts";
 import { privateStateRefusal, writePrivateState } from "../private-state.ts";
 import { blockMade, localRevokeId, parseEvidence } from "./removal-evidence.ts";
@@ -142,8 +142,17 @@ export function migrateAccountState(dir: string): string | null {
       throw new Error("Cannot finish a journalled local removal until devices.json is readable");
     }
     if (registry.kind === "ok") {
-      const devices = registry.devices.filter(row => !endedRow(row.id) && !(row.relay_public_key && (local.has(row.relay_public_key)
-        || (row.account !== undefined && removed.get(row.account)?.has(row.relay_public_key)))));
+      const devices = registry.devices.filter(row => {
+        if (endedRow(row.id)) return false;
+        const key = row.relay_public_key;
+        if (!key) return true;
+        if (local.has(key)) return false;
+        if (!row.account || !removed.get(row.account)?.has(key)) return true;
+        const entries = projected.filter(entry => entry.account === row.account && entry.key === key && entry.record_id !== "local");
+        return entries.length > 0 && entries.every(entry => entry.records?.length && entry.records.every(record =>
+          isJsonObject(record) && record.kind === "remove" && record.key === key && record.account === row.account
+          && typeof record.issued_at === "string" && pairedAfterRemoval(row, record.issued_at)));
+      });
       if (devices.length !== registry.devices.length) writePrivateState(join(dir, "devices.json"), {
         gate_closed_at: registry.gateClosedAt ?? registry.devices[0]?.created_at ?? new Date().toISOString(), devices,
         ...(registry.placeholder ? { placeholder: true } : {}),

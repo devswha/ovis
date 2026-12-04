@@ -684,9 +684,12 @@ test("a remove signed before this PC paired the key again leaves the new pairing
   const f = fixture();
   const { key, link } = await member(f);
   const lost = await accountKey();
+  await listedDevice(f, lost, "Lost phone");
   const removal = await remove(key, lost.spki);
   await post(link, "/api/account/records", { records: [removal] });
-  expect((await (await relayConnection(f)).pair(f.app.context.services.devices.startPairing().code, lost.spki)).role).toBe("drive");
+  const { devices } = f.app.context.services;
+  const repaired = devices.pairRelay(devices.startPairing().code, "Re-paired locally", lost.spki)!;
+  expect((await (await relayConnection(f)).auth({ id: repaired.device.id, keys: lost.keys, publicKey: lost.spki })).role).toBe("drive");
   expect((await post(link, "/api/account/records", { records: [removal] })).body.results?.[0]?.outcome).toBe("unchanged");
   expect(f.app.context.services.devices.hasKey(lost.spki)).toBe(true);
 });
