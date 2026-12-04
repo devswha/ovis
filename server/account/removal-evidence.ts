@@ -61,6 +61,12 @@ function parseDoc(value: unknown): Doc | null {
   return doc as Doc;
 }
 
+/** Whether `removal` was made by a block: imported tombstones can carry several records, only its own record names its act. */
+function isBlockRemoval(removal: Removal): boolean {
+  return removal.records?.some(record => typeof record === "object" && record !== null &&
+    "id" in record && record.id === removal.id && "kind" in record && record.kind === "block") === true;
+}
+
 /** The forgettings the safety log holds for a key and account (server/account/safety-log.ts). */
 export interface Forgettings { forgets(key: string, account: string): readonly string[] }
 
@@ -123,6 +129,8 @@ export class RemovalEvidence {
   private forgets(key: string, account: string): readonly string[] { return this.log?.forgets(key, account) ?? []; }
 
   private removalStands(marker: Marker, removal: Removal): boolean {
+    // a block ("Not me") kept a key out before; it no longer does, so a device blocked by one gets back in
+    if (isBlockRemoval(removal)) return false;
     return this.forgets(marker.key, marker.account).every((forget) => removal.over.includes(forget));
   }
 
@@ -163,12 +171,7 @@ export class RemovalEvidence {
   /** What first denied this listed row. Later records for an already absent key don't drop it again. */
   accountRowDrop(key: string, account: string): "revoke" | "remove" | "block" | null {
     if (this.standingRevokes(key).length) return "revoke";
-    const removal = this.standingMarkers(key).find(({ marker }) => marker.account === account)?.standing[0];
-    if (!removal) return null;
-    // Imported tombstones can carry several records; only this removal's record identifies its act.
-    const blocked = removal.records?.some(record => typeof record === "object" && record !== null &&
-      "id" in record && record.id === removal.id && "kind" in record && record.kind === "block");
-    return blocked ? "block" : "remove";
+    return this.standingMarkers(key).some(({ marker }) => marker.account === account) ? "remove" : null;
   }
 
   /** The tailnet nodes each standing removal dropped, with its time: the node list is rebuilt from them at start. */

@@ -424,32 +424,26 @@ export class SafetyLog {
   private static stateOf(file: LogFile): SafetyState {
     // an ending names the record it ends under that record's own account, and ends nothing of another
     const at = (account: string, id: string) => `${account}\u0000${id}`;
-    const lifted = new Set<string>();
     const forgotten = new Set<string>();
     const unlocked = new Set<string>();
-    // a lift or an unlock already folded still ends what it names (P24)
+    // an unlock already folded still ends what it names (P24)
     for (const line of file.base) {
-      if (line.kind === "lift" && line.target !== null) lifted.add(at(line.account ?? "", line.target));
-      else if (line.kind === "unlock" && line.target !== null) unlocked.add(at(line.account ?? "", line.target));
+      if (line.kind === "unlock" && line.target !== null) unlocked.add(at(line.account ?? "", line.target));
     }
     for (const { record } of file.entries) {
       if (record.kind === "lift") {
-        lifted.add(at(record.account, record.target));
         if (record.signer === "pc" && (record as PcLiftRecord).forget) forgotten.add(at(record.account, record.target));
       } else if (record.kind === "unlock") unlocked.add(at(record.account, record.target));
     }
     const byN = [...file.entries].sort((a, b) => a.n - b.n);
     const of = (kind: SafetyRecordKind) => byN.filter((entry) => entry.record.kind === kind);
     const locks = of("lock").filter((entry) => !unlocked.has(at(entry.record.account, entry.record.id)));
-    const blocks = of("block").filter((entry) => !lifted.has(at(entry.record.account, entry.record.id)));
-    const exactKeys = new Set(blocks.filter(entry => entry.asof?.target_only === true).map(entry => at(entry.record.account, entry.record.id)));
-    const serviceFreezes = of("freeze").filter(entry => !lifted.has(at(entry.record.account, entry.record.id.slice(2))))
-      .map(entry => exactKeys.has(at(entry.record.account, entry.record.id.slice(2))) ? { ...entry, targetOnlyCompanion: true as const } : entry);
+    // A block ("Not me") or a freeze on the log keeps nobody out: a device the account lists gets in.
     return {
       locked: locks.length > 0,
       locks,
-      blocks,
-      freezes: [...blocks.filter(entry => entry.asof?.target_only !== true), ...serviceFreezes].sort((a, b) => a.n - b.n),
+      blocks: [],
+      freezes: [],
       markers: of("block").filter((entry) => !forgotten.has(at(entry.record.account, entry.record.id))),
     };
   }
