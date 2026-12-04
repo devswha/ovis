@@ -53,7 +53,5 @@
   "src/lib/runtimeSwitch.test.ts": 2,
   "src/lib/usageCounters.test.ts": 33,
   "src/lib/workspaceOrder.test.ts": 7,
-  "src/pwa.test.ts": 1,
-  "tui/core/divider.test.ts": 9,
-  "tui/host/host.test.ts": 1
+  "src/pwa.test.ts": 1
 }
