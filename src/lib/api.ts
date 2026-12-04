@@ -22,6 +22,7 @@ import type {
   WorkspaceMoved,
   HerdrPane,
   AgentKind,
+  AgentsResponse,
   AgentRenameRequest,
   CommandOutcome,
   ConversationResponse,
@@ -80,6 +81,8 @@ import type {
   RemoteAccess,
   RemoveWorktreeRequest,
   ResizePaneRequest,
+  SessionContinueRequest,
+  SessionContinueResponse,
   SessionHistoryAgent,
   SessionHistoryResponse,
   SessionResumeRequest,
@@ -1224,10 +1227,18 @@ export async function clearPane(paneId: string, machineId = "local"): Promise<vo
   await sendJson(machinePath(machineId, "pane/clear"), "POST", { pane_id: paneId });
 }
 
-export async function fetchAgentKinds(machineId = "local"): Promise<AgentKind[]> {
+export async function fetchAgents(machineId = "local"): Promise<AgentsResponse> {
   // filtered here, not on the server: a remote PC's older bridge still answers every manifest,
   // and says nothing of what is installed, so its supported kinds are all offered
-  return (await getJson<{ agents: AgentKind[] }>(machinePath(machineId, "agents"))).agents.filter((agent) => SUPPORTED_AGENT_KINDS.has(agent.kind) && agent.installed !== false);
+  const response = await getJson<AgentsResponse>(machinePath(machineId, "agents"));
+  return {
+    agents: response.agents.filter((agent) => SUPPORTED_AGENT_KINDS.has(agent.kind) && agent.installed !== false),
+    ...(response.continues === true ? { continues: true } : {}),
+  };
+}
+
+export async function fetchAgentKinds(machineId = "local"): Promise<AgentKind[]> {
+  return (await fetchAgents(machineId)).agents;
 }
 
 export async function fetchAgentCatalog(machineId = "local", signal?: AbortSignal, recheck = false): Promise<AgentCatalogResponse> {
@@ -1396,6 +1407,10 @@ export function fetchSessionHistory(workspaceId: string, agent: SessionHistoryAg
 export async function resumeSession(request: SessionResumeRequest, machineId = "local"): Promise<SessionResumeResponse> {
   const response = await sendJson(machinePath(machineId, "sessions/resume"), "POST", request);
   return (await response.json()) as SessionResumeResponse;
+}
+export async function continueSession(request: SessionContinueRequest, machineId = "local"): Promise<SessionContinueResponse> {
+  const response = await sendJson(machinePath(machineId, "sessions/continue"), "POST", request);
+  return (await response.json()) as SessionContinueResponse;
 }
 /**
  * Whether the PC's bridge has the session history route, asked without a query so no session is

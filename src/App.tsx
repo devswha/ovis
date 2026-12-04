@@ -26,6 +26,9 @@ import { SetupProgressRow } from "./components/SetupProgressRow.tsx";
 import { askAddConnection } from "./lib/addConnectionRequest.ts";
 import { FirstStartHints } from "./components/FirstStartHints.tsx";
 import { SessionHistory } from "./components/SessionHistory.tsx";
+import { ContinueInDialog, type ContinueInTarget } from "./components/ContinueInDialog.tsx";
+import { canContinueAgent, filterContinueTargets } from "../shared/continues.ts";
+import { useContinuesByMachine } from "./lib/useContinuesOffered.ts";
 import { WorktreeRequestDialog } from "./components/WorktreeDialog.tsx";
 import { worktreesStartHere } from "./lib/repositoryWorkspaces.ts";
 import { UnsentTextDialog } from "./components/UnsentText.tsx";
@@ -316,6 +319,9 @@ export function App() {
   const diffPaneObserving = usePaneObserving(diffViewing?.paneId ? paneStorageId(diffViewing.machineId, diffViewing.paneId) : null);
   const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
+  const [continueInTarget, setContinueInTarget] = useState<ContinueInTarget | null>(null);
+  const continuesByMachine = useContinuesByMachine(machines, viewOnly);
+  useEffect(() => { if (continueInTarget && viewOnly(continueInTarget.machineId)) setContinueInTarget(null); }, [continueInTarget, auth?.role, machines]);
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
   const { notifications, setNotifications, pushOn, setPushOn, pushOnRef } = useNotificationState();
   const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
@@ -522,11 +528,11 @@ export function App() {
   useAgentTabReveal(browserTabs, selectedMachineId === "local" ? selectedPane?.pane_id ?? null : null, roomForAgentTab && serverBrowserTabs === null, openBrowserTab);
   useAgentTabReveal(serverBrowserTabs, selectedPane?.pane_id ?? null, roomForAgentTab, openServerTab);
   const panePresence = useCallback((): PanePresence => !(locked === false && linkLanded && pendingFile.current === null && pendingCreate.current === null
-    && !drawerOpen && !settingsOpen && !newSessionOpen
+    && !drawerOpen && !settingsOpen && !newSessionOpen && !continueInTarget
     && !(filesOpen && !filesDocked) && !machineDialog && !paletteOpen && !diffViewing && !(viewing && !fileDocked)
     && serverBrowserSheet === null && !dialogCover && !paneCovered()) ? "covered"
     : contentReady && paneContentPresented(contentKey) ? "front" : "loading",
-  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, serverBrowserSheet, dialogCover, contentReady, contentKey]);
+  [locked, linkLanded, drawerOpen, settingsOpen, newSessionOpen, continueInTarget, filesOpen, filesDocked, machineDialog, paletteOpen, diffViewing, viewing, fileDocked, serverBrowserSheet, dialogCover, contentReady, contentKey]);
   const activity = useSidebarActivityState(machines, selectedMachineId, presentedPaneId, panePresence, shareSeen);
   useAgentStateStamping(machines, activity);
 
@@ -1291,6 +1297,17 @@ export function App() {
                     onOpenInHalf={wideScreen ? (id, side) => dockSide({ machineId, paneId: id }, side) : undefined}
                     onRecoverUnsent={(target) => openUnsent({ machineId, pane: target })}
                     onSearchConversation={(target) => searchable(machineId, target, lensOf(target)) && !(slotPeek !== null && target.pane_id === pane?.pane_id) ? () => requestSearch(slot, machineId, target.pane_id) : null}
+                    onContinueIn={(target) => {
+                      if (viewOnly(machineId) || !target.agent) return null;
+                      const offer = continuesByMachine.get(machineId);
+                      if (!offer?.continues || !canContinueAgent(target.agent) || filterContinueTargets(offer.agents, target.agent).length === 0) return null;
+                      return () => setContinueInTarget({
+                        machineId,
+                        workspaceId: target.workspace_id,
+                        paneId: target.pane_id,
+                        session: { agent: target.agent!, title: displayPaneTitle(target) || target.agent!, cwd: target.cwd ?? null },
+                      });
+                    }}
                     onNewTab={workspace ? () => { tally(() => usageCounters.paneUse("new_tab_by_button", machineId)); actions.openNewTab(active ? undefined : { machineId, workspaceId: workspace.workspace_id }); } : undefined}
                     onNewTerminal={workspace ? () => { tally(() => usageCounters.paneUse("new_tab_by_button", machineId)); return actions.openTerminalTab(active ? undefined : { machineId, workspaceId: workspace.workspace_id }); } : undefined}
                     onMoveToWorkspace={(tabId, workspaceId) => actions.moveTabToWorkspace({ machineId, tabId, workspaceId })}
@@ -1427,6 +1444,24 @@ export function App() {
             actions.agentStarted(sessionHistory.machineId, opened.pane_id);
           }
           selectTarget(sessionHistory.machineId, opened.pane_id);
+          void load();
+        }}
+        onContinued={(paneId) => {
+          closeSessionHistory();
+          actions.agentStarted(sessionHistory.machineId, paneId);
+          selectTarget(sessionHistory.machineId, paneId);
+          void load();
+        }}
+      /></MachineContext.Provider>}
+      {continueInTarget && <MachineContext.Provider value={continueInTarget.machineId}><ContinueInDialog
+        target={continueInTarget}
+        availableAgents={continuesByMachine.get(continueInTarget.machineId)?.agents}
+        onClose={() => setContinueInTarget(null)}
+        onContinued={(paneId) => {
+          const machineId = continueInTarget.machineId;
+          setContinueInTarget(null);
+          actions.agentStarted(machineId, paneId);
+          selectTarget(machineId, paneId);
           void load();
         }}
       /></MachineContext.Provider>}
