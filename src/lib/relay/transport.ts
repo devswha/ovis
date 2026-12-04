@@ -187,6 +187,8 @@ export class RelayTransport implements Transport {
   private cancelRetry: (() => void) | undefined;
   private readonly abort = new AbortController();
   private readonly waitingHttp = new Set<{ run: () => boolean; fail: (error: unknown) => void }>();
+  /** the sockets opened on this transport and not closed yet: a switch waits until what was sent on them has left */
+  private readonly sockets = new Set<RelayWebSocket>();
   private readonly renewing = new Set<{ after: number; up: () => void }>();
   private directCarriers: readonly string[] | undefined;
   private openHttp = 0;
@@ -533,7 +535,8 @@ export class RelayTransport implements Transport {
     const timers = this.options.clock ?? clock;
     for (let check = 0; check < DIRECT_IDLE_CHECKS; check++) {
       if (!current()) return;
-      if (this.openHttp === 0 && this.preparingHttp === 0 && this.waitingHttp.size === 0 && timers.now() - this.socketSentAt >= SOCKET_QUIET_MS) {
+      if (this.openHttp === 0 && this.preparingHttp === 0 && this.waitingHttp.size === 0 && timers.now() - this.socketSentAt >= SOCKET_QUIET_MS
+        && [...this.sockets].every((socket) => socket.bufferedAmount === 0)) {
         before();
         this.switching = channel;
         channel.close();
@@ -784,11 +787,14 @@ export class RelayTransport implements Transport {
 
   openSocket(url: string): RelayWebSocket {
     let opened: RelayChannel | undefined;
-    return new RelayWebSocket(() => {
+    const socket = new RelayWebSocket(() => {
       const stream = this.mux().openWs({ target: target(url), headers: [], protocols: [] });
       opened = this.channel;
       return stream;
     }, () => this.carrierUp(opened), () => { this.socketSentAt = (this.options.clock ?? clock).now(); });
+    this.sockets.add(socket);
+    socket.addEventListener("close", () => { this.sockets.delete(socket); });
+    return socket;
   }
   openEventSource(url: string): RelayEventSource { return new RelayEventSource(this, url); }
   resourceUrl(path: string, signal?: AbortSignal): Promise<string> { return relayResourceUrl(this, this.offer.server_id, path, signal); }

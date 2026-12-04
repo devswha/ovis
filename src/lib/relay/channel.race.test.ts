@@ -115,7 +115,7 @@ it("opens once more through the next relay raced when the one that won had nobod
     }
     return channel;
   });
-  expect(asked.map((options) => [options.carrier, options.race])).toEqual([[undefined, true], [undefined, undefined]]);
+  expect(asked.map((options) => [options.carrier, options.race])).toEqual([[undefined, true], [undefined, false]]);
   expect(opened).toEqual({ channel, relay: SEOUL_RELAY, candidates: [SEOUL_RELAY, GLOBAL_RELAY], missed: GLOBAL_RELAY });
 });
 
@@ -143,6 +143,6 @@ it("falls back from a regional relay as before through an open that tells no rac
     if (asked.length === 1) throw new RelayUnreachableError(null, true);
     return channel;
   }, GLOBAL_RELAY);
-  expect(asked.map((options) => [options.carrier, options.race])).toEqual([[GLOBAL_RELAY, true], [undefined, undefined]]);
+  expect(asked.map((options) => [options.carrier, options.race])).toEqual([[GLOBAL_RELAY, true], [undefined, false]]);
   expect(opened).toEqual({ channel, relay: SEOUL_RELAY, candidates: [GLOBAL_RELAY, SEOUL_RELAY], missed: GLOBAL_RELAY });
 });
