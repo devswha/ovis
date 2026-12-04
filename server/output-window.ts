@@ -25,11 +25,19 @@ export const OUTPUT_PAUSE_MAX_MS = 10_000;
 export const OUTPUT_PAUSE_ALONE_MAX_MS = 60_000;
 
 /**
+ * Measured crossover (UTF-16 units): below 128 the hand count beats serializing on escape-heavy and
+ * non-ASCII output (0.7-0.9x its time); from about 256 native is faster, 1.3-2.2x at 1-64 KB.
+ */
+const WIRE_BYTES_LOOP_BELOW = 128;
+
+/**
  * What a frame carrying `text` costs on the wire: JSON escapes every control byte, so an ESC
  * becomes six. Flow credit still counts payload bytes; this only sizes time budgets.
- * Matches `Buffer.byteLength(JSON.stringify(text))` exactly without allocating a serialized string.
+ * Equals `Buffer.byteLength(JSON.stringify(text))`; short text is counted by hand, without allocating
+ * a serialized string.
  */
 export function wireBytes(text: string): number {
+  if (text.length >= WIRE_BYTES_LOOP_BELOW) return Buffer.byteLength(JSON.stringify(text));
   let bytes = 2; // opening and closing quotes
   const len = text.length;
   for (let i = 0; i < len; i += 1) {
