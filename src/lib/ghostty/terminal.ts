@@ -855,7 +855,8 @@ export class GhosttyTerminal {
   /** the user typed, here or in a field that sends to this terminal: what the program answers is drawn at once */
   noteTyping(): void {
     this.pace.typed();
-    if (this.paced) this.schedule();
+    // inside a synchronized update the waiting frame stays: its end asks for the frame (held)
+    if (this.paced && !this.modes.synchronizedOutputMode) this.schedule();
   }
 
   private draw(): void {

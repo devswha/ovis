@@ -170,6 +170,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     if (sent === null) return false;
     consumeModifiers();
     const releaseSubmit = submitRetention?.retain(pane);
+    term.noteTyping();
     term.scrollToBottom();
     forgetTyped(paneStorageId(machineId, pane));
     return sent.then((result) => {
@@ -192,6 +193,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     const sent = socket.insert(pane, text);
     if (sent === null) return false;
     const releaseInsert = submitRetention?.retain(pane);
+    term.noteTyping();
     term.scrollToBottom();
     return sent.then((result) => {
       if (!result.ok) return insertNote(result.code, result.message);
