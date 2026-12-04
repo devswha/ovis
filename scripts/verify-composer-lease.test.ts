@@ -32,6 +32,8 @@ it.each([
   ["src/components/Composer.tsx", "return underSendLock(draftKey, () =>", "return withoutLock(draftKey, () =>"],
   ["src/components/Composer.tsx", "result.then(settle)", "result.then(ended)"],
   ["src/components/Composer.tsx", "composerDrafts.isAgentOnly(draftKey)", "false"],
+  // an early return in a send's settle skips the acknowledgement
+  ["src/components/Composer.tsx", "const settle = (result: boolean | string | DraftRefusal): void => {\n      if (result === true) {", "const settle = (result: boolean | string | DraftRefusal): void => {\n      return;\n      if (result === true) {"],
 ])("detects a modeled change in %s: %s", (file, before, after) => {
   const source = read(file);
   const changed = source.replace(before, after);
@@ -47,6 +49,13 @@ it.each([
   expect(source).toContain(before);
   const changed = source.replace(before, after);
   expect(changed).not.toBe(source);
+  expect(composerLeaseSlice(file, changed)).toBe(composerLeaseSlice(file, source));
+});
+
+it("ignores what a send's settle does after the acknowledgement", () => {
+  const file = "src/components/Composer.tsx", source = read(file), before = 'if (typeof result !== "boolean") setNote(result);';
+  expect(source).toContain(before);
+  const changed = source.replace(before, 'if (typeof result !== "boolean") setNote(null);');
   expect(composerLeaseSlice(file, changed)).toBe(composerLeaseSlice(file, source));
 });
 

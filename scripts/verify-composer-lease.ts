@@ -34,6 +34,14 @@ export function composerLeaseSlice(file: string, code: string): string {
       parts.push(printer.printNode(ts.EmitHint.Unspecified, node, sf));
       return;
     }
+    // a send's settle callback, up to the acknowledgement: whatever runs before it decides whether it runs at all
+    const body = file === composer && insideSend && name === "settle" && ts.isVariableDeclaration(node) && node.initializer
+      && ts.isArrowFunction(node.initializer) && ts.isBlock(node.initializer.body) ? node.initializer.body.statements : undefined;
+    if (body) {
+      const end = body.findIndex(statement => /\bconst acknowledged\b/.test(statement.getText(sf)));
+      for (const statement of end < 0 ? body : body.slice(0, end + 1)) parts.push(printer.printNode(ts.EmitHint.Unspecified, statement, sf));
+      return;
+    }
     ts.forEachChild(node, child => visit(child, insideSend || name === "send"));
   }
   visit(sf);
