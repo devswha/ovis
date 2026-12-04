@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportAccountKey, newRecordId, signAccountRecord, signSafetyRecord, type BlockRecord, type SafetyRecord } from "../../shared/account-records.ts";
 import { DeviceStore } from "../devices.ts";
-import { privateStateFs } from "../private-state.ts";
 import { loadRelayIdentity } from "../relay/identity.ts";
 import { DeviceJournal } from "./device-journal.ts";
 import { AccountHolds } from "./holds.ts";
@@ -13,7 +12,7 @@ import { PcAccountState } from "./pc-binding.ts";
 import { ADMISSION_FILE } from "./admission-order.ts";
 import { applyAccountRecords, applyEnrollment } from "./records.ts";
 import { RemovalEvidence } from "./removal-evidence.ts";
-import { pcRecordId, SAFETY_LOG_FILE, SAFETY_OVERFLOW_FILE, SafetyLog, WAITING_MAX } from "./safety-log.ts";
+import { pcRecordId, SAFETY_LOG_FILE, SafetyLog } from "./safety-log.ts";
 
 const ACCOUNT = "acct_1";
 const SERVER = "0123456789abcdef0123456789abcdef";
@@ -172,26 +171,6 @@ describe("a block holds only while its signer is a member here (P16, P19, T73)",
     expect(existsSync(pendingPath)).toBe(false);
   });
 
-  test("P19: a waiting block write failure makes the safety log strict", async () => {
-    const { dir, log } = pc();
-    log.ensureFile();
-    const record = await block((await key()).spki, await key());
-    const rename = privateStateFs.renameSync;
-    const eio = new Error("simulated EIO");
-    privateStateFs.renameSync = (from, to) => {
-      if (to === join(dir, SAFETY_LOG_FILE)) throw eio;
-      return rename(from, to);
-    };
-    try {
-      log.wait({ record, got: "mailbox", signer_removed: false });
-    } catch (error) {
-      if (error !== eio) throw error;
-    } finally {
-      privateStateFs.renameSync = rename;
-    }
-    expect(log.strict).not.toBeNull();
-  });
-
   test("T73: local signer removal preserves existing local Revokes and locks", async () => {
     const { devices, log } = pc();
     const [signer, revoked] = [await member(devices), await member(devices)];
@@ -245,33 +224,15 @@ describe("a block holds only while its signer is a member here (P16, P19, T73)",
     expect(() => devices.admitListedRows(() => { throw new Error("list write failed"); })).toThrow("list write failed");
   });
 
-  /** A PC with WAITING_MAX blocks waiting on a target it has no row of. */
-  async function fullQueue() {
-    const made = pc();
-    const signer = await member(made.devices);
-    const absent = await key();
-    for (let i = 0; i < WAITING_MAX; i += 1) made.log.wait({ record: await block(absent.spki, signer), got: "mailbox", signer_removed: false });
-    return made;
-  }
-  test("S10-2: a queue of exactly WAITING_MAX drops nothing and opens after a restart; one judged leaves it open", async () => {
-    const { dir, devices, log } = await fullQueue();
-    expect(devices.failsClosed).toBe(false);
-    log.unwait(log.waitingBlocks()[0]!.record.id);
-    expect({ waiting: log.waitingBlocks().length, closed: devices.failsClosed }).toEqual({ waiting: WAITING_MAX - 1, closed: false });
+  test("an overflow mark an older Ovis left beside the log, or in it, no longer closes the PC", async () => {
+    const { dir, log } = pc();
+    log.ensureFile();
     log.close();
+    writeFileSync(join(dir, "account-log-overflowed.json"), "{}", { mode: 0o600 });
+    const marked = JSON.parse(readFileSync(join(dir, SAFETY_LOG_FILE), "utf8"));
+    writeFileSync(join(dir, SAFETY_LOG_FILE), JSON.stringify({ ...marked, overflowed: true }), { mode: 0o600 });
     const reopened = open(dir);
-    try { expect(reopened.devices.failsClosed).toBe(false); } finally { reopened.log.close(); }
-  });
-
-  test("S10-2: a marker that is a dangling link, or a log missing beside a marker, fails closed", async () => {
-    for (const shape of ["dangling", "missing log"] as const) {
-      const { dir, log } = pc();
-      log.close();
-      if (shape === "dangling") symlinkSync(join(dir, "nowhere"), join(dir, SAFETY_OVERFLOW_FILE));
-      else { writeFileSync(join(dir, SAFETY_OVERFLOW_FILE), "{}", { mode: 0o600 }); rmSync(join(dir, SAFETY_LOG_FILE), { force: true }); }
-      const reopened = open(dir);
-      try { expect({ shape, strict: reopened.devices.failsClosed }).toEqual({ shape, strict: true }); } finally { reopened.log.close(); }
-    }
+    try { expect([reopened.log.strict, reopened.devices.failsClosed]).toEqual([null, false]); } finally { reopened.log.close(); }
   });
 
 });

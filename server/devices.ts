@@ -20,7 +20,7 @@ import { allowIsFresh, type AccountAllow } from "../shared/account-allow.ts";
 import type { AccountSnapshot } from "../shared/account-snapshot.ts";
 import { expiresAt, unusedUntil } from "./account/row-expiry.ts";
 import type { BlockAsOf, LiftCause, SafetyGot, SafetyLog, SafetyState } from "./account/safety-log.ts";
-import type { RemovalEvidence } from "./account/removal-evidence.ts";
+import { blockMade, type RemovalEvidence } from "./account/removal-evidence.ts";
 import { rowDrop } from "./account/row-drop-evidence.ts";
 import { RevokeAllIntent } from "./account/revoke-all-intent.ts";
 import type { RecoveryCandidate, RecoveryReleases } from "./account/recovery.ts";
@@ -497,7 +497,8 @@ function readTombstones(path: string): AccountTombstone[] | null {
   try { parsed = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
   }
-  return parseTombstones(parsed);
+  // a tombstone blocks alone made ("Not me") keeps nobody out any more: it is read as gone
+  return parseTombstones(parsed)?.filter((tombstone) => !blockMade(tombstone.records)) ?? null;
 }
 
 /**
@@ -3236,7 +3237,10 @@ export class DeviceStore {
   attachTailnetNodes(nodes: TailnetNodes): void {
     this.tailnet = nodes;
     // the nodes a durable denial names stay out across a restart, whether or not their own block landed
-    if (this.evidence !== null && this.evidence.strict === null) nodes.takeDenials(this.evidence.tailnetDenials());
+    if (this.evidence !== null && this.evidence.strict === null) {
+      nodes.takeDenials(this.evidence.tailnetDenials());
+      nodes.liftBlockDenials(this.evidence.blockTailnetNodes());
+    }
   }
   private tailnet: TailnetNodes | null = null;
 

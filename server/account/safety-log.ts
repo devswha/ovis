@@ -13,7 +13,7 @@
  * change the log through the server's recovery socket (S2-15), never by writing this file.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, type Stats, statSync } from "node:fs";
+import { existsSync, readFileSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { AccountRecordError, parseSafetyRecord, type BlockRecord, type DeviceLiftRecord, type PcLiftRecord, type SafetyRecord, type SafetyRecordKind } from "../../shared/account-records.ts";
 import { privateStateRefusal, writePrivateState } from "../private-state.ts";
@@ -21,11 +21,6 @@ import { privateStateRefusal, writePrivateState } from "../private-state.ts";
 export const SAFETY_LOG_FILE = "account-log.json";
 /** The device journal (P15, S2-07). A state folder that has one has had a log since, so a missing log there is damage. */
 export const DEVICE_JOURNAL_FILE = "device-journal.json";
-/**
- * Beside the log: a block was dropped by a full waiting queue and the log could not take that mark (S10-2). The PC
- * then fails closed at every open, as the log's own `overflowed` would make it, until the queue's repair (S10-1).
- */
-export const SAFETY_OVERFLOW_FILE = "account-log-overflowed.json";
 
 /** How the record reached this PC; noted once and never compared (P24). */
 export type SafetyGot = "handed" | "mailbox" | "snapshot" | "pc" | "session" | "merge";
@@ -236,23 +231,16 @@ export class SafetyLog {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.readError = `Cannot read ${this.path} (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
       else if (existsSync(join(this.stateDir, DEVICE_JOURNAL_FILE))) this.readError = `${this.path} is missing beside the device journal`;
       else if (this.file.next !== 1 || this.file.waiting.length !== 0) this.readError = `${this.path} is missing after this PC wrote it`;
-      else if (this.overflowMarked()) this.file = { ...this.file, overflowed: true };
       else { this.inForce = this.state(); return true; }
       return false;
     }
     let parsed: LogFile | string;
     try { parsed = parseLog(JSON.parse(text)); } catch { parsed = "it is not JSON"; }
     if (typeof parsed === "string") { this.readError = `${this.path} cannot be trusted: ${parsed}`; return false; }
-    this.file = this.overflowMarked() ? { ...parsed, overflowed: true } : parsed;
-    if (this.file.overflowed) return false;
+    // an `overflowed` mark (or its side file) an older Ovis left when its block queue filled no longer closes the PC
+    this.file = parsed;
     this.inForce = this.state();
     return true;
-  }
-
-  /** Whether the overflow marker stands beside the log: anything but a clean "no such file" counts (S10-2). */
-  private overflowMarked(): boolean {
-    try { lstatSync(join(this.stateDir, SAFETY_OVERFLOW_FILE)); return true; }
-    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
   }
 
   /**
@@ -492,25 +480,6 @@ export class SafetyLog {
 
   waitingBlocks(): readonly WaitingBlock[] { return this.file.waiting; }
 
-  /** Queues a block whose target this PC cannot place yet; false if the log cannot hold it, without evicting another (P19). */
-  wait(item: WaitingBlock): boolean {
-    if (this.strict !== null || !this.load()) return false;
-    if (this.file.waiting.some((kept) => kept.record.id === item.record.id)) return true;
-    if (this.file.waiting.length >= WAITING_MAX) {
-      // the mark is durable before the block is dropped, or a restart forgets that one was (S10-2): the log, else the side file
-      if (this.writeFile({ ...this.file, overflowed: true })) return false;
-      try { writePrivateState(join(this.stateDir, SAFETY_OVERFLOW_FILE), { v: 1, at: new Date().toISOString() }); }
-      catch (error) {
-        // no mark could be written: nothing is dropped. The block stays, over capacity and in memory only, and the PC is
-        // closed for this run (the failed log write above made it strict)
-        console.error(`The waiting queue's overflow could not be marked, so the block is kept: ${error instanceof Error ? error.message : String(error)}`);
-        this.file = { ...this.file, waiting: [...this.file.waiting, item] };
-      }
-      return false;
-    }
-    return this.writeFile({ ...this.file, waiting: [...this.file.waiting, item] });
-  }
-
   /** A waiting block was judged: applied, or refused for good. */
   unwait(id: string): void {
     if (!this.file.waiting.some((kept) => kept.record.id === id)) return;
@@ -526,7 +495,7 @@ export class SafetyLog {
       return false;
     }
     this.file = next;
-    this.inForce = next.overflowed ? STRICT_STATE : this.state();
+    this.inForce = this.state();
     return true;
   }
 
@@ -535,7 +504,7 @@ export class SafetyLog {
 
   /** Why the log is strict, without the strict tail, or null. */
   get reason(): string | null {
-    return this.readError ?? this.writeError ?? (this.file.overflowed ? "A block could not be queued because the waiting queue is full" : null);
+    return this.readError ?? this.writeError;
   }
 
   /** Whether the log could be read: a merge never writes over one it could not. */

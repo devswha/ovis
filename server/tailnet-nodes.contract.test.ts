@@ -224,6 +224,20 @@ describe("the tailnet node list", () => {
     expect(nodes.prompt()?.id).toBe("nPhone1CNTRL");
   });
 
+  it("lets back a node only a block (\"Not me\") kept out; one blocked again later stays out", () => {
+    const dir = stateDir("block-lift");
+    let at = Date.parse("2026-11-01T00:00:00Z");
+    const removedAt = new Date(at).toISOString();
+    const nodes = new TailnetNodes(dir, null, () => at);
+    at += 50;
+    nodes.block([{ id: "nPhone1CNTRL" }, { id: "nTablet2CNTRL" }]);
+    at += 5 * 60_000;
+    nodes.block([{ id: "nTablet2CNTRL" }]);
+    nodes.liftBlockDenials([{ id: "nPhone1CNTRL", at: removedAt }, { id: "nTablet2CNTRL", at: removedAt }]);
+    expect([nodes.isBlocked("nPhone1CNTRL"), nodes.isBlocked("nTablet2CNTRL")]).toEqual([false, true]);
+    expect(view(new TailnetNodes(dir)).sort()).toEqual([["nPhone1CNTRL", false], ["nTablet2CNTRL", true]]);
+  });
+
   it("merges a sibling folder like a tombstone: a block in either stands, unless an Allow came after it", () => {
     const [a, b] = [stateDir("merge-a"), stateDir("merge-b")];
     let at = Date.parse("2026-11-01T00:00:00Z");
