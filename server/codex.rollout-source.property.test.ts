@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fc } from "../shared/property.test-helpers.ts";
 import { codexRolloutPath } from "./codex.ts";
@@ -7,8 +8,7 @@ import { codexRolloutPath } from "./codex.ts";
 const hex = fc.string({ unit: fc.constantFrom("0", "1", "2", "3", "a", "b", "c", "d", "e", "f"), minLength: 12, maxLength: 12 });
 
 test("a Codex rollout opens for interactive sources, not a non-interactive exec source (#1592)", () => {
-  const tmp = process.env["TMPDIR"];
-  if (!tmp) throw new Error("The rollout property requires an isolated TMPDIR");
+  const tmp = process.env["TMPDIR"] || tmpdir();
   const root = mkdtempSync(join(tmp, "ovis-rollout-source-"));
   try {
     const sessions = join(root, "sessions");

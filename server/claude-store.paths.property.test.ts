@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fc } from "../shared/property.test-helpers.ts";
 import { claudeTranscriptFile } from "./claude-store.ts";
@@ -7,8 +8,7 @@ import { claudeTranscriptFile } from "./claude-store.ts";
 const folder = fc.string({ unit: fc.constantFrom("a", "Z", "7", "-", "한", "é"), minLength: 1, maxLength: 10 });
 
 test("Claude finds the reported session even when its project folder has a different spelling (#146)", async () => {
-  const tmp = process.env["TMPDIR"];
-  if (!tmp) throw new Error("The Claude store property requires an isolated TMPDIR");
+  const tmp = process.env["TMPDIR"] || tmpdir();
   const root = mkdtempSync(join(tmp, "ovis-claude-projects-"));
   try {
     await fc.assert(fc.asyncProperty(folder, folder, async (project, cwd) => {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { fc } from "../../shared/property.test-helpers.ts";
-import * as chatImages from "./chatImages.ts";
+import { userMessageImages } from "./chatImages.ts";
+import { setPasteFolder } from "./pasteFolders.ts";
 
 const machine = "property-test-image-paths";
 const word = fc.string({ unit: fc.constantFrom("a", "n", "Z", "é", "한", "1"), minLength: 1, maxLength: 10 });
@@ -9,12 +10,7 @@ const extension = fc.constantFrom("png", "webp", "gif");
 const t = (text: string) => text;
 
 function paths(text: string): readonly string[] {
-  // The historical and current gallery APIs expose the same selected file names.
-  if ("userGalleryImages" in chatImages && typeof chatImages.userGalleryImages === "function") {
-    const images: readonly { readonly name: string }[] = chatImages.userGalleryImages(machine, "w1:p1", [], text, t);
-    return images.map((image) => image.name);
-  }
-  return chatImages.userMessageImages(machine, "w1:p1", [], text, t).images.map((image) => image.name);
+  return userMessageImages(machine, "w1:p1", [], text, t).images.map((image) => image.name);
 }
 
 test("spaced upload paths remain complete and separate in gallery order (#2640)", () => {
@@ -25,20 +21,15 @@ test("spaced upload paths remain complete and separate in gallery order (#2640)"
   }));
 });
 
-test("an image-shaped component of the configured upload folder does not end the mention (#3134)", async () => {
-  // The parent did not consume the server's upload folder at all.
-  const folders = await import("./pasteFolders.ts").catch((error: unknown) => {
-    if (error instanceof Error && error.message.includes("Cannot find module")) return null;
-    throw error;
-  });
+test("an image-shaped component of the configured upload folder does not end the mention (#3134)", () => {
   fc.assert(fc.property(word, word, extension, (folder, stem, ext) => {
     const location = `/docs/${folder}.${ext} backup`;
     const path = `${location}/${stem}-${stamp}.${ext}`;
-    folders?.setPasteFolder(machine, location);
+    setPasteFolder(machine, location);
     try {
       expect(paths(`@preview.gif @${path} @after.png`)).toEqual(["preview.gif", path, "after.png"]);
     } finally {
-      folders?.setPasteFolder(machine, undefined);
+      setPasteFolder(machine, undefined);
     }
   }));
 });
