@@ -106,6 +106,7 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Choose a different agent to continue in.": "別のエージェントを選んで続行してください。",
   "Continuing took too long, so it was stopped. A tab it started will be closed. Try again.": "引き継ぎに時間がかかりすぎたため停止しました。開いたタブは閉じられます。もう一度お試しください。",
   "Could not start {agent}.": "{agent} を起動できませんでした。",
+  "continues is still starting {agent} in the new tab.": "新しいタブで continues がまだ {agent} を起動しています。",
   "Continue in starts only on the PC that runs Ovis.": "別のエージェントでの続行は Ovis を実行している PC でのみ開始できます。",
   "The source pane is gone.": "元のペインはすでに閉じられています。",
 };

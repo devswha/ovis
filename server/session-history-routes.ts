@@ -494,6 +494,19 @@ async function continueIn(
     };
     const launched = await (options.continueLaunch ?? continueAgentLaunch)(created.root_pane.pane_id, launchOptions);
     if (run.late) return await abandon();
+    if (!launched.agent_started) {
+      if (launched.error.code === "agent_still_starting") {
+        return jsonResponse({
+          action: "created",
+          workspace_id: created.tab.workspace_id,
+          pane_id: created.root_pane.pane_id,
+          ...launched,
+        } satisfies SessionContinueResponse);
+      }
+      await tabs.close(created.tab.tab_id).catch(() => {});
+      const status = launched.error.code === "other_machine" || launched.error.code === "agent_pane_busy" ? 409 : 502;
+      return refuse(status, launched.error.code, launched.error.message);
+    }
     return jsonResponse({
       action: "created",
       workspace_id: created.tab.workspace_id,

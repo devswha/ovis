@@ -106,6 +106,7 @@ export const WORKSPACE_KO: Record<string, string> = {
   "Choose a different agent to continue in.": "이어할 다른 에이전트를 고르세요.",
   "Continuing took too long, so it was stopped. A tab it started will be closed. Try again.": "다른 에이전트로 넘기기가 너무 오래 걸려 멈췄습니다. 시작한 탭은 닫힙니다. 다시 시도하세요.",
   "Could not start {agent}.": "{agent} 에이전트를 시작하지 못했습니다.",
+  "continues is still starting {agent} in the new tab.": "새 탭에서 continues가 아직 {agent} 에이전트를 시작하고 있습니다.",
   "Continue in starts only on the PC that runs Ovis.": "다른 에이전트로 이어하기는 Ovis가 실행 중인 PC에서만 시작합니다.",
   "The source pane is gone.": "원본 패널이 닫혔습니다.",
 };

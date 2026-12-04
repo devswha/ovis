@@ -42,6 +42,7 @@ export function ContinueInDialog({ target, availableAgents, onClose, onContinued
   const [continuesSupported, setContinuesSupported] = useState<boolean>(availableAgents !== undefined);
   const [selected, setSelected] = useState("");
   const [pending, setPending] = useState(false);
+  const [stillStartingPane, setStillStartingPane] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const surface = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
@@ -137,6 +138,7 @@ export function ContinueInDialog({ target, availableAgents, onClose, onContinued
     event.preventDefault();
     if (pending || !selected) return;
     setPending(true);
+    setStillStartingPane(null);
     setError(null);
     continueSession({
       workspace_id: target.workspaceId,
@@ -153,6 +155,11 @@ export function ContinueInDialog({ target, availableAgents, onClose, onContinued
       (result) => {
         setPending(false);
         if (!result.agent_started) {
+          if (result.error?.code === "agent_still_starting") {
+            setStillStartingPane(result.pane_id);
+            setError(t("continues is still starting {agent} in the new tab.", { agent: selectedLabel }));
+            return;
+          }
           setError(result.error?.message ?? t("Could not start {agent}.", { agent: selectedLabel }));
           return;
         }
@@ -212,7 +219,11 @@ export function ContinueInDialog({ target, availableAgents, onClose, onContinued
         </div>
         <footer className="modal-footer">
           <button type="button" className="btn btn-ghost" disabled={pending} onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={pending || !selected}>{t("Continue")}</button>
+          {stillStartingPane !== null ? (
+            <button type="button" className="btn btn-primary" onClick={() => onContinued(stillStartingPane, selected)}>{t("Open")}</button>
+          ) : (
+            <button type="submit" className="btn btn-primary" disabled={pending || !selected}>{t("Continue")}</button>
+          )}
         </footer>
       </form>
     </div>,

@@ -106,6 +106,7 @@ export const WORKSPACE_ZH: Record<string, string> = {
   "Choose a different agent to continue in.": "请选择其他代理以继续。",
   "Continuing took too long, so it was stopped. A tab it started will be closed. Try again.": "操作耗时过长，已停止。新建的标签页将被关闭，请重试。",
   "Could not start {agent}.": "无法启动 {agent}。",
+  "continues is still starting {agent} in the new tab.": "continues 仍在新建的标签页中启动 {agent}。",
   "Continue in starts only on the PC that runs Ovis.": "仅可在运行 Ovis 的 PC 上启动跨代理继续。",
   "The source pane is gone.": "源面板已不存在。",
 };

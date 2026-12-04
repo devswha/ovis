@@ -3,7 +3,12 @@ import { join, resolve } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { freeAgentName } from "./agent-name.ts";
 import { launchedAgents, STARTUP_MS } from "./launched-agents.ts";
-import { isShellAgentKind, paneShell, plainPosixShell, shellAgentExecutable, shellCommandLine, startShellAgent, type ShellAgentLocator } from "./shell-agent.ts";
+import { cmdQuote, isShellAgentKind, paneShell, plainPosixShell, SHELL_AGENTS, shellAgentExecutable, shellCommandLine, startShellAgent, type ShellAgentLocator } from "./shell-agent.ts";
+import { processAgent, reportedAgent, type ProgramPlatform } from "./agent-identity.ts";
+import { isDevinProcess } from "./devin-session.ts";
+import { isKiroChatProcess } from "./kiro.ts";
+import { labelledAgent } from "../shared/supported-agents.ts";
+import type { HerdrPane } from "../shared/protocol.ts";
 import { cmdLauncher } from "./approvals/cmd.ts";
 import { agentStart, HerdrError, paneGet, paneProcessInfo, paneSendKeys, paneSendText, sessionSnapshot } from "./herdr/client.ts";
 import { psQuote } from "./powershell.ts";
@@ -587,7 +592,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
   }
 }
 
-type ContinueProcessInfo = { shell_pid?: number | null; foreground_process_group_id?: number | null; foreground_processes?: readonly { pid?: number | null; argv?: readonly unknown[] | null }[] };
+type ContinueProcessInfo = { shell_pid?: number | null; foreground_process_group_id?: number | null; foreground_processes?: readonly { pid?: number | null; name?: string | null; argv?: readonly unknown[] | null }[] };
 
 export interface ContinueLaunchOptions {
   continuesExecutable: string;
@@ -598,16 +603,43 @@ export interface ContinueLaunchOptions {
   platform?: string;
   settingsDir?: string;
   paneProcesses?: (paneId: string) => Promise<ContinueProcessInfo | undefined>;
+  readPane?: (paneId: string) => Promise<Pick<HerdrPane, "agent"> | undefined>;
   sendText?: (paneId: string, text: string) => Promise<unknown>;
   sendKeys?: (paneId: string, keys: string[]) => Promise<unknown>;
   shellTimeoutMs?: number;
   startTimeoutMs?: number;
 }
 
-const isContinuesArgv = (argv: readonly unknown[]): boolean => {
-  const words = argv.map((word) => String(word));
-  return words.some((word) => /(?:^|[\\/])continues(?:\.(?:js|cmd|bat|exe))?$/i.test(word))
-    || ((/(?:^|\/)env$/.test(words[0] ?? "")) && words.includes("resume") && words.includes("--no-tui"));
+const normalizeContinueKind = (kind: string | null | undefined): string | null => {
+  if (!kind) return null;
+  const canonical = reportedAgent(labelledAgent(kind)) ?? kind;
+  if (canonical === "dsh") return "dsh-tui";
+  if (canonical === "caveman-code") return "caveman";
+  if (canonical === "qwen-code") return "qwen";
+  return canonical;
+};
+
+const sameContinueKind = (detected: string | null | undefined, targetKind: string): boolean => {
+  const left = normalizeContinueKind(detected);
+  const right = normalizeContinueKind(targetKind);
+  return left !== null && right !== null && left === right;
+};
+
+const processMatchesContinueKind = (
+  entry: { name?: string | null; argv?: readonly unknown[] | null },
+  targetKind: string,
+  platform: ProgramPlatform,
+): boolean => {
+  if (sameContinueKind(entry.name, targetKind)) return true;
+  const argv = entry.argv?.length ? entry.argv.map(String) : entry.name ? [entry.name] : null;
+  if (!argv) return false;
+  const fromCatalog = processAgent(argv, platform);
+  if (sameContinueKind(fromCatalog, targetKind)) return true;
+  const normalizedTarget = normalizeContinueKind(targetKind);
+  if (normalizedTarget && Object.hasOwn(SHELL_AGENTS, normalizedTarget) && SHELL_AGENTS[normalizedTarget]!(argv)) return true;
+  if (normalizedTarget === "devin" && isDevinProcess(argv)) return true;
+  if (normalizedTarget === "kiro" && isKiroChatProcess(argv)) return true;
+  return false;
 };
 
 const isIdleShell = (info: ContinueProcessInfo | null | undefined, platform: string): boolean => {
@@ -694,24 +726,47 @@ export async function continueAgentLaunch(
       await sendText(paneId, `${command}\r`);
       const startDeadline = Date.now() + (options.startTimeoutMs ?? 30_000);
       let seenActivity = false;
-      while (Date.now() < startDeadline) {
-        const info = await readProcesses(paneId).catch(() => undefined);
+      let targetDetected = false;
+      const readPane = options.readPane ?? (options.paneProcesses ? async () => undefined : (id: string) => paneGet(id).catch(() => undefined));
+      const programPlatform: ProgramPlatform = platform === "darwin" ? "macos" : platform === "linux" ? "linux" : "posix";
+      for (;;) {
+        const [info, pane] = await Promise.all([
+          readProcesses(paneId).catch(() => undefined),
+          readPane(paneId).catch(() => undefined),
+        ]);
         const processes = info?.foreground_processes ?? [];
         const idle = isIdleShell(info, platform);
-        const runningContinues = processes.some((entry) => isContinuesArgv(entry.argv ?? []));
-        if (!idle && processes.length > 0) {
-          seenActivity = true;
-          if (!runningContinues) break;
-        } else if (seenActivity && idle) {
-          throw new Error("continues exited before starting the target agent");
+        const detected = sameContinueKind(pane?.agent, kind)
+          || processes.some((entry) => processMatchesContinueKind(entry, kind, programPlatform));
+        if (detected) {
+          targetDetected = true;
+          break;
         }
+        if (!idle && processes.length > 0) seenActivity = true;
+        else if (seenActivity && idle) throw new Error("continues exited before starting the target agent");
+        if (Date.now() >= startDeadline) break;
         await Bun.sleep(150);
       }
-      if (!seenActivity) throw new Error("continues did not start in the pane");
+      if (!targetDetected) {
+        if (seenActivity) {
+          if (browserLaunch.grant) releaseBuiltInBrowserLaunch(browserLaunch.grant.key);
+          return {
+            agent_started: false,
+            error: {
+              code: "agent_still_starting",
+              message: `${options.targetKind} is still starting in the new tab.`,
+            },
+          };
+        }
+        throw new Error("continues did not start in the pane");
+      }
     } else {
       const shell = paneShell(String(shellInfo?.foreground_processes?.[0]?.argv?.[0] ?? "powershell.exe"));
       const command = shell === "cmd"
-        ? `${Object.entries(env).map(([name, value]) => `set "${name}=${value}"`).join(" && ")} && ${shellCommandLine("cmd", options.continuesExecutable, continuesArgs)}`
+        ? `${Object.entries(env).map(([name, value]) => {
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error("invalid environment variable name");
+          return `set ${cmdQuote(`${name}=${value}`)}`;
+        }).join(" && ")} && ${shellCommandLine("cmd", options.continuesExecutable, continuesArgs)}`
         : `${Object.entries(env).map(([name, value]) => `$env:${name}=${psQuote(value)}`).join("; ")}; ${shellCommandLine("powershell", options.continuesExecutable, continuesArgs)}`;
       await sendText(paneId, command);
       await sendKeys(paneId, ["Enter"]);

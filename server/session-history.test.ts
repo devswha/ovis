@@ -2018,5 +2018,44 @@ describe("POST /api/sessions/continue", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(closed).toEqual(["t-slow"]);
+
+    const failedClosed: string[] = [];
+    const failed = await post(
+      { workspace_id: "w1", pane_id: "p-opencode", target: "codex" },
+      {
+        ...base,
+        tabs: {
+          create: async () => ({ tab: { tab_id: "t-fail", workspace_id: "w1" }, root_pane: { pane_id: "p-fail" } }) as unknown as Awaited<ReturnType<typeof import("./herdr/client.ts").tabCreate>>,
+          start: async () => ({ agent_started: true as const }),
+          close: async (tabId) => { failedClosed.push(tabId); },
+        },
+        continueLaunch: async () => ({ agent_started: false, error: { code: "agent_start_failed", message: "continues exited before starting the target agent" } }),
+      },
+    );
+    expect(await codeOf(failed)).toEqual([502, "agent_start_failed"]);
+    expect(failedClosed).toEqual(["t-fail"]);
+
+    const keptClosed: string[] = [];
+    const stillStarting = await post(
+      { workspace_id: "w1", pane_id: "p-opencode", target: "codex" },
+      {
+        ...base,
+        tabs: {
+          create: async () => ({ tab: { tab_id: "t-still", workspace_id: "w1" }, root_pane: { pane_id: "p-still" } }) as unknown as Awaited<ReturnType<typeof import("./herdr/client.ts").tabCreate>>,
+          start: async () => ({ agent_started: true as const }),
+          close: async (tabId) => { keptClosed.push(tabId); },
+        },
+        continueLaunch: async () => ({ agent_started: false, error: { code: "agent_still_starting", message: "codex is still starting in the new tab." } }),
+      },
+    );
+    expect(stillStarting.status).toBe(200);
+    expect(await stillStarting.json()).toEqual({
+      action: "created",
+      workspace_id: "w1",
+      pane_id: "p-still",
+      agent_started: false,
+      error: { code: "agent_still_starting", message: "codex is still starting in the new tab." },
+    });
+    expect(keptClosed).toEqual([]);
   });
 });
