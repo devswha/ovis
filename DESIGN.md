@@ -285,191 +285,16 @@ charcoal and Codex, `var(--border)` elsewhere) only for the frozen palette parit
 
 ### Herdr theme pair notes
 
-Theme colors remain authored only in `src/styles.css`; the notes here describe deviations, not
-another color table. Catppuccin Latte is a second selector on the existing legacy light block.
+Theme colors remain authored only in `src/styles.css`; each role that deviates from herdr's
+mapping is listed with its dE and reason in `scripts/herdr-theme-overrides.ts`, not here.
+Catppuccin Latte is a second selector on the existing legacy light block.
 Its proposal is deliberately not applied: the permanent legacy oracle takes precedence over the
 herdr mapping, including existing surface, accent, cursor, status and syntax choices.
-
-- **tokyo-night**: `--border` moves dE 12.89; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **tokyo-night**: `--border-strong` moves dE 8.72; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-- **tokyo-night-day**: `--text` moves dE 6.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--text-dim` moves dE 11.81; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--text-strong` moves dE 6.18; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--status-working` moves dE 18.99; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--status-blocked` moves dE 23.41; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--status-done` moves dE 12.85; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--status-working-tint` moves dE 18.99; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--status-blocked-tint` moves dE 23.41; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--status-done-tint` moves dE 12.85; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--danger-tint` moves dE 23.41; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--danger-text` moves dE 23.41; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--scrim` moves dE 6.18; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--line-number` moves dE 11.81; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--syntax-function` moves dE 14.94; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-keyword` moves dE 5.15; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-string` moves dE 8.95; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-number` moves dE 11.25; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-type` moves dE 10.85; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-variable` moves dE 6.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--syntax-meta` moves dE 14.24; its lightness changes to keep serialized text readable at the 4.6 target.
-- **tokyo-night-day**: `--shadow-drawer` moves dE 6.18; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--shadow-pop` moves dE 6.18; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--shadow-card` moves dE 6.18; it follows the repaired foreground so its derived color stays consistent.
-- **tokyo-night-day**: `--border` moves dE 8.13; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **tokyo-night-day**: `--border-strong` moves dE 9.61; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-
-- **gruvbox**: `--status-working` moves dE 9.80; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox**: `--status-blocked` moves dE 18.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox**: `--status-working-tint` moves dE 9.80; it follows the repaired foreground so its derived color stays consistent.
-- **gruvbox**: `--status-blocked-tint` moves dE 18.18; it follows the repaired foreground so its derived color stays consistent.
-- **gruvbox**: `--danger-tint` moves dE 18.18; it follows the repaired foreground so its derived color stays consistent.
-- **gruvbox**: `--danger-text` moves dE 18.18; it follows the repaired foreground so its derived color stays consistent.
-- **gruvbox**: `--border` moves dE 6.71; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **gruvbox**: `--border-strong` moves dE 20.90; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-- **gruvbox-light**: `--status-done` moves dE 9.96; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox-light**: `--status-done-tint` moves dE 9.96; it follows the repaired foreground so its derived color stays consistent.
-- **gruvbox-light**: `--syntax-string` moves dE 6.17; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox-light**: `--syntax-type` moves dE 12.38; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox-light**: `--syntax-meta` moves dE 5.51; its lightness changes to keep serialized text readable at the 4.6 target.
-- **gruvbox-light**: `--border` moves dE 6.90; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **gruvbox-light**: `--border-strong` moves dE 20.78; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-
-- **one-dark**: `--status-blocked` moves dE 12.35; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-dark**: `--status-blocked-tint` moves dE 12.35; it follows the repaired foreground so its derived color stays consistent.
-- **one-dark**: `--danger-tint` moves dE 12.35; it follows the repaired foreground so its derived color stays consistent.
-- **one-dark**: `--danger-text` moves dE 12.35; it follows the repaired foreground so its derived color stays consistent.
-- **one-dark**: `--border` moves dE 7.45; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **one-dark**: `--border-strong` moves dE 11.20; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-- **one-light**: `--status-working` moves dE 14.64; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--status-blocked` moves dE 17.89; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--status-done` moves dE 20.75; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--status-working-tint` moves dE 14.64; it follows the repaired foreground so its derived color stays consistent.
-- **one-light**: `--status-blocked-tint` moves dE 17.89; it follows the repaired foreground so its derived color stays consistent.
-- **one-light**: `--status-done-tint` moves dE 20.75; it follows the repaired foreground so its derived color stays consistent.
-- **one-light**: `--danger-tint` moves dE 17.89; it follows the repaired foreground so its derived color stays consistent.
-- **one-light**: `--danger-text` moves dE 17.89; it follows the repaired foreground so its derived color stays consistent.
-- **one-light**: `--syntax-function` moves dE 6.19; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--syntax-string` moves dE 12.04; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--syntax-type` moves dE 12.40; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--syntax-meta` moves dE 5.55; its lightness changes to keep serialized text readable at the 4.6 target.
-- **one-light**: `--border-strong` moves dE 21.23; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-
-- **solarized**: `--text` moves dE 6.75; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--text-dim` moves dE 11.25; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--text-strong` moves dE 6.75; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--status-working` moves dE 24.14; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--status-blocked` moves dE 29.43; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--status-done` moves dE 19.69; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--status-working-tint` moves dE 24.14; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--status-blocked-tint` moves dE 29.43; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--status-done-tint` moves dE 19.69; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--danger-tint` moves dE 29.43; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--danger-text` moves dE 29.43; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--line-number` moves dE 11.25; it follows the repaired foreground so its derived color stays consistent.
-- **solarized**: `--syntax-function` moves dE 6.94; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--syntax-keyword` moves dE 11.95; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--syntax-number` moves dE 12.29; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized**: `--border` moves dE 7.51; herdr active_row_bg replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible; surface1 is already `--border-strong`.
-- **solarized-light**: `--text` moves dE 5.80; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--text-dim` moves dE 14.20; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--text-strong` moves dE 26.00; herdr solarized surface0 (base02) replaces the repaired `--text`, which sits 1.01:1 from `--text-dim` while `--bg-hover` equals `--bg-elevated`, so strong text and the chosen segment part from quiet text.
-- **solarized-light**: `--status-working` moves dE 14.20; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--status-blocked` moves dE 9.89; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--status-done` moves dE 17.94; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--status-working-tint` moves dE 14.20; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--status-blocked-tint` moves dE 9.89; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--status-done-tint` moves dE 17.94; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--danger-tint` moves dE 9.89; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--danger-text` moves dE 9.89; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--scrim` moves dE 5.80; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--line-number` moves dE 14.20; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--syntax-function` moves dE 10.19; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--syntax-keyword` moves dE 5.11; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--syntax-string` moves dE 14.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--syntax-type` moves dE 13.99; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--syntax-variable` moves dE 5.80; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--syntax-meta` moves dE 14.09; its lightness changes to keep serialized text readable at the 4.6 target.
-- **solarized-light**: `--shadow-drawer` moves dE 5.80; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--shadow-pop` moves dE 5.80; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--shadow-card` moves dE 5.80; it follows the repaired foreground so its derived color stays consistent.
-- **solarized-light**: `--border` moves dE 6.34; herdr selection_bg replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible; surface1 is already `--border-strong`.
-
-- **kanagawa**: `--status-working` moves dE 9.73; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa**: `--status-blocked` moves dE 24.67; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa**: `--status-done` moves dE 14.97; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa**: `--status-working-tint` moves dE 9.73; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa**: `--status-blocked-tint` moves dE 24.67; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa**: `--status-done-tint` moves dE 14.97; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa**: `--danger-tint` moves dE 24.67; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa**: `--danger-text` moves dE 24.67; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa**: `--border-strong` moves dE 21.13; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-- **kanagawa-lotus**: `--status-working` moves dE 10.49; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--status-blocked` moves dE 14.57; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--status-done` moves dE 18.90; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--status-working-tint` moves dE 10.49; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa-lotus**: `--status-blocked-tint` moves dE 14.57; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa-lotus**: `--status-done-tint` moves dE 18.90; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa-lotus**: `--danger-tint` moves dE 14.57; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa-lotus**: `--danger-text` moves dE 14.57; it follows the repaired foreground so its derived color stays consistent.
-- **kanagawa-lotus**: `--syntax-function` moves dE 5.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--syntax-string` moves dE 13.23; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--syntax-number` moves dE 15.26; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--syntax-type` moves dE 7.57; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--syntax-meta` moves dE 14.27; its lightness changes to keep serialized text readable at the 4.6 target.
-- **kanagawa-lotus**: `--border` moves dE 6.84; herdr surface1 replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible.
-- **kanagawa-lotus**: `--border-strong` moves dE 14.20; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-
-- **rose-pine**: `--status-working` moves dE 17.40; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine**: `--status-done` moves dE 17.40; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine**: `--status-working-tint` moves dE 17.40; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine**: `--status-done-tint` moves dE 17.40; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine**: `--syntax-function` moves dE 9.27; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine**: `--syntax-string` moves dE 9.27; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine**: `--border` moves dE 10.15; herdr selection_bg replaces surface0, which equals `--bg-elevated` and `--bg-input`, so control edges stay visible; surface1 would be 1.09:1 against the elevated card.
-- **rose-pine**: `--border-strong` moves dE 26.75; herdr overlay0 replaces surface1, so it stays one step above the moved `--border`.
-- **rose-pine-dawn**: `--text-dim` moves dE 8.98; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--status-working` moves dE 5.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--status-blocked` moves dE 14.03; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--status-done` moves dE 5.18; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--status-working-tint` moves dE 5.18; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--status-blocked-tint` moves dE 14.03; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--status-done-tint` moves dE 5.18; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--danger-tint` moves dE 14.03; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--danger-text` moves dE 14.03; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--line-number` moves dE 8.98; it follows the repaired foreground so its derived color stays consistent.
-- **rose-pine-dawn**: `--syntax-keyword` moves dE 9.20; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--syntax-number` moves dE 16.36; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--syntax-type` moves dE 23.03; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--syntax-meta` moves dE 11.64; its lightness changes to keep serialized text readable at the 4.6 target.
-- **rose-pine-dawn**: `--border-strong` moves dE 31.57; herdr overlay0 replaces surface1, which is lighter than the panel, so it stays one step above the moved `--border`.
 
 ### Herdr dark-only theme notes
 
 Dracula, Nord and Vesper keep their single dark row on either settings side, with no sibling
 pre-fill. The CSS blocks remain the color source; explicit repairs are recorded in the override list.
-
-- **dracula**: `--border` moves dE 16.44; reviewed herdr overlay/surface border keeps outlines distinct from elevated and input surfaces.
-- **dracula**: `--border-strong` moves dE 8.91; herdr overlay1 keeps it one step above `--border`, since surface1 and overlay0 are the same color as `--border`.
-- **dracula**: `--status-blocked` moves dE 24.57; reviewed explicit lightening and chroma relaxation beyond the proposal bound; serialized foreground reaches 4.6 and dependent defaults follow.
-- **dracula**: `--syntax-keyword` moves dE 6.69; reviewed explicit lightening and chroma relaxation beyond the proposal bound; serialized foreground reaches 4.6 and dependent defaults follow.
-- **dracula**: `--danger-text` moves dE 24.57; reviewed explicit lightening and chroma relaxation beyond the proposal bound; serialized foreground reaches 4.6 and dependent defaults follow.
-- **dracula**: `--status-blocked-tint` moves dE 24.57; reviewed explicit lightening and chroma relaxation beyond the proposal bound; serialized foreground reaches 4.6 and dependent defaults follow.
-- **dracula**: `--danger-tint` moves dE 24.57; reviewed explicit lightening and chroma relaxation beyond the proposal bound; serialized foreground reaches 4.6 and dependent defaults follow.
-- **nord**: `--border` moves dE 7.34; reviewed herdr overlay/surface border keeps outlines distinct from elevated and input surfaces.
-- **nord**: `--border-strong` moves dE 12.14; herdr overlay1 keeps it one step above `--border`, since overlay0 is already `--border`.
-- **nord**: `--status-working` moves dE 19.85; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--status-blocked` moves dE 30.16; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--status-done` moves dE 11.92; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--syntax-keyword` moves dE 7.04; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--syntax-number` moves dE 7.32; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--syntax-function` moves dE 5.70; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--danger-text` moves dE 30.16; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--status-working-tint` moves dE 19.85; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--status-blocked-tint` moves dE 30.16; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--status-done-tint` moves dE 11.92; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **nord**: `--danger-tint` moves dE 30.16; AA lightness repair on serialized hex (target 4.6); dependent defaults follow repaired foreground.
-- **vesper**: `--border` moves dE 21.86; reviewed herdr overlay/surface border keeps outlines distinct from elevated and input surfaces.
-- **vesper**: `--border-strong` moves dE 31.63; herdr overlay1 keeps it one step above `--border`, since overlay0 is already `--border`.
 
 ### Terminal theme
 
@@ -610,21 +435,7 @@ It is a CSS-only role of the relay app, not one of the runtime roles in `src/lib
 |------|-------|------|-------|
 | Notice tint (Amber, the base blocks) | `--notice-tint` | `#312b1c` | `#f2efe4` |
 
-| Theme | Dark | Light |
-|-------|------|-------|
-| Charcoal | `#2e2a21` | `#f3f0ea` |
-| Codex | `#353128` | `#f2efea` |
-| Catppuccin / Catppuccin Latte | `#333036` | `#e0e0e2` |
-| Tokyo Night / Tokyo Night Day | `#322d2e` | `#dad9dc` |
-| Black | `#1b150c` | none |
-| Gruvbox / Gruvbox Light | `#413a29` | `#f4e8bc` |
-| One Dark / One Light | `#3f3e3d` | `#f4f1eb` |
-| Solarized / Solarized Light | `#173730` | `#f6edd5` |
-| Kanagawa / Kanagawa Lotus | `#322f30` | `#e9e3b4` |
-| Rose Pine / Rose Pine Dawn | `#342b2e` | `#f4ebe0` |
-| Dracula | `#404340` | none |
-| Nord | `#454649` | none |
-| Vesper | `#352f29` | none |
+Every other theme sets its own `--notice-tint` in its block of `src/styles.css`.
 
 ### Rules
 - Amber is the one chrome color. Accent (selected, focused, informational) and primary (the user's
@@ -833,58 +644,19 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   note and a page's More settings line start where the rows' content does. On a phone a stacked
   stepper ends on that edge and a row's drawing stays at the end of its name's line
   (`SettingsControls.css`).
-- `theme`: `dark`, `light`, or `system`; default `system`.
-- `palette`: the legacy mirror of the drawn side's theme for older app versions; default `codex`.
-  A record with no palette (saved before palettes) or a removed one (`report`, `lilac`, `forest`)
-  loads as `amber`.
-- `markdownStyle`: `editorial`, `tinted`, `colorful`, or `plain`; default `editorial`, shared across
-  devices (`SHARED_SETTING_KEYS`) and stored in its own key (`ovis:markdown-style`, applied at cold
-  boot via `data-markdown-style` on `<html>`). Picked from a row of four miniature preview cards
+- `markdownStyle` is picked from a row of four miniature preview cards
   under Settings → Appearance → Chat Markdown (following the Theme picker's card strip rather than a
-  binary toggle). Scoped to assistant chat turns only (`.chat-turn-agent .markdown`); user bubbles,
-  file previews, fenced code blocks, and clickable file/link chips (`.markdown-file`,
-  `.markdown-code-link`, `a > code`) keep their own affordances. `editorial` follows Claude and
+  binary toggle). `editorial` follows Claude and
   Linear's restrained typography (neutral headings with a hairline rule under `h2`, single-accent
   tints on bullets while ordered numbers keep the text color, one blockquote rail/wash however deep
   the quote, and non-file inline code pills in `--text-strong`, never a mix of two text colors, so an
   imported theme keeps it readable); `tinted` adds soft
   two-tone theme heading and inline-code tints; `colorful` uses the active theme's `--syntax-*`
   roles across headings, emphasis, and inline code (following the syntax-colored Markdown direction
-  proposed in #4262); `plain` keeps the original monochrome Markdown. Every preset's foreground and
-  surface mixes meet WCAG AA (4.5:1) across all built-in dark and light themes (`themes.contrast.test.ts`).
-- `density`: `comfortable` or `compact`; default `comfortable`.
-- `sidebarRows`: `one` or `two`; default `one`.
-- Terminal font size is independent: default `13px`, clamped to `9–22px`.
-  During a two-finger pinch the font follows the fingers live and a badge above the grid shows the
-  size in pixels; the grid refits locally and the shared pty resizes once when a finger lifts.
-  Cancellation restores the starting size. The badge is hidden from assistive tech; a polite live
-  region says "Terminal text size {px} px" once, when a pinch ends at a new size, and says nothing
-  for a cancelled pinch.
-- A phone's terminal grid follows Termux in using a stationary long press to start selecting
-  text instead of scrolling. Drag to include more visible cells and lift to copy if herdr's
-  `copy_on_select` is on; otherwise the selection offers **Copy**, with no new setting.
-  A swipe without the hold and a two-finger pinch keep their usual actions.
-- A split pane under 80 columns keeps the user's size, as a pane alone in its tab does: no pane
-  draws smaller to reach 80 columns (`scripts/narrow-pane-demo-regression.ts`).
-- Interface font size (`uiFontSize`): the body size (`--fs-md`) in px, `9–20px`, `null` follows the
-  density (`14px` comfortable, `13px` compact); it reaches CSS as `--ui-scale` (above). The chat follows
-  it until it has a size of its own; the terminal keeps its own size.
-- Interface font (`uiFontFamily`, kept in its own `ovis:ui-font` key so an older tab's save of
-  `ovis:settings` cannot erase it): Default (the built-in `--font-ui`), System, Noto Sans or Custom.
-  It is written as `--font-ui` on `<html>`, so everything set in it follows, the chat's prose too
-  until the chat has a font of its own. A preset is a whole stack with no Pretendard behind it, since
-  a browser takes each character from the first family that has it and Pretendard has kana but few
-  kanji: System is `system-ui, sans-serif`, so kana and kanji come from the device's own fonts;
-  Noto Sans is followed by its CJK families, the UI language's first. A typed list goes in front of
-  the built-in stack. As Zed's `ui_font_family`, it is apart from the code and terminal fonts, which
-  keep `--font-mono` and the terminal's own stack.
+  proposed in #4262); `plain` keeps the original monochrome Markdown.
 - Terminal and chat font families are comma-separated lists, default empty. They go in front of the
   built-in fonts, never in place of them: the terminal's (after the bundled Symbols Nerd Font Mono,
-  which only draws icons) and `--font-ui` in the chat's prose (as `--font-chat`). Code keeps
-  `--font-mono`. A file
-  viewer's Markdown preview takes the chat font size and family too.
-  At most 200 characters, with `;`, `{`, `}`, `<`,
-  `>`, `\` and control characters stripped and names with spaces quoted.
+  which only draws icons) and `--font-ui` in the chat's prose (as `--font-chat`).
 - Composer Enter behavior and folded thinking visibility are preferences, not typography tokens.
 - File viewer: `wrapCode` (wrap long lines instead of scrolling sideways; default off),
   `diffStyle`: `unified` (default) or `split` for a repository diff, set by the diff viewer's own
@@ -929,35 +701,6 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   effort the reader picked in the dialog stays when the next agent has none set. Codex and the
   Claude Code app keep a default model and effort per agent the same way; Ovis never writes the
   agent's own config file for it.
-  The viewer loads a Markdown file's first 256 KB through one bounded streaming reader, with abort
-  on close or navigation and a 5 s deadline; any other text that fits 256 KB reads whole under the
-  same budget, and a larger one reads up to 8 MB and 200 000 lines with a 30 s deadline
-  (`readBudget`, src/lib/sourcePreview.ts). Partial text ends at the last whole line when one
-  exists; the response's Content-Range supplies the total, and an empty 416 opens empty. A cut is
-  told in the header: by size (`8 MB of 9 MB`) when the bytes ended it, by lines when the cap did.
-  A cut prefix is shown to its last complete line (the reader's line count): the row after its
-  final newline is not drawn, and a reference to the line just past the cap is explained as unseen,
-  never marked. A complete file keeps the empty row after its final newline, its last line.
-  A Markdown file its Preview cannot be parsed for within 2 s, or whose Preview would draw over
-  60 000 elements, opens as its source with a notice. A source of up to 2 000 lines is an element
-  per line, colored on the page or in the app's worker (code a worker cannot highlight within 2 s
-  stays plain with a notice). A longer source is a window of rows from `@pierre/diffs`
-  (`VirtualSource`): the DOM holds a few hundred rows whatever the length, every row is numbered,
-  and the rows take the viewer's tokens inside the package's shadow root (`--bg`, `--text`,
-  `--line-number`, `--accent-tint` and `--accent` for the marked line, `--font-mono` at `--fs-xs` /
-  `--lh-base`), never the package's own code background. Up to 256 KB and 5 000 lines it is
-  colored in the package's worker by a CSS-variable theme mapped to the same `--syntax-*`
-  tokens as small sources and chat; palette changes reach the tokens inside the shadow root.
-  Past that the rows are plain with the
-  "Too long to highlight" notice, since the whole-file highlight measured 55 s and 192 MB for
-  8 MB of JavaScript. The wrap setting applies to the rows; a wrap toggle or a width change keeps
-  the marked line in place when it is in view, else the top line.
-  File links keep `:line[:column]` and `#Lline[-Lline]` references. A reference opens the source,
-  marks and centers its first line with `--accent-tint` and an `--accent` gutter number; columns
-  and range ends do not move the caret. A line past the loaded part or past the end gets an
-  explicit header notice, never a misleading jump. Markdown reader tabs retain the requested line.
-  Copy file copies the loaded text; when the clipboard is out of reach it selects the source
-  `<pre>`, or shows a virtualized source as one readonly text box, selected.
 - Mod+Shift+E focuses the selected pane's existing composer, terminal input line or xterm input,
   preferring a mounted secret-input field. The callback is synchronous with the hardware key
   event, scoped to the active, presented pane and its PC; a modal or observe mode blocks it.
@@ -1261,18 +1004,13 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 ## 5. Components
 
 ### Button (`.btn`, `.icon-button`)
-- `.btn` is a medium text control. Variants: neutral, `.btn-primary`, `.btn-danger`, `.btn-ghost`.
-  Primary uses `--primary`; danger uses danger tint plus blocked border; ghost removes fill/edge.
-  A destructive action that asks twice (Settings → PCs & devices, Revoke) is a neutral
+- A destructive action that asks twice (Settings → PCs & devices, Revoke) is a neutral
   `.icon-button` (the trash glyph, named "Revoke {name}") at rest and becomes `.btn-danger` with
   its "Revoke?" label only while it asks to confirm; the same element through both steps, so focus
   stays on it. A trust decision (the SSH host key) shows the fingerprint to compare
   (`.machine-fingerprint`: `--font-mono`, `--fs-md`, `--text-strong`, under a dim "Fingerprint of
   {host}" label) over one sentence, "Trust it only if it matches the fingerprint shown on the PC.";
   ssh's own words wait behind a Show SSH output fold, and no status box sits above the question.
-- `.icon-button` is a square unlabeled visual control with mandatory `aria-label`; `.is-outlined`
-  adds the border. Both families use `--control-h`, `--radius-md`, focus ring, hover and disabled.
-- Coarse pointers grow controls to `--touch-target`.
 
 ### Segmented control (`.segmented`)
 - One `aria-pressed="true"` option receives hover fill and strong text; the group itself is an
@@ -1303,11 +1041,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   place (Shell). This follows iOS's segmented control in a navigation bar (UIKit draws it about `32pt`
   in a `44pt` bar and takes taps beyond its drawn edge); the Codex and Claude phone apps have no
   view switch in their bar to follow.
-
-### Keyboard hint (`.kbd`)
-- An inline mono keycap: `18px` high (`--kbd-h`), strong bottom edge, `--radius-sm`, `--fs-meta`
-  (the 12px information floor holds for the palette's and the shortcut rows' caps too).
-- `Mod` resolves to `⌘` on Apple platforms and `Ctrl` elsewhere.
 
 ### Modal (`.modal*`)
 - `.modal-scrim` centers an `aria-modal` dialog at `--z-modal`; `.modal` is a capped scrollable
@@ -1381,22 +1114,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   device-management surface to follow.
 
 ### Field (`.field`, `.input`, `.select`)
-- Stacked uppercase label, optional hint and `--bg-input` field. Desktop fields use `--fs-sm`;
-  small-screen fields retain `--fs-input` to avoid focus zoom.
-- A focused field draws one line. On `:focus-visible` that is the shared offset ring (`--ring`,
-  `--ring-offset`) and the field's own border stays as it was: its resting colour, the ink of
-  `prefers-contrast: more`, or an invalid access-gate field's `--status-blocked`. It never turns
-  `--accent` under the ring: two accent lines, one inside the other, read as a drawing error. A
-  browser counts a text field as `:focus-visible` however it took the focus (a click, a tap, a
-  dialog's autofocus), and Chrome a select too, so the ring is what a field shows; the `--accent`
-  border is left for a focus the browser draws no ring for (`:focus:not(:focus-visible)`). The
-  terminal's input line, a reply comment's field and the prompt card's custom answer keep the same
-  rule, as Settings' fields and the access gate's already did (this app's own fields, not another
-  app's, are what it follows). A rename field in the sidebar (a workspace's, a PC's) draws the ring
-  inside its edge, over its border (`--ring-inset-offset`): the list clips what a row draws outside
-  it, and the first row's ring would lose its top. The composer and a queued message being edited
-  draw no ring: their own border names the focus. In forced colours the browser itself paints a
-  focused field's border and the ring in the system's highlight.
 - Errors use blocked/danger tokens and `role="alert"`. A failure
   leads with a plain sentence (`lib/userError.ts`); what the PC or the browser said follows on a
   second line in the interface face, selectable, never in the mono stack (which has no Hangul and
@@ -1597,31 +1314,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   what the remote host cannot do (VS Code's `when` clauses work the same way); New workspace, New tab, New terminal, Close, Pin and Earlier
   sessions stay. `AppLayoutContext` (lib/machineContext.tsx) carries it per PC: the selected PC,
   each half of the split view and each PC's sidebar roster.
-
-### Badge (`.badge`)
-- Agent states read **READY**, **RUN**, **INPUT**, **DONE**; unknown reads **—**. **BG** is a pane
-  whose turn ended while work it started still runs in the background (`background_wait`): it
-  stands in for DONE or READY until that work's turn ends.
-- Idle is elevated/dim; working, blocked and done use their own tint and text. RUN carries a small
-  breathing dot before the word; the word itself never fades. BG takes the working tint and text,
-  holding still; a tab's dot for it is a working-coloured ring.
-- The written label and unknown dashed edge keep color from being the only signal.
-- The sidebar's compact variant weights each state by how much it asks of the user. Waiting for
-  an answer is the one filled glyph, a filled message circle in `--status-blocked`; finished and
-  not yet looked at is an 8px dot in `--status-done`, as an unread mark is; working is the same
-  dot in `--status-working` that breathes (`--dur-breathe`); BG is an 8px ring in
-  `--status-working` held still, since nothing about it moves until its work ends; ready and
-  unknown draw nothing. A pane herdr could not restore
-  draws a warning triangle in `--status-blocked`. The element, its label and its tooltip are there
-  for every state, and each drawn state has its own glyph as well as its color. Background tasks
-  are a quiet count beside it (`.background-count`), not a badge.
-- Settings → Appearance → Status indicators can trade that default (Classic) for herdr's TUI marks, as its
-  `[ui] status_indicators` draws them, for every state in mono text. Dots: `●` for working,
-  blocked and done, `○` for ready, `·` for unknown. Symbols: `◐` working, `×` blocked, `✓` done,
-  `○` ready, `·` unknown. Their colors are herdr's default theme's, the `--indicator-*` tokens
-  (Catppuccin Mocha, Latte in light): working yellow, blocked red, done teal, ready green, unknown
-  grey. Working breathes as the dot does; BG, which herdr does not have, holds working's glyph still.
-  A tab's mark follows the same choice, held still.
 
 ### Pill (`.pill`)
 - Mono metadata at `--chip-h`. Offline is the one header pill that stays, and uses danger tokens. A deep link waiting for its PC's roster says **Opening link…** in the same `.header-note` pill (`role="status"`) until it lands or its failure note replaces it. That status stays in the document while there is no note, clipped and empty (`.visually-hidden`, never `display: none`, as `.conn-live`), and the words of a page that opens with a link land a frame after it: a live region that appears together with its content is not announced. The `.header-note` pill carries a sentence, so it is set in the interface face (`--font-ui`), not the mono one. A deep link that could not open what it named, and Copy link, say so in a plain `.header-note` pill for a moment (8 s, 1.6 s for Link copied). The note takes the flexible context's place and ellipsizes when narrow, keeping the lens and More controls in view.
@@ -4291,30 +3983,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   typed again (#2421). `held` is kept only once the connection that queued the message is gone
   (while it lives, it alone sends the copy), travels in the frame's own `held` field (clients that
   predate it remove a copy for any resumed removal), and applies once, to the copy saved when it
-  comes: a later send of that copy, from any tab, is never offered again. Each held ID carries how long
-  the bridge still keeps its receipt (`held_ms`, 0 < ms <= ten minutes, else it proves nothing) and when
-  that ends on the PC's clock (`held_until`); the connection's `features` frame carries the PC's clock
-  (`server_time`). The ten minutes run from when the bridge held the copy as its connection closed, not
-  from the reconnect: a browser that returns after nine has one left. The page holds the copy until the
-  sooner of its arrival plus `held_ms` and `held_until`
-  on its own clock, on this page only (saved, the copy stays uncertain), then shows it uncertain again;
-  every read checks that time too, so a tab that slept or a Send now press past it sends nothing. What
-  is left of the proof runs on a clock that steps forward by the larger of what the device's clock and
-  `performance.now()` moved since it was last read (`proofNow`): a device clock set back does not
-  stretch a proof past the bridge's receipt, and a sleep the forward-only clock did not count still
-  ends it. The
-  proof also ends with the connection that brought it, and only with that one: a page that shows several
-  PCs keeps one PC's held copies when another PC's connection drops. A resend checks and claims the
-  receipt in the pane's serialized turn, by its original ID and for its own pane and browser only, so two
-  resends of one copy type it once. The claim is made before anything is typed and is itself among the
-  receipts (`sending`, told to no browser): while it stands, every resend of that ID, under any pane
-  ID, is answered `pending_busy` and types nothing. A turn is its pane ID's, so a pane herdr moves
-  while the text is on its way would otherwise let the other tab's copy, under the new ID, be typed
-  beside it. The move carries the claim, and the send's end is recorded under the ID the pane has
-  then: `sent`, the "not confirmed" note, or the held receipt back in place when nothing was typed.
-  A connection that may no longer resume when it closes (read-only, a
-  revoked device) leaves no held receipt; a send of its that ends after the close still leaves its `sent`
-  receipt for that browser's next connection.
+  comes: a later send of that copy, from any tab, is never offered again.
 - Not connected, the one word `Reconnecting…` (`Connecting…` before this page's first connection to
   the PC's socket) is the placeholder while the box is empty and moves into the status content once
   there is a draft (`composerStatusHint`), on a phone too; it says no more (nothing is queued, and
@@ -6305,12 +5974,6 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   Paseo's hosted app and Signal's linked devices stay the precedent for the pairing flow. They are
   followed in structure only: no code or pixels are copied, so nothing is added to
   THIRD_PARTY_NOTICES.md.
-
-### Role (no control surface)
-- `interact` types and resizes; `observe` does neither. The server enforces both and the WS protocol
-  carries `role` / `role-ack`.
-- The app connects as `interact` and exposes no role switch. An observe acknowledgement still gates
-  local input, adopts server geometry and displays the view-only banner.
 
 ## 6. Motion & Interaction
 
