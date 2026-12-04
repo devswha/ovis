@@ -87,7 +87,6 @@ import { mountRole, paneObserving } from "../lib/paneObserving.ts";
 import { typeAheadFocused } from "../lib/typeAhead.ts";
 
 /** How long the key bar says where Paste goes while the input line is put away: two lines to read. */
-const PASTE_GUIDANCE_MS = 6000;
 
 export interface PaneTerminalProps {
   presentationKey?: string;
@@ -230,6 +229,8 @@ export function PaneTerminal({
   const uploadFileRef = useRef(uploadPaneImage);
   uploadFileRef.current = uploadPaneImage;
   const attachFilesRef = useRef<(files: File[], still: () => boolean) => void>(() => {});
+  const gridPasteRef = useRef<(text: string) => boolean>(() => false);
+  const copyRef = useRef<() => void>(() => {});
   const peek = peekProp !== null && peekProp.paneId === paneId && peekProp.machineId === machineId ? peekProp : null;
   const peekRef = useRef(peek); peekRef.current = peek;
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
@@ -709,7 +710,7 @@ export function PaneTerminal({
     }, 2500);
   }, []);
 
-  useTerminalMount({ setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef });
+  useTerminalMount({ setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, gridPasteRef, copyRef, watchingRef, wheelStateRef });
 
   useTerminalRefits({ activeRef, autoSelected, baseFontRef, pinchingRef, fontSettledRef, chatView, chatViewRef, coarseRef, findOpenRef, fitRef, fittedRef, fixedGridRef, follow, followCursorRef, keyboardHoldsRef, observeRef, colors, paneRef, peekRef, sharedGridRef, shown, sizesPty, socketRef, termRef, terminalFontFamily, terminalFontSize });
 
@@ -782,29 +783,21 @@ export function PaneTerminal({
     return target === null ? null : (files: File[]) => attachFilesRef.current(files, () => inputTarget(false) === target);
   }, [inputTarget]);
 
-  // the key bar's Paste goes into the input line, never into the grid: with the line put away
-  // (direct typing), the bar says so beside the Input line key it names, in its own row (never over
-  // the grid's output), and changes nothing, the mode included
-  const [pasteGuidance, setPasteGuidance] = useState(false);
-  const pasteGuidanceTimerRef = useRef<number | null>(null);
-  const dismissPasteGuidance = useCallback(() => {
-    if (pasteGuidanceTimerRef.current !== null) window.clearTimeout(pasteGuidanceTimerRef.current);
-    pasteGuidanceTimerRef.current = null;
-    setPasteGuidance(false);
-  }, []);
-  useEffect(() => dismissPasteGuidance, [inputLine, paneId, dismissPasteGuidance]);
+  // the key bar's Paste: into the input line when it is open, else straight into the terminal
   const pasteIntoLine = useCallback(() => {
     if (!inputLineRef.current) {
-      if (pasteGuidanceTimerRef.current !== null) window.clearTimeout(pasteGuidanceTimerRef.current);
-      setPasteGuidance(true);
-      pasteGuidanceTimerRef.current = window.setTimeout(() => {
-        pasteGuidanceTimerRef.current = null;
-        setPasteGuidance(false);
-      }, PASTE_GUIDANCE_MS);
+      // typing goes straight to the terminal: the clipboard is read in the tap and pasted into the grid
+      const read = navigator.clipboard?.readText;
+      const pane = paneRef.current;
+      if (typeof read !== "function" || pane === null) { setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")); return; }
+      void read.call(navigator.clipboard).then((text) => {
+        if (paneRef.current !== pane || secretActiveRef.current || text === "") return;
+        if (!gridPasteRef.current(text)) setInputError(t("Not pasted: the terminal is not ready."));
+      }, () => setInputError(t("The clipboard could not be read. Use the keyboard's own paste in the input line.")));
       return;
     }
     lineRef.current?.paste();
-  }, []);
+  }, [t]);
   // a quick reply from the key bar's Quick replies key: a line sent as the input line sends one
   const sendReply = useCallback((reply: string) => {
     commitComposing();
@@ -842,29 +835,8 @@ export function PaneTerminal({
   secretActiveRef.current = secretActive;
   const pasteFromBar = useCallback(() => {
     commitComposing();
-    const pane = paneRef.current;
-    if (inputLineRef.current || lineSwitch || pane === null) {
-      pasteIntoLine();
-      return;
-    }
-    const read = navigator.clipboard?.readText;
-    if (typeof read !== "function") {
-      openLineForOneUse();
-      setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line."));
-      return;
-    }
-    const owner = paneStorageId(machineId, pane);
-    // the tap's target must still hold once the clipboard answers, the line then open or not, as for a paste in the line
-    const target = inputTarget(false);
-    const reading = read.call(navigator.clipboard);
-    openLineForOneUse();
-    void reading.then((text) => {
-      const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
-      if (paneRef.current !== pane || secretActiveRef.current || clean === "") return;
-      if (target === null || inputTarget(inputLineRef.current) !== target) return;
-      writeTerminalDraft(owner, (readTerminalDraft(owner) + clean).slice(0, TERMINAL_LINE_LIMIT));
-    }, () => setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")));
-  }, [commitComposing, inputTarget, lineSwitch, machineId, openLineForOneUse, pasteIntoLine, t]);
+    pasteIntoLine();
+  }, [commitComposing, pasteIntoLine]);
   // the key bar's History and text keys: text put into the input line, opened for it when typing goes
   // straight to the terminal, after what the line already holds; nothing is sent
   const sentLines = useSyncExternalStore(subscribeSentHistory, () => sentHistory(machineId));
@@ -1582,7 +1554,7 @@ export function PaneTerminal({
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}
         {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
-          note: pasteGuidance ? t("Tap Input line to paste.") : null, onNoteDismiss: dismissPasteGuidance,
+          onCopy: () => copyRef.current(),
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}

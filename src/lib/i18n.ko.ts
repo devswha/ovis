@@ -770,6 +770,9 @@ const BASE: Record<string, string> = {
   "Memory|notes": "메모리",
   "Stopped by you. The agent that called it cannot give it new work.": "직접 멈춤 · 이 에이전트를 부른 에이전트는 새 일을 줄 수 없습니다.",
   "History": "기록",
+  "Paste": "붙여넣기",
+  "Not pasted: the terminal is not ready.": "붙여넣지\u00a0못했습니다: 터미널이\u00a0아직\u00a0준비되지\u00a0않았습니다.",
+  "The clipboard could not be read. Use the keyboard's own paste in the input line.": "클립보드를\u00a0읽지\u00a0못했습니다. 입력창에서\u00a0키보드의\u00a0붙여넣기를\u00a0쓰세요.",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
