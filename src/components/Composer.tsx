@@ -106,6 +106,8 @@ export interface ComposerProps {
   backgroundWait?: boolean;
   metadata?: ConversationMetadata | null;
   answerHint?: string | null;
+  /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
+  card?: { id: string; refusal: string } | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
   /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
@@ -120,6 +122,9 @@ export interface ComposerProps {
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
+  /** a masked prompt is on screen now, read at once: what the keyboard commits, a paste or a dictation then is not
+   * written to the draft, though React has not taken the composer away yet (src/AGENTS.md) */
+  secretUp?: () => boolean;
 }
 
 const UPLOADS_AT_ONCE = 3;
@@ -194,6 +199,7 @@ export function Composer({
   backgroundWait = false,
   metadata,
   answerHint = null,
+  card = null,
   waitingAnswer = null,
   suggestion = null,
   restored = null,
@@ -206,6 +212,7 @@ export function Composer({
   onClaim,
   onAbort,
   onUploadImage,
+  secretUp,
 }: ComposerProps) {
   const t = useT();
   const activeRef = useRef(active);
@@ -422,6 +429,27 @@ export function Composer({
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | DraftRefusal | UploadFailure | null>(null);
+  // the card's own refusal (a reply that is none of its options) is about that card: it goes once the card is answered
+  // or another takes its place, and one that comes back after that is not shown. Any other note stays
+  const openCard = useRef(card);
+  const cardNote = useRef<{ note: string; card: string } | null>(null);
+  /** whether a send's answer is shown: `askedOf` is the card open when it was sent */
+  const showsAnswer = (result: string, askedOf: typeof card): boolean => {
+    const open = openCard.current;
+    // its refusal as it was sent, or as the card says it now (the page's language changed while the send waited)
+    if (askedOf === null || (result !== askedOf.refusal && !(open?.id === askedOf.id && result === open.refusal))) return true;
+    if (open?.id !== askedOf.id) return false;
+    cardNote.current = { note: result, card: askedOf.id };
+    return true;
+  };
+  // as it is now: its refusal is in the language the page shows now
+  useEffect(() => { openCard.current = card; });
+  useEffect(() => {
+    const kept = cardNote.current;
+    if (kept === null || kept.card === card?.id) return;
+    cardNote.current = null;
+    setNote((current) => current === kept.note ? null : current);
+  }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
   const quickOpen = settings.showQuickReplies;
   const quickReplies = quickReplyButtons(settings);
   const [boxWidth, setBoxWidth] = useState(0);
@@ -679,6 +707,7 @@ export function Composer({
     // a dictation that does not fit is refused whole: cutting would drop the draft after the caret
     maxLength: MAX_COMPOSER_CHARS,
     write: (value, at) => {
+      if (secretUp?.()) return;
       syncPlaces(textRef.current);
       movePlaces(editBetween(placesText.current, value, { caret: at }), value);
       textRef.current = value;
@@ -700,6 +729,8 @@ export function Composer({
     const { value, selectionStart, selectionEnd } = element;
     // a textarea reports CRLF and CR as LF: a draft that holds them (a pasted clipboard) is not edited by that
     if (viewOnly || value === fieldText(boxed(composerDrafts.read(draftKey).text))) return;
+    // the composer still shows while the masked field is not drawn: what was typed or committed there goes nowhere
+    if (secretUp?.()) { element.value = fieldText(boxed(composerDrafts.read(draftKey).text)); return; }
     barePick.current = null;
     syncPlaces(textRef.current);
     // The first actual input adopts the field's line endings. Translate the tracked ranges
@@ -1124,6 +1155,7 @@ export function Composer({
     const sent = text;
     const sentAttachments = attachments;
     let sendId: number | undefined;
+    const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (result === true) {
         try {
@@ -1137,6 +1169,7 @@ export function Composer({
       const acknowledged = result === true ? composerDrafts.settle(draftKey, draft, sendId) : null;
       if (result === true && sentComments.length > 0) replyComments.removeSent(commentsKey, sentComments);
       if (!mounted.current) return;
+      if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
       if (typeof result !== "boolean") setNote(result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
@@ -1269,9 +1302,11 @@ export function Composer({
   const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string) => {
     if (!connected || sending) return;
     if (draft === undefined) setNote(null);
+    const askedOf = openCard.current;
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
+      if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
       if (typeof result !== "boolean") setNote(typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
@@ -1330,7 +1365,7 @@ export function Composer({
       if (clip.trim().length === 0) { setNote(t("Nothing to paste: the clipboard is empty.")); return; }
       if (clip.length > MAX_COMPOSER_CHARS) { setNote(t("The clipboard holds more than a message's {max} characters. Nothing was sent.", { max: formatChars(MAX_COMPOSER_CHARS) })); return; }
       if (!connectedRef.current || drops.current !== pressedOn || composingRef.current || textRef.current !== ""
-        || textEdits.current.count !== editsAt || attachmentsRef.current.length > 0) return;
+        || textEdits.current.count !== editsAt || attachmentsRef.current.length > 0 || secretUp?.()) return;
       composerDrafts.refresh(key);
       const stored = composerDrafts.read(key);
       if (stored.text !== "" || stored.sending) return;
@@ -1345,7 +1380,7 @@ export function Composer({
       pasteReadingRef.current = false;
       if (mounted.current) setPasteReading(false);
     });
-  }, [connected, draftKey, sending, t]);
+  }, [connected, draftKey, secretUp, sending, t]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {

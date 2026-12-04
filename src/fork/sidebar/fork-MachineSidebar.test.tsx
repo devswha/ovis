@@ -14,7 +14,7 @@ const laptop = { id: "local", kind: "local", name: "Laptop", state: "connected",
 function Sidebar() {
   return createElement(MachineSidebar, {
     machines: [laptop], selectedMachineId: "local", selectedPaneId: null, screenMachineId: null, onScreen: () => {}, activity, actions,
-    onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {}, inbox: { waiting: 0, open: () => {} },
+    onSelect: () => {}, onNew: () => {}, onSetup: () => {}, onUsageLogin: () => {},
   });
 }
 
@@ -52,7 +52,7 @@ async function draw(settings: { foldHelpers: boolean; agentTree: boolean; agentG
   if (settings.hideAgentsList !== undefined) localStorage.setItem(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY, String(settings.hideAgentsList));
   await page.render(createElement(SettingsProvider, null, createElement(Sidebar)));
   const count = (selector: string) => page.container.querySelectorAll(selector).length;
-  const drawn = { agents: count("section.agents-sidebar"), splits: count(".sidebar-split"), pcs: count(".pcs-sidebar") > 0, inbox: count(".sidebar-footer-inbox") > 0, settings: count(".sidebar-footer-settings") > 0 };
+  const drawn = { agents: count("section.agents-sidebar"), splits: count(".sidebar-split"), pcs: count(".pcs-sidebar") > 0, settings: count(".sidebar-footer-settings") > 0 };
   await page.render(null);
   return drawn;
 }
@@ -61,20 +61,20 @@ async function draw(settings: { foldHelpers: boolean; agentTree: boolean; agentG
 // until Hide the Agents list is chosen, as on upstream, and hiding it keeps the rest of the sidebar.
 it("keeps the Agents list with both settings on until Hide the Agents list is chosen, and keeps the rest", async () => {
   for (const agentGroups of [false, true]) {
-    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups })).toEqual({ agents: 1, splits: 1, pcs: true, inbox: true, settings: true });
-    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups, hideAgentsList: true })).toEqual({ agents: 0, splits: 0, pcs: true, inbox: true, settings: true });
+    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups })).toEqual({ agents: 1, splits: 1, pcs: true, settings: true });
+    expect(await draw({ foldHelpers: true, agentTree: true, agentGroups, hideAgentsList: true })).toEqual({ agents: 0, splits: 0, pcs: true, settings: true });
     localStorage.removeItem(SIDEBAR_HIDE_AGENTS_LIST_STORAGE_KEY);
   }
 });
 
 it("lets an explicit choice show the Agents list even with both legacy settings on", async () => {
-  expect(await draw({ foldHelpers: true, agentTree: true, agentGroups: false, hideAgentsList: false })).toEqual({ agents: 1, splits: 1, pcs: true, inbox: true, settings: true });
+  expect(await draw({ foldHelpers: true, agentTree: true, agentGroups: false, hideAgentsList: false })).toEqual({ agents: 1, splits: 1, pcs: true, settings: true });
 });
 
 it("keeps the Agents list and its divider while either setting is off", async () => {
   for (const [foldHelpers, agentTree] of [[true, false], [false, true], [false, false]] as const) {
     for (const agentGroups of [false, true]) {
-      expect(await draw({ foldHelpers, agentTree, agentGroups })).toEqual({ agents: 1, splits: 1, pcs: true, inbox: true, settings: true });
+      expect(await draw({ foldHelpers, agentTree, agentGroups })).toEqual({ agents: 1, splits: 1, pcs: true, settings: true });
     }
   }
 });

@@ -7,7 +7,6 @@ import { SettingsProvider } from "../../lib/settings.ts";
 import { showPaneEndedNotification, showPaneStatusNotification } from "../../lib/notifications.ts";
 import { AgentAvatar, friendMood } from "./AgentAvatar.tsx";
 import { useAgentFriends } from "./friends.ts";
-import { ForkInboxAvatar } from "../inbox/InboxAvatar.tsx";
 import { useForkNotificationState } from "./notifications.ts";
 
 const machine = { id: "m1", state: "connected", snapshot: { panes: [{ pane_id: "p1", agent: "claude" }, { pane_id: "p2", agent: "codex" }] } } as unknown as Machine;
@@ -109,19 +108,6 @@ describe("AgentAvatar", () => {
       if (notification) Object.defineProperty(globalThis, "Notification", notification);
       else Reflect.deleteProperty(globalThis, "Notification");
     }
-  });
-
-  it("keeps the inbox's original face without a friend and uses the same friend in threads", async () => {
-    const row = { machine, pane: machine.snapshot!.panes[0]!, mark: "claude" };
-    device(false, {});
-    const original = await draw(<ForkInboxAvatar row={row} />);
-    expect(original).toContain("inbox-avatar-face");
-    expect(original).not.toContain("agent-friend");
-    await reopen();
-    device(true, { "m1:p1": "neko" });
-    const friend = await draw(<ForkInboxAvatar row={row} />);
-    expect(friend).toContain("agent-friend");
-    expect(friend).not.toContain("agent-mark");
   });
 
   it("refreshes project friends after a move or parent change with the same pane IDs", async () => {

@@ -1,8 +1,5 @@
 /* Notes (NotesInbox.tsx): its list is the Pull requests list's (GithubInbox.css), its page a note over the pane. */
 
-/* the phone's two ways in sit together at the top row's end */
-.mode-inbox .inbox-top > .fork-github-open + .fork-github-open { margin-inline-start: 0; }
-
 .fork-note {
   display: flex;
   flex: 1;
@@ -10,11 +7,6 @@
   min-height: 0;
   background: var(--bg);
   color: var(--text);
-}
-
-.fork-github-slot > .fork-note {
-  position: absolute;
-  inset: 0;
 }
 
 .fork-note-top {
@@ -43,7 +35,7 @@
 .fork-note-title:hover:not(:read-only) { border-color: var(--border); }
 .fork-note-title:focus-visible { border-color: var(--accent); outline: none; }
 
-/* positioned for its loading line, the pane's quiet line (.inbox-unchosen, InboxMode.css) over the body alone */
+/* Position loading text over the body alone. */
 .fork-note-body {
   position: relative;
   flex: 1;

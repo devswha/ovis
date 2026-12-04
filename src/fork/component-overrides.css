@@ -34,19 +34,11 @@
   color: var(--text-dim);
   cursor: pointer;
 }
-.mode-inbox .inbox-item:has(> .fork-helpers-face) {
-  position: relative;
-  --fork-face: calc(2 * var(--inbox-inset) + var(--inbox-avatar));
-}
-.mode-inbox.is-wide .inbox-item:has(> .fork-helpers-face) { --fork-face: calc(2 * var(--space-2) + var(--inbox-avatar)); }
-/* the +N follows the title, as in the sidebar; the time keeps the end */
-.mode-inbox .inbox-name:has(+ .workspace-fold-count) { flex: 0 1 auto; }
-.mode-inbox .inbox-line > .workspace-fold-count { margin-inline-end: auto; }
 /* a tab's +N: the label's order, so it follows the name and stays before the end-aligned status dot and 1/2 */
 :is(.header-tabs, .browser-tabs) .tab-strip-tab > .workspace-fold-count { order: 1; }
 
 /* a helper under its agent is its title alone, after the tree's elbow: no picture (its tab chip keeps one), and a
-   level steps in to where the title above it starts, as in the agent inbox */
+   level steps in to where the title above it starts */
 .agent-item[data-depth] { --tree-step: calc(var(--space-3) + var(--space-2)); }
 .agent-item[data-depth] .agent-row > .sidebar-mark { display: none; }
 .agent-item[data-depth] .agent-title { font-size: var(--fs-sm); }
@@ -81,106 +73,6 @@
 [data-fork-square-corners="true"] .droplet {
   --droplet-radius: var(--radius-2xl);
 }
-}
-
-/* src/components/InboxList.css */
-/* the agent inbox shows no tab topic beside a row's title: the title names the agent and the line under it says what
-   it is doing (the topic stays in the row's tooltip and spoken label) */
-.mode-inbox .inbox-topic { display: none; }
-.mode-inbox .inbox-name:has(+ .inbox-topic) { flex-grow: 1; }
-/* an agent's friend is the whole avatar: no round face, border or harness logo behind it */
-.inbox-avatar-face:has(> .agent-friend) {
-  overflow: visible;
-  background: transparent;
-  border: 0;
-}
-/* With Agent friends on, the inbox's avatar column is wider (a quarter on a phone, 44px on a wide screen); the row
-   keeps its height (a wide row's avatar reaches into its padding) and the tree line and fold face follow the column */
-:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox { --inbox-avatar: calc(var(--touch-target) * 1.25); }
-:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox:not(.is-wide) .inbox-row { min-height: calc(var(--touch-target) + var(--inbox-gutter) * 2); }
-:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide { --inbox-avatar: calc(var(--avatar-size) * 1.375); }
-/* a pet is drawn no smaller than Pixel HQ's rows draw it, 30px tall across its 368 by 240 frame (PetFace.tsx), where its
-   thinnest strokes, a resting pet's eyes, are a whole pixel and never drop out */
-[data-fork-agents-view="office"] .mode-inbox.is-wide { --inbox-avatar: max(calc(var(--avatar-size) * 1.375), calc(30px * 368 / 240)); }
-:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .mode-inbox.is-wide .inbox-item:not([data-depth]) .inbox-avatar { margin-block: calc(var(--space-1) * -1); }
-
-/* a helper reads under its agent as in the sidebar: one line, its mark and title, stepped in past the sidebar's own
-   tree line (AgentSidebar.css), which stands under the agent's mark. The line's place is worked out on the list,
-   where the mark's size is the agent row's. */
-.mode-inbox .inbox-rows {
-  --tree-x: calc(var(--inbox-inset) + var(--inbox-avatar) / 2);
-  --tree-step: calc(var(--space-3) + var(--space-2));
-}
-
-/* as in the sidebar, a helper shows no picture: its title starts after the elbow */
-.mode-inbox .inbox-item[data-depth] .inbox-avatar { display: none; }
-
-.mode-inbox .inbox-item[data-depth] {
-  position: relative;
-  --inbox-avatar: var(--mark-size);
-}
-
-/* A wide list spaces its rows with a gap (InboxList.css), which broke the tree line between them: there the space
-   is each row's own, half above and half below, so the rows meet and the line runs on through them. */
-.mode-inbox.is-wide .inbox-rows {
-  gap: 0;
-  /* a wide row's mark stands --space-2 in (InboxList.css), not the phone's inset: the line stands under its middle */
-  --tree-x: calc(var(--space-2) + var(--inbox-avatar) / 2);
-}
-.mode-inbox.is-wide .inbox-item { padding-block: calc(var(--space-1) / 2); }
-
-/* the agent's row has room under its mark: the line starts right under the mark, as the sidebar's does */
-.mode-inbox .inbox-item:has(+ .inbox-item[data-depth="1"]):not([data-depth]) {
-  position: relative;
-}
-
-.mode-inbox .inbox-item:has(+ .inbox-item[data-depth="1"]):not([data-depth])::after {
-  position: absolute;
-  top: calc(50% + var(--inbox-avatar) / 2 + var(--space-1));
-  bottom: 0;
-  inset-inline-start: var(--tree-x);
-  border-inline-start: var(--hairline) solid var(--border-strong);
-  content: "";
-  pointer-events: none;
-}
-
-.mode-inbox .inbox-item[data-depth] > .inbox-row {
-  gap: var(--space-2);
-  min-height: var(--control-h);
-  padding-inline-start: calc(var(--tree-x) + var(--space-3) + var(--space-2));
-}
-
-.mode-inbox .inbox-item[data-depth="2"] > .inbox-row {
-  padding-inline-start: calc(var(--tree-x) + var(--tree-step) + var(--space-3) + var(--space-2));
-}
-
-.mode-inbox .inbox-item[data-depth] .inbox-body {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.mode-inbox .inbox-item[data-depth] .inbox-line {
-  flex: 1 1 auto;
-}
-
-.mode-inbox .inbox-item[data-depth] .inbox-words {
-  display: none;
-}
-
-/* a helper's title is a step smaller than its agent's, here as in the sidebar */
-.mode-inbox .inbox-item[data-depth] .inbox-name { font-size: var(--fs-md); }
-.mode-inbox.is-wide .inbox-item[data-depth] .inbox-name { font-size: var(--fs-sm); }
-
-.mode-inbox .inbox-item[data-depth]:not(.is-current) .inbox-name {
-  font-weight: var(--fw-regular);
-}
-
-/* a finger still gets its target */
-@media (pointer: coarse) {
-  .mode-inbox .inbox-item[data-depth] > .inbox-row {
-    min-height: var(--touch-target);
-  }
 }
 
 /* src/components/Machines.css */

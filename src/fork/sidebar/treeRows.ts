@@ -1,5 +1,5 @@
 import type { AgentRow } from "../../lib/agentRoster.ts";
-import { forkFamiliesFolded, type ForkFold, type ForkTree } from "../inbox/inboxRows.ts";
+import { forkFamiliesFolded, type ForkFold, type ForkTree } from "./familyRows.ts";
 
 /** What the fork adds to a workspace tree's agent row: its place in its agent's family, and an agent's fold. */
 export interface ForkTreeMarks {

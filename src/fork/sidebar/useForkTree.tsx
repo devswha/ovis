@@ -3,8 +3,8 @@ import { agentGroup } from "../../lib/agentRoster.ts";
 import { useSettings } from "../../lib/settings.ts";
 import { useSidebarFilter } from "../../lib/sidebarFilterContext.ts";
 import type { SidebarAgent } from "../../lib/sidebarAgents.ts";
-import { ForkFoldCount, ForkHelpersFace } from "../inbox/HelpersFace.tsx";
-import { useForkOpenHelpers } from "../inbox/HelpersFold.tsx";
+import { ForkFoldCount, ForkHelpersFace } from "./HelpersFace.tsx";
+import { useForkOpenHelpers } from "./HelpersFold.tsx";
 import { forkTreeOn, forkTreeRows, forkTreeTab, type ForkTreeMarks } from "./treeRows.ts";
 
 /** A workspace tree's agent row (Sidebar.tsx), with what the fork marks on it. */

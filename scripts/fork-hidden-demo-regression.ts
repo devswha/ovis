@@ -19,20 +19,18 @@ await withDemoBrowser({ tempPrefix: "ovis-fork-hidden-" }, async ({ baseUrl, new
     await page.locator(".machine-list .machine-group").first().waitFor();
     assert.equal(await hasHiddenWorkspace(), true);
     assert.equal(await page.locator(".machine-list").getByText("assistant", { exact: true }).count(), 0);
-    assert.equal(await page.locator(".sidebar").getByText("Personal assistant", { exact: true }).count(), 0);
+    assert.equal(await page.locator(".sidebar-shell :is(.machine-list, .agent-list)").getByText("Personal assistant", { exact: true }).count(), 0);
 
-    await page.goto(`${baseUrl}?app=inbox&demo_hidden=1`);
-    const inbox = page.getByRole("region", { name: "Agent inbox", exact: true });
-    await inbox.locator(".inbox-row").first().waitFor();
-    const hidden = inbox.getByRole("button", { name: /Personal assistant/ });
+    const section = page.locator(".fork-hidden-agents");
+    const hidden = section.getByRole("button", { name: /Personal assistant/ });
     assert.equal(await hidden.count(), 0);
-    await inbox.getByRole("button", { name: "Filter by state", exact: true }).click();
-    await page.getByText("Hidden", { exact: true }).click();
+    await section.getByText("Hidden agents", { exact: true }).click();
     await hidden.waitFor();
-    assert.equal(await inbox.locator(".inbox-row").count(), 1);
+    assert.equal(await section.locator("li").count(), 1);
     await hidden.click();
-    await page.locator('.thread-chip[title="Personal assistant"]').waitFor();
-    console.log("PASS hidden demo workspace stays out of the ordinary roster and opens from the Hidden filter");
+    await page.getByRole("heading", { name: "Personal assistant", exact: true }).waitFor();
+    assert.equal(await page.locator(".header-tabs .tab-strip-tab").count(), 0, "hidden agents do not enter the tab strip");
+    console.log("PASS hidden demo workspace stays out of the ordinary roster and opens from Hidden agents");
   } finally {
     await context.close();
   }

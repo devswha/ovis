@@ -46,7 +46,7 @@
 /* Codex's mark is thin outlines: a stroke in its own colour gives it the weight of the others at badge size */
 .agent-friend-badge .agent-mark.codex path { stroke: currentColor; stroke-width: 28; stroke-linejoin: round; }
 
-/* the mark fills the badge, over a list's own size for its marks (the inbox's avatar sizes every svg in it) */
+/* The mark fills the badge independently of the list's icon size. */
 .agent-friend > .agent-friend-badge > .agent-mark,
 .agent-friend > .agent-friend-badge > .agent-mark > svg {
   display: block;
@@ -89,7 +89,7 @@
 .agents-sidebar:not(.is-one-line) .agent-row > .sidebar-mark { --friend-box: var(--side-box); }
 
 /* a round or square avatar box is the friend's whole box */
-:is(.inbox-avatar-face, .droplet-mark, .palette-mark) > .agent-friend { width: 100%; height: 100%; }
+:is(.droplet-mark, .palette-mark) > .agent-friend { width: 100%; height: 100%; }
 /* the header's friend keeps the 22px column its mark always had, so the title stays where it was; the header clips
    what leaves its line, so the line is at least the friend's height */
 .context { --friend-slot: 22px; }

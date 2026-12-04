@@ -5,8 +5,8 @@ import { createGithubFilesReader } from "../../../server/fork/github.ts";
 import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider } from "../../lib/settings.ts";
 import { closeGithubPull, ForkGithubPane, GithubInbox, refreshGithubListing } from "./GithubInbox.tsx";
-import { ForkRailPlaces } from "../inbox/Rail.tsx";
-import { setPlace } from "../inbox/place.ts";
+import { ForkPlaceButtons, ForkWorkspaceRail } from "../navigation/Rail.tsx";
+import { setPlace } from "../navigation/place.ts";
 
 let page: Page;
 const saved = new Map<string, PropertyDescriptor | undefined>();
@@ -29,7 +29,7 @@ beforeEach(() => {
   } });
   window.localStorage.setItem("ovis:settings", JSON.stringify({ pullRequests: true }));
   refreshGithubListing();
-  setPlace("inbox");
+  setPlace("workspaces");
 });
 afterEach(async () => {
   await page.close();
@@ -43,9 +43,9 @@ const saysName = (node: Node, name: string): boolean => [...node.childNodes].som
 const button = (name: string) => [...page.container.querySelectorAll("button")].find((node) => node.getAttribute("aria-label") === name || saysName(node, name))!;
 const click = (name: string) => act(async () => button(name).click());
 const unmount = () => page.render(null);
-async function rail(enabled: boolean, notes = false) {
-  window.localStorage.setItem("ovis:settings", JSON.stringify({ pullRequests: enabled, notes }));
-  await page.render(<SettingsProvider><ForkRailPlaces><button aria-current="page">Inbox</button></ForkRailPlaces></SettingsProvider>);
+async function rail(navigation: "upstream" | "rail", pullRequests: boolean, notes = false) {
+  window.localStorage.setItem("ovis:settings", JSON.stringify({ navigation, pullRequests, notes }));
+  await page.render(<SettingsProvider>{navigation === "rail" ? <ForkWorkspaceRail onSettings={() => {}} /> : <ForkPlaceButtons />}</SettingsProvider>);
 }
 
 const checkoutListing = (sourceId: string | null = "w1"): WorktreeListing => ({
@@ -172,20 +172,20 @@ test("creates from the main workspace when only a linked checkout is selected", 
   }
 });
 
-test("rail is opt-in, switches current place, and Inbox switches back", async () => {
-  await rail(false); expect(button("Pull requests")).toBeUndefined();
-  await unmount(); await rail(true);
+test("the optional rail switches places and returns to the workspace list", async () => {
+  await rail("rail", false); expect(button("Pull requests")).toBeUndefined();
+  await unmount(); await rail("rail", true);
   await click("Pull requests");
   expect(button("Pull requests").getAttribute("aria-current")).toBe("page");
-  expect(button("Inbox").getAttribute("aria-current")).toBeNull();
-  await click("Inbox");
-  expect(button("Inbox").getAttribute("aria-current")).toBe("page");
+  expect(button("Workspace list").getAttribute("aria-current")).toBeNull();
+  await click("Workspace list");
+  expect(button("Workspace list").getAttribute("aria-current")).toBe("page");
 });
 
-test("under Default navigation the inbox's rail has Notes under Pull requests", async () => {
-  await rail(true, true);
-  const labels = [...page.container.querySelectorAll("button")].map((node) => node.getAttribute("aria-label") ?? "Inbox");
-  expect(labels).toEqual(["Inbox", "Pull requests", "Notes"]);
+test("Default navigation offers Pull requests and Notes without a rail", async () => {
+  await rail("upstream", true, true);
+  const labels = [...page.container.querySelectorAll("button")].map((node) => node.getAttribute("aria-label"));
+  expect(labels).toEqual(["Pull requests", "Notes"]);
 });
 
 test("loads once, opens the page beside the list, and refreshes without redirecting", async () => {
@@ -209,7 +209,7 @@ test("offers a clone for unknown repos, nothing to observers, and shows empty an
     expect(button("Clone and checkout") !== undefined).toBe(!watching);
     await closeAll(); refreshGithubListing();
   }
-  setPlace("inbox");
+  setPlace("workspaces");
   payload = { accounts: ["me"], review: [], yours: [] };
   await page.render(<SettingsProvider><GithubInbox wide watching={false} onOpened={() => {}} /></SettingsProvider>);
   expect(page.container.textContent).toContain("Nothing needs you");

@@ -157,17 +157,8 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         await page.emulateMedia({ reducedMotion: "no-preference" });
       }
 
-      await page.goto(`${baseUrl}?app=inbox`);
-      await page.locator(".mode-inbox .inbox-item").first().waitFor();
-      const inbox = await page.locator(".mode-inbox").evaluate((list) => ({
-        pets: list.querySelectorAll(".agent-friend.is-pet .office-pet").length,
-        friends: list.querySelectorAll(".agent-friend:not(.is-pet)").length,
-      }));
-      assert.ok(inbox.pets > 0, `${label}: the inbox rows draw the harness pets`);
-      assert.equal(inbox.friends, 0, `${label}: and no friend`);
-      if (evidence) await page.locator(".mode-inbox").screenshot({ path: join(evidence, `inbox-${screen.name}-${theme}.png`) });
       assert.deepEqual(errors, [], `${label}: no page error`);
-      console.log(`ok ${label}: ${JSON.stringify({ ...seen, ...inbox })}`);
+      console.log(`ok ${label}: ${JSON.stringify(seen)}`);
     } finally {
       await context.close();
     }
@@ -263,14 +254,13 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         });
         await visit();
         await drawer.locator(".fork-office-desk").first().waitFor();
-        const rail = drawer.locator(":scope > .inbox-rail");
+        const rail = drawer.locator(":scope > .fork-rail");
         assert.equal(await rail.count(), 1, "the rail stays beside the full-height office");
         for (const name of ["Pull requests", "Notes"]) assert.equal(await rail.getByRole("button", { name, exact: true }).count(), 1, name);
-        assert.equal(await drawer.locator(".sidebar-footer-inbox").count(), 0, "no Inbox beside the gear under Rail");
         const sides = await drawer.evaluate((node) => {
           const box = (selector: string) => node.querySelector(selector)!.getBoundingClientRect();
           const header = document.querySelector(".header-side")!.getBoundingClientRect();
-          return { rail: box(":scope > .inbox-rail").right, office: box(".fork-office").left, officeRight: box(".fork-office").right, drawer: node.getBoundingClientRect().right, header: header.left };
+          return { rail: box(":scope > .fork-rail").right, office: box(".fork-office").left, officeRight: box(".fork-office").right, drawer: node.getBoundingClientRect().right, header: header.left };
         });
         assert.ok(sides.office >= sides.rail - 1 && sides.officeRight <= sides.drawer + 1 && sides.header >= sides.rail - 1, JSON.stringify(sides));
         if (evidence) await page.screenshot({ path: join(evidence, "office-desktop-rail.png") });
@@ -281,7 +271,7 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
   }
 
   // The room follows the theme live: the same page, no reload, drawn in Ovis's dark and light themes and in two Omarchy
-  // themes told over the event stream (what Follow Omarchy listens to), with the office, the tab's pet, the sidebar's and the inbox's.
+  // themes sent over the event stream for Follow Omarchy.
   const context = await newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   try {
     await context.addInitScript(() => {
@@ -319,13 +309,9 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
     }
     assert.notEqual(seenThemes["dark"]!.wall, seenThemes["gruvbox"]!.wall, "the room's wall recolors from dark to Gruvbox without a reload");
     assert.notEqual(seenThemes["gruvbox"]!.wall, seenThemes["nord"]!.wall, "and from Gruvbox to Nord");
-    // the inbox's pets in Nord too: the theme told last is the one this device drew first on the new page (boot script's cache)
-    await page.goto(`${baseUrl}?app=inbox`);
-    await page.locator(".mode-inbox .inbox-item .agent-friend.is-pet").first().waitFor();
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()), OMARCHY.nord.colors.accent, "the inbox is drawn in the Omarchy theme");
-    if (evidence) await page.locator(".mode-inbox").screenshot({ path: join(evidence, "theme-nord-inbox.png") });
     await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.api)}`);
     await page.locator(".fork-office").first().waitFor();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()), OMARCHY.nord.colors.accent, "the office reloads in the Omarchy theme");
     await page.waitForFunction(() => typeof (window as unknown as { __omarchy?: unknown }).__omarchy === "function");
     // light: Ovis's own, through the settings the app keeps
     await page.evaluate(() => (window as unknown as { __omarchy: (theme: unknown) => void }).__omarchy(null));

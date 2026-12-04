@@ -8,39 +8,28 @@ import type { WorktreeOpened } from "../../../shared/protocol.ts";
 import { ApiError, getJson } from "../../lib/api.ts";
 import { openExternal } from "../../lib/externalLink.ts";
 import { useT } from "../../lib/i18n.ts";
+import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
 import { useSettings } from "../../lib/settings.ts";
 import { githubGroups, githubSearched, githubStacks, loadGithubRepo, saveGithubRepo, useKeptScroll } from "./github.ts";
 import { ago } from "./GithubConversation.tsx";
 import { GithubPullPage, keepGithubPage } from "./GithubPull.tsx";
 import { setPullLinkOpener } from "./pullLinks.ts";
 import { pullRequestWords } from "./pullRequestWords.ts";
-import { closePlace, onPlaceLeft, setPlace, usePlace } from "../inbox/place.ts";
+import { closePlace, onPlaceLeft, setPlace, usePlace } from "../navigation/place.ts";
 import "./GithubInbox.css";
 
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-/* The open pull request: the wide pane's page, or the phone's screen over the list on an entry of its own. */
-const PULL_KEY = "ovis:fork-github-pull";
+/* The open pull request, beside the list or over it on a phone. */
 let pull: GithubPull | null = null;
-let onPullEntry = false;
-const pullEntry = (): boolean => typeof window !== "undefined" && (window.history.state as Record<string, unknown> | null)?.[PULL_KEY] === true;
-const emit = () => { for (const listener of listeners) listener(); };
-function openPull(next: GithubPull, phone: boolean): void {
-  if (phone && !pullEntry()) { window.history.pushState({ ...(window.history.state ?? {}), [PULL_KEY]: true }, ""); onPullEntry = true; }
-  pull = next; emit();
-}
-/* On a phone, a pull request a chat's link opened covers the chat (ForkGithubPane) while the list stays as it was. */
 let linked = false;
-export function closeGithubPull(): void {
-  if (onPullEntry && pullEntry()) window.history.back();
-  else { pull = null; linked = false; emit(); }
+const emit = () => { for (const listener of listeners) listener(); };
+function openPull(next: GithubPull, fromLink = false): void {
+  pull = next; linked = fromLink; emit();
 }
-if (typeof window !== "undefined") window.addEventListener("popstate", () => {
-  if (!pullEntry() && onPullEntry) { onPullEntry = false; pull = null; linked = false; emit(); }
-});
-// the phone's Back out of Pull requests closes the pull request it had open
-onPlaceLeft((from) => { if (from === "github" && pull !== null) { pull = null; emit(); } });
+export function closeGithubPull(): void { pull = null; linked = false; emit(); }
+onPlaceLeft((from) => { if (from === "github" && !linked) closeGithubPull(); });
 const useOpenPull = () => useSyncExternalStore(subscribe, () => pull, () => null);
 const useLinked = () => useSyncExternalStore(subscribe, () => linked, () => false);
 
@@ -70,42 +59,41 @@ async function linkedPull(repository: string, number: number, url: string): Prom
 
 /** Another pull request opened from a page (one of its stack's), in its place: Back still returns to the list. */
 export function openGithubSibling(repository: string, number: number, url: string): void {
-  void linkedPull(repository, number, url).then((row) => openPull(row, false), () => openExternal(url, "link"));
+  void linkedPull(repository, number, url).then((row) => openPull(row, linked), () => openExternal(url, "link"));
 }
 
-/** A chat's link opens its pull request: wide, in the inbox's Pull requests; on a phone, over the chat, Back returning to it. */
-function openLinked(enter: () => void, inMode: boolean) {
+/** A chat's link opens its pull request beside the wide list, or over the chat on a phone. */
+function openLinked(onOpenList: () => void) {
   return (repository: string, number: number, url: string): void => {
     const phone = window.matchMedia?.("(min-width: 769px)").matches !== true;
-    if (!phone) { if (!inMode) enter(); setPlace("github"); }
-    void linkedPull(repository, number, url).then((row) => {
-      if (phone) linked = true;
-      openPull(row, phone);
-    }, () => openExternal(url, "link"));
+    if (!phone) { onOpenList(); setPlace("github"); }
+    void linkedPull(repository, number, url).then((row) => openPull(row, phone), () => openExternal(url, "link"));
   };
 }
 
 export interface ViewProps { wide: boolean; watching: boolean; onOpened(opened: WorktreeOpened): void }
 
 /** One line in App's pane area: while GitHub is the wide column's section, its page (or a placeholder) covers the chat. */
-export function ForkGithubPane({ wide, watching, onOpened, inMode = false, enter }: ViewProps & { inMode?: boolean; enter?(): void }) {
+export function ForkGithubPane({ wide, watching, onOpened, onOpenList }: ViewProps & { onOpenList?(): void }) {
   const { settings } = useSettings();
   const current = usePlace();
   const open = useOpenPull();
   const fromLink = useLinked();
   const t = useT();
+  const linkedOnPhone = settings.pullRequests && !wide && fromLink && open !== null;
+  usePhoneSheetBack(closeGithubPull, linkedOnPhone);
   useEffect(() => {
-    if (watching || enter === undefined) return;
-    setPullLinkOpener(openLinked(enter, inMode));
+    if (watching || onOpenList === undefined) return;
+    setPullLinkOpener(openLinked(onOpenList));
     return () => setPullLinkOpener(null);
-  }, [enter, inMode, watching]);
-  if (settings.pullRequests && !wide && fromLink && open !== null) {
-    return <div className="fork-github-pane"><GithubPullPage key={open.url} pull={open} wide={false} watching={watching} onOpened={onOpened} /></div>;
+  }, [onOpenList, watching]);
+  if (linkedOnPhone) {
+    return <div className="fork-github-pane"><GithubPullPage key={open.url} pull={open} wide={false} watching={watching} onOpened={(opened) => { closeGithubPull(); onOpened(opened); }} /></div>;
   }
   if (!settings.pullRequests || !wide || current !== "github") return null;
   return <div className="fork-github-pane">
     {open === null ? <p className="inbox-unchosen" role="status">{t("Choose a pull request to open it here.")}</p>
-      : <GithubPullPage key={open.url} pull={open} wide watching={watching} onOpened={(opened) => { setPlace("inbox"); onOpened(opened); }} />}
+      : <GithubPullPage key={open.url} pull={open} wide watching={watching} onOpened={(opened) => { closePlace(); onOpened(opened); }} />}
   </div>;
 }
 
@@ -116,7 +104,7 @@ let listingVersion = 0;
 export function refreshGithubListing(): void { listingCache = null; listingVersion += 1; emit(); }
 const useListingVersion = () => useSyncExternalStore(subscribe, () => listingVersion, () => 0);
 
-/** The search, kept while the app is open, as the agent inbox keeps its own. */
+/** The search, kept while the app is open, while navigating between places. */
 let searched = "";
 /** A set of ids kept on this device, and its toggle: the sections folded, the stacks and drafts shown whole. */
 function useKeptSet(key: string): [ReadonlySet<string>, (id: string) => void] {
@@ -184,7 +172,7 @@ export function GithubInbox({ wide, watching, onOpened }: ViewProps) {
     const checks = pr.checks === "failing" || pr.checks === "pending" ? checkMarks[pr.checks] : null;
     const CheckMark = checks?.[0];
     return <div className={`fork-github-row${open?.url === pr.url ? " is-current" : ""}${pr.draft ? " is-draft" : ""}`}>
-      <button type="button" className="fork-github-summary" aria-current={open?.url === pr.url ? "true" : undefined} title={pr.title} onClick={() => openPull(pr, !wide)}>
+      <button type="button" className="fork-github-summary" aria-current={open?.url === pr.url ? "true" : undefined} title={pr.title} onClick={() => openPull(pr)}>
         <span className="fork-github-row-title" dir="auto">{pr.draft && <span className="visually-hidden">{t("Draft")}: </span>}{pr.title}</span>
         {checks !== null && CheckMark && <span className={`fork-github-row-mark is-${checks[1]}`} role="img" aria-label={words.checks[pr.checks] ?? ""} title={words.checks[pr.checks] ?? ""}><CheckMark aria-hidden="true" /></span>}
         <span className="fork-github-row-sub">{pr.review === "changes_requested" && <><span className="fork-github-row-review is-failing">{words.reviews.changes_requested}</span> · </>}<span title={pr.repository}>{pr.repository.split("/").pop()} #{pr.number}</span>{pr.author && <> · {pr.author}</>} · {ago(pr.updated_at)}{pr.updated_since_review && <> · <span className="fork-github-row-updated" title={t("New commits since your review")}>{t("New commits")}</span></>}</span>
@@ -222,9 +210,11 @@ export function GithubInbox({ wide, watching, onOpened }: ViewProps) {
       </>;
     })()}
   </section>;
-  if (!wide && open !== null) return <GithubPullPage key={open.url} pull={open} wide={false} watching={watching} onOpened={(opened) => { setPlace("inbox"); onOpened(opened); }} />;
+  const detailOnPhone = !wide && open !== null;
+  usePhoneSheetBack(closeGithubPull, detailOnPhone);
+  if (detailOnPhone) return <GithubPullPage key={open.url} pull={open} wide={false} watching={watching} onOpened={(opened) => { closePlace(); onOpened(opened); }} />;
 
-  // the agent inbox's own search: a field in the wide column's head (folded into its button when narrow), in the phone's foot
+  // Search is in the wide column's head, and in the phone's foot.
   const searchLabel = t("Search pull requests");
   const searchOpen = !wide || searchAsked || query !== "";
   const searchField = (searchOpen || wide) && <div className="inbox-search" role="search">
@@ -244,7 +234,7 @@ export function GithubInbox({ wide, watching, onOpened }: ViewProps) {
     aria-haspopup="menu" aria-expanded={repoMenu !== null} onClick={(event) => setRepoMenu(repoMenu === null ? event.currentTarget : null)}><ListFilter aria-hidden="true" /></button>;
   const refreshButton = <button type="button" className="icon-button inbox-round fork-github-refresh" aria-label={t("Refresh")} title={t("Refresh")} disabled={loading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw className={loading && listing !== null ? "fork-github-spin" : undefined} aria-hidden="true" /></button>;
   const shown = review.length + yours.length + team.length;
-  return <section className={`mode-inbox fork-github${wide ? " is-wide" : ""}`} aria-label={t("Pull requests")}>
+  return <section className={`fork-github${wide ? " is-wide" : ""}`} aria-label={t("Pull requests")}>
     <header className={`inbox-top${wide && searchOpen ? " is-search-open" : ""}`}>
       {wide ? <>
         {searchField}

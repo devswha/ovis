@@ -2,14 +2,9 @@ import { expect, it } from "bun:test";
 import { act, createElement } from "react";
 import { HIDDEN_WORKSPACE_ID } from "../../../shared/fork/pane.ts";
 import type { Machine } from "../../../shared/machines.ts";
-import type { AgentStatus } from "../../../shared/protocol.ts";
 import machinesFixture from "../../../site/demo/fixtures/machines.json";
-import { inboxFiltered, inboxOrder } from "../../lib/agentInbox.ts";
 import { openPage } from "../../lib/page.fixture.ts";
-import type { SidebarActivity } from "../../lib/sidebarActivity.tsx";
-import { holdSelected, inboxMachines, shownMachines, useHiddenLens, useHiddenSelection } from "./hiddenAgents.ts";
-
-const activity: SidebarActivity = { seqs: () => new Map(), status: (): AgentStatus => "blocked" };
+import { hiddenMachines, holdSelected, shownMachines, useHiddenLens, useHiddenSelection } from "./hiddenAgents.ts";
 const hide = (id: string): Machine[] => {
   const machines: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
   const snapshot = machines[0]!.snapshot!;
@@ -23,13 +18,15 @@ const hide = (id: string): Machine[] => {
   }
   return machines;
 };
-const ids = (machines: Machine[], filter: "all" | "blocked" | "hidden", pcs = machines): string[] => inboxFiltered(inboxOrder(inboxMachines(filter, pcs, machines), activity), filter, activity).map(({ entry }) => entry.pane.pane_id);
+const ids = (machines: Machine[]): string[] => machines.flatMap(({ snapshot }) => snapshot?.panes.map((pane) => pane.pane_id) ?? []);
 
-it("lists a hidden agent under the Hidden filter alone, and every other filter never", () => {
+it("lists hidden agents on shown PCs separately from the normal roster", () => {
   const all = hide("w1E:p1");
-  expect(ids(all, "hidden")).toEqual(["w1E:p1"]);
-  for (const filter of ["all", "blocked"] as const) expect(ids(all, filter)).not.toContain("w1E:p1");
-  expect(ids(all, "all").length).toBe(ids(hide("none"), "all").length - 1);
+  const shown = shownMachines(all);
+  expect(ids(hiddenMachines(all, shown))).toEqual(["w1E:p1"]);
+  expect(ids(hiddenMachines(all, shown.slice(1)))).toEqual([]);
+  expect(ids(shown)).not.toContain("w1E:p1");
+  expect(ids(shown).length).toBe(ids(hide("none")).length - 1);
 });
 
 it("keeps the roster the app reads free of a hidden agent unless it is the one open", () => {

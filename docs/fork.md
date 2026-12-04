@@ -1,6 +1,37 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `2be89a0245081eaa39d32b55e91aa31139b9b1f1`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `869f4a97cd668f42a6f8aa1df9d1c8661ebb1709`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to 869f4a97c
+
+In `server/machine-api.test.ts`, keep the fork's hidden-page event stream and per-device Omarchy theme tests. Take upstream's removal of the signed-block acceptance test: account blocks and freezes no longer keep devices out. The tests for forwarding account records and refusing them when the account release is off still run. The removed TypeScript inbox and key helpers have no callers in the fork.
+
+`src/fork/github/GithubInbox.css` keeps the `--fs-row-sub` token for the GitHub and Notes lists. Outside the wide sidebar, subtitles use 15px at comfortable density and 14px at compact density, both scaled by `--ui-scale`. The wide sidebar still uses `--fs-sm`.
+
+## Upstream sync to b10128055
+
+| Conflicts | Resolution |
+| --- | --- |
+| `DESIGN.md` | Describe upstream's browser-style tab controls alongside the phone tab preference, transparent header and the controls mounted by `src/fork/HeaderLens.tsx`. |
+| `docs/native-app.md` | Keep the microphone foreground service and document which manifests supply the other Android permissions. |
+| `bun.lock` | Regenerate from upstream's lockfile with Bun, retaining the TipTap dependencies for Notes. |
+| `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Pass upstream's `secretNowRef` for masked prompts and keep the fork's `readsDragsRef` hook for agents that handle terminal drags themselves. |
+
+No fork feature was replaced in this sync. The desktop-only account sign-in card does not change the fork's native alerts or live voice.
+
+## Upstream sync to f470079d1
+
+| Conflicts | Resolution |
+| --- | --- |
+| `scripts/inbox-mode-demo-regression.ts`, `src/components/InboxList.test.tsx`, `src/components/InboxList.tsx`, `src/components/InboxRail.tsx`, `src/lib/agentInbox.ts` | Follow `f470079d1`: remove Agent Inbox and its tests, including the fork's inbox-only back, row menus, avatars and settings. The Android widget is separate and stays. |
+| `scripts/drawer-modal-regression.ts`, `src/App.tsx`, `src/components/MachineSidebar.tsx` | Keep the phone drawer's New workspace button, touch folder folds, Computer, office and fork footer. Mount the fork's remaining places in the workspace sidebar. |
+| `src/components/CommandPalette.tsx` | Keep fork faces in pane results and remove Agent Inbox commands. |
+| `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Mount and refit directly as upstream does without the inbox overlay. Keep terminal drag handling and fork preferences. |
+| `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Drop the retired phone inbox choice. Keep the fork's terminal choices, legacy fixture and navigation migration. |
+
+`src/fork/navigation/` owns the optional wide rail and the Pull requests and Notes entries. Default navigation and phones put those entries in the workspace list. Each feature keeps its setting, wide detail pane and phone Back behavior. The rail is still off by default. `src/fork/hidden/HiddenAgents.tsx` adds a collapsed Hidden agents section with open and Unhide controls. Ordinary lists and tabs stay filtered. `src/fork/sidebar/` owns the retained helper fold code. The fork-only browser checks exercise these paths with demo data.
+
+The older inbox entries below are history. Agent Inbox and its hooks, phone setting, avatar variant, row menu and filter are no longer shipped.
 
 ## Upstream sync to 2be89a024
 

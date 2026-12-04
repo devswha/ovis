@@ -108,17 +108,16 @@ async function checkPullRequests(page: Page) {
 }
 
 async function checkGithub(page: Page, url: string, enabled: boolean) {
-  await page.evaluate(() => localStorage.setItem("ovis:phone-inbox", "true"));
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.goto(`${url}?app=inbox`);
-  await page.locator(".mode-inbox .inbox-item").first().waitFor();
-  const inboxColumn = page.locator(".inbox-column");
-  const github = inboxColumn.getByRole("button", { name: "Pull requests", exact: true });
+  await page.goto(`${url}?pane=${encodeURIComponent(panes.cli)}&view=chat`);
+  const drawer = page.locator("#workspace-drawer");
+  await drawer.locator(".machine-group").first().waitFor();
+  const github = drawer.getByRole("button", { name: "Pull requests", exact: true });
   assert.equal(await github.count(), enabled ? 1 : 0);
   if (!enabled) return;
   await github.click();
   await page.getByRole("region", { name: "Review requested", exact: true }).waitFor();
-  assert.equal(await github.getAttribute("aria-current"), "page");
+  if (await drawer.locator(".fork-rail").count()) assert.equal(await github.getAttribute("aria-current"), "page");
   const view = page.locator(".fork-github");
   await view.locator(".fork-github-summary").filter({ hasText: "Remote PR" }).click();
   let detail = page.locator(".fork-github-pull");
@@ -133,10 +132,12 @@ async function checkGithub(page: Page, url: string, enabled: boolean) {
   const before = (await requests(page)).filter(({ path }) => path === "/api/fork/github/pulls").length;
   await view.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.waitForFunction((before) => JSON.parse(document.documentElement.dataset["forkRequests"] ?? "[]").filter((request: RequestRecord) => request.path === "/api/fork/github/pulls").length === before + 1, before);
-  await inboxColumn.getByRole("button", { name: "Agent inbox", exact: true }).click();
-  await page.locator(".mode-inbox .inbox-item").first().waitFor();
+  await drawer.getByRole("button", { name: "Workspace list", exact: true }).click();
+  await drawer.locator(".machine-group").first().waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Pull requests", exact: true }).click();
+  await openDrawer(page);
+  await github.click();
+  await view.locator(".fork-github-summary").filter({ hasText: "Improve inbox" }).click();
   await page.locator(".fork-github-pull").getByRole("button", { name: "Back", exact: true }).click();
   await view.locator(".fork-github-summary").filter({ hasText: "Improve inbox" }).waitFor();
   assert.equal(await view.getByText("Remote PR", { exact: true }).count(), 0, "repo choice survives reopening on the phone");
