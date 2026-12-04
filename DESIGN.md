@@ -981,15 +981,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   Settled openings hold neither a lock nor scroll ownership. Programmatic streaming and cursor follows still
   work while locked. An actual movement despite the lock retains the scroll-yield fallback. Native end/cancel
   events still reach their consumers to finish pinch, reorder and other gesture cleanup.
-- A phone's open drawer has no X: the drawer toggle's place holds the Ovis mark (`.drawer-toggle.is-mark`, `OvisMark`),
-  still the toggle, named **Close workspace list**, as the app's mark at the head of the Codex and Claude apps'
-  sidebars. Beside it the header names the PC and the workspace the list is on (`.drawer-head-title`: the PC, then
-  the workspace under it, or **Reconnecting…** there, after **View only ·** on a PC this device only watches), never the pane's agent mark and name, which the
-  owner's 0.5.10 test found misleading over the open list. It closes by a tap on the mark, on the dimmed pane beside
-  it, a swipe, Back, Escape, or **Close workspace list** (`.drawer-close`), the modal drawer's first control: read
-  by a screen reader, drawn as a button only while the keyboard is on it. The mark stands where the menu button
-  was, so a tap on it within `400ms` of the tap that opened the drawer is that double tap's second half and does
-  nothing (the two clicks' own times, lib/useSidebarLayout.ts `SECOND_TAP_MS`).
+- On a phone, **New workspace** takes the menu button's place while the drawer is open. A second tap within
+  `400ms` of the tap that opened the drawer does nothing (`SECOND_TAP_MS` in `src/lib/useSidebarLayout.ts`).
+  Beside it the header names the PC and workspace (`.drawer-head-title`), with **Reconnecting…** in place of
+  the workspace while reconnecting and **View only ·** on a PC this device only watches. Tap the dimmed pane,
+  swipe, press Back or Escape, or use **Close workspace list** (`.drawer-close`) to close the drawer. That
+  first drawer control is available to screen readers and becomes visible when it has keyboard focus.
 - The terminal stack contains a positioned terminal surface, then composer or key bar. The xterm
   mount stays alive under the chat lens; changing views never creates a second connection.
 - At `<=480px` the brand name, the offline pill and desktop-only control labels go, and the
@@ -3654,7 +3651,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   own empty line. While the composer is lifted, the completion menu's height is capped to the
   room over the input card, where it scrolls. On a coarse pointer the greeting takes no touch:
   a tap or drag on it reaches the chat under it, which puts the keyboard away.
-- The action button (`.composer-action`, a `--space-8` / `32px` circle (`--radius-round`) with a `--space-4` glyph) is
+- The action button (`.composer-action`, a `--space-8` / `32px` circle (`--radius-pill`) with a `--space-4` glyph) is
   Send or Stop in the same place at the same size, so only the glyph changes: Send is `--primary`
   with lucide `ArrowUp`; Stop is `--text-strong` with a `--bg` square, and turns
   `--status-blocked` on hover and focus. Not connected, Stop is disabled and loses its fill
