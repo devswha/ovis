@@ -191,6 +191,7 @@ export interface TerminalMountDeps {
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/u;
 /** a herdr-core stream's screen is read for a masked prompt at most this often (secretScreen.ts throttledReads) */
 const PROMPT_READ_GAP_MS = 50;
+const USER_EVENTS = ["keydown", "beforeinput", "paste", "compositionstart", "pointerdown"] as const;
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
   const roster = useContext(MachineRosterContext);
@@ -1440,9 +1441,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
                 if (promptUnknownFor === owner && mayDismiss) promptUnknownFor = null;
                 showSecret(owner, prompt);
               };
-              // a flood of chunks reads the screen a few times, not once a chunk, and never after its pane or stream changed
-              if (coreOutput) promptReads.read(() => { if (!disposed && paneRef.current === owner && generation === outputGeneration) readPrompt(); });
-              else readPrompt();
+              // a flood of chunks with no prompt seen reads the screen a few times, not once a chunk, and never after its
+              // pane or stream changed; once a prompt is seen every chunk is read, as the screens in between tell its answer
+              if (coreOutput && secretScreen.idle()) promptReads.read(() => { if (!disposed && paneRef.current === owner && generation === outputGeneration) readPrompt(); });
+              else {
+                promptReads.now();
+                readPrompt();
+              }
             }
             term.options.disableStdin = observeRef.current || heldRef.current;
             if (frameSettled) {
@@ -1600,6 +1605,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         setConversationPushes(socket.conversationPushes());
       });
       const offDisconnect = session.onDisconnect(() => {
+        // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost
+        promptReads.now();
         cancelTouchRef.current();
         rereadHerdrUi = true;
         clearModifiers();
@@ -2776,6 +2783,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (idleReleased && releasedRef.current) back();
       };
       const onWheelActivity = (): void => noteActivity();
+      // Whatever the user gives the page (a key here, in the input line or the composer, a paste, a press on a button)
+      // first reads the prompt a waiting read is for, so nothing is judged on an older screen than the one parsed; and a
+      // key ends a flood's pause, so its answer is drawn at once
+      const onUserEvent = (event: Event): void => {
+        promptReads.now();
+        if (event.type !== "pointerdown") term.noteTyping();
+      };
+      for (const type of USER_EVENTS) window.addEventListener(type, onUserEvent, { capture: true });
       window.addEventListener("focus", back);
       window.addEventListener("blur", leave);
       window.addEventListener("pointerdown", onPointer, { capture: true });
@@ -2823,6 +2838,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (releaseTimer !== null) window.clearTimeout(releaseTimer);
         if (idleTimer !== null) window.clearTimeout(idleTimer);
         if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+        for (const type of USER_EVENTS) window.removeEventListener(type, onUserEvent, { capture: true });
         promptReads.cancel();
         dropViewChange(reconcileView);
         releaseRef.current = () => {};

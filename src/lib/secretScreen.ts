@@ -88,11 +88,17 @@ export function throttledReads(gapMs: number, timers: ReadTimers = pageTimers): 
   };
 }
 
-export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean): { read: (pane: string, settled?: boolean | "reflow") => string | null } {
+export function createSecretScreen(term: Parameters<typeof screenRows>[0] & { readonly cols: number }, cursorKnown: () => boolean): { read: (pane: string, settled?: boolean | "reflow") => string | null; idle: () => boolean } {
   let seen: Asking | null = null;
   let seenOn: string | null = null;
   let active: string | null = null;
   return {
+    /**
+     * No prompt seen and none asking: what the next screens hold decides nothing that an earlier one of them could change,
+     * so its reads may be skipped (throttledReads). Once a prompt is seen, every screen is read: whether it was answered is
+     * told by the screens in between (the cursor leaving its line, a clear, a redraw).
+     */
+    idle: (): boolean => seen === null && active === null,
     read(pane: string, settled: boolean | "reflow" = true): string | null {
       if (pane !== seenOn) { seen = null; active = null; seenOn = pane; }
       const lines: string[] = [];

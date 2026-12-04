@@ -477,6 +477,43 @@ describe("read off libghostty's screen", () => {
     } finally { term.dispose(); }
   });
 
+  test("once a prompt is seen every screen is read: a prompt asked again after a clear is not taken as answered", async () => {
+    const each = await attached(80);
+    const gated = await attached(80);
+    const perChunk = createSecretScreen(each, () => true);
+    const screen = createSecretScreen(gated, () => true);
+    let at = 0;
+    const due = new Map<number, { at: number; run: () => void }>();
+    let ids = 0;
+    const reads = throttledReads(50, {
+      now: () => at,
+      setTimeout: (run: () => void, ms: number) => { due.set(++ids, { at: at + ms, run }); return ids; },
+      clearTimeout: (id: unknown) => { due.delete(id as number); },
+    });
+    let secret = null as string | null;
+    // the mount's rule: throttled only while no prompt is seen
+    const read = (): void => {
+      if (screen.idle()) reads.read(() => { secret = screen.read("a"); });
+      else { reads.now(); secret = screen.read("a"); }
+    };
+    try {
+      // asked with the cursor on the prompt, answered, the screen cleared, and asked again below a prompt printed with its
+      // line break, all within one gap
+      let expected = null as string | null;
+      for (const step of ["$ ./ask\r\nPassword: ", "\r\n", "\x1b[2J\x1b[H", "Password:\r\n"]) {
+        await parse(each, step);
+        await parse(gated, step);
+        expected = perChunk.read("a");
+        read();
+        at += 1;
+      }
+      // a key typed now is judged on what reading every chunk says: the new asking, not the answered one
+      reads.now();
+      expect(expected).toBe("Password:");
+      expect(secret).toBe(expected);
+    } finally { each.dispose(); gated.dispose(); }
+  });
+
   test("a pane whose cursor is not known keeps its prompt while it is the last text", async () => {
     const term = await attached(80);
     const screen = createSecretScreen(term, () => false);

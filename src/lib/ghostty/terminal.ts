@@ -332,7 +332,7 @@ export class GhosttyTerminal {
       input.onData((data) => this.onDataEmitter.fire(data)).dispose,
       input.onBinary((data) => this.onBinaryEmitter.fire(data)).dispose,
       input.onKey((event) => this.onKeyEmitter.fire(event)).dispose,
-      input.onUserInput(() => { this.typed(); this.onUserInputEmitter.fire(); }).dispose,
+      input.onUserInput(() => { this.noteTyping(); this.onUserInputEmitter.fire(); }).dispose,
     );
 
     const linkifier = createLinkifier({
@@ -424,7 +424,7 @@ export class GhosttyTerminal {
         this.holdTimer = null;
         try { this.vt?.releaseHold(); } catch (error) { this.fail(error); }
       }, SYNC_HOLD_MS);
-    } else this.schedule();
+    } else this.schedule(true);
   }
 
   /**
@@ -838,7 +838,9 @@ export class GhosttyTerminal {
     }
     const timer = setTimeout(() => {
       this.paced = false;
-      this.requestFrame();
+      this.cancelFrame = null;
+      // a synchronized update opened meanwhile: its end asks for the frame (held), which then has what it drew to tell
+      if (!this.modes.synchronizedOutputMode) this.requestFrame();
     }, wait);
     this.cancelFrame = () => clearTimeout(timer);
   }
@@ -850,7 +852,8 @@ export class GhosttyTerminal {
     });
   }
 
-  private typed(): void {
+  /** the user typed, here or in a field that sends to this terminal: what the program answers is drawn at once */
+  noteTyping(): void {
     this.pace.typed();
     if (this.paced) this.schedule();
   }
@@ -860,7 +863,7 @@ export class GhosttyTerminal {
     if (!vt || !renderer || this.disposed || this.failed !== null) return;
     const began = performance.now();
     // a flood's frame is told what it cost once the browser laid it out, in the task after this frame
-    if (this.pace.drawing(began)) setTimeout(() => this.pace.drawn(performance.now() - began));
+    if (this.pace.drawing(began)) setTimeout(() => { if (!this.disposed) this.pace.drawn(performance.now() - began); });
     try {
       vt.scrollFromBottom(this.fromBottom);
       // the row over the first is read again only when the view moved a row or output came, not on every pixel

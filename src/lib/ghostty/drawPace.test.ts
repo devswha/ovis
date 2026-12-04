@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { DrawPace, FLOOD_BYTES, FLOOD_FRAMES, FLOOD_GAP_MAX_MS, FLOOD_GAP_MIN_MS } from "./drawPace.ts";
+import { DrawPace, FLOOD_CHARS, FLOOD_FRAMES, FLOOD_GAP_MAX_MS, FLOOD_GAP_MIN_MS } from "./drawPace.ts";
 
-/** frames 16 ms apart, `bytes` written before each, each costing `cost` ms; the wait asked for after the last */
-function frames(pace: DrawPace, count: number, bytes: number, cost: number, start = 0): { waits: number[]; at: number } {
+/** frames 16 ms apart, `chars` written before each, each costing `cost` ms; the wait asked for after the last */
+function frames(pace: DrawPace, count: number, chars: number, cost: number, start = 0): { waits: number[]; at: number } {
   const waits: number[] = [];
   let at = start;
   for (let i = 0; i < count; i++) {
-    pace.wrote(bytes);
+    pace.wrote(chars);
     if (pace.drawing(at)) pace.drawn(cost);
     at += 16;
     waits.push(pace.wait(at));
@@ -17,7 +17,7 @@ function frames(pace: DrawPace, count: number, bytes: number, cost: number, star
 test("typing and a TUI redrawing a screen at a time are drawn in the next frame, however long they go on", () => {
   const pace = new DrawPace();
   expect(frames(pace, 500, 3, 40).waits.every((wait) => wait === 0)).toBe(true);
-  expect(frames(pace, 500, FLOOD_BYTES, 40).waits.every((wait) => wait === 0)).toBe(true);
+  expect(frames(pace, 500, FLOOD_CHARS, 40).waits.every((wait) => wait === 0)).toBe(true);
 });
 
 test("a flood is paced from its third frame: three times a frame's cost, between the floor and the cap", () => {
