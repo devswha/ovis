@@ -104,9 +104,8 @@ export class AccountDeviceStore implements AccountRowSource {
   }
 
   private recoveryReason(row: AccountRow, account: string | null, evidence?: RemovalEvidence, legacyRevoke?: "revoke_all") {
-    // an interrupted block's drop is not finished: a block keeps nobody out any more
     const own = evidence?.dropFor(row.id, row.origin.admit_no);
-    if (own && own.how !== "block") return own.how;
+    if (own) return own.how;
     const reason = account === null ? null : evidence?.accountRowDrop(row.key, account) ?? null;
     return reason === "revoke" ? legacyRevoke ?? reason : reason;
   }

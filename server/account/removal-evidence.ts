@@ -63,10 +63,11 @@ function parseDoc(value: unknown): Doc | null {
 
 /**
  * Whether a removal or tombstone was made by blocks ("Not me") alone: every record it carries is a block. One that also
- * carries a signed `remove`, or no record at all, is an account removal and still stands.
+ * carries a signed `remove`, none at all, or as many as an older Ovis kept before cutting the rest off (one cut off may
+ * have been a remove), is an account removal and still stands.
  */
 export function blockMade(records: readonly unknown[] | undefined): boolean {
-  return records !== undefined && records.length > 0
+  return records !== undefined && records.length > 0 && records.length < MARKER_REMOVALS_MAX
     && records.every(record => typeof record === "object" && record !== null && "kind" in record && record.kind === "block");
 }
 
