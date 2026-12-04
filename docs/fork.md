@@ -4,7 +4,9 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 
 ## Upstream sync to 869f4a97c
 
-In `server/machine-api.test.ts`, keep the fork's hidden-page event stream and per-device Omarchy theme tests. Take upstream's removal of the signed-block acceptance test: account blocks and freezes no longer keep devices out. The tests for forwarding account records and refusing them when the account release is off still run. The removed inbox and key helpers have no callers in the fork.
+In `server/machine-api.test.ts`, keep the fork's hidden-page event stream and per-device Omarchy theme tests. Take upstream's removal of the signed-block acceptance test: account blocks and freezes no longer keep devices out. The tests for forwarding account records and refusing them when the account release is off still run. The removed TypeScript inbox and key helpers have no callers in the fork.
+
+`src/fork/github/GithubInbox.css` keeps the `--fs-row-sub` token for the GitHub and Notes lists. Outside the wide sidebar, subtitles use 15px at comfortable density and 14px at compact density, both scaled by `--ui-scale`. The wide sidebar still uses `--fs-sm`.
 
 ## Upstream sync to b10128055
 

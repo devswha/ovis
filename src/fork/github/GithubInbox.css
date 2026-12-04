@@ -8,7 +8,11 @@
 }
 
 .fork-github-slot > .fork-place-button { align-self: flex-start; margin-inline-start: var(--space-2); }
-.fork-github { container-type: inline-size; }
+.fork-github {
+  --fs-row-sub: calc(15px * var(--ui-scale));
+  container-type: inline-size;
+}
+[data-density="compact"] .fork-github { --fs-row-sub: calc(14px * var(--ui-scale)); }
 
 .fork-github .inbox-scroll {
   flex: 1;
