@@ -10,7 +10,9 @@ import { SIGN_IN_KEY_REGISTERED_EVENT } from "../lib/account/signInKey.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type SignInKey } from "../lib/account/store.ts";
 import { postKept, refusalShown, unsentBlocks } from "../lib/account/unsentBlocks.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
+import { inNativeApp } from "../lib/nativeApp.ts";
 import { PROVIDER_NAMES } from "./AccountPcs.tsx";
+import { useTouchPhone } from "./SettingsControls.tsx";
 
 import "./DevicePairedNotice.css";
 import "./UpdateControls.css";
@@ -108,7 +110,13 @@ function SigninCard({ row, feed, close, fleet, onConfirm }: { row: DeviceSignin;
   </div>;
 }
 
+/**
+ * Desktop only: on the phone apps and a phone-size touch screen a one-tap Not me was too easy to press by accident, so
+ * the card stays off there (the account's device list in Settings still shows the new device and removes it). The feed
+ * is still read: while a registration's card is open elsewhere, the PCs' own prompts for it stay hidden here too.
+ */
 export function DeviceSigninNotice({ feed, fleet, onConfirm }: { feed: DeviceSigninFeed | null | undefined; fleet?: ConnectedFleet; onConfirm?: ConfirmSignin }) {
+  const phone = useTouchPhone();
   const [, redraw] = useReducer(n => n + 1, 0);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
@@ -116,7 +124,7 @@ export function DeviceSigninNotice({ feed, fleet, onConfirm }: { feed: DeviceSig
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
   }, []);
-  if (!feed) return null;
+  if (!feed || phone || inNativeApp()) return null;
   const row = feed.rows.find(item => !item.revoked && item.key !== feed.own?.key.public_spki &&
     !closed.has(closedKey(feed.session, item.no)) && !pcNoticeClosed(closedKey(feed.session, item.no)));
   if (!row) return null;
