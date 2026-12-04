@@ -415,11 +415,20 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const codexAlertTurn = new Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean }>();
   const displayStatus = (paneId: string, status: AgentStatus): AgentStatus =>
     status !== "blocked" && toldFailures.has(paneId) ? "idle" : status;
+  // the tracker's failed rest is the agent's that was in the pane when it was first seen: another program there, or none, did not fail
+  const failedAgents = new Map<string, string | null>();
+  const trackedFailure = (paneId: string): boolean => {
+    if (!completions.failed(paneId)) { failedAgents.delete(paneId); return false; }
+    const agent = agentNow.get(paneId) ?? null;
+    if (!failedAgents.has(paneId)) failedAgents.set(paneId, agent);
+    return failedAgents.get(paneId) === agent;
+  };
   // a snapshot's panes say a failed rest where its finishes are numbered (Finishes.snapshot), the overlay's with the tracker's
-  finishes.failedToo = (pane) => pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent;
+  finishes.failed = (pane) => (pane.agent_status === "idle" && trackedFailure(pane.pane_id))
+    || (pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent);
   // the status a client draws stays idle for a failed turn; this says why, for the ones that draw it (HerdrPane.turn_failed)
   const failedRest = (paneId: string, shown: AgentStatus): { turn_failed?: true } =>
-    shown === "idle" && (completions.failed(paneId) || toldFailures.has(paneId)) ? { turn_failed: true } : {};
+    shown === "idle" && (trackedFailure(paneId) || toldFailures.has(paneId)) ? { turn_failed: true } : {};
   function broadcastDisplayStatus(paneId: string, status: AgentStatus): void {
     const shown = cards.status(paneId, displayStatus(paneId, status));
     broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: shown, ...failedRest(paneId, shown),

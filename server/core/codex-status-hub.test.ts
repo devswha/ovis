@@ -199,6 +199,22 @@ describe("a Codex pane whose turn ended in an error", () => {
     } finally { h.restore(); }
   });
 
+  it("drops a failed turn's word when another program takes the pane", async () => {
+    const h = codexHub(failed);
+    try {
+      h.herdrSays(pane("working"));
+      handlers.onStatus("w1:p1", "working", "codex");
+      h.herdrSays(pane("idle"));
+      handlers.onStatus("w1:p1", "idle", "codex");
+      await h.looked();
+      expect(h.lastFailed()).toBe(true);
+      handlers.onStatus("w1:p1", "unknown", null);
+      handlers.onStatus("w1:p1", "idle", "claude");
+      expect(h.last().status).toBe("idle");
+      expect(h.lastFailed()).toBe(false);
+    } finally { h.restore(); }
+  });
+
   it("says nothing of a failure for a turn that ended well", async () => {
     const h = codexHub(running);
     try {
