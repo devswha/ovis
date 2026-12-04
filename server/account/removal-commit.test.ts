@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { newRecordId } from "../../shared/account-records.ts";
 import { DeviceStore, readDeviceRegistry, type StoredDevice } from "../devices.ts";
 import { ADMISSION_FILE } from "./admission-order.ts";
+import { deviceStoreRows } from "./device-store-rows.ts";
 import { PcAccountState } from "./pc-binding.ts";
 import { REMOVAL_FILE, RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
@@ -135,7 +136,10 @@ describe("finishing a removal before reporting it (P8)", () => {
 
   test("T3: a committed Revoke all closes every cookie candidate and the LAN gate", () => {
     const dir = stateDir();
-    const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) });
+    const pc = PcAccountState.open(dir);
+    const devices = new DeviceStore(dir, null, null, { pc,
+      joinedRows: store => deviceStoreRows({ stateDir: dir, pc, serverId: () => null }, store, () => false),
+    });
     devices.bindByService(ACCOUNT);
     expect(devices.gated).toBe(false);
     const first = devices.pair(devices.startPairing().code, "Laptop", "drive")!;
