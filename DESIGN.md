@@ -505,7 +505,7 @@ blocks of `src/styles.css`.
 
 ### File viewer
 
-- Edit text files (off by default, Settings → File viewer): a pencil **Edit file** button in the header
+- Edit text files (off by default, Settings → Chat → Files): a pencil **Edit file** button in the header
   turns the body into a text box (`.file-editor-text`, the source's mono size, never under
   `--fs-input` on a touch screen so iOS does not zoom) under one bar: what is going on on the left
   in `--text-dim` (`--notice` for a conflict or a refusal, with `role="alert"`), the buttons on the right.
@@ -1615,7 +1615,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   draws a warning triangle in `--status-blocked`. The element, its label and its tooltip are there
   for every state, and each drawn state has its own glyph as well as its color. Background tasks
   are a quiet count beside it (`.background-count`), not a badge.
-- Settings → Status indicators can trade that default (Classic) for herdr's TUI marks, as its
+- Settings → Appearance → Status indicators can trade that default (Classic) for herdr's TUI marks, as its
   `[ui] status_indicators` draws them, for every state in mono text. Dots: `●` for working,
   blocked and done, `○` for ready, `·` for unknown. Symbols: `◐` working, `×` blocked, `✓` done,
   `○` ready, `·` unknown. Their colors are herdr's default theme's, the `--indicator-*` tokens
@@ -2325,7 +2325,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - No foot row and no Settings page switches PCs: every PC's sidebar lists the account's PCs itself
   (SidebarAccountPcs.tsx adds the ones missing), and the hosted shell and phone app open an online
   PC by themselves (lib/relay/pcPick.ts), so there is nothing to switch to. The phone app keeps one
-  way back to its own connect screen, Settings → This app, and an access refusal's card keeps its
+  way back to its own connect screen, Settings → PCs & devices → This app, and an access refusal's card keeps its
   button.
 
 ### Plan meters (`.usage*`)
