@@ -31,6 +31,5 @@ AI review is advisory; CI and maintainer review determine whether a PR can merge
   `scripts/ci-runner-route.sh`: a self-hosted runner executes an approved fork workflow only if a
   workflow routes it there.
 
-[CONTRIBUTING.md](../CONTRIBUTING.md) is the process contributors follow. The
-[AGENTS.md](../AGENTS.md) files give these invariants with their reasons and the conventions
-of each directory. A PR is held only to rules committed in this repository.
+[CONTRIBUTING.md](../CONTRIBUTING.md) is the process contributors follow. A PR is held only to
+rules committed in this repository.

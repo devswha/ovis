@@ -2073,7 +2073,7 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   open, and a reading no ask has renewed for a minute is dropped rather than shown as now. A
   herdr-core machine shows none: its server runs on the PC that reaches it, which cannot read
   that machine's load.
-- Reference: no app listed in `src/AGENTS.md` shows a machine's load that I know of (they assume
+- Reference: no comparable app shows a machine's load that I know of (they assume
   one machine); this follows the app's own status bar text. No code is borrowed.
 
 ### New workspace dialog
