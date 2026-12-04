@@ -57,12 +57,12 @@
   },
   "devDependencies": {
     "@types/bun": "^1.1.14",
-    "@types/katex": "^0.16.8",
     "@types/markdown-it": "14.2.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^6.1.2",
+    "fast-check": "4.11.0",
     "happy-dom": "21.0.4",
     "playwright-core": "^1.49.1",
     "typescript": "^7.0.2",

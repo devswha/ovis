@@ -1,6 +1,17 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `f470079d130f30b165e8b5614e0d8e025d605710`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `b10128055bdb5c9b7ec48bcf0d8ea82b1b09d8c6`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to b10128055
+
+| Conflicts | Resolution |
+| --- | --- |
+| `DESIGN.md` | Describe upstream's browser-style tab controls alongside the phone tab preference, transparent header and the controls mounted by `src/fork/HeaderLens.tsx`. |
+| `docs/native-app.md` | Keep the microphone foreground service and document which manifests supply the other Android permissions. |
+| `bun.lock` | Regenerate from upstream's lockfile with Bun, retaining the TipTap dependencies for Notes. |
+| `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Pass upstream's `secretNowRef` for masked prompts and keep the fork's `readsDragsRef` hook for agents that handle terminal drags themselves. |
+
+No fork feature was replaced in this sync. The desktop-only account sign-in card does not change the fork's native alerts or live voice.
 
 ## Upstream sync to f470079d1
 
