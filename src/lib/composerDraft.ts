@@ -224,10 +224,12 @@ export class ComposerDraftStore {
    * holds a draft already keeps its own.
    */
   move(from: string, to: string): void {
+    // As in claim, read the lease before the text: an ack clears the text before releasing its lease.
+    const wasSending = this.inFlight(from) !== null;
     this.refresh(from);
     this.refresh(to);
     const text = this.read(from).text;
-    if (text === "" || this.own.has(from) || this.inFlight(from) !== null || this.read(to).text !== "") return;
+    if (text === "" || wasSending || this.own.has(from) || this.inFlight(from) !== null || this.read(to).text !== "") return;
     if (this.isAgentOnly(from)) this.markAgentOnly(to);
     this.set(to, text, "replace");
     this.set(from, "", "replace");
