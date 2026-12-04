@@ -806,7 +806,7 @@ export function createAccountController(mount: RelayShellMount, view: {
         try { device = await sendLink(1); } catch (error) {
           // the PC lets its account's devices in by the account's signed list alone, and wrote nothing: the pairing made
           // at it is whole as it is, and the way into the account there is a member's Allow
-          if (error instanceof AccountPcError && error.code === "list_followed") listAlone = true;
+          if (error instanceof AccountPcError && (error.code === "list_followed" || (!fresh && error.code === "replacement_needs_app"))) listAlone = true;
           // a marked pairing's link the PC turned away, ending its new row: the code ended, the account did not confirm
           // the device, or, on a PC that was in no account, the link named another account than the one named for it.
           // Any other refusal, and every refusal of an unmarked pairing, goes as before: the device keeps what it paired
@@ -823,13 +823,6 @@ export function createAccountController(mount: RelayShellMount, view: {
           return await keptOwn(true);
         }
       }
-      // the app's session proved the old key, or none: it signs in again with the account key, so this device can approve
-      if (linking || fresh) {
-        await opened.renew();
-        assertPairing(await store.get(serverId));
-        if (linking) window.dispatchEvent(new Event(DEVICES_CHANGED_EVENT));
-      }
-      settled?.();
       // a PC of another account is not this account's to list or introduce from
       if (device.public_spki !== key.public_spki || (!linking && status.account !== session.account)) throw new AccountPcError(409, "enrolling");
       // the account's removals this PC holds, checked and kept as signed, for a PC this client enrolls later (#2956)
@@ -844,12 +837,24 @@ export function createAccountController(mount: RelayShellMount, view: {
       // A send the connection dropped under goes again once it is back, while this enrollment still owns the pairing
       // Only the enrollment that brings a PC into the account lists it. Opening a PC that is in the account writes
       // nothing to the directory: the account may have removed it a moment ago, and this would put it back
-      if ((await accountStore.get("enrolls"))?.[serverId] !== undefined) {
+      const registering = (await accountStore.get("enrolls"))?.[serverId] !== undefined;
+      if (registering) {
         const listing = { label: (device.name ?? serverId.slice(0, 8)).slice(0, 48), public_key: publicKey, relay: device.relay };
         const again = sendAgainWhenBack({ before: sending, signal });
         // listed first, so a removal this client signs from now on reaches it by mailbox too
         // a key proof only for a pairing just made from the Add and pair confirm (`consent`): opening a saved pairing signs nothing
         await account.forSignIn(session).putPc(serverId, listing, signal, again, { prove: fresh && consent != null });
+      }
+      // A device-linked PC verifies its directory listing on the new key’s AUTH. Publish the verified link first.
+      // the app's session proved the old key, or none: it signs in again with the account key, so this device can approve
+      if (linking || fresh) {
+        await opened.renew();
+        assertPairing(await store.get(serverId));
+        if (linking) window.dispatchEvent(new Event(DEVICES_CHANGED_EVENT));
+      }
+      settled?.();
+      if (registering) {
+        const again = sendAgainWhenBack({ before: sending, signal });
         // the PC takes an enrollment only from a session that signed in with the account key, which the ones above did not
         let signedIn = opened;
         // the account's other PCs this device is in, read first for what they keep out (docs/account.md, "Enrolling a PC")

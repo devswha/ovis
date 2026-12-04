@@ -1439,7 +1439,11 @@ export class DeviceStore {
   private snapshotOnlyMember(row: StoredDevice): boolean {
     // A vouched PC is a proved server identity, not a device credential in the snapshot.
     const peerPc = row.role === "watch" && row.member_approved_in !== undefined && row.origin?.how === "digits" && row.account_add === undefined;
-    return this.pc !== null && !peerPc && (row.account !== undefined || row.member_approved_in !== undefined) && !keepsPairingOnUnlist(row);
+    // The local pairing that first linked this PC can use a legacy account key distinct from the service's
+    // registered sign-in key. Its AUTH still checks the PC listing; explicit removal still revokes it.
+    const firstLink = !row.imported && row.linked_at !== undefined && row.account === this.account()
+      && row.relay_public_key !== undefined && this.pc?.first()?.key === row.relay_public_key;
+    return this.pc !== null && !peerPc && !firstLink && (row.account !== undefined || row.member_approved_in !== undefined) && !keepsPairingOnUnlist(row);
   }
 
   holdsLocalKey(key: string): boolean {

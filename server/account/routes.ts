@@ -207,11 +207,14 @@ export async function handleAccountRequest(request: Request, pathname: string, c
       if (!Array.isArray(records) || records.length > ACCOUNT_ENROLL_MAX) return fail("record_invalid", `Send at most ${ACCOUNT_ENROLL_MAX} records`, 400);
       if ((last !== undefined && typeof last !== "boolean") || (heldFull !== undefined && typeof heldFull !== "boolean")) return fail("record_invalid", "last and held_full are true or false", 400);
       if (held !== undefined && (!Array.isArray(held) || held.length > ACCOUNT_HELD_MAX || !held.every(isAccountKeyEncoding))) return fail("record_invalid", `Hold at most ${ACCOUNT_HELD_MAX} account keys`, 400);
-      // what a member hands a PC it brought into the account: the caller is a member of that account here already
-      if (peer.kind !== "relay" || !devices.isAccountApproverSession(peer.device.id, peer.key) || typeof body.account !== "string" || devices.account() !== body.account) {
+      if (peer.kind !== "relay" || !peer.key || typeof body.account !== "string" || devices.account() !== body.account
+        || devices.relayKeyOf(peer.device.id) !== peer.key || !devices.isMemberOf(peer.device.id, body.account)) {
         return fail("account_required", "Link this device to the account on this PC first", 403);
       }
       const mailbox = context.services.accountMailbox;
+      // The shell lists a newly linked PC before this request. Its initial snapshot can now commit.
+      if (!devices.isAccountApproverSession(peer.device.id, peer.key) && !context.services.accountRows?.account?.()) await mailbox.readSnapshot();
+      if (!devices.isAccountApproverSession(peer.device.id, peer.key)) return fail("account_required", "Link this device to the account on this PC first", 403);
       const results = await applyAccountRecords(devices, records, serverId, Date.now(), mailbox.gates(), record => mailbox.wait(record));
       return reply({ results });
     }
