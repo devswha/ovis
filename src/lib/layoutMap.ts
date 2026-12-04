@@ -74,36 +74,9 @@ export function neighborPane(layout: PaneLayoutSnapshot, paneId: string, side: P
   return layout.panes.find((other) => other.pane_id !== paneId && touches(rect, other.rect, side))?.pane_id ?? null;
 }
 
-export function paneNeighbors(layout: PaneLayoutSnapshot, paneId: string): PaneNeighbors {
-  return {
-    left: neighborPane(layout, paneId, "left") !== null,
-    right: neighborPane(layout, paneId, "right") !== null,
-    up: neighborPane(layout, paneId, "up") !== null,
-    down: neighborPane(layout, paneId, "down") !== null,
-  };
-}
-
 export type ResizeIntent = "wider" | "narrower" | "taller" | "shorter";
 
 export interface ResizeMove {
   paneId: string;
   direction: PaneDirection;
-}
-
-/**
- * How to make the pane wider, narrower, taller or shorter; null when it fills the tab on that
- * axis. Growing moves the pane's own border toward a neighbour. Shrinking a pane with one
- * neighbour on the axis moves the border away from it; a pane between two neighbours grows on
- * both of herdr's directions, so its neighbour is told to grow toward it instead.
- */
-export function resizeMove(layout: PaneLayoutSnapshot, paneId: string, intent: ResizeIntent): ResizeMove | null {
-  const [near, far]: [PaneDirection, PaneDirection] = intent === "wider" || intent === "narrower" ? ["right", "left"] : ["down", "up"];
-  const onNear = neighborPane(layout, paneId, near);
-  const onFar = neighborPane(layout, paneId, far);
-  if (onNear === null && onFar === null) return null;
-  const grow = intent === "wider" || intent === "taller";
-  if (grow) return { paneId, direction: onNear !== null ? near : far };
-  if (onNear === null) return { paneId, direction: near };
-  if (onFar === null) return { paneId, direction: far };
-  return { paneId: onNear, direction: far };
 }

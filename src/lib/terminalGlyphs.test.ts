@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { coversAny, displayText, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView, textPresentation } from "./terminalGlyphs.ts";
+import { coversAny, displayText, followLateFaces, glyphFit, iconScale, type LateFace, oversizedIcon, stretchedView } from "./terminalGlyphs.ts";
 
 // iPhone Safari at 13px: Menlo cells are 7.84px, Hangul from Apple SD Gothic Neo 11.24px
 const IOS_CELL = 7.8367;
@@ -51,23 +51,6 @@ describe("icons fitted to their cells", () => {
     expect(iconScale([13, 13], 6.5)).toBe(0.5);
     expect(iconScale([13, 10], 6.5)).toBe(0.5);
     expect(iconScale([6], 6.5)).toBe(1);
-  });
-});
-
-describe("textPresentation", () => {
-  it("asks a text-default symbol for its text form, so iOS does not draw ⏺ as a two-cell emoji", () => {
-    expect(textPresentation("⏺ ✔")).toBe("⏺\ufe0e ✔\ufe0e");
-  });
-
-  it("leaves a span alone when it already chooses a presentation anywhere", () => {
-    // xterm measured ⏺️ as the emoji it asks to be; respacing it as text would shift X
-    expect(textPresentation("⏺\ufe0fX")).toBeNull();
-    expect(textPresentation("⏺⏺\ufe0f")).toBeNull();
-    expect(textPresentation("⏺\ufe0e")).toBeNull();
-  });
-
-  it("leaves emoji and plain text alone", () => {
-    expect(textPresentation("😀#1 ●")).toBeNull();
   });
 });
 

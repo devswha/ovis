@@ -47,9 +47,6 @@ const MAX_STRETCH = 1.1;
 const VIEW_FIT_CACHE_MAX = 4096;
 
 const DECOMPOSED = /[\p{M}\u1160-\u11ff]/u;
-const TEXT_DEFAULT_PICTOGRAPH = /(?!\p{Emoji_Presentation})\p{Extended_Pictographic}/gu;
-const PRESENTATION_SELECTOR = /[\ufe0e\ufe0f]/u;
-const TEXT_PRESENTATION = "\ufe0e";
 
 export interface GlyphFit {
   scale: number;
@@ -68,8 +65,6 @@ export function glyphFit(spacing: number, glyphWidth: number, cellWidth: number)
 }
 
 const PRIVATE_USE = /^[\ue000-\uf8ff\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}]/u;
-
-export const ICON_FAMILY = "Symbols Nerd Font Mono";
 
 const QUOTES = /["']/g;
 /** A family name as CSS matches it: unquoted, and without regard to case ("pretendard variable" typed in Settings draws with "Pretendard Variable"). */
@@ -219,12 +214,6 @@ export function stretchedView(base: string, stretch: string): string {
 
 export function displayText(text: string): string {
   return DECOMPOSED.test(text) ? text.normalize("NFC") : text;
-}
-
-export function textPresentation(text: string): string | null {
-  if (PRESENTATION_SELECTOR.test(text)) return null;
-  const textForm = text.replace(TEXT_DEFAULT_PICTOGRAPH, `$&${TEXT_PRESENTATION}`);
-  return textForm === text ? null : textForm;
 }
 
 export interface ViewFont { readonly family: string; readonly size: number; readonly weight?: string | number }
