@@ -164,11 +164,8 @@ const BASE: Record<string, string> = {
   "Previous workspace": "前のワークスペース",
   "Next workspace": "次のワークスペース",
 
-  "READY": "準備完了",
-  "RUN": "作業中",
-  "INPUT": "応答待ち",
-  "DONE": "完了",
-  "BG": "BG待ち",
+  "Working": "作業中",
+  "Background": "BG待ち",
   "—": "—",
 
   "Opening link…": "リンクを開いています…",

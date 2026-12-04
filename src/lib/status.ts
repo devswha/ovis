@@ -4,11 +4,11 @@ import { knownStatus, type KnownStatus } from "../../shared/attention.ts";
 export { knownStatus, rollupStatus, type KnownStatus } from "../../shared/attention.ts";
 
 export const STATUS_WORD: Readonly<Record<KnownStatus, string>> = {
-  idle: "READY",
-  working: "RUN",
-  blocked: "INPUT",
-  done: "DONE",
-  waiting: "BG",
+  idle: "Ready",
+  working: "Working",
+  blocked: "Needs you",
+  done: "Done",
+  waiting: "Background",
   unknown: "—",
 };
 

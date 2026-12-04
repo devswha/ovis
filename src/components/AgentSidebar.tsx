@@ -176,7 +176,7 @@ function groupLabel(group: AgentGroup, t: (key: string) => string): string {
     case "blocked": return t("Needs you");
     case "working": return t("Working");
     case "done": return t("Done");
-    case "idle": return t("Idle");
+    case "idle": return t("Ready");
   }
 }
 
@@ -646,7 +646,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
             toggleResting();
           }}>
             {restingShown ? <ChevronDown className="agent-section-caret" aria-hidden="true" /> : <ChevronRight className="agent-section-caret" aria-hidden="true" />}
-            <span>{t("+{n} resting", { n: underLine.count })}</span>
+            <span>{t("+{n} ready", { n: underLine.count })}</span>
           </button>
         </li>],
         ...underLine.resting.flatMap((row) => listItems([row], !restingShown && !isSelected(row) && !waits(row)))]

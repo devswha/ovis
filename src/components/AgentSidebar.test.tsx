@@ -1046,12 +1046,12 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => node.getAttribute("data-pane") ?? "RESTING");
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerover"); });
     await page.render(renderList(withStatuses({ "w1E:p1": "blocked" })));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING", "w1E:p1"]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
     await act(async () => { pointer(section(), "pointerout"); });
     expect(drawnEntries()).toEqual(["w1D:p1", "w1E:p1", "w1C:p1", "RESTING"]);
 
@@ -1114,19 +1114,19 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => node.getAttribute("data-pane") ?? "RESTING");
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerover"); section().focus(); });
     await page.render(renderList(withStatuses({ [paneId]: "idle", "w1D:p1": "idle" })));
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
-    expect(restingLabel()).toBe("+2 resting");
+    expect(restingLabel()).toBe("+2 ready");
 
     await act(async () => { pointer(section(), "pointerout"); });
     expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
 
     await act(async () => { section().blur(); });
     expect(drawnEntries()).toEqual(["RESTING", "w1C:p1"]);
-    expect(restingLabel()).toBe("+4 resting");
+    expect(restingLabel()).toBe("+4 ready");
   });
 
   it("keeps a helper with the agent that started it across the resting line, whichever of the two is resting", async () => {
@@ -1146,11 +1146,11 @@ describe("AgentSidebar fold memory", () => {
       .map((node) => [node.getAttribute("data-pane") ?? "RESTING", Number(node.getAttribute("data-depth"))]);
     const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
     expect(drawnEntries()).toEqual([["w1C:p1", 0], ["w1D:p1", 0], ["w1E:p1", 1], ["RESTING", 0]]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
 
     await page.render(renderList(family("idle", "working")));
     expect(drawnEntries()).toEqual([["w1C:p1", 0], ["w1D:p1", 0], ["w1E:p1", 1], ["RESTING", 0]]);
-    expect(restingLabel()).toBe("+1 resting");
+    expect(restingLabel()).toBe("+1 ready");
   });
 
   it("while the pointer is in the list, an agent kept above the resting line by its busy helper stays when the helper leaves, and a new helper stands with its agent", async () => {
