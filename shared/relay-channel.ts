@@ -178,6 +178,8 @@ export interface RelayChannelOptions {
    * closed before any Noise message. With one candidate nothing is raced.
    */
   readonly race?: boolean;
+  /** With `race`: the first candidate's head start, the others opened only if its pong is not back by then. */
+  readonly raceHeadStartMs?: number;
   /**
    * Told, before any Noise message, the relays this attempt could use and the one it goes through: null when a race
    * found none of them answering.
@@ -249,9 +251,11 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   const candidates = direct === undefined && options.race === true ? relayCandidates([first, offer.relay], stored.relays) : [first];
   let raced: RacedRelay | undefined;
   if (candidates.length > 1) {
-    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal); }
+    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs); }
     catch (error) { options.onRelay?.(null, candidates); throw error; }
   }
+  // an abort between the race and the channel below would find no one listening: the socket that won closes with it
+  if (options.signal?.aborted) { raced?.socket.close(4000, "relay race done"); options.signal.throwIfAborted(); }
   if (direct === undefined) options.onRelay?.(raced?.relay ?? first, candidates);
   // the PC behind a direct carrier is the one it is: nothing to route, and nothing for the network to read
   const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(first, offer.server_id) : new URL("/v1/ws?v=1", direct).href);
@@ -606,12 +610,13 @@ function pingRelay(serverId: string, relay: string, socketFor: (url: string) => 
 
 /**
  * Opens a client socket for the PC on every one of `relays` at once (`pingRelay`) and keeps the first whose pong comes
- * back: every other socket is closed at once, so the Noise handshake that follows reaches that relay only. Fails with
- * `relays[0]`'s failure when every one failed, as silent when none answered within `ms`, and as aborted with `signal`.
+ * back: every other socket is closed at once, so the Noise handshake that follows reaches that relay only. With
+ * `headStartMs`, the others are opened only once `relays[0]` has had that long, or failed. Fails with `relays[0]`'s
+ * failure when every one failed, as silent when none answered within `ms`, and as aborted with `signal`.
  */
-export function raceRelays(serverId: string, relays: readonly string[], socketFor: (url: string) => RelaySocket, ms: number, signal?: AbortSignal): Promise<RacedRelay> {
+export function raceRelays(serverId: string, relays: readonly string[], socketFor: (url: string) => RelaySocket, ms: number, signal?: AbortSignal, headStartMs = 0): Promise<RacedRelay> {
   if (signal?.aborted) return Promise.reject(new DOMException("Relay connection aborted", "AbortError"));
-  const pings = relays.map((relay) => pingRelay(serverId, relay, socketFor));
+  const pings: ({ readonly answer: Promise<RacedRelay>; close(): void } | undefined)[] = relays.map(() => undefined);
   return new Promise<RacedRelay>((resolve, reject) => {
     let settled = false;
     const failures = new Map<number, unknown>();
@@ -619,17 +624,28 @@ export function raceRelays(serverId: string, relays: readonly string[], socketFo
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(headStart);
       signal?.removeEventListener("abort", aborted);
-      pings.forEach((ping, index) => { if (winner === undefined || relays[index] !== winner.relay) ping.close(); });
+      pings.forEach((ping, index) => { if (winner === undefined || relays[index] !== winner.relay) ping?.close(); });
       if (winner) resolve(winner); else reject(error);
     };
+    const start = (index: number): void => {
+      if (settled || pings[index] !== undefined) return;
+      const ping = pingRelay(serverId, relays[index]!, socketFor);
+      pings[index] = ping;
+      ping.answer.then((raced) => finish(raced), (error: unknown) => {
+        failures.set(index, error);
+        if (failures.size === relays.length) finish(undefined, failures.get(0));
+        else if (index === 0) rest();
+      });
+    };
+    const rest = (): void => { for (let index = 1; index < relays.length; index++) start(index); };
     const timer = setTimeout(() => finish(undefined, new RelayUnreachableError(null, true)), ms);
+    const headStart = headStartMs > 0 ? setTimeout(rest, headStartMs) : undefined;
     const aborted = (): void => finish(undefined, new DOMException("Relay connection aborted", "AbortError"));
     signal?.addEventListener("abort", aborted, { once: true });
-    pings.forEach((ping, index) => ping.answer.then((raced) => finish(raced), (error: unknown) => {
-      failures.set(index, error);
-      if (failures.size === pings.length) finish(undefined, failures.get(0));
-    }));
+    start(0);
+    if (headStart === undefined) rest();
   });
 }
 

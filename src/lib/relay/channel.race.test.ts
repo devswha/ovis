@@ -47,6 +47,26 @@ it("goes on with the relays left when one fails, and reads a relay that says som
   expect(relays.at(SEOUL_RELAY).closed).toBe(4000);
 });
 
+it("opens the others only once the first had its head start, and never when its pong came back in time", async () => {
+  jest.useFakeTimers();
+  const relays = relayStubs();
+  const race = raceRelays(PC, [SEOUL_RELAY, GLOBAL_RELAY], relays.socket, 10_000, undefined, 300);
+  await relays.at(SEOUL_RELAY).pinged.promise;
+  expect([...relays.made.keys()]).toEqual([SEOUL_RELAY]);
+  jest.advanceTimersByTime(300);
+  await relays.at(GLOBAL_RELAY).pinged.promise;
+  relays.at(SEOUL_RELAY).pong();
+  expect((await race).relay).toBe(SEOUL_RELAY);
+
+  const quick = relayStubs();
+  const won = raceRelays(PC, [SEOUL_RELAY, GLOBAL_RELAY], quick.socket, 10_000, undefined, 300);
+  await quick.at(SEOUL_RELAY).pinged.promise;
+  quick.at(SEOUL_RELAY).pong();
+  expect((await won).relay).toBe(SEOUL_RELAY);
+  jest.advanceTimersByTime(300);
+  expect([...quick.made.keys()]).toEqual([SEOUL_RELAY]);
+});
+
 it("calls a race no relay answered within its time silent, and ends it on abort, every socket closed", async () => {
   jest.useFakeTimers();
   const relays = relayStubs();

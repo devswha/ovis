@@ -67,8 +67,9 @@ export function hintedRelays(saved: string, hints: readonly string[] | undefined
 
 /**
  * The relays a client may race to reach a PC, `relays[0]` first: none but `relays[0]` when it is not one of Ovis's (a
- * self-hosted relay is never traded); otherwise every one of Ovis's in `relays`, then the ones the PC last named
- * (`hints`, as `hintedRelays` keeps them) or, with none named, the global relay a regional one falls back to.
+ * self-hosted relay is never traded). Once the PC named its relays (`hints`, as `hintedRelays` keeps them), those
+ * only, the ones in `relays` first: a relay it no longer names would win a race it has nobody on. With none named,
+ * every one of Ovis's in `relays` and the global relay a regional one falls back to.
  */
 export function relayCandidates(relays: readonly string[], hints: readonly string[] | undefined, regional: readonly string[] = REGIONAL_RELAYS): string[] {
   const ours = ovisRelay(regional);
@@ -77,6 +78,6 @@ export function relayCandidates(relays: readonly string[], hints: readonly strin
   if (!ours(first)) return [first];
   const named = relays.filter(ours);
   const known = hints?.filter(ours) ?? [];
-  const more = known.length > 0 ? known : named.map((relay) => relayFallback(relay, regional)).filter((relay): relay is string => relay !== null);
-  return [...new Set([...named, ...more])];
+  if (known.length > 0) return [...new Set([...named.filter((relay) => known.includes(relay)), ...known])];
+  return [...new Set([...named, ...named.map((relay) => relayFallback(relay, regional)).filter((relay): relay is string => relay !== null)])];
 }

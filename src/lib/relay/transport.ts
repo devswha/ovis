@@ -44,6 +44,11 @@ export const RERACE_EVERY_MS = 60_000;
 const RERACE_PING_MS = 3_000;
 /** Another relay is moved to only when its ping comes back in at most half this one's time, and this much sooner. */
 const RERACE_MARGIN_MS = 20;
+/**
+ * The relay a re-race moved to gets this head start in the reconnect's race: the re-race measured its ping alone, and
+ * a race also counts opening the socket, which could otherwise send the reconnect straight back.
+ */
+const RERACE_HEAD_START_MS = 300;
 
 
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
@@ -198,6 +203,8 @@ export class RelayTransport implements Transport {
   private switchingDirect = false;
   /** the channel was closed for a relay a re-race found faster: its reconnect races again, from that relay */
   private switchingRelay = false;
+  /** the reconnect after such a close: the relay it moved to (`relay`) gets RERACE_HEAD_START_MS */
+  private movedRelay = false;
   /** the relay the PC did not answer on when this transport last connected: a re-race leaves it out */
   private missed: string | undefined;
   private reracedAt = -Infinity;
@@ -341,8 +348,11 @@ export class RelayTransport implements Transport {
   }
 
   private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
+    const moved = this.movedRelay;
+    this.movedRelay = false;
     const viaRelay = (signal: AbortSignal, onClose = options.onClose) => openRelayChannelWithFallback(offer,
-      { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);
+      { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
+        ...(moved ? { raceHeadStartMs: RERACE_HEAD_START_MS } : {}) }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);
     if (!this.options.directSocket || offer.code !== undefined) return viaRelay(options.signal);
     // a race the relay won by a hair would bring a switch the probe just earned back onto the relay, time after time
     const proven = this.switchingDirect;
@@ -560,9 +570,10 @@ export class RelayTransport implements Transport {
       const mine = times.get(here);
       let best: { relay: string; ms: number } | undefined;
       for (const [relay, ms] of times) if (relay !== here && (best === undefined || ms < best.ms)) best = { relay, ms };
-      if (best === undefined || (mine !== undefined && (best.ms * 2 > mine || mine - best.ms < RERACE_MARGIN_MS))) return;
+      // a relay whose own ping did not come back now is not known to be slower: a measurement that failed moves nothing
+      if (best === undefined || mine === undefined || best.ms * 2 > mine || mine - best.ms < RERACE_MARGIN_MS) return;
       const faster = best.relay;
-      await this.closeWhenIdle(channel, current, ending.signal, () => { this.switchingRelay = true; this.relay = faster; });
+      await this.closeWhenIdle(channel, current, ending.signal, () => { this.switchingRelay = true; this.movedRelay = true; this.relay = faster; });
     })().finally(() => { if (this.reracing === ending) this.reracing = undefined; });
   }
 

@@ -35,6 +35,8 @@ it("races only Ovis's relays a PC can be on, the first one asked for first", () 
   expect(relayCandidates([GLOBAL_RELAY], ["wss://relay.attacker.example", GLOBAL_RELAY])).toEqual([GLOBAL_RELAY]);
   // a staging PC on the regional relay alone names only that one: the global relay is not raced
   expect(relayCandidates([SEOUL_RELAY], [SEOUL_RELAY])).toEqual([SEOUL_RELAY]);
+  // a relay the PC no longer names is not raced, though the offer named it
+  expect(relayCandidates([SEOUL_RELAY, GLOBAL_RELAY], [GLOBAL_RELAY])).toEqual([GLOBAL_RELAY]);
   // a self-hosted relay is never raced against Ovis's, whatever is named
   expect(relayCandidates(["wss://relay.example", SEOUL_RELAY], [SEOUL_RELAY, GLOBAL_RELAY])).toEqual(["wss://relay.example"]);
   expect(relayCandidates([], undefined)).toEqual([]);

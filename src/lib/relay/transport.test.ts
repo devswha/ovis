@@ -43,7 +43,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
   const carriers: { open: boolean }[] = [];
   const callbacks: NonNullable<RelayChannelOptions["onClose"]>[] = [];
   const attempts = { count: 0, failures: 0, offline: 0, away: 0, unreachable, refusal: null as Error | null,
-    pcAnswerMs: [] as (number | undefined)[], relays: [] as string[], offered: [] as string[],
+    pcAnswerMs: [] as (number | undefined)[], relays: [] as string[], offered: [] as string[], headStarts: [] as (number | undefined)[],
     /** attempts whose socket stays CONNECTING until aborted or failed through `stuck` (a page frozen mid-connect) */
     hang: 0, stuck: [] as ((error: Error) => void)[],
     /** a hanging attempt's socket the relay took, waiting for the PC (the channel's `assigned`) */
@@ -59,6 +59,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
       attempts.count++;
       attempts.pcAnswerMs.push(config.pcAnswerMs);
       attempts.relays.push(config.carrier ?? channelOffer.relay);
+      attempts.headStarts.push(config.raceHeadStartMs);
       attempts.offered.push(channelOffer.relay);
       if (attempts.hang > 0) {
         attempts.hang--;
@@ -1114,6 +1115,8 @@ it("races the relays a PC names on admission that its connection did not, and mo
   await bounded(f.connections[0]!.closed);
   await f.transport.connect();
   expect(f.attempts.relays).toEqual([GLOBAL_RELAY, regional]);
+  // the relay it moved to is raced first with a head start, so the time to open a socket cannot send it straight back
+  expect(f.attempts.headStarts).toEqual([undefined, 300]);
   expect([first.global.sent, first.regional.sent, first.global.closed, first.regional.closed]).toEqual([[PING], [PING], 4000, 4000]);
   expect((await f.transport.fetch("/api/health")).status).toBe(200);
   expect(f.fatal).toEqual([]);
@@ -1145,4 +1148,18 @@ it("stays on a relay another is not clearly faster than, and races again on show
   await Promise.all([pings.at(GLOBAL_RELAY).pinged.promise, pings.at(regional).pinged.promise]);
   expect(pinged()).toBe(4);
   expect(f.attempts.relays).toEqual([GLOBAL_RELAY]);
+});
+
+it("moves nothing when the relay it is on did not answer its ping, though another one did", async () => {
+  const regional = REGIONAL_RELAYS[0]!;
+  const pings = relayStubs();
+  const f = await fixture({}, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(4);
+  first.regional.pong();
+  first.global.end(1006);
+  await Promise.all([first.global.shut.promise, first.regional.shut.promise]);
+  await turns();
+  expect([f.attempts.relays, f.carriers[0]!.open]).toEqual([[GLOBAL_RELAY], true]);
 });

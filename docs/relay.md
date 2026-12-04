@@ -1346,7 +1346,8 @@ them; the list is `REGIONAL_RELAYS` in [`shared/relay-regions.ts`](../shared/rel
   no hints, and nothing changes for it.
 - **The client races.** A client (the app in a browser or in the desktop and phone apps, or a PC
   that added this PC through the relay) that knows more than one of Ovis's relays for a PC (the ones
-  the PC named, or a regional relay with `relay.ovis.sh` beside it) opens a socket to each at once,
+  the PC named last, and only those once it named any; before that, a regional relay with
+  `relay.ovis.sh` beside it) opens a socket to each at once,
   and sends each relay's own `{"type":"ping"}` as soon as that relay assigns its socket. It goes on
   through the first relay whose `{"type":"pong"}` comes back, on that same socket, and closes every
   other socket at once, before the Noise handshake begins: the PC is reached through one relay only,
@@ -1362,8 +1363,9 @@ them; the list is `REGIONAL_RELAYS` in [`shared/relay-regions.ts`](../shared/rel
 - **It races again while connected.** The app pings the PC's relays again when it is shown or the
   network comes back (at most once a minute), and at once when the PC names a relay its connection
   did not race (a PC saved before it named any). When another relay answers in at most half the
-  time and at least 20 ms sooner, it closes the connection once no request is under way and nothing
-  was typed for 3 s, and reconnects racing from that relay. A measurement sends nothing to the PC.
+  time of the relay it is on (which must answer too) and at least 20 ms sooner, it closes the
+  connection once no request is under way and nothing was typed for 3 s, and reconnects racing from
+  that relay, which gets 300 ms before the others are opened. A measurement sends nothing to the PC.
 - **The client falls back.** When the relay a client went through does not get through to the PC
   (the relay does not answer, or the PC does not answer there), it tries the next relay it raced at
   once (with none raced, `relay.ovis.sh` after a regional relay), and does not race back to the
