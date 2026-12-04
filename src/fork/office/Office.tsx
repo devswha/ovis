@@ -6,7 +6,6 @@ import { getJson } from "../../lib/api.ts";
 import { agentGroup, type AgentGroup, type AgentRow } from "../../lib/agentRoster.ts";
 import type { AgentStatus } from "../../../shared/protocol.ts";
 import { useT, type Translate } from "../../lib/i18n.ts";
-import { inboxStateWord } from "../../lib/inboxRow.ts";
 import { DETACHED, usePaneBranch } from "../../lib/paneBranch.ts";
 import { sidebarPinKey } from "../../lib/sidebarPins.ts";
 import { useSettings } from "../../lib/settings.ts";
@@ -388,10 +387,11 @@ function Seat({ row, interns, plan, at, title, groupOf, now, selectedPane, onSel
   const speaks = useSpeaksReplies(keyOf(row)), speaking = useSpeaking(keyOf(row)), spoke = useSpokeDone(keyOf(row), online && group === "done");
   const talk = useTalk(), aim = (at: AgentRow): TalkTarget => ({ key: keyOf(at), machineId: at.machine.id, paneId: at.entry.pane.pane_id });
   const listening = talk?.listening === keyOf(row), heard = talk?.heard?.key === keyOf(row) ? talk.heard.text : null;
-  const words = [name, online ? inboxStateWord(group, t) : t("Offline"), branch, internsWord(interns.length, t), listening ? t("Listening") : speaking ? t("Speaking") : speaks ? t("Speaks replies") : null].filter(Boolean);
+  const statusWords: Record<AgentGroup, string> = { blocked: t("Needs you"), working: t("Working|office"), done: t("Done"), idle: t("Ready") };
+  const words = [name, online ? statusWords[group] : t("Offline"), branch, internsWord(interns.length, t), listening ? t("Listening") : speaking ? t("Speaking") : speaks ? t("Speaks replies") : null].filter(Boolean);
   const pets: Intern[] = interns.map((intern) => ({
     key: keyOf(intern), species: speciesOf(intern.entry.canonicalAgent ?? intern.entry.pane.agent), mood: moodOf(groupOf(intern)),
-    label: `${title(intern)} · ${online ? inboxStateWord(groupOf(intern), t) : t("Offline")}`, selected: intern.machine.id === selectedPane.machineId && intern.entry.pane.pane_id === selectedPane.paneId,
+    label: `${title(intern)} · ${online ? statusWords[groupOf(intern)] : t("Offline")}`, selected: intern.machine.id === selectedPane.machineId && intern.entry.pane.pane_id === selectedPane.paneId,
     onSelect: talk === null ? () => onSelect(intern.machine.id, intern.entry.pane.pane_id) : () => talk.tap(aim(intern)),
     listening: talk?.listening === keyOf(intern), heard: talk?.heard?.key === keyOf(intern) ? talk.heard.text : null,
     onMenu: (anchor, point) => onMenu(intern, anchor, point),

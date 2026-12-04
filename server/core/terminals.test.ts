@@ -4,7 +4,7 @@ import { connectionData, send } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import type { PaneAttachment } from "./terminal-process.ts";
 import * as terminalProcess from "./terminal-process.ts";
-import { ATTACH_BATCH_MAX_MS } from "./attach-batch.ts";
+import { ATTACH_BATCH_MAX_MS, ATTACH_STREAM_COALESCE_MS } from "./attach-batch.ts";
 import * as pty from "../pty/session.ts";
 import * as coreAttach from "../herdr-core/attach-session.ts";
 import type { CoreAttachOptions } from "../herdr-core/attach-session.ts";
@@ -129,6 +129,55 @@ for (const [peers, core, name] of [
       const kept = core && !peers;
       expect(ended).toEqual(kept ? [] : ["stalled"]);
       if (kept) expect(flow.at(-1)).toBe("pause");
+    } finally {
+      setSystemTime();
+      registry.closeAttachment("p");
+      registry.conversations.stop();
+    }
+  });
+}
+
+for (const [peers, core, name] of [
+  [0, true, "holds a herdr-core pane's only viewer whose ACKs stand still, then lets output flow when they move again,"],
+  [1, true, "stops a silent viewer that holds a peer's herdr-core attach paused"],
+  [0, false, "stops a silent only viewer of a herdr attach, whose PTY host drops an exited attach's held output at 15 s,"],
+] as const) {
+  it(`${name} once ${OUTPUT_STALL_MS} ms pass without an ACK`, async () => {
+    const ended: string[] = [];
+    const flow: string[] = [];
+    const viewer = () => ({
+      data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN,
+      getBufferedAmount: () => 0, send: (text: string) => text.length, close() {},
+    });
+    const slow = viewer();
+    attachment = {
+      kind: "pty", ready: true, cols: 80, rows: 24, clients: new Set(), grids: new Map(), stalled: new Map(), replay: new ReplayBuffer(1024),
+      process: Object.assign(Object.create(core ? coreAttach.CoreAttachSession.prototype : Object.prototype), { exited: Promise.resolve(), pause() { flow.push("pause"); }, resume() { flow.push("resume"); }, resize() {}, winch() {}, kill() {}, write() {} }) as Extract<PaneAttachment, { kind: "pty" }>["process"],
+    };
+    const clients = new Set([slow, ...Array.from({ length: peers }, viewer)]);
+    const registry = createTerminalRegistry({
+      options: {}, clients, stopped: () => false, terminalAttach: async () => true,
+      holdFor: 0, heldRetry: 0, retryFor: 0, relookupFor: 0,
+      holdPending() {}, holdPendingPane() {}, attached() {}, inputReady() {}, end: (client, reason) => { if (client === slow) ended.push(reason); },
+    });
+    const start = Date.now();
+    try {
+      for (const client of clients) await registry.terminalFrames.attach(client, { type: "attach", pane_id: "p", cols: 80, rows: 24, keep_size: true, flow_control: "ack" });
+      const window = slow.data.output.get("p")!;
+      window.write(OUTPUT_HIGH_BYTES);
+      let stoppedAt: number | null = null;
+      for (let at = 0; at <= 5 * OUTPUT_STALL_MS && stoppedAt === null; at += OUTPUT_STALL_MS / 2) {
+        setSystemTime(start + at);
+        registry.reconcileOutput("p");
+        if (ended.length > 0) stoppedAt = at;
+      }
+      const kept = core && !peers;
+      expect({ ended, stoppedAt }).toEqual(kept ? { ended: [], stoppedAt: null } : { ended: ["stalled"], stoppedAt: OUTPUT_STALL_MS });
+      if (!kept) return;
+      expect(flow.at(-1)).toBe("pause");
+      await registry.terminalFrames["pty-ack"](slow, { type: "pty-ack", pane_id: "p", stream_id: window.id, offset: OUTPUT_HIGH_BYTES });
+      expect(flow.at(-1)).toBe("resume");
+      expect(ended).toEqual([]);
     } finally {
       setSystemTime();
       registry.closeAttachment("p");
@@ -710,6 +759,59 @@ it("holds hc's first paint through pauses until its 9001 mark, though a frame sp
   expect(historyFrames().map(({ data }) => data.slice(data.indexOf("\x18")))).toEqual(["\x18history one\r\nhistory two\r\nscreen\x1b[0m\x1b[?9001lprompt"]);
   pane.data("live");
   expect(coreOutput(pane.client.frames).at(-1)?.data).toBe("live");
+});
+
+it("gathers a burst of live core output into a few frames, every byte once and in order, and sends a chunk after a quiet spell at once", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.data("screen");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  pane.client.frames.length = 0;
+
+  const lines = Array.from({ length: 2000 }, (_, at) => `${at}\r\n`);
+  for (const line of lines) pane.data(line);
+  expect(coreOutput(pane.client.frames).map(({ data }) => data)).toEqual(["0\r\n"]);
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  expect(coreOutput(pane.client.frames).map(({ data }) => data)).toEqual(["0\r\n", lines.slice(1).join("")]);
+
+  const chunk = "x".repeat(1000);
+  for (let at = 0; at < 100; at++) pane.data(chunk);
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  const burst = coreOutput(pane.client.frames).slice(2).map(({ data }) => data);
+  expect(burst.join("")).toBe(chunk.repeat(100));
+  expect(burst.length).toBeLessThanOrEqual(4);
+  expect(Math.max(...burst.map((data) => Buffer.byteLength(data)))).toBeLessThanOrEqual(40 * 1024);
+
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS);
+  pane.data("typed");
+  expect(coreOutput(pane.client.frames).at(-1)?.data).toBe("typed");
+  pane.data(" echo");
+  expect(coreOutput(pane.client.frames).at(-1)?.data).toBe("typed");
+  jest.advanceTimersByTime(ATTACH_STREAM_COALESCE_MS - 1);
+  expect(coreOutput(pane.client.frames).at(-1)?.data).toBe("typed");
+  jest.advanceTimersByTime(1);
+  expect(coreOutput(pane.client.frames).at(-1)?.data).toBe(" echo");
+});
+
+it("passes gathered core output on before a newcomer's replay and before the pane ends", async () => {
+  using pane = corePane();
+  await pane.join();
+  pane.data("screen");
+  jest.advanceTimersByTime(ATTACH_BATCH_MAX_MS);
+  pane.data("first");
+  pane.data(" gathered");
+  const peer = pane.viewer();
+  await pane.join(peer);
+  expect(coreOutput(pane.client.frames).slice(-2).map(({ data }) => data)).toEqual(["first", " gathered"]);
+  expect(coreOutput(peer.frames).map(({ replay }) => replay)).toEqual([true]);
+  expect(coreOutput(peer.frames)[0]?.data).toEndWith("first gathered");
+
+  pane.data("last");
+  pane.data(" words");
+  pane.removePane();
+  await pane.client.exited;
+  expect(pane.client.frames.filter((frame) => frame.type === "pty-data" || frame.type === "pty-exit").slice(-2))
+    .toMatchObject([{ type: "pty-data", data: "last words" }, { type: "pty-exit" }]);
 });
 
 it("splits control-heavy core batches below the legacy relay limit without losing a UTF-8 character", async () => {

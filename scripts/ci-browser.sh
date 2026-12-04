@@ -225,9 +225,6 @@ run_script scripts/command-outcome-demo-regression.ts
 run_script scripts/chat-outcome-note-browser-qa.ts
 run_script scripts/prompt-card-lifetime-browser-qa.ts
 run_script scripts/sidebar-activity-demo-regression.ts
-run_script scripts/inbox-mode-demo-regression.ts
-run_script scripts/inbox-mode-panes-demo-regression.ts
-run_script scripts/inbox-mode-rail-demo-regression.ts
 run_script scripts/sheet-outside-tap-demo-regression.ts
 run_script scripts/sidebar-filter-demo-regression.ts
 run_script scripts/sidebar-declutter-demo-regression.ts
@@ -281,6 +278,7 @@ run_script scripts/machine-conflict-regression.ts
 run_script scripts/relay-pairing-prompt-regression.ts
 run_script scripts/relay-account-pcs-regression.ts
 run_script scripts/unconfirmed-pc-notice-regression.ts
+run_script scripts/device-signin-notice-regression.ts
 run_script scripts/relay-first-link-regression.ts
 run_script scripts/relay-second-device-join-regression.ts
 run_script scripts/relay-new-pc-press-regression.ts

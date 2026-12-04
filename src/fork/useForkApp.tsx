@@ -12,7 +12,7 @@ import { useSpeakReplies } from "./voice/speakReplies.tsx";
 import { useInboxWidget } from "./inboxWidget.ts";
 
 /** The fork's retained desktop, phone voice, friends and desktop-script title contract. */
-export function useForkApp({ machines, allMachines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, inboxShown, openWebPage }: {
+export function useForkApp({ machines, allMachines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, openWebPage }: {
   machines: Machine[];
   /** The roster with the hidden agents, for the friends and alerts that must not lose them. */
   allMachines: Machine[];
@@ -20,7 +20,6 @@ export function useForkApp({ machines, allMachines, selectedMachine, selectedMac
   selectedMachineId: string;
   selectedPaneId: string | null;
   snapshot: Machine["snapshot"];
-  inboxShown: boolean;
   openWebPage: Parameters<typeof usePaneLinkOpener>[1];
 }) {
   const notificationState = useNotificationState();
@@ -32,7 +31,7 @@ export function useForkApp({ machines, allMachines, selectedMachine, selectedMac
   useSpeakReplies(allMachines);
   useInboxWidget();
   const pane = snapshot?.panes.find((item) => item.pane_id === selectedPaneId);
-  const tabTitle = pane && !inboxShown ? tabPaneTitle(pane) : null;
+  const tabTitle = pane ? tabPaneTitle(pane) : null;
   const screenName = screenMachineId !== null ? machineName(screenMachineId) : null;
   useEffect(() => {
     // Desktop scripts use [host pane]; Screen's prefix enables remote keyboard pass-through.

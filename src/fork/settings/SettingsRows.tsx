@@ -33,7 +33,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       <Segmented label={forkPageLabel(t)} value={tab} onChange={pickForkTab} options={FORK_TABS.map((group) => ({ value: group, label: tabName(group) }))} />
     </div>}
     {shows("fork-places") && <SettingsGroup title={t("Places|fork")} section="fork-places">
-      <SettingsRow icon={PanelLeft} label={t("Navigation|fork")} description={t("How a wide screen moves between the workspaces, the agent inbox, Pull requests and Notes: the rail in the inbox only, or the rail in both. A phone keeps the Default layout.")} wide reset={["navigation"]}>
+      <SettingsRow icon={PanelLeft} label={t("Navigation|fork")} description={t("Show a rail beside the workspace list on wide screens, with shortcuts to Pull requests and Notes when enabled. Phones use the workspace drawer.")} wide reset={["navigation"]}>
         <Segmented label={t("Navigation|fork")} value={settings.navigation} onChange={(navigation) => update({ navigation })}
           options={NAVIGATIONS.map((navigation) => ({ value: navigation, label: t(navigation === "upstream" ? "Default|fork" : "Rail|fork") }))} />
       </SettingsRow>
@@ -58,13 +58,13 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {friends && <RepoFriendsRows />}
       {office && toggle("officeFullHeight", t("Full height"), PanelLeft, t("Fill the sidebar with the Pixel office."))}
       {office && !settings.officeFullHeight && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, choose a workspace or all workspaces from the office sign."))}
-      {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs, sidebar and inbox, and show only their title."))}
+      {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs and sidebar, and show only their title."))}
       {toggle("muteSubAgents", t("Mute sub-agents"), BellOff, t("Sub-agents send no alerts; the agent that started them still does. On every device."))}
     </SettingsGroup>}
     {shows("fork-look") && <SettingsGroup title={t("Look|fork")} section="fork-look">
       {toggle("squareCorners", t("Square corners"), Square, t("Buttons, cards and panels with square corners."))}
       {toggle("moreViewToggle", t("View toggle in More"), SquareTerminal, t("Chat and terminal switch from the More menu, not from a button in the header."))}
-      {toggle("hideBrand", t("Hide logo"), PanelTopClose, t("The Ovis logo leaves the sidebar and the inbox header; the inbox has a back arrow instead."))}
+      {toggle("hideBrand", t("Hide logo"), PanelTopClose, t("Hide the Ovis logo in the sidebar."))}
       {toggle("computerView", t("Computer view"), Monitor, t("A PC's desktop in Ovis, opened from its screen button in the sidebar."))}
     </SettingsGroup>}
   </>;

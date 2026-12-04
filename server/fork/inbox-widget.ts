@@ -45,7 +45,7 @@ export function inboxOrder(rows: readonly InboxWidgetRow[]): InboxWidgetRow[] {
   return [...rows].sort((a, b) => ORDER[a.s] - ORDER[b.s] || (a.s === "b" ? a.t - b.t : b.t - a.t) || a.n.localeCompare(b.n));
 }
 
-/** A summary as the inbox row shows it (src/components/InboxList.tsx lastWords), on one short line. */
+/** A one-line summary for the inbox widget. */
 export function shownWords(summary: PaneSummary | null): string | null {
   if (!summary) return null;
   const text = summary.text.replace(/\*\*|__|`/g, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();

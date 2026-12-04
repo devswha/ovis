@@ -20,7 +20,7 @@ describe("PTY sidecar boundary", () => {
   const LOAD = /\bfrom\s*["'](?:@lydell\/)?node-pty[^"']*["']|\bimport\s*\(?\s*["'](?:@lydell\/)?node-pty[^"']*["']|\b(?:require|createRequire\s*\([^()]*(?:\([^()]*\))?[^()]*\))\s*\(\s*["'](?:@lydell\/)?node-pty[^"']*["']/;
 
   it("never loads node-pty", () => {
-    const code = [...files("{server,src,shared,scripts,site,telemetry,tui}/**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"].filter((file) => file !== "server/conventions.test.ts");
+    const code = [...files("{server,src,shared,scripts,site,telemetry}/**/*.{ts,tsx,mjs,cjs,js}"), "vite.config.ts"].filter((file) => file !== "server/conventions.test.ts");
     const loads = matches(code, LOAD);
     fail(loads.map((load) => load.at),
       "node-pty must never load inside Bun: it panics the runtime (oven-sh/bun#18546). PTY work goes through PtySession (server/pty/session.ts) on the Rust PTY host (crates/pty-sidecar).");
@@ -38,6 +38,22 @@ describe("web push", () => {
   it("never calls sendNotification", () => {
     fail(matches(files("{server,src,shared,scripts,telemetry}/**/*.{ts,tsx,mjs,js}").filter((file) => !file.endsWith(".test.ts")), /\bsendNotification\b/).map((match) => match.at),
       "Web push requests are built with webpush.generateRequestDetails and sent with fetch (server/push.ts); never call sendNotification.");
+  });
+});
+
+describe("usage", () => {
+  // Claude, Codex, Cursor and Grok rotate refresh tokens: a refresh this server made would sign
+  // the user's CLI out. An expired sign-in is reported as `expired` and left to the CLI (server/usage.ts).
+  const GRANT = /\brefresh_token\b|\bgrant_type\b|\brefreshToken\b/;
+
+  it("reads a sign-in and never refreshes it", () => {
+    fail(matches(files("server/usage*.ts").filter((file) => !file.endsWith(".test.ts")), GRANT).map((match) => match.at),
+      "Usage is read with the token the CLI already holds. Never send a refresh grant: the CLIs rotate refresh tokens, so ours signs the user's CLI out. Report `expired` and let the CLI refresh its own file.");
+  });
+
+  it("knows a refresh grant from the word refresh", () => {
+    expect(GRANT.test("body: new URLSearchParams({ grant_type: \"refresh_token\", refresh_token: token })")).toBe(true);
+    expect(GRANT.test("if (!refresh || this.pendingRefresh) return this.pending;")).toBe(false);
   });
 });
 
@@ -185,7 +201,7 @@ describe("herdr-core's socket transport", () => {
 describe("herdr socket", () => {
   // herdr closes the socket after each answer, so every RPC opens its own connection in
   // server/herdr/client.ts (no pooling), and only server/collector.ts holds a status
-  // subscription (see AGENTS.md).
+  // subscription: a second subscribe on an open one is ignored, so it reopens with the full set.
   const UNIX_CONNECT_ALLOWED: Record<string, string> = {
     "server/herdr/client.ts": "the one herdr RPC client: one connection per call, plus subscribeEvents",
     "server/herdr-marker.ts": "a liveness probe: connects and ends at once, sends no request",
@@ -320,7 +336,7 @@ describe("server entries", () => {
 
   it("starts the server's own entries only through entryCommand", () => {
     // a *.test-helpers.ts is test support, as a test is: it runs from a checkout, never in the compiled binary
-    const starts = matches([...serverCode(), "scripts/plugin.ts", "scripts/plugin-tui.ts"].filter((file) => file !== "server/entries.ts" && !file.endsWith(".test-helpers.ts")), START_BY_PATH);
+    const starts = matches([...serverCode(), "scripts/plugin.ts"].filter((file) => file !== "server/entries.ts" && !file.endsWith(".test-helpers.ts")), START_BY_PATH);
     fail(starts.filter((start) => !(start.file in ALLOWED)).map((start) => start.at),
       "Start the server's own code with entryCommand(name) from server/entries.ts (add the entry to ENTRIES), never with process.execPath and a .ts path: the compiled binary has no such file.");
     const users = new Set(starts.map((start) => start.file));

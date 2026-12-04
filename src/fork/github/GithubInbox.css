@@ -1,7 +1,5 @@
-.fork-github-slot {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
+.fork-github-slot,
+.fork-github {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -9,16 +7,47 @@
   min-height: 0;
 }
 
-.app.is-inbox-wide .fork-github-slot {
-  position: relative;
-  inset: auto;
-}
+.fork-github-slot > .fork-place-button { align-self: flex-start; margin-inline-start: var(--space-2); }
+.fork-github { container-type: inline-size; }
 
-.fork-github-slot > .mode-inbox {
-  position: relative;
-  inset: auto;
+.fork-github .inbox-scroll {
   flex: 1;
   min-height: 0;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+}
+
+.fork-github .inbox-top,
+.fork-github .inbox-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.fork-github .inbox-foot { padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); }
+.fork-github .inbox-search { display: flex; align-items: center; position: relative; flex: 1; min-width: 0; }
+.fork-github .inbox-search-input { width: 100%; min-width: 0; padding-inline-end: var(--control-h); }
+.fork-github .inbox-search-input::-webkit-search-cancel-button { display: none; }
+.fork-github .inbox-search-glass,
+.fork-github .inbox-search-clear { position: absolute; color: var(--text-dim); }
+.fork-github .inbox-search-glass { inset-inline-start: var(--space-3); width: var(--icon-size-sm); pointer-events: none; }
+.fork-github .inbox-search-glass + .inbox-search-input { padding-inline-start: calc(var(--icon-size-sm) + var(--space-4)); }
+.fork-github .inbox-search-clear { inset-inline-end: var(--space-2); display: grid; place-items: center; background: transparent; border: 0; cursor: pointer; }
+.fork-github .inbox-search-clear svg { width: var(--icon-size-sm); height: var(--icon-size-sm); }
+.fork-github .inbox-filter-toggle.is-on { background: var(--bg-hover); }
+.fork-github .inbox-empty { color: var(--text-dim); text-align: center; }
+
+.inbox-unchosen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--space-4);
+  background: var(--bg);
+  color: var(--text-dim);
+  text-align: center;
 }
 
 .fork-github-actions {
@@ -27,22 +56,14 @@
   flex-wrap: wrap;
 }
 
-.fork-github .inbox-top {
-  gap: var(--space-2);
-}
-
 .fork-github .inbox-top > .fork-github-gap { flex: 1; }
+.fork-github.is-wide .inbox-top:not(.is-search-open) > .inbox-search { display: none; }
 
 .fork-github-note {
   margin: 0;
   padding: var(--space-2) var(--space-3);
   color: var(--text-dim);
   font-size: var(--fs-sm);
-}
-
-/* beside New workspace at the row's end, whatever sits before them */
-.mode-inbox .inbox-top > .fork-github-open {
-  margin-inline: auto var(--space-2);
 }
 
 /* a section's head: its name and count, small and dim, a press folds it */
@@ -161,7 +182,7 @@
   overflow-wrap: anywhere;
 }
 
-/* the agent inbox's row sizes: its name's and its words', a step smaller on a wide screen (InboxList.css) */
+/* A step smaller in the wide sidebar. */
 .fork-github-row-sub {
   grid-column: 1 / -1;
   color: var(--text-dim);
@@ -169,8 +190,8 @@
   line-height: var(--lh-base);
 }
 
-.mode-inbox.is-wide .fork-github-row-title { font-size: var(--fs-md); }
-.mode-inbox.is-wide .fork-github-row-sub { font-size: var(--fs-sm); }
+.fork-github.is-wide .fork-github-row-title { font-size: var(--fs-md); }
+.fork-github.is-wide .fork-github-row-sub { font-size: var(--fs-sm); }
 
 .fork-github-row-mark {
   display: inline-flex;
@@ -187,7 +208,7 @@
 .fork-github-row-mark.is-pending { color: var(--status-working); }
 /* changes asked for, the one review word a row shows */
 .fork-github-row-review.is-failing { color: var(--status-blocked); }
-/* a draft: the whole row faded, as the agent inbox fades an offline one (InboxList.css) */
+/* Dim drafts. */
 .fork-github-row.is-draft .fork-github-summary { opacity: 0.55; }
 
 /* a stack's fold: the +N of a folded workspace (Sidebar.css), level with the title */
@@ -216,16 +237,7 @@
 /* a PR reviewed by you that got new commits since */
 .fork-github-row-updated { color: var(--status-working); }
 
-/* a narrow column's open search takes the head, Refresh giving way as the filter does (InboxList.css) */
+/* In a narrow sidebar, leave room for an open search. */
 @container (max-width: 255.98px) {
-  .mode-inbox.is-wide.fork-github .inbox-top.is-search-open > .fork-github-refresh {
-    display: none;
-  }
+  .fork-github.is-wide .inbox-top.is-search-open > :is(.fork-github-refresh, .inbox-filter-toggle) { display: none; }
 }
-
-/* the phone's list: rows the width of the screen, less its gutter */
-.mode-inbox.fork-github:not(.is-wide) .inbox-scroll {
-  padding-inline: var(--inbox-gutter);
-}
-
-/* a stacked pull request's place in its stack, 1 at the bottom: the sub line's one colored word */
