@@ -58,6 +58,21 @@ test("a static bundle's gzip is kept and served again by its content", async () 
   expect(gunzipSync(again).toString()).toBe("console.log(1);".repeat(500));
 });
 
+test("an /api answer is gzipped as tightly as a static file, small or past the off-loop size", async () => {
+  // relay and phone clients pay for every byte of /api JSON: it gets the same level as a bundle
+  let seed = 7;
+  const word = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % 1e9).toString(36);
+  for (const files of [300, 3000]) {
+    const body = JSON.stringify({ files: Array.from({ length: files }, () => ({ path: `src/${word()}/${word()}.ts`, size: seed % 1e6, note: `${word()} ${word()}` })) });
+    const gzipped = async (path: string) => new Uint8Array(await (await compressResponse(asks(path), new Response(body, { headers: { "content-type": "application/json" } })))!.arrayBuffer());
+    const api = await gzipped("/api/files");
+    const plain = await gzipped(`/static/files-${files}.json`);
+    expect(api.byteLength).toBe(plain.byteLength);
+    expect(api).toEqual(plain);
+    expect(gunzipSync(api).toString()).toBe(body);
+  }
+});
+
 test("a body that fails to read answers in the error envelope, not with a rejection", async () => {
   const broken = new Response(new ReadableStream({ pull(controller) { controller.error(new Error("file went away")); } }), { headers: { "content-type": "text/javascript" } });
   const console_ = spyOn(console, "error").mockImplementation(() => {});

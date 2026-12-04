@@ -95,8 +95,8 @@ async function gzipOf(body: Uint8Array<ArrayBuffer>, keep: boolean, signal?: Abo
   // Small bodies (< 64 KiB) use Bun's native libdeflate gzipSync (<0.3 ms, no thread-pool hop);
   // large bodies (>= 64 KiB) run on libuv's thread pool under a bounded slot limit so multi-MB snapshots
   // never stall terminals/WS or pile up unbounded memory under disconnects.
-  // Dynamic /api/* responses use level 2 (faster with near-identical JSON ratio); cached assets use level 6.
-  const level = keep ? 6 : 2;
+  // One level for every path: level 2 grew /api JSON 15-19% for no time gain, and relay and phone clients pay for those bytes.
+  const level = 6;
   const compress = async (respectSignal: boolean): Promise<Uint8Array<ArrayBuffer> | null> => {
     if (body.byteLength < ASYNC_THRESHOLD_BYTES) {
       if (respectSignal && signal?.aborted) return null;
