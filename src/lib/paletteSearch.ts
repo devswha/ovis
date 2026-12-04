@@ -160,9 +160,3 @@ export function scorePanes(query: string, panes: readonly HerdrPane[], workspace
 export function rankPanes(query: string, panes: readonly HerdrPane[], workspaces: readonly WorkspaceInfo[], context: PaletteSearchContext = {}): HerdrPane[] {
   return scorePanes(query, panes, workspaces, context).map(({ pane }) => pane);
 }
-
-export interface PaletteSection {
-  workspaceId: string;
-  workspace: WorkspaceInfo | undefined;
-  panes: HerdrPane[];
-}

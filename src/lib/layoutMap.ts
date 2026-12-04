@@ -47,13 +47,6 @@ export function zoomMode(layout: PaneLayoutSnapshot, paneId: string): ZoomMode {
   return zoomedPaneId(layout) === paneId ? "off" : "on";
 }
 
-export interface PaneNeighbors {
-  left: boolean;
-  right: boolean;
-  up: boolean;
-  down: boolean;
-}
-
 /** herdr tiles the area in whole cells; a cell of slack covers a split rounded either way. */
 const SLACK = 1;
 const overlaps = (from: number, length: number, otherFrom: number, otherLength: number): boolean =>
@@ -72,11 +65,4 @@ export function neighborPane(layout: PaneLayoutSnapshot, paneId: string, side: P
   const rect = layout.panes.find((pane) => pane.pane_id === paneId)?.rect;
   if (!rect) return null;
   return layout.panes.find((other) => other.pane_id !== paneId && touches(rect, other.rect, side))?.pane_id ?? null;
-}
-
-export type ResizeIntent = "wider" | "narrower" | "taller" | "shorter";
-
-export interface ResizeMove {
-  paneId: string;
-  direction: PaneDirection;
 }
