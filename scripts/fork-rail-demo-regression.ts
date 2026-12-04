@@ -48,11 +48,13 @@ await withDemoBrowser({
 }, async (session) => {
   const landscape = { width: 844, height: 390 };
   for (const theme of ["dark", "light"] as const) {
-    let inbox = 0;
-    await open(session, landscape, theme, "?app=inbox", async (page) => {
-      await page.locator(".inbox-column .inbox-rail").waitFor();
-      inbox = (await railTop(page, ".inbox-column .inbox-rail")).button;
-      const selector = '.inbox-rail-item[aria-current="page"]';
+    await open(session, landscape, theme, `?pane=${encodeURIComponent(panes.api)}`, async (page) => {
+      const rail = ".sidebar > .fork-rail";
+      await page.locator(rail).waitFor();
+      const top = await railTop(page, rail);
+      assert.ok(top.corner, `${theme}: the rail reaches the window's top, not the header's at ${top.top}px`);
+      assert.ok(top.button > SAFE_TOP, `${theme}: the first button clears the safe area`);
+      const selector = '.fork-rail .fork-place-button[aria-current="page"]';
       const current = page.locator(selector);
       await current.waitFor();
       const fill = () => current.evaluate((button) => getComputedStyle(button).backgroundColor);
@@ -64,30 +66,27 @@ await withDemoBrowser({
       await page.waitForFunction(([selector, transparent]) => getComputedStyle(document.querySelector(selector)!).backgroundColor !== transparent, [selector, transparent] as const);
       await page.mouse.move(700, 300);
       await page.mouse.up();
-    });
-    await open(session, landscape, theme, `?pane=${encodeURIComponent(panes.api)}`, async (page) => {
-      const rail = ".sidebar:not(.inbox-column) > .inbox-rail";
-      await page.locator(rail).waitFor();
-      const top = await railTop(page, rail);
-      assert.ok(top.corner, `${theme}: the rail's surface reaches the window's top over the ${SAFE_TOP}px inset, not the header's (the rail starts at ${top.top})`);
-      assert.equal(top.button, inbox, `${theme}: the rail's first button stands where it stands in the inbox's rail`);
       if (shots) await page.screenshot({ path: join(shots, `rail-landscape-${theme}.png`) });
     });
-    console.log(`PASS ${theme}: at 844 by 390 under a ${SAFE_TOP}px top inset the rail beside the workspaces covers the header's top corner, its first button at ${inbox}px as in the inbox`);
+    console.log(`PASS ${theme}: the wide workspace rail spans the safe area without obscuring its first button`);
 
-    // A phone has no rail: under Rail its drawer is Default's, with upstream's Inbox in the foot.
+    // The phone drawer has the same places but does not show a rail.
     await open(session, { width: 390, height: 844 }, theme, `?pane=${encodeURIComponent(panes.api)}`, async (page) => {
       await page.getByRole("button", { name: "Open workspace list", exact: true }).click();
       const drawer = page.locator("#workspace-drawer.is-open");
       await drawer.waitFor();
-      await drawer.locator(".sidebar-footer-inbox").waitFor();
-      assert.equal(await page.locator(".inbox-rail").count(), 0, `${theme}: a phone draws no rail`);
-      for (const name of ["Workspace list", "Agent inbox", "Pull requests", "Notes"]) assert.equal(await drawer.locator(".sidebar-footer").getByRole("button", { name, exact: true }).count(), 0, `${theme}: the drawer's foot has no ${name} place`);
+      assert.equal(await page.locator(".fork-rail").count(), 0, `${theme}: a phone draws no rail`);
       await drawer.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
       if (shots) await page.screenshot({ path: join(shots, `rail-phone-drawer-${theme}.png`) });
-      await drawer.locator(".sidebar-footer-inbox").click();
-      for (const name of ["Notes", "Pull requests"]) await page.locator(".mode-inbox .inbox-top").getByRole("button", { name, exact: true }).waitFor();
+      for (const name of ["Notes", "Pull requests"]) {
+        await drawer.getByRole("button", { name, exact: true }).click();
+        await drawer.getByRole("region", { name, exact: true }).waitFor();
+        await page.goBack();
+        await drawer.locator(".machine-group").first().waitFor();
+      }
+      await page.goBack();
+      await drawer.waitFor({ state: "hidden" });
     });
-    console.log(`PASS ${theme}: at 390 by 844 under Rail the drawer is Default's, upstream's Inbox in its foot and no rail or place icons, and the inbox's top row opens Notes and Pull requests`);
+    console.log(`PASS ${theme}: Notes and Pull requests open from the phone drawer and Back returns to workspaces first`);
   }
 });

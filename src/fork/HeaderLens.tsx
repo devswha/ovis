@@ -5,14 +5,14 @@ import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 
 /** Preserve upstream's header controls unless this device explicitly moves them to More. */
-export function HeaderLens({ view, peek, terminalAttach, sheet, thread, title, onToggle, onView }: {
-  view: PaneView; peek: boolean; terminalAttach: boolean; sheet: boolean; thread: boolean;
+export function HeaderLens({ view, peek, terminalAttach, sheet, title, onToggle, onView }: {
+  view: PaneView; peek: boolean; terminalAttach: boolean; sheet: boolean;
   title: (label: string) => string; onToggle: () => void; onView: (view: PaneView) => void;
 }) {
   const { settings } = useSettings();
   const t = useT();
-  if (settings.moreViewToggle && !thread) return null;
-  if (sheet || thread) return <LensToggle view={view} peek={peek} terminalAttach={terminalAttach} thread={thread} title={title} onToggle={onToggle} />;
+  if (settings.moreViewToggle) return null;
+  if (sheet) return <LensToggle view={view} peek={peek} terminalAttach={terminalAttach} title={title} onToggle={onToggle} />;
   return <div className="view-switch" data-view={view} role="group" aria-label={`${t("Chat")} / ${t("Terminal")}`}>
     <button type="button" className="lens-option is-chat" aria-pressed={view === "chat"} aria-label={t("Chat")} title={title(t("Chat transcript"))} onClick={() => onView("chat")}>
       <MessageCircle aria-hidden="true" /><span className="lens-label">{t("Chat")}</span>

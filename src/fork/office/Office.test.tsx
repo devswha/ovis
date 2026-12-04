@@ -8,7 +8,8 @@ import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider } from "../../lib/settings.ts";
 import { SettingsQuery } from "../../components/SettingsControls.tsx";
 import { ForkPage } from "../settings/SettingsRows.tsx";
-import { ForkInboxAvatar } from "../inbox/InboxAvatar.tsx";
+import { AgentAvatar } from "../friends/AgentAvatar.tsx";
+import { paneStatus } from "../../lib/status.ts";
 import { friendKey } from "../../../shared/friends.ts";
 import { useAgentFriends } from "../friends/friends.ts";
 import { TabFriends } from "../friends/TabFriends.tsx";
@@ -342,16 +343,16 @@ describe("one identity with Pixel office", () => {
   async function face(agentsView: string, friendBadge = false) {
     localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView, friendBadge }));
     await page.render(<SettingsProvider>
-      <ForkInboxAvatar row={{ mark: "claude", pane, machine: { id: "local" } }} />
+      <span className="test-agent-face"><AgentAvatar agent="claude" size={32} paneId={pane.pane_id} machineId="local" status={paneStatus(pane)} /></span>
       <TabFriends panes={[pane]}><span className="tab-mark" /></TabFriends>
     </SettingsProvider>);
   }
 
-  it("draws the agent's harness pet, in its mood, in the inbox row, and keeps the tab's mark as Pixel HQ's tabs do", async () => {
+  it("draws the agent's harness pet, in its mood, in the shared avatar, and keeps the tab's mark as Pixel HQ's tabs do", async () => {
     await face("office");
     const pets = all(".agent-friend.is-pet > .office-pet");
-    expect(pets.map((pet) => [pet.closest(".inbox-avatar-face, .tab-strip-faces")?.className, pet.dataset["species"]]))
-      .toEqual([["inbox-avatar-face", "crab"]]);
+    expect(pets.map((pet) => [pet.closest(".test-agent-face, .tab-strip-faces")?.className, pet.dataset["species"]]))
+      .toEqual([["test-agent-face", "crab"]]);
     expect(all(".agent-friend img")).toEqual([]);
     expect(all(".tab-mark")).toHaveLength(1);
     expect(pets[0]!.dataset["mood"]).toBe("stab");
@@ -359,7 +360,7 @@ describe("one identity with Pixel office", () => {
 
     await face("default");
     expect(all(".office-pet")).toEqual([]);
-    expect(all(".inbox-avatar-face .agent-mark, .tab-mark")).toHaveLength(2);
+    expect(all(".test-agent-face .agent-mark, .tab-mark")).toHaveLength(2);
   });
 
   it("draws the desk's pet with its laptop, as Pixel HQ's rows draw duckMood, with no harness badge even when Harness badge is on", async () => {

@@ -18,11 +18,6 @@
   color: var(--text);
 }
 
-.fork-github-slot > .fork-github-pull {
-  position: absolute;
-  inset: 0;
-}
-
 .fork-github-pull-top {
   display: flex;
   align-items: center;
@@ -170,9 +165,6 @@
 
 /* The thread's own top bar sits above the panes; under a GitHub page it hides but keeps its room, so the pane
    underneath keeps its size (a terminal refit would resize its pty). */
-.pane-split:has(> .fork-github-pane) .thread-top {
-  visibility: hidden;
-}
 
 .fork-github-status { display: flex; flex-direction: column; gap: var(--space-3); }
 .fork-github-status .fork-github-reviewers { margin-top: 0; }

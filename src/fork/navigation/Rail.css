@@ -1,0 +1,65 @@
+.fork-workspace-list {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.fork-workspace-list > .sidebar-shell { flex: 1; height: auto; background: var(--bg-nav); }
+
+.fork-place-buttons {
+  display: flex;
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+}
+
+.app:has(.sidebar > .fork-rail) {
+  --fork-rail-control: var(--control-h);
+  --fork-rail-box: calc(var(--fork-rail-control) + var(--space-3) * 2 + env(safe-area-inset-left, 0px));
+}
+
+@media (pointer: coarse) {
+  .app:has(.sidebar > .fork-rail) { --fork-rail-control: var(--touch-target); }
+}
+
+.sidebar:has(> .fork-rail) { flex-direction: row; padding-left: 0; }
+
+.fork-rail {
+  z-index: var(--z-header);
+  display: flex;
+  flex: 0 0 var(--fork-rail-box);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)) calc(var(--space-3) + env(safe-area-inset-left, 0px));
+  background: var(--bg-nav);
+  border-inline-end: var(--hairline) solid var(--border);
+  overflow-y: auto;
+}
+
+.fork-rail .fork-place-button { width: var(--fork-rail-control); height: var(--fork-rail-control); }
+.fork-rail .fork-place-button[aria-current="page"] svg { stroke-width: 3; }
+.fork-rail .fork-place-button[aria-current="page"]:not(:active) { background: transparent; }
+.fork-rail .fork-place-button:active { background: var(--bg-hover); }
+.fork-rail-foot { margin-block-start: auto; }
+
+@media (min-width: 769px) {
+  .app:not(.sidebar-collapsed) .sidebar > .fork-rail {
+    position: relative;
+    margin-top: calc(-1 * (var(--header-h) + env(safe-area-inset-top, 0px)));
+    border-top: env(safe-area-inset-top, 0px) solid var(--bg-nav);
+  }
+
+  .app:not(.sidebar-collapsed):has(.sidebar > .fork-rail) .header-side {
+    flex-basis: calc(var(--sidebar-shown-w) - var(--fork-rail-box));
+    margin-left: var(--fork-rail-box);
+    padding-left: var(--space-3);
+  }
+}
+
+.sidebar:has(> .fork-rail) .sidebar-footer-settings,
+.sidebar:has(> .fork-rail) .sidebar-footer-row:not(:has(> :not(.sidebar-footer-settings))),
+.sidebar:has(> .fork-rail) .sidebar-footer:not(:has(> :not(.sidebar-footer-row), > .sidebar-footer-row > :not(.sidebar-footer-settings))) {
+  display: none;
+}

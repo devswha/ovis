@@ -32,7 +32,7 @@ import { TabFriends } from "../fork/friends/TabFriends.tsx";
 import { groupAgentTabs } from "../fork/tabs/groupAgentTabs.ts";
 import { forkHideItem, isForkHideItem } from "../fork/hidden/hideItem.ts";
 import { forkJobCount, forkJobItems } from "../fork/tabs/jobMenu.tsx";
-import { ForkFoldCount } from "../fork/inbox/HelpersFace.tsx";
+import { ForkFoldCount } from "../fork/sidebar/HelpersFace.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { displayPaneTitle } from "./Sidebar.tsx";

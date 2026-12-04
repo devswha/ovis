@@ -1,6 +1,20 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `2be89a0245081eaa39d32b55e91aa31139b9b1f1`. The starting-file inventory and older verification entries below compare `da5afc54` with its then-base `2decd453d6a28eb6cf21647c6f928150d1196c5c`.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `f470079d130f30b165e8b5614e0d8e025d605710`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to f470079d1
+
+| Conflicts | Resolution |
+| --- | --- |
+| `scripts/inbox-mode-demo-regression.ts`, `src/components/InboxList.test.tsx`, `src/components/InboxList.tsx`, `src/components/InboxRail.tsx`, `src/lib/agentInbox.ts` | Follow `f470079d1`: remove Agent Inbox and its tests, including the fork's inbox-only back, row menus, avatars and settings. The Android widget is separate and stays. |
+| `scripts/drawer-modal-regression.ts`, `src/App.tsx`, `src/components/MachineSidebar.tsx` | Keep the phone drawer's New workspace button, touch folder folds, Computer, office and fork footer. Mount the fork's remaining places in the workspace sidebar. |
+| `src/components/CommandPalette.tsx` | Keep fork faces in pane results and remove Agent Inbox commands. |
+| `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Mount and refit directly as upstream does without the inbox overlay. Keep terminal drag handling and fork preferences. |
+| `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Drop the retired phone inbox choice. Keep the fork's terminal choices, legacy fixture and navigation migration. |
+
+`src/fork/navigation/` owns the optional wide rail and the Pull requests and Notes entries. Default navigation and phones put those entries in the workspace list. Each feature keeps its setting, wide detail pane and phone Back behavior. The rail is still off by default. `src/fork/hidden/HiddenAgents.tsx` adds a collapsed Hidden agents section with open and Unhide controls. Ordinary lists and tabs stay filtered. `src/fork/sidebar/` owns the retained helper fold code. The fork-only browser checks exercise these paths with demo data.
+
+The older inbox entries below are history. Agent Inbox and its hooks, phone setting, avatar variant, row menu and filter are no longer shipped.
 
 ## Upstream sync to 2be89a024
 

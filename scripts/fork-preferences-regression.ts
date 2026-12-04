@@ -54,11 +54,7 @@ await withDemoBrowser({ tempPrefix: "ovis-fork-preferences-" }, async ({ newCont
         assert.ok(seen.every((face) => (face.friend && !face.mark) === legacy && (face.mark && !face.friend) === !legacy), `${what}: ${legacy ? "the friend with its badge, no other .agent-mark" : "the harness mark, no friend"}`);
         assert.ok(seen.every((face) => face.badge === (legacy && face.friend)), `${what}: the badge is on the saved fork device's friends only`);
       };
-      await page.evaluate(() => localStorage.setItem("ovis:phone-inbox", "true"));
-      await page.goto(`${baseUrl}?app=inbox`);
-      await page.locator(".mode-inbox .inbox-item").first().waitFor();
-      await checkFaces("inbox rows", ".mode-inbox .inbox-avatar");
-      await page.evaluate(() => { localStorage.removeItem("ovis:phone-inbox"); localStorage.setItem("ovis:sidebar-agent-tree", "true"); });
+      await page.evaluate(() => localStorage.setItem("ovis:sidebar-agent-tree", "true"));
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.omp)}&view=chat`);
       await page.locator(".conn-live").waitFor({ state: "attached" });
       await openDrawer(page);

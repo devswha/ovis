@@ -21,7 +21,7 @@
 }
 
 /* the sidebar's foot right under the open office has no strip of its own: it lies over the office's bottom, the gear,
-   the inbox and the meters standing on the floor. The office keeps the foot's height under its last desks (Office.tsx). */
+   the footer and the meters standing on the floor. The office keeps the foot's height under its last desks (Office.tsx). */
 .sidebar-shell:has(> .agents-sidebar > .agent-list-contents:not([hidden]) > .fork-office) { position: relative; }
 .agents-sidebar:has(> .agent-list-contents:not([hidden]) > .fork-office) + .sidebar-footer {
   position: absolute;
@@ -329,7 +329,7 @@
   translate: -50% -50%;
 }
 
-/* a list's own size for its marks' svgs (the inbox's avatar sizes every svg in it) never reaches the pet's layers */
+/* a list's icon sizing never reaches the pet's layers */
 .agent-friend.is-pet .office-pet-layer { width: 100%; height: 100%; }
 
 /* talk mode (talk.tsx): the office over the whole screen, out of the sidebar, under the desks' menus */
@@ -412,7 +412,7 @@
 .fork-office-intern > .fork-office-heard { position: absolute; top: 100%; left: 0; max-width: 80px; }
 
 /* Full height gives the office the space that the PC list and section heading used. */
-[data-fork-office-full] > .sidebar-shell > .agents-sidebar {
+[data-fork-office-full] .sidebar-shell > .agents-sidebar {
   flex: 1 1 0;
   max-height: none;
   padding: 0;

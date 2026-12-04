@@ -7,7 +7,8 @@ import { ApiError } from "../../lib/api.ts";
 import { useT } from "../../lib/i18n.ts";
 import { ago } from "../github/GithubConversation.tsx";
 import { useKeptScroll } from "../github/github.ts";
-import { closePlace, onPlaceLeft } from "../inbox/place.ts";
+import { usePhoneSheetBack } from "../../lib/sheetHistory.ts";
+import { closePlace, onPlaceLeft } from "../navigation/place.ts";
 import { deleteNote, listNotes, newNote, readNote, renameNote, saveNote, searchedNotes } from "./notes.ts";
 import "./Notes.css";
 
@@ -37,21 +38,8 @@ function kept(file: NoteFile, was = file.path): void {
   emit();
 }
 
-/* A phone opens a note on a history entry of its own over the list, so Back returns to the list. */
-const NOTE_KEY = "ovis:fork-note";
-let onNoteEntry = false;
-const noteEntry = (): boolean => typeof window !== "undefined" && (window.history.state as Record<string, unknown> | null)?.[NOTE_KEY] === true;
-function openNote(path: string, phone: boolean): void {
-  if (phone && !noteEntry()) { window.history.pushState({ ...(window.history.state ?? {}), [NOTE_KEY]: true }, ""); onNoteEntry = true; }
-  open = path; emit();
-}
-function closeNote(): void {
-  if (onNoteEntry && noteEntry()) window.history.back();
-  else { open = null; emit(); }
-}
-if (typeof window !== "undefined") window.addEventListener("popstate", () => {
-  if (!noteEntry() && onNoteEntry) { onNoteEntry = false; open = null; emit(); }
-});
+function openNote(path: string): void { open = path; emit(); }
+function closeNote(): void { open = null; emit(); }
 onPlaceLeft((from) => { if (from === "notes" && open !== null) { open = null; emit(); } });
 
 interface ViewProps { wide: boolean; watching: boolean }
@@ -62,11 +50,12 @@ const AGENTS_OPEN_KEY = "ovis:fork-notes-agents-open";
 const inAgents = (note: Note): boolean => note.folder === AGENTS_FOLDER || note.folder.startsWith(`${AGENTS_FOLDER}/`);
 const loadAgentsOpen = (): boolean => { try { return window.localStorage.getItem(AGENTS_OPEN_KEY) === "1"; } catch { return false; } };
 
-/** The agent inbox's column while Notes is its place: search and New over the notes, newest first. */
+/** The Notes list, newest first, with search and New. */
 export function NotesInbox({ wide, watching }: ViewProps) {
   const t = useT();
   const list = useNotes();
   const current = useOpen();
+  usePhoneSheetBack(closeNote, !wide && current !== null);
   const [error, setError] = useState(false);
   const [query, setQueryState] = useState(searched);
   const setQuery = (next: string): void => { searched = next; setQueryState(next); };
@@ -89,7 +78,7 @@ export function NotesInbox({ wide, watching }: ViewProps) {
     try {
       const file = await newNote();
       kept(file);
-      openNote(file.path, !wide);
+      openNote(file.path);
     } catch { setError(true); }
   };
 
@@ -117,12 +106,12 @@ export function NotesInbox({ wide, watching }: ViewProps) {
   // a search shows what it found, folded or not
   const agentsShown = agentsOpen || query.trim() !== "";
   const row = (note: Note, folder: string) => <li key={note.path} className={`fork-github-row${current === note.path ? " is-current" : ""}`}>
-    <button type="button" className="fork-github-summary" aria-current={current === note.path ? "true" : undefined} title={note.path} onClick={() => openNote(note.path, !wide)}>
+    <button type="button" className="fork-github-summary" aria-current={current === note.path ? "true" : undefined} title={note.path} onClick={() => openNote(note.path)}>
       <span className="fork-github-row-title" dir="auto">{note.title}</span>
       <span className="fork-github-row-sub">{folder !== "" && <>{folder} · </>}{ago(note.updated_at)}</span>
     </button>
   </li>;
-  return <section className={`mode-inbox fork-github fork-notes${wide ? " is-wide" : ""}`} aria-label={t("Notes")}>
+  return <section className={`fork-github fork-notes${wide ? " is-wide" : ""}`} aria-label={t("Notes")}>
     <header className={`inbox-top${wide && searchOpen ? " is-search-open" : ""}`}>
       {wide ? <>
         {searchField}
