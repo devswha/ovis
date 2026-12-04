@@ -31,6 +31,9 @@ address, and when each frame passes and how big it is. From that it can tell whi
 when and for how long, and how much goes each way. The rhythm of the traffic shows too: a key typed
 in a terminal goes out at once as a small frame, so the timing of keystrokes is visible, and so is
 the size of what the PC sends back. Nothing is padded, and no cover traffic hides any of this.
+Terminal output of 256 bytes or more is zstd-compressed before it is encrypted, so its size is the
+compressed size; what that can and cannot reveal is in
+[Terminal output control](terminal-flow-control.md#compression).
 
 `relay.ovis.sh` writes no logs and uses the address only to rate-limit connections. It keeps only
 usage counters for capacity planning: per PC (under a hash of its relay ID), bytes each way, time
@@ -866,8 +869,9 @@ it, and the identity reset is refused.
    time gives it the full 15-second answer deadline again; answered clients have no such deadline.
    Lost buffered frames after a relay eviction close the phone `1012` when its data socket
    attaches or the phone sends again.
-   When its connection drops, the phone connects again after 0.25 seconds, as a direct connection
-   does, then after a step twice as long after each failed attempt, up to 30 seconds; from the
+   When a connection that had been up for 10 seconds drops, the phone connects again at once, as a
+   direct connection does; otherwise, and after an attempt that failed, after 0.25 seconds, then
+   after a step twice as long after each failed attempt, up to 30 seconds; from the
    2-second step on, each wait is drawn between half and one and a half times the step (so at most
    45 seconds), so phones that one relay restart dropped do not come back in step. A retry armed
    while the page is hidden waits at least 1 second, and showing the page connects at once. After an
