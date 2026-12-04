@@ -450,8 +450,9 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
   for (const [id, notice] of notices) {
     // The account now asks about registrations. Keep local pairings and method changes on their own paths.
     if (covered(notice) && !results.has(noticeKey(pc.id, id))) notices.delete(id);
-    // a phone tells of no account sign-in, the feed read or not (useSigninNoticesShown)
-    if (!signinsShown && notice.kind === "admit" && notice.how === "list" && !results.has(noticeKey(pc.id, id))) notices.delete(id);
+    // a phone tells of no account sign-in, the feed read or not (useSigninNoticesShown), past this sign-in's own block line
+    const blocked = results.get(noticeKey(pc.id, id));
+    if (!signinsShown && notice.kind === "admit" && notice.how === "list" && (blocked === undefined || blocked.signer !== ownSpki)) notices.delete(id);
     if (hidden.has(noticeKey(pc.id, id)) || (ownSpki !== undefined && notice.key === ownSpki)) notices.delete(id);
   }
   const renderOutcomes = (id: string, result: BlockResult, dismissed = false) => {
@@ -479,6 +480,7 @@ export function useAccountDeviceNotices({ machines, machineSessions, selectedMac
         const id = noticeKey(pc.id, notice.id);
         const result = results.get(id);
         if (result !== undefined && result.signer === own?.key?.public_spki) return renderOutcomes(id, result);
+        if (!signinsShown && notice.kind === "admit" && notice.how === "list") return null;
         return socket === undefined ? null : <AdmissionActions notice={notice} pc={pc} socket={socket} fleet={{ machines, machineSessions, pageServerId }} own={own}
           inFlight={sending.current} refusedItsMe={refusedItsMe.current} changed={answersChanged} onResult={(result) => {
             for (const record of result.fleet.ids) pressed.current.set(record, signIn);

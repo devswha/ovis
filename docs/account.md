@@ -285,7 +285,8 @@ One rule for every way in: a pairing code, comparing digits, and joining through
 - **A code can name the account it is for** ([A code made for an account](#a-code-made-for-an-account)):
   its devices wait to link in the same way, and only a link into that account makes one a device.
 - Each PC journals its admissions. An account sign-in notice replaces the per-PC list admission
-  only for the same key. A list admission outside the feed stays visible. Pairing notices still
+  only for the same key. A list admission outside the feed stays visible, except on a phone,
+  which shows no account sign-in ("A new device signed in" below). Pairing notices still
   name the device and who approved it.
 
 `GET /api/relay/pairings` lists the waiting requests: with their `digits` on the PC itself, and with
@@ -1963,7 +1964,7 @@ with an open list admission for this account and key. Each PC decides its own no
 did not accept the answer still offers its own controls. A seen notice alone is not a decision.
 Only a device with an older registered key offers **Not me**: its signed block removes the key,
 ends that sign-in and goes to connected PCs. An offline PC learns it on its next account read.
-A service from before these notices keeps the existing per-PC prompts.
+A service from before these notices keeps the existing per-PC prompts, on desktop only.
 
 `GET /v1/admissions?include=device-signins` keeps `admissions` and adds `device_signins`:
 `[{ no, key, label, os, country, city, at, provider, revoked }]`. A revoked key no longer gets
