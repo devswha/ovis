@@ -22,7 +22,7 @@ const snapshot: SessionSnapshot = {
     { tab_id: "w1:t1", workspace_id: "w1", label: "", number: 1, pane_count: 2, focused: true, agent_status: "idle" },
     { tab_id: "w2:t1", workspace_id: "w2", label: "", number: 1, pane_count: 1, focused: false, agent_status: "idle" },
   ],
-  panes: [pane("p1", "w1", "w1:t1"), pane("p2", "w1", "w1:t1"), pane("p3", "w2", "w2:t1")],
+  panes: [pane("p1", "w1", "w1:t1"), { ...pane("p2", "w1", "w1:t1"), label: "Pane to find" }, pane("p3", "w2", "w2:t1")],
   layouts: [{
     tab_id: "w1:t1", workspace_id: "w1", focused_pane_id: "p1", zoomed: false, area: { x: 0, y: 0, width: 100, height: 40 },
     panes: [{ pane_id: "p1", focused: true, rect: { x: 0, y: 0, width: 50, height: 40 } }, { pane_id: "p2", focused: false, rect: { x: 50, y: 0, width: 50, height: 40 } }],
@@ -72,6 +72,12 @@ describe("the command palette on a PC the Herdr app lays out", () => {
     const listed = await rows(TUI, "p1", ">");
     for (const row of LAYOUT_ROWS) expect(listed).toContain(row);
     expect(await rows(TUI, "p3", ">move tab")).toEqual(["Move tab to w1"]);
+  });
+
+  it("shows a status badge beside a pane's mark in search results", async () => {
+    await rows(TUI, "p1", "Pane to find");
+    expect(page.one('[data-pane="p2"] .palette-mark').childElementCount).toBe(1);
+    expect(page.one('[data-pane="p2"] .badge').getAttribute("data-status")).toBe("idle");
   });
 
   it("keeps the footer's path line when a settings action replaces a pane under the pointer", async () => {
