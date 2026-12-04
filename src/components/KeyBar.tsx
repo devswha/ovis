@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ClipboardPaste, CornerDownLeft, Delete, Ellipsis, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2 } from "lucide-react";
+import { ClipboardPaste, Copy, CornerDownLeft, Delete, Ellipsis, Eraser, History, Keyboard, KeyboardOff, Lock, Move, Paperclip, TextCursorInput, TextQuote, Trash2 } from "lucide-react";
 
 import "./KeyBar.css";
 
@@ -29,6 +29,8 @@ export interface KeyBarProps {
   directDisabled?: boolean;
   /** on a touch screen: pastes the clipboard into the terminal's input line (never into the grid), from this tap */
   onPaste?: () => void;
+  /** the Copy key beside Paste: the selection, else the rows on screen */
+  onCopy?: () => void;
   pasteDisabled?: boolean;
   note?: string | null;
   onNoteDismiss?: () => void;
@@ -397,7 +399,7 @@ function KeyPanel({ bar, anchorKey, label, className, dock, onTop, onClose, chil
  * them. Hence role="group", not toolbar: a toolbar promises arrow-key navigation between items,
  * which these skip.
  */
-export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, active = true, onPanelTop }: KeyBarProps) {
+export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onToggleModifier, items, directTyping, onToggleDirect, directDisabled, onPaste, onCopy, pasteDisabled, note, onNoteDismiss, onToggleKeyboard, keyboardOwner = "", keyboardDisabled, keyboardRefused, onAttach, disabled, holdScope, replies = [], onReply, history = [], onRecall, onClearHistory, onText, haptics = false, floating = false, mic, active = true, onPanelTop }: KeyBarProps) {
   const t = useT();
   const [panel, setPanel] = useState<KeyBarPanel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -521,9 +523,14 @@ export function KeyBar({ onKey, onKeyHoldEnd, modifiers, lockedModifiers, onTogg
       </Key>
     );
     if (control === "paste") return onPaste && (
-      <Key key={id} disabled={disabled || pasteDisabled} command describedBy={note ? noteId : undefined} dataKey="paste" label={t("Paste into the input line")} onPress={onPaste}>
-        <ClipboardPaste aria-hidden="true" />
-      </Key>
+      <Fragment key={id}>
+        <Key disabled={disabled || pasteDisabled} command describedBy={note ? noteId : undefined} dataKey="paste" label={t("Paste")} onPress={onPaste}>
+          <ClipboardPaste aria-hidden="true" />
+        </Key>
+        {onCopy && <Key command dataKey="copy" label={t("Copy")} onPress={onCopy}>
+          <Copy aria-hidden="true" />
+        </Key>}
+      </Fragment>
     );
     return onAttach && (
       <Key key={id} disabled={disabled} command dataKey="attach" label={t("Attach files")} onPress={() => {
