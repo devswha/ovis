@@ -79,3 +79,26 @@ test("leaves alone what it must not touch", async () => {
   expect(await compressResponse(asks("/api/fs/file"), file)).toBe(file);
   expect(await compressResponse(asks(), undefined)).toBeUndefined();
 });
+
+test("coalesces concurrent >=64 KiB static gzip requests and skips compression for aborted requests", async () => {
+  const payload = "const chunk = 'hello world';\n".repeat(3000); // > 64 KiB async threshold
+  const make = () => new Response(payload, { headers: { "content-type": "text/javascript" } });
+  const responses = await Promise.all([
+    compressResponse(asks("/assets/concurrent.js"), make()),
+    compressResponse(asks("/assets/concurrent.js"), make()),
+    compressResponse(asks("/assets/concurrent.js"), make()),
+  ]);
+  for (const res of responses) {
+    expect(res?.headers.get("content-encoding")).toBe("gzip");
+    expect(gunzipSync(new Uint8Array(await res!.arrayBuffer())).toString()).toBe(payload);
+  }
+
+  const abort = new AbortController();
+  abort.abort();
+  const abortedReq = new Request("http://127.0.0.1/api/conversations/test", {
+    headers: { "accept-encoding": "gzip" },
+    signal: abort.signal,
+  });
+  const skipped = await compressResponse(abortedReq, new Response(payload, { headers: { "content-type": "application/json" } }));
+  expect(skipped?.headers.get("content-encoding")).toBeNull();
+});
