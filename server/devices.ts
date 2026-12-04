@@ -13,14 +13,12 @@
 import { createHash, createPublicKey, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { admissionPosition, compareAdmission, compareAdmissionPositions, isRowOrigin, legacyOrigin, type AdmissionPosition, type RowOrigin } from "./account/admission-order.ts";
+import { admissionPosition, compareAdmission, compareAdmissionPositions, isRowOrigin, legacyOrigin, type RowOrigin } from "./account/admission-order.ts";
 import { type AccountBinding, type AccountClear, type ClearReason, PcAccountState } from "./account/pc-binding.ts";
 import { isAccountId } from "../shared/pc-invite.ts";
-import { allowIsFresh, type AccountAllow } from "../shared/account-allow.ts";
-import type { AccountSnapshot } from "../shared/account-snapshot.ts";
-import { expiresAt, unusedUntil } from "./account/row-expiry.ts";
+import { unusedUntil } from "./account/row-expiry.ts";
 import type { BlockAsOf, LiftCause, SafetyGot, SafetyLog, SafetyState } from "./account/safety-log.ts";
-import type { RemovalEvidence } from "./account/removal-evidence.ts";
+import { blockMade, type RemovalEvidence } from "./account/removal-evidence.ts";
 import { rowDrop } from "./account/row-drop-evidence.ts";
 import { RevokeAllIntent } from "./account/revoke-all-intent.ts";
 import type { RecoveryCandidate, RecoveryReleases } from "./account/recovery.ts";
@@ -33,6 +31,7 @@ import { accountOpensAll, type DeviceNotice, type NoticeReplay } from "../shared
 import { AccountRecordError, isDeviceSafetyRecord, isIsoTime, parseAccountRecord, parseSafetyRecord, verifySafetyRecord, type AddRecord, type BlockRecord, type DeviceLiftRecord, type RemoveRecord, type SafetyRecord } from "../shared/account-records.ts";
 import { PromotedHolds } from "./account/promoted-holds.ts";
 import { mayEndHold, type Sayer } from "./account/join-hold.ts";
+import { refuseBlock } from "./account/block-receipt.ts";
 import type { BlockReceipt } from "../shared/account-devices-api.ts";
 import { verifyRelayProof } from "./relay/auth-proof.ts";
 import { logAccess } from "./connection-diagnostics.ts";
@@ -407,9 +406,9 @@ export function isDeviceRole(value: unknown): value is DeviceRole {
  */
 export type DeviceRegistry = { kind: "missing" } | { kind: "ok"; gateClosedAt: string | null; devices: StoredDevice[]; placeholder: boolean } | { kind: "bad" };
 
-export function readDeviceRegistry(path: string, opensAll = accountOpensAll(), repair = true): DeviceRegistry {
+export function readDeviceRegistry(path: string, opensAll = accountOpensAll()): DeviceRegistry {
   // one another account could write is as unreadable as a damaged one: the gate stays closed
-  const refused = privateStateRefusal(path, undefined, undefined, repair);
+  const refused = privateStateRefusal(path);
   if (refused !== null) {
     console.error(`devices.json is not trusted: ${refused}`);
     return { kind: "bad" };
@@ -497,7 +496,8 @@ function readTombstones(path: string): AccountTombstone[] | null {
   try { parsed = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
   }
-  return parseTombstones(parsed);
+  // a tombstone blocks alone made ("Not me") keeps nobody out any more: it is read as gone
+  return parseTombstones(parsed)?.filter((tombstone) => !blockMade(tombstone.records)) ?? null;
 }
 
 /**
@@ -680,7 +680,6 @@ export class DeviceStore {
    */
   private readonly safety: SafetyLog | null;
   private accountOrder: AccountOrder | null = null;
-  private accountOrderServerId: (() => string | null) | undefined;
   readonly handedLifts: HandedLifts;
   private joinedRows: AccountRowSource | null = null;
   private readonly promotedHolds = new PromotedHolds((key) => this.admits(key), (row) => {
@@ -705,13 +704,11 @@ export class DeviceStore {
   private denyProblem: string | null = null;
   private readonly revokeAllPath: string;
   private readonly stateDirPath: string;
-  private approvalRequired: boolean;
   private readonly revokeAllIntent: RevokeAllIntent | null;
   /** A restored file is not part of this process's view until the next open. */
   private waitingForListedRestore = false;
   private futureProblem: string | null = null;
-  private readonly restampProblem: string | null;
-  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; restampProblem?: string | undefined; restampRetry?: boolean; reconcileRestamp?: boolean; revokeAllOnly?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean; twinScreenOrigin?: (row: StoredDevice) => RowOrigin | undefined } = {}) {
+  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean; twinScreenOrigin?: (row: StoredDevice) => RowOrigin | undefined } = {}) {
     this.joinedRows = typeof account.joinedRows === "function" ? account.joinedRows(this) : account.joinedRows ?? null;
     this.safety = account.safety ?? null;
     this.handedLifts = new HandedLifts(stateDir);
@@ -719,11 +716,6 @@ export class DeviceStore {
     // a clear from before the add-at-the-PC rule is dated now, before anything this run admits
     this.pc?.addAtPcSince();
     this.stateDirPath = stateDir;
-    try {
-      this.approvalRequired = JSON.parse(readFileSync(join(stateDir, "account-approval.json"), "utf8")) !== false;
-    } catch (error) {
-      this.approvalRequired = !(error instanceof Error && "code" in error && error.code === "ENOENT");
-    }
     this.revokeAllPath = join(stateDir, "revoke-all.json");
     this.evidence = account.removals ?? null;
     this.accountHeld = account.held;
@@ -733,7 +725,6 @@ export class DeviceStore {
     if (this.evidence !== null && this.pc?.evidenceWritten() === true) this.evidence.missingAfterWritten();
     this.carried = account.carried ?? [];
     this.journal = account.journal ?? null;
-    this.restampProblem = account.restampProblem ?? null;
     this.path = join(stateDir, "devices.json");
     this.tombstonePath = join(stateDir, "account-tombstones.json");
     this.pendingTombstonePath = join(stateDir, "account-tombstones.pending.json");
@@ -747,7 +738,7 @@ export class DeviceStore {
       this.accountProblem = `Cannot read ${this.tombstonePath}: account records are refused until it is restored or fixed.`;
       this.tombstones = pending;
     } else this.tombstones = [...tombstones, ...pending.filter((t) => !tombstones.some((own) => own.key === t.key))];
-    const read = readDeviceRegistry(this.path, this.opensAll(), this.restampProblem === null);
+    const read = readDeviceRegistry(this.path, this.opensAll());
     if (read.kind === "ok") {
       this.gateClosedAt = read.gateClosedAt;
       this.devices = read.devices;
@@ -765,14 +756,6 @@ export class DeviceStore {
     // a Revoke all that stopped half way is finished before anything is served, whatever else could not be read (P8, T41)
     this.revokeAllIntent = this.evidence === null ? null : new RevokeAllIntent(stateDir, this.revokeAllRows());
     if (this.evidence) this.journal?.checkRowReceipts(this.evidence.rowDrops);
-    if (this.restampProblem !== null) {
-      // A sibling that finished rolling back may not yet have its own journal companions.
-      if (account.restampRetry && this.restampRefusal(true) === null) {
-        if (!account.reconcileRestamp) this.migrate();
-        this.prepareRestampAudit();
-      }
-      return;
-    }
     if (this.journal?.strict || this.evidence?.strict) return;
     // an account registry that will not read is not empty: every intent stays and nothing is written until it reads
     if (this.joinedRows?.blocked()) return;
@@ -785,7 +768,6 @@ export class DeviceStore {
         this.gateClosedAt ??= new Date().toISOString();
       }
     }
-    if (account.revokeAllOnly) return;
     // a strict order changes nothing else on disk, not even a repair: its damage stays visible (S29)
     // a damaged pending file beside a readable tombstone file: the Revokes the readable one holds are evidence at once,
     // and neither file is touched until the damaged one is repaired (T26, S19)
@@ -830,22 +812,9 @@ export class DeviceStore {
     }
     // the one-time legacy pass asks only whether the registry could be read: nothing is admitted before it (T50)
     if (this.error === null) this.migrate();
-    if (this.futureProblem !== null && this.restampRefusal(false) === null) {
-      // Normally replay makes the journal's companions. A clock-blocked startup skips replay, but the first
-      // restamp audit still needs both companions to exist before the recovery socket can take a request.
-      this.prepareRestampAudit();
-    }
     if (this.error === null && this.accountError === null) this.applyWaitingBlocks();
     // evidence on disk at start counts as written, also for a PC that wrote it before this mark existed (S19)
     if (this.error === null && this.evidence?.onDisk === true && this.evidence.strict === null) this.pc?.noteEvidenceWritten();
-  }
-
-  private prepareRestampAudit(): void {
-    this.evidence?.recover(() => {
-      this.pc?.ensureRestampAudit();
-      this.evidence?.ensureFile();
-      this.safety?.ensureFile();
-    });
   }
 
   /**
@@ -1029,7 +998,7 @@ export class DeviceStore {
   }
 
   private get revokeIntegrityError(): string | null {
-    return this.safety?.strict ?? this.pc?.strict ?? this.evidence?.strict ?? this.journal?.strict ?? this.accountProblem ?? this.restampProblem ?? this.futureProblem;
+    return this.safety?.strict ?? this.pc?.strict ?? this.evidence?.strict ?? this.journal?.strict ?? this.accountProblem ?? this.futureProblem;
   }
 
   private get accountIntegrityError(): string | null {
@@ -1039,13 +1008,6 @@ export class DeviceStore {
   /** A failed deny shuts out devices, not the PC's retry of a device removal. */
   localRemovalRetry(): boolean {
     return this.denyProblem !== null && this.revokeIntegrityError === null && this.error === null;
-  }
-
-  /** Restamp is not a repair for any other unreadable account or registry state. */
-  restampRefusal(retry: boolean): string | null {
-    return this.error ?? this.safety?.strict ?? this.pc?.strict ?? this.evidence?.strict ?? this.journal?.strict ?? this.denyProblem
-      ?? this.accountProblem ?? this.revokeAllIntent?.strict ?? this.joinedRows?.blocked()
-      ?? (retry ? null : this.restampProblem ?? (this.futureProblem === null ? "This PC is not closed by a future timestamp." : null));
   }
 
   /** No device gets in by a row or a code when the PC cannot trust its account state. */
@@ -1311,21 +1273,11 @@ export class DeviceStore {
   }
 
   /**
-   * "Not me" (T51): a block record, its signature verified before anything else, then committed in one turn. Valid on
-   * this PC only when the signer is a drive member here, not frozen, and every row of the target joined this PC after
-   * the signer's row, by this PC's own admission order: the record's numbers are claims and decide nothing (P21). A
-   * target this PC has no row of waits for the order table (S2-10) and applies nothing.
+   * "Not me" (a block record) keeps nobody out any more: every one is refused, from an app, the mailbox or a snapshot.
+   * An app that predates this hears `record_invalid` and stops resending it.
    */
-  async applyBlock(value: unknown, got: SafetyGot, onRaise?: () => void): Promise<BlockReceipt> {
-    const refused = (id: string, reason: Extract<BlockReceipt, { outcome: "refused" }>["reason"]): BlockReceipt => ({ outcome: "refused", id, reason });
-    let record: SafetyRecord;
-    try { record = parseSafetyRecord(value); } catch (error) {
-      if (error instanceof AccountRecordError) return refused(typeof (value as { id?: unknown })?.id === "string" ? (value as { id: string }).id : "", "record_invalid");
-      throw error;
-    }
-    if (record.kind !== "block" || this.safety === null || this.failsClosed) return refused(record.id, "record_invalid");
-    if (!await verifySafetyRecord(record)) return refused(record.id, "record_invalid");
-    return this.commitBlock(record, got, onRaise);
+  async applyBlock(value: unknown, _got: SafetyGot, _onRaise?: () => void): Promise<BlockReceipt> {
+    return refuseBlock(value);
   }
 
   /** Every block in force gives its target a marker and takes its rows, as its commit turn would have (P24). */
@@ -1340,103 +1292,6 @@ export class DeviceStore {
     }
   }
 
-  /** The commit turn of a verified block, in P8's order, with no wait inside. */
-  private commitBlock(record: BlockRecord, got: SafetyGot, onRaise?: () => void, reconciled = false): BlockReceipt {
-    const refused = (reason: Extract<BlockReceipt, { outcome: "refused" }>["reason"]): BlockReceipt => ({ outcome: "refused", id: record.id, reason });
-    const { safety, evidence } = this;
-    if (safety === null || this.failsClosed) return refused("record_invalid");
-    const known = safety.receipt(record.id);
-    if (known !== null && known.outcome !== "refused") return known;
-    if (evidence === null || record.account !== this.account()) return refused("record_invalid");
-    // the target's rows in both stores: the account rows (S2-25) are targets as devices.json rows are
-    const allTargets = this.rowsOfKey(record.target);
-    const targets = this.devices.filter((d) => d.relay_public_key === record.target);
-    const joinedTargets = allTargets.filter((d) => !targets.includes(d));
-    const serverId = this.accountOrderServerId?.() ?? null;
-    const bindId = this.pc?.binding()?.bind_id;
-    // The first delivery stays in the receipt. A committed whole read supplies its own proof for queued records.
-    const useAccountOrder = reconciled || got === "mailbox" || got === "snapshot";
-    const order = useAccountOrder && serverId !== null && this.accountOrder !== null
-      && this.accountOrder.lastVersion(bindId, serverId) !== null ? this.accountOrder : null;
-    // Local rollback provenance identifies the target only; it never gives that row order or signing authority.
-    const legacyTarget = targets.length > 0 && targets.every(row => row.origin?.from === "legacy" || this.legacyFromRegistry(row)
-      || (row.imported && this.siblingLegacyCredential?.(row) === true))
-      && targets.some(row => row.imported || row.untrusted_created_at === row.created_at);
-    const placed = (key: string) => bindId !== undefined && order?.listedOn(key, bindId) === true ? order.no(key) : null;
-    const pinnedSigner = placed(record.signer);
-    const pinnedTarget = placed(record.target);
-    const denyByAccountOrder = order != null && legacyTarget && pinnedSigner != null && pinnedTarget != null;
-    // A signer speaks from the live standing of the store that owns its row: holds, expiry and opt-out included.
-    const standing = (row: StoredDevice): boolean => {
-      if (this.devices.includes(row)) return this.memberAdmitted(row, Date.now());
-      const listed = this.joinedRows?.row(row.id);
-      const access = listed ? this.listedAccess(listed) : null;
-      return access !== null && "ok" in access;
-    };
-    const signers = legacyTarget && useAccountOrder
-      ? this.memberRows(record.signer, record.account).filter(row => !row.imported && !row.invalid_origin && row.held === undefined
-        && admissionPosition(row) !== null && standing(row) && this.admissionVerdict(record.signer, "legacy_credential", { retainedRow: row }) === null)
-      : this.signingRows(record.signer, record.account);
-    if (signers.length === 0) return refused("signer_not_member");
-    if (signers.some((d) => this.frozen(d))) return refused("frozen");
-    if (denyByAccountOrder && (!order.registered(record.signer, record.account)
-      || order.late(record.signer) || pinnedSigner !== record.signer_no || pinnedTarget !== record.target_no
-      || pinnedSigner >= pinnedTarget)) return refused("signer_not_older");
-    if (legacyTarget && !denyByAccountOrder) {
-      if (!safety.wait({ record, got, signer_removed: false })) return refused("record_invalid");
-      return refused("unknown_target");
-    }
-    // a target this PC has no row of: the block waits, ends nobody, and is judged when its target is here (P19)
-    if (allTargets.length === 0) {
-      if (!safety.wait({ record, got, signer_removed: false })) return refused("record_invalid");
-      return refused("unknown_target");
-    }
-    let cutoff: AdmissionPosition | null = null;
-    for (const target of allTargets) {
-      if (denyByAccountOrder) break;
-      const position = admissionPosition(target);
-      if (position === null || !signers.every((signer) => compareAdmission(signer, target) === "older")) return refused("signer_not_older");
-      if (cutoff === null || compareAdmissionPositions(position, cutoff) === "older") cutoff = position;
-    }
-    const signerNo = Math.min(...signers.map((d) => d.origin!.admit_no));
-    if (cutoff === null && !denyByAccountOrder) return refused("unknown_target");
-    const asof: BlockAsOf = denyByAccountOrder
-      ? { signer_no: pinnedSigner, target_no: pinnedTarget, after: null, joined: null, signer_removed: false, target_only: true }
-      : { signer_no: signerNo, target_no: cutoff!.admit_no, after: cutoff!.admit_no, joined: cutoff!.admit_no, signer_removed: false,
-        ...(cutoff!.legacy_created_at === undefined ? {} : { legacy_created_at: cutoff!.legacy_created_at }) };
-    const affected = this.devices.filter((d) => d.relay_public_key !== record.target && this.newerThanFreeze(d, record.id, asof));
-    let receipt = refused("record_invalid");
-    // P8: advance gen before a durable log receipt can be replayed.
-    const denied = this.deny([record.target], () => {
-      const appended = safety.append({ record, got, asof });
-      if (appended.outcome !== "applied") throw new Error(`Block log append did not apply: ${appended.outcome}`);
-      receipt = appended;
-      evidence.addRemoval(record.target, record.account, { id: record.id, at: new Date().toISOString(), records: [record], drop: rowDrop(this.joinedRows?.rowsByKey(record.target)[0], "block"), tailnetNodes: tailnetNodesOf(targets) });
-      this.refreshTombstones();
-    }, { genFirst: true });
-    if (denied !== null) {
-      this.keepOut([...targets, ...affected], false);
-      for (const target of joinedTargets) this.closeAccountSessions(target.id);
-      return refused("record_invalid");
-    }
-    if (this.pc !== null) onRaise?.();
-    this.keepOut(affected, false);
-    // the account rows it freezes end their sessions in this turn too; its account-row targets end and leave their store
-    const joinedIds = new Set(joinedTargets.map((d) => d.id));
-    const frozenListed = (this.joinedRows?.rows() ?? []).filter(row => !joinedIds.has(row.id) && this.newerThanFreeze(this.joinedAsStored(row), record.id, asof));
-    this.catchUp?.noteFreeze(record.target, [...affected, ...frozenListed].map(row => row.id));
-    for (const row of frozenListed) this.closeAccountSessions(row.id);
-    if (joinedIds.size > 0) {
-      try { this.joinedRows?.removeRows([...joinedIds], "block", id => this.closeAccountSessions(id)); }
-      catch (error) { console.error(`[devices] the account rows of a blocked key could not be written after its deny; they stay denied by its marker: ${error instanceof Error ? error.message : String(error)}`); }
-    }
-    this.dropWaiting([record.target], "block");
-    safety.unwait(record.id);
-    this.keepOutNodesOfRecordDrop(targets);
-    try { this.drop(targets, "pc"); }
-    catch (error) { console.error(`[devices] the registry write of a block failed after its deny; the next start finishes it: ${error instanceof Error ? error.message : String(error)}`); }
-    return receipt;
-  }
 
   /** The drive member rows of `key` in `account` that stand here: what a signer of the account is on this PC. */
   private memberRows(key: string, account: string): StoredDevice[] {
@@ -1456,7 +1311,7 @@ export class DeviceStore {
       && !this.catchingUp(id, false) && this.memberAdmitted(member, Date.now(), ownLeave);
     const row = this.joinedRows?.row(id);
     const access = row ? this.listedAccess(row) : null;
-    return access !== null && ("ok" in access || (ownLeave && (access.refused === "join_hold" || access.refused === "approval")));
+    return access !== null && ("ok" in access || (ownLeave && access.refused === "join_hold"));
   }
 
   private memberAdmitted(row: StoredDevice, now: number, ownLeave = false): boolean {
@@ -1466,13 +1321,8 @@ export class DeviceStore {
   }
 
   /**
-   * The waiting blocks judged again (P19, T51): one whose signer is no member here any more is dropped and writes
-   * nothing; one whose target is here now applies, or is refused for good; the rest wait.
-   */
-  /**
-   * Seam for D's S2-25: an account-list commit writes its rows through `write` (which returns their ids); the waiting
-   * blocks are then judged as an enrollment judges them, in the same turn, and the ids of the rows that still stand
-   * come back. A write that throws, or a PC that fails closed after it, lets no row stand (T51, P19).
+   * An account-list commit writes its rows through `write` (which returns their ids), and the ids of the rows that
+   * still stand come back. A write that throws, or a PC that fails closed after it, lets no row stand.
    */
   admitListedRows(write: () => readonly string[]): string[] {
     const ids = write();
@@ -1481,16 +1331,10 @@ export class DeviceStore {
     return ids.filter((id) => this.has(id));
   }
 
-  applyWaitingBlocks(reconciled = false): void {
-    if (this.safety === null) return;
-    for (const { record, got, signer_removed: signerRemoved } of [...this.safety.waitingBlocks()]) {
-      if (this.failsClosed) return;
-      if (this.safety.receipt(record.id) !== null) { this.safety.unwait(record.id); continue; }
-      if (signerRemoved || this.memberRows(record.signer, record.account).length === 0) { this.safety.unwait(record.id); continue; }
-      if (this.rowsOfKey(record.target).length === 0) continue;
-      const receipt = this.commitBlock(record, got, undefined, reconciled);
-      if (!this.failsClosed && receipt.outcome === "refused" && receipt.reason !== "unknown_target") this.safety.unwait(record.id);
-    }
+  /** Blocks queued for a target this PC did not have yet keep nobody out any more: each leaves the queue. */
+  applyWaitingBlocks(): void {
+    if (this.safety === null || this.failsClosed) return;
+    for (const { record } of [...this.safety.waitingBlocks()]) this.safety.unwait(record.id);
   }
 
   /**
@@ -1614,10 +1458,9 @@ export class DeviceStore {
   }
 
   /** Step 2 (S2-24): the account's order as this PC's whole reads saw it; set only while Step 2 is on. */
-  attachAccountOrder(order: AccountOrder | null, serverId?: () => string | null): void {
+  attachAccountOrder(order: AccountOrder | null): void {
     order?.recordJoins(this.devices);
     this.accountOrder = order;
-    this.accountOrderServerId = serverId;
   }
 
   /** Whether the account-opens-all release flag is on for this store. */
@@ -2469,58 +2312,6 @@ export class DeviceStore {
    */
   attachAccountRows(source: AccountRowSource | null): void { this.joinedRows = source; }
 
-  requiresListedApproval(): boolean { return this.approvalRequired; }
-
-  setListedApproval(required: boolean): void {
-    writePrivateState(join(this.stateDirPath, "account-approval.json"), required);
-    this.approvalRequired = required;
-  }
-
-  listedApprovals() {
-    return (this.joinedRows?.rows() ?? []).flatMap(row => row.approval &&
-      !this.accountRowStale(row) && row.hold_until !== null
-      ? [{ request: row.approval, key: row.key, label: row.label, at: row.origin.at }] : []);
-  }
-
-  allowListed(key: string, request: string, by: string | null): boolean {
-    const row = this.joinedRows?.rowsByKey(key)[0];
-    return this.accountPolicyActive() && !this.accountRowsMoving() && !!row && !this.accountRowStale(row) &&
-      this.joinedRows?.allowListed?.(key, request, by) === true;
-  }
-
-  declineListed(key: string, request: string): boolean {
-    const row = this.joinedRows?.rowsByKey(key)[0];
-    return this.accountPolicyActive() && !this.accountRowsMoving() && !!row && row.state === "hold" &&
-      row.hold_until !== null && row.approval === request && Date.now() < expiresAt(row) && this.revoke(row.id);
-  }
-
-  private mayApproveListedKey(key: string): boolean {
-    const listed = this.joinedRows?.rowsByKey(key)[0];
-    // Do not use access() alone: it can finish a timer. The signer must already be live.
-    if (listed) return listed.state === "live" && listed.approval === undefined && this.canSpeak(listed.id);
-    // a device this PC paired by itself to drive; a row a member of the account added does not approve (docs/account.md)
-    return this.devices.some(row => row.relay_public_key === key && row.role === "drive" && !row.held &&
-      keepsPairingOnUnlist(row) && !this.stale(row) && this.canSpeak(row.id));
-  }
-
-  applyListedAllow(record: AccountAllow, snapshot: AccountSnapshot): "applied" | "refused" | "retry" {
-    if (record.account !== this.account() || record.account !== snapshot.account || record.server_id !== snapshot.server_id) return "refused";
-    const row = this.joinedRows?.rowsByKey(record.key)[0];
-    if (!row || row.approval !== record.request) return "refused";
-    // the service closed this request ID when it took the allow: a refusal of an allow that an older device of the
-    // account could sign (a signer removed meanwhile, this PC's clock behind the signer's, a signer this PC does not let
-    // approve) asks again under a new ID, so another device gets a fresh card; a newer or unknown signer changes nothing
-    const refuse = (): "refused" => { this.joinedRows?.renewListedApproval?.(record.key, record.request); return "refused"; };
-    if (snapshot.removed.some(r => r.key === record.signer) && !snapshot.removed.some(r => r.key === record.key)) return refuse();
-    const signer = snapshot.devices.find(row => row.key === record.signer && row.eligible);
-    const target = snapshot.devices.find(row => row.key === record.key && row.eligible);
-    if (snapshot.removed.some(r => r.key === record.key) || !signer || !target || signer.no >= target.no) return "refused";
-    if (!allowIsFresh(record, Date.now())) return refuse();
-    if (this.accountRowStale(row) || this.accountOrder?.late(signer.key) !== false ||
-      !this.admitsFromList(signer.key, record.account) || !this.admitsFromList(target.key, record.account) || !this.mayApproveListedKey(signer.key)) return refuse();
-    return this.allowListed(target.key, record.request, signer.key) ? "applied" : "retry";
-  }
-
   /** An account row as the order, evidence and freeze checks see a row: its key, this PC's account, its admission order. */
   private joinedAsStored(row: AccountRow): StoredDevice {
     return { id: row.id, label: row.label, role: "drive", token_hash: "", relay_public_key: row.key, created_at: row.confirmed_at, last_seen_at: null, account: this.account() ?? undefined, origin: row.origin };
@@ -3295,19 +3086,12 @@ export class DeviceStore {
 
   /** The notice of `entry` for the row `id`, or null when that row is not told of it. */
   noticeFor(id: string, entry: JournalEntry): DeviceNotice | null {
-    return this.journal !== null && this.tells(id, entry) ? this.noticeApproval(this.journal.notice(entry)) : null;
+    return this.journal !== null && this.tells(id, entry) ? this.journal.notice(entry) : null;
   }
 
-  private noticeApproval(notice: DeviceNotice): DeviceNotice {
-    const row = notice.kind === "admit" && notice.open && notice.row ? this.joinedRows?.row(notice.row) : null;
-    return row?.approval && row.key === notice.key && row.origin.admit_no === notice.no ? { ...notice, approval_required: true } : notice;
-  }
-
-  /** What the row `id` is told at its connect, before anything else on its stream (T57); null with no journal. */
   noticeReplay(id: string): NoticeReplay | null {
     if (this.journal === null || !this.has(id)) return null;
-    const replay = this.journal.replay(id, entry => this.tells(id, entry));
-    return { ...replay, notices: replay.notices.map(notice => this.noticeApproval(notice)) };
+    return this.journal.replay(id, entry => this.tells(id, entry));
   }
 
   /** The row `id` saw up to `seq`: it decides nothing (T57). */
@@ -3355,7 +3139,10 @@ export class DeviceStore {
   attachTailnetNodes(nodes: TailnetNodes): void {
     this.tailnet = nodes;
     // the nodes a durable denial names stay out across a restart, whether or not their own block landed
-    if (this.evidence !== null && this.evidence.strict === null) nodes.takeDenials(this.evidence.tailnetDenials());
+    if (this.evidence !== null && this.evidence.strict === null) {
+      nodes.takeDenials(this.evidence.tailnetDenials());
+      nodes.liftBlockDenials(this.evidence.blockTailnetNodes());
+    }
   }
   private tailnet: TailnetNodes | null = null;
 
@@ -3975,7 +3762,7 @@ export class DeviceStore {
     // a deny that failed earlier does not keep a removal from trying again: its landing is what ends the closing (P8)
     if (this.evidence !== null) {
       this.assertWritable();
-      const refused = this.safety?.strict ?? this.pc?.strict ?? this.evidence.strict ?? this.accountProblem ?? this.restampProblem ?? this.futureProblem;
+      const refused = this.safety?.strict ?? this.pc?.strict ?? this.evidence.strict ?? this.accountProblem ?? this.futureProblem;
       if (refused !== null) throw new Error(refused);
     } else this.assertAccountWritable();
     if (this.evidence !== null) {
@@ -4168,7 +3955,7 @@ export class DeviceStore {
       ...keys.map((key) => ({ key, account: rows.find((d) => d.relay_public_key === key)?.account ?? "", record_id: "local", removed_at: removedAt }))];
     if (keys.length) {
       // with the main file unreadable the revoke still wins: its tombstone waits beside it
-      if (this.accountProblem !== null || this.restampProblem !== null || this.futureProblem !== null) {
+      if (this.accountProblem !== null || this.futureProblem !== null) {
         writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: next });
         this.tombstones = next;
       } else this.writeTombstones(next);
