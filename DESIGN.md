@@ -1912,7 +1912,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Appearance's **Group agents by state** (off by default, kept on this device, as the sidebar
   filter is) moves the Agents list above the workspaces and splits its unpinned rows into
   groups: **Needs you** (blocked), **Working** (BG included), **Done** (a finish not read yet)
-  and **Idle** (ready, a finish already read, an unknown state, or a PC that is away). Each
+  and **Idle** (ready, a finish already read, an unknown state, or a PC that is away). A
+  translation says a state in one word wherever it is named: the badge, the group heading, a
+  count, the chat's live line and the resting fold (`src/lib/i18n.test.ts` holds it), so Korean
+  reads 작업 중 and 준비됨 in each, the owner's choice of 2026-12-04 over the earlier 실행, 대기 and
+  쉬는 중. Each
   group has a quiet heading that says its state once (`.agent-group-toggle`): the fold's caret in
   the leading cell, the state's word in sentence case, `--fs-meta` `--fw-medium`, in the state's
   own colour (`--status-blocked`, `--status-working`, `--status-done`; Idle in `--text-dim`), and
@@ -2078,8 +2082,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   `-number`, `-type`, `-variable`, `-meta`), which every theme sets in both modes and keeps
   readable on `--bg-elevated`, the disc's fill. It is the same on every device, and two unknown
   kinds tell apart. Agent logos → Mono leaves the mark quiet.
-- A DONE opened here draws as ready in the Agents list and its workspace roll-up, as herdr's
-  own client does. This follows the Codex app's [unread completion dot](https://github.com/openai/codex/issues/50856).
+- A DONE opened here draws as ready in the Agents list, its workspace roll-up, its tab in the tab
+  strip and its row and the status chips' counts in the command palette, as herdr's
+  own client does: every surface reads one status (`useSidebarActivity`), so none keeps a mark
+  another has dropped. This follows the Codex app's [unread completion dot](https://github.com/openai/codex/issues/50856).
   A finish read in one browser is read in every browser of the server (a phone and
   a desktop agree; herdr's own TUI keeps its own record, since herdr can mark a pane seen only by
   moving its focus). Only the
