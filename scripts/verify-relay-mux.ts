@@ -18,7 +18,7 @@ const slices = [
   [engine, "body", "HttpStream.constructor HttpStream.accept HttpStream.headers HttpStream.write HttpStream.end HttpStream.receiveData HttpStream.finishBody HttpStream.deliver HttpStream.stopRequest HttpStream.stopUpload HttpStream.failBody"],
   [engine, "socket", "WsStream.accept WsStream.send WsStream.receiveFragment WsStream.deliver WsStream.close WsStream.closeSent WsStream.receiveClose WsStream.finishClose WsStream.notify WsStream.fail MuxEngine.timer"],
   // what the oracle reads (stats, senderIdle, active, failureCode, live) and what the pinned methods call into
-  [engine, "accounting", "MuxEngine.constructor MuxEngine.authenticate MuxEngine.active MuxEngine.failureCode MuxEngine.stats MuxEngine.senderIdle MuxEngine.refreshIdle MuxEngine.fail MuxEngine.oversizedMessage MuxEngine.openHttp MuxEngine.openWs MuxEngine.touch MuxEngine.retainMetadata MuxEngine.releaseMetadata MuxEngine.canQueue MuxEngine.releaseEntry Bucket.take"],
+  [engine, "accounting", "add64 check MuxEngine.constructor MuxEngine.authenticate MuxEngine.active MuxEngine.failureCode MuxEngine.stats MuxEngine.senderIdle MuxEngine.refreshIdle MuxEngine.fail MuxEngine.oversizedMessage MuxEngine.openHttp MuxEngine.openWs MuxEngine.touch MuxEngine.retainMetadata MuxEngine.releaseMetadata MuxEngine.canQueue MuxEngine.releaseEntry Bucket.take"],
   [engine, "stream", "MuxStream.constructor MuxStream.live MuxStream.reset MuxStream.fail HttpStream.fail HttpStream.cancelSource WsStream.onMessage WsStream.reject WsStream.closedByPeer WsStream.peerClosed WsStream.discardIncoming"],
 ] as const;
 
@@ -45,7 +45,10 @@ function declarations(file: string, source: string): Map<string, ts.Node[]> {
 export function computePins(source = read): Record<string, string> {
   const files = { [engine]: declarations(engine, source(engine)), [wire]: declarations(wire, source(wire)) };
   const pins: Record<string, string> = {};
-  for (const [file, group, names] of slices) {
+  // every field of the engine's classes: initial counters and schedule cursors decide the checked runs too
+  const fields = [...files[engine]].filter(([name, nodes]) => /^(MuxEngine|MuxStream|HttpStream|WsStream|Bucket)\./.test(name)
+    && nodes.some(node => ts.isPropertyDeclaration(node))).map(([name]) => name).join(" ");
+  for (const [file, group, names] of [...slices, [engine, "fields", fields] as const]) {
     const parts = names.split(" ").map(name => {
       const found = files[file].get(name);
       // A removed method must trip the same pin test (with the procedure), not hash stale bytes.
