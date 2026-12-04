@@ -201,7 +201,7 @@ describe("herdr-core's socket transport", () => {
 describe("herdr socket", () => {
   // herdr closes the socket after each answer, so every RPC opens its own connection in
   // server/herdr/client.ts (no pooling), and only server/collector.ts holds a status
-  // subscription (see AGENTS.md).
+  // subscription: a second subscribe on an open one is ignored, so it reopens with the full set.
   const UNIX_CONNECT_ALLOWED: Record<string, string> = {
     "server/herdr/client.ts": "the one herdr RPC client: one connection per call, plus subscribeEvents",
     "server/herdr-marker.ts": "a liveness probe: connects and ends at once, sends no request",

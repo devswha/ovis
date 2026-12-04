@@ -11,8 +11,6 @@ sleeps, wording, icons) are enforced by the `conventions.test.ts` files, whose f
 to change. Also read [server/AGENTS.md](server/AGENTS.md) and [src/AGENTS.md](src/AGENTS.md).
 
 ## Bridge traps
-- herdr closes its socket after each answer; only `events.subscribe` stays open, and a second
-  subscribe on it is ignored, so reopen with the full set.
 - Never rebuild an attached terminal from `pane.read`: the attach stream is the truth. Only a
   mirrored pane (Windows, or no PTY host: the Rust host cannot run there) is drawn from
   `pane.read`, so never assume a pty exists.
@@ -38,9 +36,8 @@ to change. Also read [server/AGENTS.md](server/AGENTS.md) and [src/AGENTS.md](sr
   CI's runner holds the VM's lease while it runs (`winvm status` says `ci-winvm-runner`): stop it
   with `systemctl --user stop ovis-winvm-runner` (it finishes a job in progress), take the lease,
   and `systemctl --user start ovis-winvm-runner` after `winvm release`.
-- On this PC `/tmp` is a tmpfs capped at about a million files (inodes), which clones and test runs
-  use up: run checks and review checkouts with `TMPDIR=$HOME/.cache/ovis-tmp/<name>` (create it
-  first, delete it when done).
+- On this PC `/tmp` runs out of files (inodes): give checks and review checkouts
+  `TMPDIR=$HOME/.cache/ovis-tmp/<name>` (create it first, delete it when done).
 
 ## Maintainer workflow
 - A merge goes through `pr-merge <PR>` only (`pr-merge --help`; `--check` prints the gates and
