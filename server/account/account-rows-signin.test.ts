@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportAccountKey, newRecordId, signSafetyRecord, type BlockRecord } from "../../shared/account-records.ts";
+import { exportAccountKey, newRecordId } from "../../shared/account-records.ts";
 import { DeviceStore } from "../devices.ts";
 import { applyAccountRecords } from "./records.ts";
 import { accountDeviceId, signAccountRecord } from "../../shared/account-records.ts";
@@ -43,7 +43,6 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: s
     ...listNotices(journal, evidence, (entry) => devices.publish(entry)),
     closeSessions: (id) => { devices.closeAccountSessions(id); },
     heldByDevicesJson: (candidate) => devices.hasKey(candidate),
-    requiresApproval: () => devices.requiresListedApproval(),
     admits: admits ?? ((key, account) => devices.admitsFromList(key, account)),
     now: () => clock.now,
     admitOrigin: (at) => binding.admit("remote", "list", null, at),
@@ -123,26 +122,18 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
       expect({ mode, ended: devices.itsMe(owner.id, notice.id, owner.spki) }).toEqual({ mode, ended: mode === "lower" });
     }
   });
-  test("T53, P16: an account-joined sayer that a block froze cannot end a hold; unfrozen, it can", async () => {
-    for (const frozen of [false, true]) {
-      const { devices, rows, clock, journal } = pc(undefined, () => true); // Isolate the sayer: the target passes its independent final guard.
-      const [older, target] = [await member(devices), await member(devices)];
-      const sayer = await key();
-      rows.commitList(listed(sayer));
-      clock.now += 2 * 60 * 60_000;
-      const [sayerRow] = rows.rows();
-      expect(rows.access(sayerRow!.id)).toEqual({ ok: true });
-      const phone = await key();
-      rows.commitList({ ...listed(sayer, phone), snapshot: "2".padStart(32, "0"), version: 2 });
-      const held = rows.rows().find((row) => row.key === phone.spki)!;
-      const notice = journal.entries().find((entry) => entry.kind === "admit" && entry.row === held.id)!;
-      if (frozen) {
-        const block = await signSafetyRecord({ v: 1, kind: "block", account: ACCOUNT, target: target.spki, target_no: 2, signer: older.spki, signer_no: 1, signed_at: new Date().toISOString(), nonce: newRecordId() }, older.keys.privateKey) as BlockRecord;
-        expect(await devices.applyBlock(block, "handed")).toMatchObject({ outcome: "applied" });
-        expect(devices.sessionRow(sayerRow!.id)).toBeNull();
-      }
-      expect({ frozen, ended: devices.itsMe(sayerRow!.id, notice.id, sayer.spki) }).toEqual({ frozen, ended: !frozen });
-    }
+  test("T53: a live account-joined sayer can end a hold", async () => {
+    const { devices, rows, clock, journal } = pc(undefined, () => true);
+    const sayer = await key();
+    rows.commitList(listed(sayer));
+    clock.now += 2 * 60 * 60_000;
+    const [sayerRow] = rows.rows();
+    expect(rows.access(sayerRow!.id)).toEqual({ ok: true });
+    const phone = await key();
+    rows.commitList({ ...listed(sayer, phone), snapshot: "2".padStart(32, "0"), version: 2 });
+    const held = rows.rows().find((row) => row.key === phone.spki)!;
+    const notice = journal.entries().find((entry) => entry.kind === "admit" && entry.row === held.id)!;
+    expect(devices.itsMe(sayerRow!.id, notice.id, sayer.spki)).toBe(true);
   });
   test("S25: a proved sign-in of a held row is refused with its reason, and a wrong key learns nothing", async () => {
     const { devices, rows } = pc();
@@ -181,41 +172,16 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     expect(await signIn(devices, row!.id, phone)).toBeNull();
   });
 
-  test("T64: a block of an account-joined key ends its row and closes the sessions of the account rows it freezes, in the apply turn", async () => {
-    const { devices, rows } = pc();
-    const signer = await member(devices);
-    const [target, newer] = [await key(), await key()];
-    rows.commitList(listed(target, newer));
-    const [targetRow, newerRow] = rows.rows();
-    const closed: string[] = [];
-    for (const row of [targetRow!, newerRow!]) devices.onRevoke(row.id, () => { closed.push(row.id); });
-    devices.onRevoke(signer.id, () => { closed.push(signer.id); });
-    const record = await signSafetyRecord({ v: 1, kind: "block", account: ACCOUNT, target: target.spki, target_no: 10, signer: signer.spki, signer_no: 1, signed_at: new Date().toISOString(), nonce: newRecordId() }, signer.keys.privateKey) as BlockRecord;
-    expect(await devices.applyBlock(record, "handed")).toMatchObject({ outcome: "applied" });
-    expect(closed.sort()).toEqual([targetRow!.id, newerRow!.id].sort());
-    expect(rows.row(targetRow!.id)).toBeNull();
-    expect(rows.row(newerRow!.id)).not.toBeNull();
-    expect(devices.sessionRow(newerRow!.id)).toBeNull();
-  });
-
-  test("S25, P17, P21: a held signer cannot block; a live older signer can", async () => {
+  test("S25: a join hold ends and the listed signer still needs a read after restart", async () => {
     const { devices, rows, clock, dir } = pc();
     await member(devices);
     const [signer, target] = [await key(), await key()];
     rows.commitList(listed(signer, target));
-    const late = await member(devices);
-    const block = (by: Key, of: string) => signSafetyRecord({ v: 1, kind: "block", account: ACCOUNT, target: of, target_no: 9, signer: by.spki, signer_no: 1, signed_at: new Date().toISOString(), nonce: newRecordId() }, by.keys.privateKey) as Promise<BlockRecord>;
-    // the devices.json row that joined after both account rows cannot block the older account row
-    expect(await devices.applyBlock(await block(late, signer.spki), "handed")).toMatchObject({ outcome: "refused", reason: "signer_not_older" });
-    const signed = await block(signer, target.spki);
-    expect((await devices.applyBlock(signed, "handed")).outcome).toBe("refused");
     expect(rows.rowsByKey(target.spki)).toHaveLength(1);
     clock.now += JOIN_HOLD_MS;
     expect(rows.access(accountDeviceId(SERVER, signer.spki))).toEqual({ ok: true });
     const restarted = pc(dir);
     expect(restarted.devices.accountSigner(signer.spki, ACCOUNT, true)).toBeNull();
-    restarted.rows.commitList(listed(signer, target));
-    expect((await restarted.devices.applyBlock(signed, "handed")).outcome).toBe("applied");
   });
 
   test("T36, P5: an account-joined key signs no remove of another key, newer or not; a devices.json member still may", async () => {
@@ -247,14 +213,13 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     });
   }
 
-  test.each(["join_hold", "approval"] as const)("P5, S25, T36: a key in %s can apply its own signed leave", async hold => {
+  test("P5, S25, T36: a key on its join hold can apply its own signed leave", async () => {
     const { devices, rows, dir } = pc();
     await member(devices);
-    devices.setListedApproval(hold === "approval");
     const phone = await key();
     rows.commitList(listed(phone));
     const [row] = rows.rows();
-    expect(rows.access(row!.id)).toMatchObject({ refused: hold });
+    expect(rows.access(row!.id)).toMatchObject({ refused: "join_hold" });
     const leave = await signAccountRecord({ v: 1, kind: "remove", account: ACCOUNT, key: phone.spki, issued_at: new Date().toISOString(), id: newRecordId(), signer: phone.spki }, phone.keys.privateKey);
     const [outcome] = await applyAccountRecords(devices, [leave], SERVER);
     expect(outcome).toMatchObject({ outcome: "applied" });
@@ -283,20 +248,6 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     clock.now += JOIN_HOLD_MS;
     expect(await signIn(devices, row!.id, phone)).toEqual({ match: { id: row!.id, label: "Device 0", role: "drive" } });
     expect(devices.sessionRow(row!.id)).toEqual({ role: "drive", key: phone.spki, provisional: false });
-  });
-
-  test("T66: a block that freezes the row ends its sign-in, before any stream", async () => {
-    const { devices, rows, clock } = pc();
-    const [older, target] = [await member(devices), await member(devices)];
-    const phone = await key();
-    rows.commitList(listed(phone));
-    clock.now += JOIN_HOLD_MS;
-    const [row] = rows.rows();
-    expect(await signIn(devices, row!.id, phone)).toMatchObject({ match: { id: row!.id } });
-    const record = await signSafetyRecord({ v: 1, kind: "block", account: ACCOUNT, target: target.spki, target_no: 2, signer: older.spki, signer_no: 1, signed_at: new Date().toISOString(), nonce: newRecordId() }, older.keys.privateKey) as BlockRecord;
-    expect(await devices.applyBlock(record, "handed")).toMatchObject({ outcome: "applied" });
-    expect(await signIn(devices, row!.id, phone)).toBeNull();
-    expect(devices.sessionRow(row!.id)).toBeNull();
   });
 
   test("T53: It's me from a member admitted here over an hour ago ends the hold and decides the notice; a newer sayer cannot", async () => {

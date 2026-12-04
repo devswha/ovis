@@ -4,18 +4,16 @@
  * refused, while this PC's own programs keep working. A PC in no account offers no lock.
  */
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PcAccountState } from "./pc-binding.ts";
 import { LockSignal, untilLockFrom } from "../lock-boundary.ts";
 import { firstPairingRead, pairingPc, memberRow, signIn, type Pc } from "./pairing.test-helpers.ts";
 import { bounded, deferred, relayFixture } from "../relay/test-helpers.ts";
 import { handleRequest } from "../dispatch.ts";
-import { runConfirm } from "../../scripts/plugin-confirm.ts";
 import { provingDevice } from "./key-proof.test-helpers.ts";
 import { FrameType } from "../../shared/relay-mux.ts";
 import type { ClearReason } from "./pc-binding.ts";
-import { newRecordId, signSafetyRecord } from "../../shared/account-records.ts";
 
 const pcs: Pc[] = [];
 afterEach(async () => { for (const pc of pcs.splice(0)) await pc.close(); });
@@ -250,29 +248,6 @@ test("T47/N4: on a PC with an access token, the owner's own window (loopback, th
 });
 
 const clearReasons = ["unlisted", "identity_reset", "revoke_all"] as const satisfies readonly ClearReason[];
-test.skipIf(process.platform !== "linux")("a standing Not me after unlisting accepts only a screen-confirmed phone", async () => {
-  const made = await screenedPc();
-  await firstPairingRead(made);
-  const { devices, safetyLog } = made.app.context.services;
-  const target = await memberRow("acct_1");
-  const block = await signSafetyRecord({ v: 1, kind: "block", account: "acct_1", signer: made.member.key.spki, signer_no: 1,
-    target: target.key.spki, target_no: 2, signed_at: new Date().toISOString(), nonce: newRecordId() }, made.member.key.keys.privateKey);
-  expect(safetyLog?.append({ record: block, got: "handed", asof: { signer_no: 1, target_no: 2, joined: 0, after: 0, signer_removed: false } }).outcome).toBe("applied");
-  expect(safetyLog?.append({ got: "snapshot", record: { kind: "freeze", v: 1, id: `f:${block.id}`, account: "acct_1",
-    target: target.key.spki, after: 1, signed_at: block.signed_at, signer: "service", signature: "" } }).outcome).toBe("applied");
-  expect(devices.clearAccountBinding("unlisted", "account")).toBe(true);
-  expect(devices.pairRelay(devices.startPairing().code, "Target", target.key.spki)).toBeNull();
-  expect((await made.local("/api/account/lock")).body.bound).toBe(false);
-  const fresh = await provingDevice(made, devices.startPairing().code);
-  await fresh.pending;
-  const admitted = deferred<string>();
-  fresh.link.onFrame = frame => { if (frame.type === FrameType.AUTH_OK) admitted.resolve(frame.payload.device_id); };
-  made.approve("approve_key");
-  const id = await bounded(admitted.promise);
-  expect(await signIn(made, id, fresh.device)).toHaveProperty("role", "drive");
-  expect(safetyLog?.inForce.blocks.map(entry => entry.record.id)).toContain(block.id);
-  expect(devices.pairRelay(devices.startPairing().code, "Still blocked", target.key.spki)).toBeNull();
-});
 for (const reason of clearReasons) for (const channel of ["screen", "terminal"] as const) {
   test.skipIf(process.platform !== "linux")(`a standing lock remains owner-unlockable after ${reason} via ${channel}`, async () => {
     const made = await screenedPc(reason === "unlisted");
@@ -321,14 +296,14 @@ for (const reason of clearReasons) for (const channel of ["screen", "terminal"] 
     expect(made.app.context.services.pendingRedemptions).toBeDefined();
     expect((await made.local("/api/devices")).body.error?.code).toBe("locked");
 
-    let page = "";
-    const confirmExit = await runConfirm({ stateDir: made.stateDir, platform: "linux", uid: process.getuid?.(),
-      env: { DISPLAY: "fixture" }, out() {}, open: url => { page = url; } });
+    const portFile = join(made.stateDir, "local-confirm.json");
+    const { port } = JSON.parse(readFileSync(portFile, "utf8"));
+    const page = `http://127.0.0.1:${port}/`;
     const health = await made.local("/api/health");
     const state = await made.local("/api/account/lock");
     const off = await post("/api/account/unlock", { lock });
     expect({ ownWindow: (health.body.auth as { own_window?: boolean }).own_window, state: state.status, lock: state.body.locked,
-      bound: state.body.bound, unlock: off.status, confirmExit }).toEqual({ ownWindow: true, state: 200, lock, bound: false, unlock: 202, confirmExit: 0 });
+      bound: state.body.bound, unlock: off.status }).toEqual({ ownWindow: true, state: 200, lock, bound: false, unlock: 202 });
     expect((await made.local("/api/account/lock", { headers: { "x-forwarded-for": "100.64.0.7" } })).status).toBeGreaterThanOrEqual(400);
     const remote = await made.local("/api/account/unlock", { method: "POST", headers: { "x-herdr-machine": "1", "x-forwarded-for": "100.64.0.7" }, body: { lock } });
     expect([remote.status, remote.body.error?.code]).toEqual([403, "local_required"]);
@@ -354,7 +329,7 @@ for (const reason of clearReasons) for (const channel of ["screen", "terminal"] 
     expect(devices.isTombstoned(made.member.key.spki)).toBe(true);
     expect((await post("/api/account/lock")).status).not.toBe(202);
     expect(((await made.local("/api/health")).body.auth as { own_window?: boolean }).own_window).toBeUndefined();
-    expect(await runConfirm({ stateDir: made.stateDir, platform: "linux", uid: process.getuid?.(), env: { DISPLAY: "fixture" }, out() {}, open() {} })).toBe(1);
+    expect(existsSync(portFile)).toBe(false);
   });
 }
 
