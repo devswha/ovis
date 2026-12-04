@@ -21,6 +21,11 @@ store, not the entire snapshot read by the writer: two tasks can both read an ol
 the last writer wins. A task's writes appear in program order in `history`. These intermediate
 snapshots are prefixes a later task may see, **not** steps at which a synchronous call yields.
 
+One restriction is narrower than a browser: once a tab has written, the model's next view for
+it includes every write made before that one by the other tab. A real per-tab cache can show a
+tab its own write while another tab's earlier write is still on its way. No finding depends on
+that extra staleness, but the main run holds only within this restriction.
+
 `Handoff` is the entire claim callback; `Move` is the entire `drafts.move` inside
 `carryPaneState`. Acquiring a Web Lock on a key puts a lower bound on the reader's view:
 it includes the previous holder's writes through release of **that key's** lock. This models
