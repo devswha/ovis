@@ -254,11 +254,13 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs); }
     catch (error) { options.onRelay?.(null, candidates); throw error; }
   }
+  // one relay left to go to is that one, though it is not the one asked for first (the PC no longer names that one)
+  const relay = raced?.relay ?? candidates[0] ?? first;
+  if (direct === undefined) options.onRelay?.(relay, candidates);
   // an abort between the race and the channel below would find no one listening: the socket that won closes with it
   if (options.signal?.aborted) { raced?.socket.close(4000, "relay race done"); options.signal.throwIfAborted(); }
-  if (direct === undefined) options.onRelay?.(raced?.relay ?? first, candidates);
   // the PC behind a direct carrier is the one it is: nothing to route, and nothing for the network to read
-  const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(first, offer.server_id) : new URL("/v1/ws?v=1", direct).href);
+  const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(relay, offer.server_id) : new URL("/v1/ws?v=1", direct).href);
   socket.binaryType = "arraybuffer";
   return new Promise<RelayChannel>((resolve, reject) => {
     let phase: "assigned" | "handshake" | "welcome" | "pair" | "auth" | "ready" | "closed" = "assigned";

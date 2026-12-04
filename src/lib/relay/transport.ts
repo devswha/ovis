@@ -203,7 +203,7 @@ export class RelayTransport implements Transport {
   private switchingDirect = false;
   /** the channel was closed for a relay a re-race found faster: its reconnect races again, from that relay */
   private switchingRelay = false;
-  /** the reconnect after such a close: the relay it moved to (`relay`) gets RERACE_HEAD_START_MS */
+  /** the reconnects after such a close, until one opens: the relay it moved to (`relay`) gets RERACE_HEAD_START_MS */
   private movedRelay = false;
   /** the relay the PC did not answer on when this transport last connected: a re-race leaves it out */
   private missed: string | undefined;
@@ -319,6 +319,7 @@ export class RelayTransport implements Transport {
     const { channel, relay, candidates, missed } = opened;
     this.relay = relay;
     this.missed = missed;
+    this.movedRelay = false;
     if (candidates.length > 1) this.reracedAt = (this.options.clock ?? clock).now();
     if (generation !== this.generation || this.stopped) { channel.close(); return; }
     if (!channel.mux.active) throw new TypeError("Relay carrier lost during admission");
@@ -349,7 +350,6 @@ export class RelayTransport implements Transport {
 
   private race(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, mayFallBack: () => boolean): Promise<{ channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }> {
     const moved = this.movedRelay;
-    this.movedRelay = false;
     const viaRelay = (signal: AbortSignal, onClose = options.onClose) => openRelayChannelWithFallback(offer,
       { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
         ...(moved ? { raceHeadStartMs: RERACE_HEAD_START_MS } : {}) }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);

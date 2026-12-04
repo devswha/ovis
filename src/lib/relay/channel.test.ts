@@ -616,6 +616,17 @@ it("keeps the relay that won where the PC names another first, so a device far f
   channel.close();
 });
 
+it("goes to the one relay the PC still names, not to the one asked for first that it no longer names", async () => {
+  const others = relayStubs();
+  const told: [string | null, readonly string[]][] = [];
+  const f = await fixture(false, undefined, undefined, { relay: GLOBAL_RELAY, named: [GLOBAL_RELAY], hints: [GLOBAL_RELAY], others: others.socket },
+    { race: true, carrier: REGIONAL, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect([told, others.made.size, f.socket.pings]).toEqual([[[GLOBAL_RELAY, [GLOBAL_RELAY]]], 0, 0]);
+  channel.close();
+});
+
 it("races nothing, and sends no ping, with one relay to go to: the global one alone, or a relay of its own", async () => {
   for (const pc of [{ relay: GLOBAL_RELAY }, { relay: "wss://relay.example", named: [REGIONAL, GLOBAL_RELAY] }]) {
     const others = relayStubs();
