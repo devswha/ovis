@@ -14,6 +14,7 @@ interface FakeElement {
   get textContent(): string;
   set textContent(value: string);
   append(...nodes: FakeElement[]): void;
+  insertBefore(node: FakeElement, before: FakeElement | null): FakeElement;
   remove(): void;
   setAttribute(name: string, value: string): void;
   getBoundingClientRect(): { width: number; height: number };
@@ -43,6 +44,17 @@ function makeElement(tagName: string): FakeElement {
     },
     append(...nodes: FakeElement[]) {
       el.children.push(...nodes);
+    },
+    insertBefore(node: FakeElement, before: FakeElement | null) {
+      const existing = el.children.indexOf(node);
+      if (existing >= 0) el.children.splice(existing, 1);
+      if (before === null) el.children.push(node);
+      else {
+        const at = el.children.indexOf(before);
+        if (at >= 0) el.children.splice(at, 0, node);
+        else el.children.push(node);
+      }
+      return node;
     },
     remove() {},
     setAttribute(name: string, value: string) {
@@ -171,4 +183,107 @@ test("folded row HTML replaces Kitty Unicode placeholders with spaces", async ()
   } finally {
     term.dispose();
   }
+});
+
+test("row recycling preserves unchanged subtrees on a one-cell edit and rotates genuine scroll regions", () => {
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: (tag: string) => makeElement(tag) },
+  });
+  const textRow = (text: string): GhosttyRun[] => [{ x: 0, fg: null, bg: null, flags: 0, cells: [...text].map((ch) => ({ text: ch, wide: false })) }];
+  const screen = makeElement("div");
+  let pendingRows: Map<number, GhosttyRun[]> = new Map();
+  const vt = {
+    setColors() {},
+    frame(draw: (y: number, runs: GhosttyRun[]) => void) {
+      const had = pendingRows.size > 0;
+      for (const [y, runs] of pendingRows) draw(y, runs);
+      pendingRows = new Map();
+      return had;
+    },
+    cursor() { return { visible: false, x: 0, y: 0, style: 1 }; },
+    placedImages() { return null; },
+  } as unknown as GhosttyVt;
+
+  const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({
+    fontFamily: "monospace",
+    fontSize: 13,
+    minimumContrastRatio: 4.5,
+  }));
+  const initial = "ABCDEFGXBCJKLMN".split("");
+  renderer.fit(10, initial.length, 8, 16);
+  pendingRows = new Map(initial.map((ch, y) => [y, textRow(ch)]));
+  renderer.draw(() => null, true, false);
+  const textLayer = screen.children[0]!.children[1]!;
+  const beforeNodes = [...textLayer.children];
+
+  // One-character edit repainted across all 15 rows must keep all 14 unchanged DOM row nodes in place.
+  const edited = "ABCDEFGABCJKLMN".split("");
+  pendingRows = new Map(edited.map((ch, y) => [y, textRow(ch)]));
+  renderer.draw(() => null, true, false);
+  let sameNodes = 0;
+  for (let y = 0; y < edited.length; y++) if (textLayer.children[y] === beforeNodes[y]) sameNodes++;
+  expect(sameNodes).toBe(15);
+
+  // Genuine DECSTBM scroll up by 1 within rows 2..11 reuses the shifted row DOM elements in place.
+  const preScroll = [...textLayer.children];
+  const scrollUp = new Map<number, GhosttyRun[]>();
+  for (let y = 2; y <= 10; y++) scrollUp.set(y, textRow(edited[y + 1]!));
+  scrollUp.set(11, textRow("Z"));
+  pendingRows = scrollUp;
+  renderer.draw(() => null, true, false);
+  expect(textLayer.children[2]).toBe(preScroll[3]);
+  expect(textLayer.children[10]).toBe(preScroll[11]);
+  expect(textLayer.children[0]).toBe(preScroll[0]);
+  expect(textLayer.children[12]).toBe(preScroll[12]);
+
+  // Genuine DECSTBM scroll down by 1 within rows 2..11 reuses the shifted row DOM elements in place.
+  const preDown = [...textLayer.children];
+  const scrollDown = new Map<number, GhosttyRun[]>();
+  scrollDown.set(2, textRow("Y"));
+  for (let y = 3; y <= 11; y++) scrollDown.set(y, textRow(y === 11 ? "K" : edited[y]!));
+  pendingRows = scrollDown;
+  renderer.draw(() => null, true, false);
+  expect(textLayer.children[3]).toBe(preDown[2]);
+  expect(textLayer.children[10]).toBe(preDown[9]);
+
+  renderer.dispose();
+});
+
+test("screen reader does not re-announce old lines after shrinking the grid or returning from scrollback", () => {
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: (tag: string) => makeElement(tag) },
+  });
+  const textRow = (text: string): GhosttyRun[] => [{ x: 0, fg: null, bg: null, flags: 0, cells: [...text].map((ch) => ({ text: ch, wide: false })) }];
+  const screen = makeElement("div");
+  let pendingRows: Map<number, GhosttyRun[]> = new Map();
+  const vt = {
+    setColors() {},
+    frame(draw: (y: number, runs: GhosttyRun[]) => void) {
+      const had = pendingRows.size > 0;
+      for (const [y, runs] of pendingRows) draw(y, runs);
+      pendingRows = new Map();
+      return had;
+    },
+    cursor() { return { visible: false, x: 0, y: 0, style: 1 }; },
+    placedImages() { return null; },
+  } as unknown as GhosttyVt;
+
+  const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({
+    fontFamily: "monospace",
+    fontSize: 13,
+    minimumContrastRatio: 4.5,
+  }));
+  const announcer = screen.children[0]!.children[4]!;
+  renderer.fit(4, 3, 8, 16);
+  pendingRows = new Map([[0, textRow("A")], [1, textRow("B")], [2, textRow("")]]);
+  renderer.draw(() => null, true, true);
+  // Shrink to 4x2 without dirty rows, draw at bottom, then write Z on row 1.
+  renderer.fit(4, 2, 8, 16);
+  renderer.draw(() => null, true, false);
+  pendingRows = new Map([[1, textRow("Z")]]);
+  renderer.draw(() => null, true, true);
+  expect(announcer.textContent).toBe("Z");
+  renderer.dispose();
 });
