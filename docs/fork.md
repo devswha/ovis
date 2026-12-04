@@ -1,6 +1,10 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `b10128055bdb5c9b7ec48bcf0d8ea82b1b09d8c6`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `869f4a97cd668f42a6f8aa1df9d1c8661ebb1709`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to 869f4a97c
+
+In `server/machine-api.test.ts`, keep the fork's hidden-page event stream and per-device Omarchy theme tests. Take upstream's removal of the signed-block acceptance test: account blocks and freezes no longer keep devices out. The tests for forwarding account records and refusing them when the account release is off still run. The removed inbox and key helpers have no callers in the fork.
 
 ## Upstream sync to b10128055
 
