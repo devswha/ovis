@@ -45,22 +45,10 @@
   flex: 0 0 auto;
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* a row too narrow for the chips wraps them, so none waits past the edge unseen (a phone holds no language's in one row) */
+  flex-wrap: wrap;
   background: var(--bg-panel);
   border-bottom: var(--hairline) solid var(--border);
-}
-
-.palette-filters::-webkit-scrollbar {
-  display: none;
-}
-
-/* a phone's width holds the chips of no language in one row: they wrap, so none waits past the edge unseen */
-@media (max-width: 480px) {
-  .palette-filters {
-    flex-wrap: wrap;
-    overflow-x: visible;
-  }
 }
 
 .palette-filter {
