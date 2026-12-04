@@ -736,11 +736,12 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
                   : [named !== null ? "" : tabName(row) ?? "", folder])]);
                 const place = multiMachine && section.placeNamesWorkspace ? `${row.machine.name} › ${under}` : under;
                 const selected = row.machineId === machineId && pane.pane_id === selectedPaneId;
+                const status = statusOf(row.machineId, pane);
                 return (
                   <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-pane" aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
-                    <span className="palette-mark"><AgentAvatar agent={pane.agent ?? "shell"} paneId={pane.agent ? pane.pane_id : null} machineId={row.machineId} status={paneStatus(pane)} /></span>
+                    <span className="palette-mark"><AgentAvatar agent={pane.agent ?? "shell"} paneId={pane.agent ? pane.pane_id : null} machineId={row.machineId} status={status} /></span>
                     <span className="menu-item-main"><span className="palette-row-title"><span className="palette-row-name">{title}</span>{selected && <span className="palette-selected">{t("Selected")}</span>}</span><span className="palette-row-subtitle">{place}</span></span>
-                    <StatusBadge status={statusOf(row.machineId, pane)} />
+                    <StatusBadge status={status} />
                   </button>
                 );
               })}
