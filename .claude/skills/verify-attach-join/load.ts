@@ -3,6 +3,8 @@ import ts from "typescript-api";
 import { processFile, registryFile, variant, type Mutation } from "./mutants.ts";
 import * as connections from "../../../server/core/connections.ts";
 import * as flow from "../../../server/output-window.ts";
+import * as compression from "../../../server/output-zstd.ts";
+import * as negotiation from "../../../shared/terminal-zstd.ts";
 import * as output from "../../../server/attach-output.ts";
 import * as core from "../../../server/herdr-core/attach-session.ts";
 import * as receipts from "../../../shared/receipt-resume.ts";
@@ -44,6 +46,7 @@ export function compile(mutation?: Mutation) {
   return (clock: Clock, edges: Record<string, object>) => {
     const imports: Record<string, object> = {
       "./connections.ts": connections, "../output-window.ts": flow, "../attach-output.ts": output,
+      "../output-zstd.ts": compression, "../../shared/terminal-zstd.ts": negotiation,
       "../herdr-core/attach-session.ts": core, "../../shared/receipt-resume.ts": receipts,
       "../input-guard.ts": {}, "../mirror.ts": {}, "../windows-control.ts": {},
       "../conversation-monitor.ts": { ConversationMonitor: class { unwatch() {} } },

@@ -61,7 +61,10 @@ can occur on either side of each other:
   the replacement paint, never from a dead process. The timer is free. A stays subscribed;
   B needn't get bytes still batched when it left, but cannot receive anything after leaving.
 - **pressure:** X sends a 96 KiB frame; a socket backlog at the high watermark and a later ACK
-  plus drain must pause then resume the native PTY. B and the timer are free.
+  plus drain must pause then resume the native PTY. B and the timer are free. Run each order
+  with neither viewer, only A, or only B offering zstd. Check which viewer actually received
+  compressed output, then compare the decoded terminal bytes. Each viewer uses its own
+  `ptyFrameText()` reader; ACK offsets count the uncompressed payload, not the base64 length.
 
 These are scenario bounds, **not** all combinations of arbitrary frames up to depth nine.
 The suite does not cover Windows mirroring, role changes mid-request, malicious clients, arbitrary
@@ -71,29 +74,29 @@ operating system. Each payload is one logical chunk.
 
 ## Measured results
 
-Production baseline `b10128055b`, Bun 1.4.4 on Linux. Wall time includes compiling the selected
+Production baseline `bf2884d408` (origin/main at the merge), Bun 1.4.4 on Linux. Wall time includes compiling the selected
 source, excludes CLI startup. Depth is the maximum number of scheduled events reached. Searches
 stop at the first violation and print the executed prefix; it need not be a shortest path.
 
 | Run | Bound (above) | Executions | Depth | Wall, ms | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
-| create | create | 160 | 5 | 187 | holds |
-| failure | failure | 4 | 4 | 171 | holds |
-| stream | stream | 24 | 4 | 201 | holds |
-| recovery | recovery | 60 | 6 | 181 | holds |
-| repaint | repaint, CLI | 12 | 4 | 231 | holds |
-| limit-hc-truncated-replay | repaint, hc | 6 | 4 | 202 | ATT-5 breaks as expected (hc limit) |
-| repaint-recovery | repaint-recovery | 84 | 7 | 519 | holds |
-| repaint-held | repaint-held, CLI | 42 | 7 | 313 | holds |
-| mixed | mixed | 4,032 | 9 | 718 | holds |
-| pressure | pressure, CLI | 20 | 5 | 205 | holds |
-| broken-late-flush | stream | 13 | 4 | 178 | ATT-3/4: member added before flush |
-| broken-no-recovering | recovery | 10 | 6 | 215 | ATT-7: marker missing |
-| broken-no-repaint | repaint, CLI | 6 | 4 | 241 | ATT-5: no full draw |
-| broken-two-spawns | create | 1 | 3 | 203 | ATT-17: two live processes |
-| broken-placeholder | failure | 1 | 3 | 156 | ATT-17: failed constructor left a placeholder |
-| broken-observer-grid | create | 6 | 5 | 166 | ATT-18: spawn used B's width |
-| broken-keep-size | create | 41 | 5 | 176 | ATT-18: passive join changed grid |
+| create | create | 160 | 5 | 204 | holds |
+| failure | failure | 4 | 4 | 184 | holds |
+| stream | stream | 24 | 4 | 192 | holds |
+| recovery | recovery | 60 | 6 | 191 | holds |
+| repaint | repaint, CLI | 12 | 4 | 214 | holds |
+| limit-hc-truncated-replay | repaint, hc | 6 | 4 | 219 | ATT-5 breaks as expected (hc limit) |
+| repaint-recovery | repaint-recovery | 84 | 7 | 498 | holds |
+| repaint-held | repaint-held, CLI | 42 | 7 | 545 | holds |
+| mixed | mixed | 4,032 | 9 | 955 | holds |
+| pressure | pressure, CLI | 60 | 5 | 276 | holds |
+| broken-late-flush | stream | 13 | 4 | 209 | ATT-3/4: member added before flush |
+| broken-no-recovering | recovery | 10 | 6 | 237 | ATT-7: marker missing |
+| broken-no-repaint | repaint, CLI | 6 | 4 | 222 | ATT-5: no full draw |
+| broken-two-spawns | create | 1 | 3 | 206 | ATT-17: two live processes |
+| broken-placeholder | failure | 1 | 3 | 189 | ATT-17: failed constructor left a placeholder |
+| broken-observer-grid | create | 6 | 5 | 168 | ATT-18: spawn used B's width |
+| broken-keep-size | create | 41 | 5 | 191 | ATT-18: passive join changed grid |
 
 ## What it has found
 

@@ -1,4 +1,6 @@
 import type { ServerMessage } from "../../../shared/protocol.ts";
+import { ptyFrameText } from "../../../scripts/pty-frame-text.ts";
+import { TERMINAL_ZSTD } from "../../../shared/terminal-zstd.ts";
 import { connectionData } from "../../../server/core/connections.ts";
 import type { PtySessionOptions } from "../../../server/pty/session.ts";
 import { OUTPUT_HIGH_BYTES } from "../../../server/output-window.ts";
@@ -15,11 +17,16 @@ export const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function viewer(readOnly: boolean) {
   const frames: ServerMessage[] = [];
+  const decode = ptyFrameText();
   return {
     data: connectionData({ readOnly, deviceId: undefined }), readyState: WebSocket.OPEN,
     buffered: 0, frames,
     getBufferedAmount() { return this.buffered; },
-    send(text: string) { frames.push(JSON.parse(text)); return this.buffered ? -1 : text.length; },
+    send(text: string) {
+      const frame: ServerMessage = JSON.parse(text);
+      frames.push(frame.type === "pty-data" ? { ...frame, data: decode(frame) } : frame);
+      return this.buffered ? -1 : text.length;
+    },
     close() { throw new Error("fixture socket closed"); },
   };
 }
@@ -91,9 +98,10 @@ export function fixture(load: ReturnType<typeof compile>, backend: Backend, watc
     get maximum() { return maximum; }, get failed() { return failed; }, get paused() { return paused; },
     fail() { failNext = true; },
     resolve() { lookup.resolve(); },
-    join(id: Id) {
+    join(id: Id, compress?: Id) {
       void frames.attach(viewers[id], { type: "attach", pane_id: pane, cols: id === "A" ? 80 : 32,
-        rows: id === "A" ? 24 : 12, keep_size: id === "B" && !watch, flow_control: "ack" }).catch(error => errors.push(error));
+        rows: id === "A" ? 24 : 12, keep_size: id === "B" && !watch, flow_control: "ack",
+        ...(id === compress ? { compress: TERMINAL_ZSTD } : {}) }).catch(error => errors.push(error));
     },
     detach(id: Id) { frames.detach(viewers[id], { type: "detach", pane_id: pane }); },
     resize(id: Id) {

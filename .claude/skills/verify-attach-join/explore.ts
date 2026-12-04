@@ -18,7 +18,7 @@ function* orders(graph: Graph, prefix: Event[] = []): Generator<Event[]> {
   }
 }
 type Scenario = "create" | "failure" | "stream" | "recovery" | "repaint" | "repaint-recovery" | "repaint-held" | "mixed" | "pressure";
-type Case = { scenario: Scenario; backend: Backend; watch?: boolean; actor?: Id };
+type Case = { scenario: Scenario; backend: Backend; watch?: boolean; actor?: Id; compress?: Id };
 const graphs: Record<Scenario, Graph> = {
   create: { A: [], B: [], resolve: [], resize: [], detach: [] },
   failure: { A: [], B: [], resolve: ["A", "B"], retry: ["resolve"] },
@@ -44,14 +44,14 @@ async function quiet(p: Fixture) {
 async function replay(p: Fixture, path: readonly Event[], c: Case, trace: Event[]) {
   const { scenario, actor = "B", watch = true } = c;
   const creating = scenario === "create" || scenario === "failure";
-  if (!creating) { p.resolve(); p.join("A"); await turn(); }
+  if (!creating) { p.resolve(); p.join("A", c.compress); await turn(); }
   if (scenario === "failure") p.fail();
   const drawn = scenario.startsWith("repaint");
   let prior = "", recovering = false, joined = false, departed = false, atDetach = "";
   for (const [i, event] of path.entries()) {
     trace.push(event);
     switch (event) {
-      case "A": case "B": p.join(event); break;
+      case "A": case "B": p.join(event, c.compress); break;
       case "resolve":
         if (scenario === "repaint-held") {
           // The sole retry starts a session directly: no lookup here.
@@ -133,6 +133,10 @@ async function replay(p: Fixture, path: readonly Event[], c: Case, trace: Event[
     }
   }
   await quiet(p);
+  if (scenario === "pressure") {
+    for (const id of ["A", "B"] as const)
+      exact(data(p, id).some(f => f.zstd !== undefined) === (id === c.compress), `wrong wire encoding for ${id}`);
+  }
   if (departed) exact(bytes(p, "B") === atDetach, "output delivered after detach");
   if (scenario === "failure") demand("OnePtyPerPane", p.starts.length === 1 && p.registry.attachments.size === 1, "retry did not obtain a live process");
   if (scenario === "create") {
@@ -160,7 +164,7 @@ export const suites = {
   "repaint-recovery": both("repaint-recovery"),
   "repaint-held": [{ scenario: "repaint-held", backend: "cli" }],
   mixed: both("mixed").flatMap(c => (["A", "B"] as const).map(actor => ({ ...c, actor }))),
-  pressure: [{ scenario: "pressure", backend: "cli" }],
+  pressure: ([undefined, "A", "B"] as const).map(compress => ({ scenario: "pressure", backend: "cli", compress })),
 } satisfies Record<string, Case[]>;
 
 export async function explore(cases: Case[], mutation?: Mutation) {
@@ -182,10 +186,13 @@ export async function explore(cases: Case[], mutation?: Mutation) {
       }
       executions++;
       const trace: Event[] = [];
-      try { await replay(fixture(load, c.backend, c.watch), path, c, trace); }
+      const p = fixture(load, c.backend, c.watch);
+      try { await replay(p, path, c, trace); }
       catch (error) {
         if (!(error instanceof Violation)) throw new Error(`${JSON.stringify(c)}: ${trace.join(" > ")}`, { cause: error });
         return { executions, depth: Math.max(depth, trace.length), ms: performance.now() - started, rule: error.rule, path: `${JSON.stringify(c)}: ${trace.join(" > ")}: ${error.message}` };
+      } finally {
+        if (c.compress) p.detach(c.compress); // release this schedule's native zstd context
       }
       depth = Math.max(depth, trace.length);
     }

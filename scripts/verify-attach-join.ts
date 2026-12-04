@@ -7,7 +7,7 @@ import { processFile, registryFile } from "../.claude/skills/verify-attach-join/
 export const pinPath = ".claude/skills/verify-attach-join/pins.json";
 const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
 const owners: Record<string, readonly string[]> = {
-  [registryFile]: ["attach", "ensureAttachment", "detach", "closeAttachment", "reconcileOutput", "sendOutput", "requestRepaint", "drivePty", "resizePty", "resize", "pty-ack"],
+  [registryFile]: ["attach", "ensureAttachment", "detach", "closeAttachment", "dropOutput", "reconcileOutput", "sendOutput", "requestRepaint", "drivePty", "resizePty", "resize", "pty-ack"],
   [processFile]: ["MAX_REPLAY_BYTES", "paneGrid", "terminalInfoFor", "spawnAttachment"],
   "server/core/attach-batch.ts": ["AttachBatch"],
   "server/herdr-core/attach-session.ts": ["ASK_DISPLAY", "FOCUS_ON", "CLEAR_HISTORY", "PAINT_END", "PAINT_ENDED", "CoreAttachSession.constructor", "winch"],
