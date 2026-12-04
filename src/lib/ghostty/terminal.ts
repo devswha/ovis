@@ -826,11 +826,12 @@ export class GhosttyTerminal {
    */
   private schedule(output = this.afterOutput): void {
     if (this.disposed) return;
+    const wait = output ? this.pace.wait(performance.now()) : 0;
     if (this.cancelFrame !== null) {
-      if (output || !this.paced) return;
+      // a frame waiting out a pause gives way once the pause is over (a key typed, even inside a synchronized update)
+      if (!this.paced || wait > 0) return;
       this.cancelFrame();
     }
-    const wait = output ? this.pace.wait(performance.now()) : 0;
     this.paced = wait > 0;
     if (!this.paced) {
       this.requestFrame();

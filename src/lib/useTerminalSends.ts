@@ -226,6 +226,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     // the input row's Enter ends the line typed straight in, as a typed Enter does (sentHistory.ts)
     const term = termRef.current;
     if (sent && !modified && term) noteTyped(machineId, paneStorageId(machineId, pane), "\r", false, (line) => echoed(beforeCursor(term.buffer.active), line));
+    if (sent) term?.noteTyping();
     term?.scrollToBottom();
     return sent;
   }, [machineId]);
