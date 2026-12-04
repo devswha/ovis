@@ -6,10 +6,11 @@
 import type { TelemetrySettings } from "../../shared/telemetry.ts";
 import { MAX_PINS, mirrorPalette, SHARED_SETTING_KEYS, type SharedSettingKey } from "../../shared/preferences.ts";
 import { browserBlockedSites } from "../../shared/browser-policy.ts";
+import { cutText } from "../../shared/cut-text.ts";
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_THEME, terminalColors, themeColor as themeTableColor, type DrawnTheme, type ThemeId } from "./themes.ts";
 import { bootRows, drawnTheme, NO_CUSTOM_THEMES, sanitizeCustomThemes, type CustomThemes } from "./customThemes.ts";
-import { LANGUAGE_SETTINGS, LOCALE_TAGS, resolveLanguage, setCurrentLanguage, type Language, type LanguageSetting } from "./i18n.ts";
+import { LANGUAGE_SETTINGS, languageLoaded, loadLanguage, LOCALE_TAGS, resolveLanguage, setCurrentLanguage, type Language, type LanguageSetting } from "./i18n.ts";
 import type { AlertPrefs, DoneAlerts } from "../../shared/notify-policy.ts";
 import { AGENT_GROUP_SORTS, type AgentGroupSort } from "../../shared/attention.ts";
 import { chatFontStack, sanitizeFontFamily } from "./fontFamily.ts";
@@ -710,7 +711,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     alertDone: record["alertDone"] === "off" || record["alertDone"] === "long" || record["alertDone"] === "always" ? record["alertDone"] : DEFAULT_SETTINGS.alertDone,
     alertSound: typeof record["alertSound"] === "boolean" ? record["alertSound"] : DEFAULT_SETTINGS.alertSound,
     quickReplies: Array.isArray(record["quickReplies"])
-      ? record["quickReplies"].filter((reply): reply is string => typeof reply === "string").slice(0, QUICK_REPLIES_MAX).map((reply) => reply.slice(0, QUICK_REPLY_MAX_CHARS))
+      ? record["quickReplies"].filter((reply): reply is string => typeof reply === "string").slice(0, QUICK_REPLIES_MAX).map((reply) => cutText(reply, QUICK_REPLY_MAX_CHARS))
       : [...DEFAULT_SETTINGS.quickReplies],
     showQuickReplies: typeof record["showQuickReplies"] === "boolean" ? record["showQuickReplies"] : DEFAULT_SETTINGS.showQuickReplies,
     showUsage: typeof record["showUsage"] === "boolean" ? record["showUsage"] : DEFAULT_SETTINGS.showUsage,
@@ -1144,7 +1145,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     window.addEventListener("languagechange", onChange);
     return () => window.removeEventListener("languagechange", onChange);
   }, []);
-  const resolvedLanguage = resolveLanguage(settings.language, browserLanguages);
+  const wantedLanguage = resolveLanguage(settings.language, browserLanguages);
+  // another language shows once its dictionary is in, never as a frame of English first; one that cannot be fetched
+  // leaves the page in the language it shows (choosing it again tries again)
+  const [resolvedLanguage, setResolvedLanguage] = useState<Language>(() => languageLoaded(wantedLanguage) ? wantedLanguage : "en");
+  useEffect(() => {
+    if (wantedLanguage === resolvedLanguage) return;
+    let current = true;
+    loadLanguage(wantedLanguage).then(() => { if (current) setResolvedLanguage(wantedLanguage); }, () => undefined);
+    return () => { current = false; };
+  }, [wantedLanguage, resolvedLanguage]);
   // helpers outside React read this during the same render, so it is set before the children render
   setCurrentLanguage(resolvedLanguage);
 
