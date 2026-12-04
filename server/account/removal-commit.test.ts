@@ -133,9 +133,10 @@ describe("finishing a removal before reporting it (P8)", () => {
     expect(reopened.sessionRow(id)).toBeNull();
   });
 
-  test("T3: Revoke all closes every cookie candidate and the LAN gate", () => {
+  test("T3: a committed Revoke all closes every cookie candidate and the LAN gate", () => {
     const dir = stateDir();
-    const devices = store(dir);
+    const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) });
+    devices.bindByService(ACCOUNT);
     expect(devices.gated).toBe(false);
     const first = devices.pair(devices.startPairing().code, "Laptop", "drive")!;
     // the registry write of Revoke all fails: the gate is closed in memory all the same, and the candidate is gone

@@ -683,8 +683,9 @@ export class DeviceStore {
   private readonly pc: PcAccountState | null;
   private readonly evidence: RemovalEvidence | null;
   private readonly accountHeld: ((key: string) => boolean) | undefined;
-  /** a closed copy's twin's `pc` origin, for a twin approved on this PC's screen (state-merge.ts onScreenApprovedTwin) */
+  private readonly foreignSibling: boolean;
   private readonly siblingLegacyCredential?: (row: StoredDevice) => boolean;
+  /** The origin of a twin previously approved on this PC's screen. */
   private readonly twinScreenOrigin: ((row: StoredDevice) => RowOrigin | undefined) | undefined;
   /** every tombstone of this folder and its sibling as read before any coalescing merge (T48): each is evidence */
   private readonly carried: readonly AccountTombstone[];
@@ -700,7 +701,7 @@ export class DeviceStore {
   /** A restored file is not part of this process's view until the next open. */
   private waitingForListedRestore = false;
   private futureProblem: string | null = null;
-  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean; twinScreenOrigin?: (row: StoredDevice) => RowOrigin | undefined } = {}) {
+  constructor(stateDir: string, blocked: string | null = null, accountBlocked: string | null = null, account: { safety?: SafetyLog | null; pc?: PcAccountState | null; removals?: RemovalEvidence | null; journal?: DeviceJournal | null; carried?: readonly AccountTombstone[]; joinedRows?: AccountRowSource | ((devices: DeviceStore) => AccountRowSource | null) | null; held?: (key: string) => boolean; foreignSibling?: boolean; siblingLegacyCredential?: (row: StoredDevice) => boolean; twinScreenOrigin?: (row: StoredDevice) => RowOrigin | undefined } = {}) {
     this.joinedRows = typeof account.joinedRows === "function" ? account.joinedRows(this) : account.joinedRows ?? null;
     this.safety = account.safety ?? null;
     this.pc = account.pc ?? null;
@@ -710,6 +711,7 @@ export class DeviceStore {
     this.revokeAllPath = join(stateDir, "revoke-all.json");
     this.evidence = account.removals ?? null;
     this.accountHeld = account.held;
+    this.foreignSibling = account.foreignSibling === true;
     this.siblingLegacyCredential = account.siblingLegacyCredential;
     this.twinScreenOrigin = account.twinScreenOrigin;
     // removal evidence this PC wrote once and that is gone now is damage, never a fresh start (S19)
@@ -954,6 +956,8 @@ export class DeviceStore {
   /** Whether this row has expired or is denied, even if its own removal write has not happened yet. */
   private stale(device: StoredDevice): boolean {
     const before = device.before_move;
+    // A copy of a different PC's browser credential is not a pairing here. Keep twins witnessed before an identity reset.
+    if (this.foreignSibling && device.imported && device.relay_public_key === undefined && !this.siblingLegacyCredential?.(device)) return true;
     if (this.pc !== null && this.evidence === null && this.tombstones.some(t => t.record_id === "local" && t.key === device.relay_public_key)) return true;
     // while a lock stands only a row confirmed on this PC's screen gets in, whether or not its teardown ran (P11, T46)
     // a row whose last journal entry removed it is out, whether or not the start could finish that removal (P24)
@@ -2137,7 +2141,7 @@ export class DeviceStore {
    * row paired before the removal, and its link would take it back (promote clears the tombstone of a key its row
    * kept). So a tombstone that stands when a waiting row links stood when that row paired.
    */
-  private dropWaiting(keys: readonly string[], cause: KeyRemovedCause = "remove"): void {
+  private dropWaiting(keys: readonly string[], cause: KeyRemovedCause = "remove"): boolean {
     // every key a deny takes ends its reservation and is told, each listener on its own (S2-13)
     for (const key of keys) {
       this.pending?.reserved?.delete(key);
@@ -2146,8 +2150,10 @@ export class DeviceStore {
       }
     }
     const waiting = this.pending?.waiting;
-    if (!waiting) return;
-    for (const row of [...waiting.rows.values()]) if (keys.includes(row.key)) this.dropProvisional(waiting, row, "removed");
+    if (!waiting) return false;
+    const removed = [...waiting.rows.values()].filter(row => keys.includes(row.key));
+    for (const row of removed) this.dropProvisional(waiting, row, "removed");
+    return removed.length > 0;
   }
 
   /**
@@ -2174,7 +2180,7 @@ export class DeviceStore {
     const device = this.devices.find((d) => d.id === id);
     // a row its evidence covers serves no request, whatever session it holds (S14); while the PC fails closed no
     // session opens another stream either: only this PC itself gets in (S19, P8)
-    if (this.evidence !== null && (this.failsClosed || (device !== undefined && this.stale(device)))) return null;
+    if (device !== undefined && this.stale(device)) return null;
     if (device) {
       const now = Date.now();
       if (!this.memberAdmitted(device, now)) return null;
@@ -2342,7 +2348,7 @@ export class DeviceStore {
     // confirm proof (T72, P22)
     const kept = link.key === row.key ? row.confirmed : undefined;
     const confirm = screen !== undefined ? { proof: screen, how: "link" as const, by: undefined } : kept;
-    const path = confirm === undefined ? {} : {
+    const path = confirm === undefined ? { pairingHere: this.pending?.atPc === true && vouched && link.key === link.oldKey } : {
       confirm: confirm.proof, pairingHere: confirm.proof.source === "screen", ...(confirm.by === undefined ? {} : { by: confirm.by }),
     };
     if (!this.admits(link.key, confirm?.proof, path)) return null;
@@ -3553,13 +3559,13 @@ export class DeviceStore {
       if (pending === null) throw new Error("Cannot read pending device removals");
       const marker = { key, account, record_id: record.id, removed_at: new Date(now).toISOString(), ...(record.signed ? { records: [record.signed] } : {}) };
       const denied = this.deny([key], () => writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: [...pending, marker] }));
-      this.dropWaiting([key]);
+      const waiting = this.dropWaiting([key]);
       if (denied !== null) { this.keepOut(gone); for (const row of listed) this.closeAccountSessions(row.id); throw denied; }
       this.keepOutNodesOfRecordDrop(gone);
       this.dropBeforeWrite(gone, record.by, "remove", { ids: listed.map(row => row.id), reason: "remove", durableDeny: true });
       if (pending.length) writePrivateState(this.pendingTombstonePath, { v: 1, tombstones: pending });
       else rmSync(this.pendingTombstonePath, { force: true });
-      return gone.length > 0 || listed.length > 0;
+      return gone.length > 0 || listed.length > 0 || waiting;
     }
     const targets = this.devices.filter(d => d.relay_public_key === key && (d.before_move === undefined || d.before_move.account === account));
     // a deny that failed earlier does not keep a removal from trying again: its landing is what ends the closing (P8)
