@@ -250,8 +250,8 @@ interface TurnProps {
   userSkills?: SkillMatcher | null;
   outcome?: CommandOutcome | null;
   outcomeActions?: OutcomeActions | null;
-  /** Answer part indices that newly arrived live on this active pane and should reveal smoothly on mount. */
-  revealParts?: ReadonlySet<number> | null;
+  /** Newly arrived settled turn on an already-loaded pane: fades in softly with CSS opacity (zero latency). */
+  fresh?: boolean;
 }
 
 function TaskResultRow({ task, time = null }: { task: OmoTaskResult; time?: ReactNode }) {
@@ -450,8 +450,9 @@ function TurnFilesSummary({ files }: { files: readonly TurnChangedFile[] }) {
   </section>;
 }
 
-export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, live, waiting, showThinking, expandThinking = false, foldWork = true, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null, revealParts = null }: TurnProps) {
+export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, live, waiting, showThinking, expandThinking = false, foldWork = true, requestDetails = false, skills = null, userSkills = null, outcome = null, outcomeActions = null, fresh = false }: TurnProps) {
   const t = useT();
+  const [fadeArrival] = useState(() => fresh && !live);
   const memory = useContext(ChatRowMemoryContext);
   const named = useRef<{ runs: Map<number, string>; dormant: Map<number, string> } | null>(null);
   named.current = null;
@@ -551,7 +552,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   };
   const changedFiles = !live && answer.length > 0 ? turnFiles : [];
   const agentName = agent ? agentDisplayLabel(agent) : null;
-  return <article className={`chat-turn chat-turn-agent${live ? " is-live" : ""}`} {...metaTap}>
+  return <article className={`chat-turn chat-turn-agent${live ? " is-live" : ""}`} data-fresh={fadeArrival ? "true" : undefined} {...metaTap}>
     {agentName !== null && <div className="chat-agent-head" aria-hidden="true">
       <span className="chat-agent-avatar"><AgentMark agent={agent!} size={13} /></span>
       <span className="chat-agent-name">{agentName}</span>
@@ -562,7 +563,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
     {head === undefined && live && answer.length === 0 && block(null)}
     {segments.map((segment) => segment.kind === "work" ? block(segment)
       : answerItems(segment.parts, requestDetails).map((item) => item.kind === "text"
-        ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming} reveal={revealParts?.has(work.at.get(item.part)!) ?? false}>{item.part.text}</Markdown>
+        ? <Markdown key={`answer:${work.at.get(item.part)}`} skills={skills} visualizations streaming={item.part === streaming}>{item.part.text}</Markdown>
         : <FailedRequests key={`failed:${work.at.get(item.parts[0]!)}`} at={work.at.get(item.parts[0]!)!} parts={item.parts} followed={work.at.get(item.parts.at(-1)!)! < turn.parts.length - 1} live={live} />))}
     {changedFiles.length > 0 && <TurnFilesSummary files={changedFiles} />}
     {answerText.length > 0 && <div className="chat-turn-meta chat-agent-meta">

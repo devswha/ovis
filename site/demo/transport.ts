@@ -398,8 +398,8 @@ function demoAnswerText(agent: string, userText: string): string {
   if (!STREAM_DEMO) return base;
   const isDelta = DELTA_STREAM_AGENTS.has(agent);
   const mode = isDelta
-    ? "Option B · Real-time WebSocket `conversation-delta` streaming (ACP / Codex app-server / OpenCode SSE)"
-    : "Option A · Smooth client-side progressive reveal for one-shot JSONL answers (Terminal Claude Code / Pi / Omp)";
+    ? "Real-time WebSocket `conversation-delta` streaming (ACP / Codex app-server / OpenCode SSE)"
+    : "Instant zero-latency delivery + soft CSS fade for one-shot JSONL answers (Terminal Claude Code / Pi / Omp)";
   const topic = userText.trim().slice(0, 60) || "live streaming walkthrough";
   return [
     `### ${mode}`,
@@ -410,7 +410,7 @@ function demoAnswerText(agent: string, userText: string): string {
     "",
     isDelta
       ? "As soon as the server receives live token chunks from the agent process (ACP `agent_message_chunk`, Codex `item/agentMessage/delta`, or OpenCode SSE `message.part.delta`), a **40ms coalescer** batches bursts into compact `conversation-delta` frames on the existing WebSocket. The chat renders every chunk immediately without waiting for `/api/pane/conversation` HTTP round-trips."
-      : "Terminal harnesses such as Claude Code, Pi, and Omp write each completed assistant reply to `.jsonl` in a single block rather than exposing a live token socket. Once a pane has finished its initial load, newly arriving assistant answers on that active visible pane smoothly reveal along word boundaries instead of snapping onto screen all at once.",
+      : "Terminal harnesses such as Claude Code, Pi, and Omp write each completed assistant reply to `.jsonl` in a single block rather than exposing a live token socket. Instead of adding artificial typing delay, Ovis displays the complete answer immediately with a soft 180ms CSS opacity fade-in so there is zero fake latency.",
     "",
     "```ts",
     "export interface ConversationDeltaFrame {",
@@ -436,7 +436,7 @@ function demoAnswerText(agent: string, userText: string): string {
     "| Codex (`codex app-server`) | Option B (`item/agentMessage/delta` -> WS) | ~40ms | Zero-unmount handoff |",
     "| ACP (`claude-agent-acp`, `gemini`, `agy`, etc.) | Option B (`agent_message_chunk` -> WS) | ~40ms | Zero-unmount handoff |",
     "| OpenCode v2 (`GET /api/event` SSE) | Option B (`message.part.delta` + lifecycle) | ~40ms | Zero-unmount handoff |",
-    "| Terminal Claude Code / Pi / Omp | Option A (new-answer word-boundary reveal) | Right on turn write | Preserved (`keepSplitTree`) |",
+    "| Terminal Claude Code / Pi / Omp | Instant JSONL delivery + 180ms CSS opacity fade | Zero fake latency | No remounts |",
     "",
     "### 3. Rendering and regression guardrails",
     "",
@@ -447,7 +447,7 @@ function demoAnswerText(agent: string, userText: string): string {
     "```diff",
     "- const streaming = live && !waiting ? turn.parts.at(-1) : undefined;",
     "+ const streaming = (live || liveStreamActive) && !waiting ? turn.parts.at(-1) : undefined;",
-    "+ const reveal = revealParts?.has(partIndex) ?? false;",
+    "+ const [fadeArrival] = useState(() => fresh && !live);",
     "```",
     "",
     "Watch the headings, syntax-highlighted blocks, table rows, and final settlement transition — there should be zero flash when the authoritative transcript lands.",

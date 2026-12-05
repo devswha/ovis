@@ -21,7 +21,7 @@ import { ChatMinimap } from "./ChatMinimap.tsx";
 import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
 import { continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots } from "../lib/chatRows.ts";
-import { applyConversationDelta, matchesAbsorbedStreamText, mergeLiveStreamTurns, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
+import { applyConversationDelta, mergeLiveStreamTurns, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
 import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex, paneCovered } from "../lib/panePresentation.ts";
@@ -442,16 +442,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [liveStream, setLiveStream] = useState<LiveStreamOverlay | null>(null);
   const liveStreamRef = useRef<LiveStreamOverlay | null>(null);
   liveStreamRef.current = liveStream;
-  const activeVisibleRef = useRef(false);
-  activeVisibleRef.current = active && visible && !covered;
-  const revealTrackerRef = useRef<{ scope: string; paneKey: string; historyId: string | null; liveLoaded: boolean; seenParts: Set<string>; freshByRow: Map<string, Set<number>> }>({
-    scope: "",
-    paneKey: "",
-    historyId: null,
-    liveLoaded: false,
-    seenParts: new Set(),
-    freshByRow: new Map(),
-  });
+  const settledScopeRef = useRef<{ scope: string; initialLastKey: string | null } | null>(null);
   const [screenRead, setScreenRead] = useState(false);
   // Native Grok/Agy events can arrive while Herdr still reports ready/done. This is display
   // feedback only: sending, queuing and stopping retain the server's input authority.
@@ -652,7 +643,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         slots.current = { ...slots.current, rows: slots.current.rows.slice(0, count) };
       }
     }
-    let absorbedText: string | null = null;
     if (!fromCache && liveStreamRef.current !== null) {
       const liveNow = workStatusRef.current === "working" || workStatusRef.current === "waiting"
         || next.activity === "thinking" || next.activity === "working";
@@ -664,55 +654,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (reconciled.overlay !== liveStreamRef.current) {
         liveStreamRef.current = reconciled.overlay;
         setLiveStream(reconciled.overlay);
-      }
-      absorbedText = reconciled.absorbedText;
-    }
-    if (next.source === "conversation") {
-      const scopeKey = JSON.stringify(slots.current.scope);
-      const paneKey = `${machineId}:${paneId}`;
-      const nextHistory = history.current ?? null;
-      let tracker = revealTrackerRef.current;
-      if (tracker.scope !== scopeKey) {
-        // Carry liveLoaded across the first transcript creation of an already-open empty pane so its very first reply still reveals smoothly.
-        const firstTranscriptBorn = !fromCache && tracker.liveLoaded && tracker.paneKey === paneKey && tracker.historyId === null && nextHistory !== null;
-        tracker = { scope: scopeKey, paneKey, historyId: nextHistory, liveLoaded: firstTranscriptBorn, seenParts: new Set(), freshByRow: new Map() };
-        revealTrackerRef.current = tracker;
-      }
-      const rowList = slots.current.rows;
-      const baseIndex = olderCount.current;
-      if (fromCache || !tracker.liveLoaded) {
-        for (let i = 0; i < next.turns.length; i += 1) {
-          const turn = next.turns[i]!;
-          if (turn.role !== "assistant") continue;
-          const rowKey = rowList[baseIndex + i]?.key;
-          if (rowKey === undefined) continue;
-          for (let p = 0; p < turn.parts.length; p += 1) {
-            if (turn.parts[p]?.kind === "text") tracker.seenParts.add(`${rowKey}:${p}`);
-          }
-        }
-        if (!fromCache) tracker.liveLoaded = true;
-      } else {
-        const allowReveal = activeVisibleRef.current && !selecting.current;
-        const tailStart = Math.max(0, next.turns.length - 2);
-        for (let i = 0; i < next.turns.length; i += 1) {
-          const turn = next.turns[i]!;
-          if (turn.role !== "assistant") continue;
-          const rowKey = rowList[baseIndex + i]?.key;
-          if (rowKey === undefined) continue;
-          const isTail = i >= tailStart;
-          for (let p = 0; p < turn.parts.length; p += 1) {
-            const part = turn.parts[p];
-            if (part?.kind !== "text") continue;
-            const partKey = `${rowKey}:${p}`;
-            if (tracker.seenParts.has(partKey)) continue;
-            tracker.seenParts.add(partKey);
-            if (isTail && allowReveal && part.failed !== true && !matchesAbsorbedStreamText(part.text, absorbedText)) {
-              const nextSet = new Set(tracker.freshByRow.get(rowKey));
-              nextSet.add(p);
-              tracker.freshByRow.set(rowKey, nextSet);
-            }
-          }
-        }
       }
     }
     const compared = sameChatState(renderedState.current, next);
@@ -881,9 +822,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           restoring.current = null; pagingAway.current = false; stickToBottom.current = true; setAway(false);
         }
         if (conversation === lastAnswer.current) {
-          if (conversation.source !== "scrollback" && revealTrackerRef.current.scope === JSON.stringify(slots.current.scope)) {
-            revealTrackerRef.current.liveLoaded = true;
-          }
           if (canAnnounceRef.current && conversation.source !== "scrollback") setReplyRead(true);
           setStale(false); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(proved ? readKey : undefined);
           return;
@@ -1778,15 +1716,21 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [peek, outcomes, turns, agent, onCommandScreenClosed]);
   const openTerminal = useMemo(() => onOpenTerminal ? () => onOpenTerminal("") : undefined, [onOpenTerminal]);
   const outcomeActions = useMemo((): OutcomeActions => ({ answer: promptUp ? focusPrompt : null, terminal: onOpenTerminal ?? null, commands }), [promptUp, focusPrompt, onOpenTerminal, commands]);
+  useEffect(() => {
+    if (loaded && ChatTimeline !== null && state.source === "conversation" && settledScopeRef.current?.scope !== timelineScope) {
+      settledScopeRef.current = { scope: timelineScope, initialLastKey: timelineRows.at(-1)?.key ?? null };
+    }
+  }, [loaded, ChatTimeline, state.source, timelineScope, timelineRows]);
   const renderTurn = useCallback((row: ChatRow) => {
     if (row.turn === null) return <OutcomeRow outcome={row.outcome} actions={outcomeActions} skills={skillMatcher} />;
     const { turn } = row;
     const isLast = row.index === displayedTurns.length - 1;
     const live = isLiveWorkTurn(turn, isLast, workStatus, finishedBeforeSend) || (isLast && liveStreamActive);
-    const revealParts = revealTrackerRef.current.scope === timelineScope ? (revealTrackerRef.current.freshByRow.get(row.key) ?? null) : null;
+    const settled = settledScopeRef.current;
+    const fresh = isLast && !live && settled !== null && settled.scope === timelineScope && row.key !== settled.initialLastKey;
     return <RenderBoundary resetKey={turnRevision(turn, true)} fallback={() => <p className="chat-inline-state chat-inline-error" data-pane-content-error>{t("This message can't be shown here. The terminal has it.")}</p>}>
       <Turn paneId={paneId} agent={agent} turn={turn} rowKey={row.key} live={live} waiting={isWaitingWorkTurn(live, agentStatus)} showThinking={settings.showThinking}
-        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} revealParts={revealParts} />
+        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} fresh={fresh} />
     </RenderBoundary>;
   }, [displayedTurns.length, liveStreamActive, timelineScope, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
   const shownTitle = title?.trim() ?? "";

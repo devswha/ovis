@@ -22,9 +22,8 @@
   dots, hidden redundant `done` badges on completed rows, and left-railed expandable output).
 - Streaming chat replies now push coalesced real-time `conversation-delta` WebSocket frames from
   ACP sessions, Codex app-server threads, and OpenCode SSE streams into a zero-flicker live preview
-  overlay, smoothly reveal newly arrived one-shot transcript answers (e.g. terminal Claude Code) on
-  word boundaries while strictly skipping initial load, pane switches, and history paging, split
-  settled Markdown blocks with subtle fade-in arrival (respecting reduced motion for CSS fades), and
+  overlay, split settled Markdown blocks with subtle fade-in arrival, apply a zero-latency 180ms
+  opacity fade-in to newly arrived one-shot JSONL answers (without artificial typing delay), and
   refresh live turns every 250ms.
 - Improved UI rendering and typing responsiveness by removing ancestor `:has()` layout thrash above
   the chat timeline, adding height-bucketed list types, pausing off-screen CSS animations, batching
