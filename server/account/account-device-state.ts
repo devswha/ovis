@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { AccountSnapshotError, parseAccountDevicesFile, type AccountJoinedRow, type AccountSnapshot, type AdmissionOrigin, type SnapshotDevice } from "../../shared/account-snapshot.ts";
 import type { RemovalEvidence } from "./removal-evidence.ts";
 import type { RowDrop } from "./row-drop-evidence.ts";
@@ -107,7 +107,14 @@ export function parseAccountDevicesForIdentity(value: unknown, serverId: string)
 
 export function loadAccountDevices(path: string, serverId: string): { file: DevicesFile; error: string | null; foreign?: true; legacy?: true } {
   let value: unknown;
-  try { value = JSON.parse(readFileSync(path, "utf8")); } catch (error) {
+  try {
+    if (!lstatSync(path).isFile()) throw new Error("Not a regular cache file");
+    const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      if (!fstatSync(fd).isFile()) throw new Error("Not a regular cache file");
+      value = JSON.parse(readFileSync(fd, "utf8"));
+    } finally { closeSync(fd); }
+  } catch (error) {
     if (!(error instanceof Error)) throw error;
     if ("code" in error && error.code === "ENOENT") return { file: CLEARED, error: null };
     return { file: CLEARED, error: `Cannot read ${path}: account-joined devices are refused until it is restored or fixed.` };

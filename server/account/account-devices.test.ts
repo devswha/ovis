@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, symlinkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../devices.ts";
@@ -208,6 +208,17 @@ describe("S2-25 account-joined rows in their own file (T34, T35, T44, T49)", () 
     const devices = new DeviceStore(dir);
     expect(devices.list(null, true)).toEqual([]);
     expect(devices.hasKey(keyOf("k-1"))).toBe(false);
+  });
+
+  test.if(process.platform !== "win32")("a link to a valid cache is refused rather than loaded or replaced", () => {
+    const dir = stateDir(), other = stateDir();
+    new AccountDeviceStore(other, SERVER, ports(other).ports).commitList(list(["linked"]));
+    symlinkSync(join(other, ACCOUNT_DEVICES_FILE), join(dir, ACCOUNT_DEVICES_FILE));
+    const store = new AccountDeviceStore(dir, SERVER, ports(dir).ports);
+    expect(store.blocked()).not.toBeNull();
+    expect(store.rows()).toEqual([]);
+    expect(() => store.commitList(list([]))).toThrow();
+    expect(fileKeys(other)).toEqual(["linked"]);
   });
 
   test("T34: a file for another relay identity or one that will not parse admits and serves nobody", () => {
