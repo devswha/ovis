@@ -11,7 +11,7 @@ import { parseIntroducedPcs } from "./introductions.ts";
 import { ACCOUNT_HELD_MAX } from "./holds.ts";
 import { AccountAddError } from "../machines.ts";
 import { notePressAsk, pressOnce, waitingForAdd } from "./one-press.ts";
-import { applyAccountRecords, applyLink, type LinkRefusal } from "./records.ts";
+import { applyAccountRecords, applyLink, type LinkRefusal, type RecordOutcome } from "./records.ts";
 
 const LINK_STATUS: Record<LinkRefusal, number> = {
   record_invalid: 400, signature_invalid: 400, account_mismatch: 409, signer_not_member: 403,
@@ -215,7 +215,10 @@ export async function handleAccountRequest(request: Request, pathname: string, c
       // The shell lists a newly linked PC before this request. Its initial snapshot can now commit.
       if (!devices.isAccountApproverSession(peer.device.id, peer.key) && !context.services.accountRows?.account?.()) await mailbox.readSnapshot();
       if (!devices.isAccountApproverSession(peer.device.id, peer.key)) return fail("account_required", "Link this device to the account on this PC first", 403);
-      const results = await applyAccountRecords(devices, records, serverId, Date.now(), mailbox.gates(), record => mailbox.wait(record));
+      const results: RecordOutcome[] = [];
+      for (let offset = 0; offset < records.length; offset += ACCOUNT_RECORDS_MAX) {
+        results.push(...await applyAccountRecords(devices, records.slice(offset, offset + ACCOUNT_RECORDS_MAX), serverId, Date.now(), mailbox.gates(), record => mailbox.wait(record)));
+      }
       return reply({ results });
     }
     default: return fail("not_found", "Unknown account action", 404);

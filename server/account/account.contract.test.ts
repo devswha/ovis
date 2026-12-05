@@ -257,11 +257,12 @@ test("only a member of this account can enroll; signed removes apply but no add 
   const outsider = await signedIn(f, await relayDevice(f));
   const [laptop, tablet, lost] = [await accountKey(), await accountKey(), await accountKey()];
   await listedDevice(f, lost, "Lost phone");
-  const records = [await add(laptop, tablet.spki), await add(key, lost.spki), await add(key, laptop.spki), await remove(key, lost.spki)];
+  const records = [await add(laptop, tablet.spki), await add(key, lost.spki), await add(key, laptop.spki),
+    ...Array.from({ length: 29 }, () => ({})), await remove(key, lost.spki)];
   expect((await post(outsider, "/api/account/enroll", { account: ACCOUNT, records })).body.error?.code).toBe("account_required");
   expect((await post(link, "/api/account/enroll", { account: "acct_2", records })).body.error?.code).toBe("account_required");
   const results = (await post(link, "/api/account/enroll", { account: ACCOUNT, records })).body.results;
-  expect(results?.map(({ outcome, code }) => code ?? outcome)).toEqual(["record_invalid", "record_invalid", "record_invalid", "applied"]);
+  expect(results?.map(({ outcome, code }) => code ?? outcome)).toEqual([...Array(32).fill("record_invalid"), "applied"]);
   const store = f.app.context.services.devices;
   expect([store.hasKey(laptop.spki), store.hasKey(tablet.spki), store.hasKey(lost.spki)]).toEqual([false, false, false]);
 });
