@@ -1,6 +1,24 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `869f4a97cd668f42a6f8aa1df9d1c8661ebb1709`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `d3924b3107b32e94e8ef5b47f834d1bd9302d50c`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to d3924b310
+
+| Conflicts | Resolution |
+| --- | --- |
+| `docs/native-app.md` | Use the short overview from `fd4fca8f2` and keep Android's independent windows, PC selection and foreground microphone details. |
+| `server/account/pc-binding.ts` | Keep the file descriptor pinned during stale-lock recovery while taking upstream's simplified account binding code. |
+| `server/core/status.ts` | Use upstream's shared broadcast helper alongside the fork's inbox widget status hooks. |
+| `server/dispatch.ts`, `server/index.ts` | Use upstream's account admission. Keep local-only Omarchy themes and fork service registration. |
+| `server/static.ts` | Keep same-tailnet screen framing inside upstream's bounded CSP cache. |
+| `src/App.tsx` | Keep office connection errors, friend avatars and the unfiltered assistant roster alongside upstream's lazy screens. Remove retired device approvals. |
+| `src/components/Markdown.tsx` | Keep streamed word fade and PR link routing; read link choices from upstream's stable settings ref. |
+| `src/components/SettingsDialog.tsx` | Register the fork page in the shared `src/lib/settingsPages.ts` list and keep the fork page's search, deep links and assistant settings. |
+| `src/lib/settings.ts` | Keep Follow Omarchy in the context alongside upstream's settings ref, cached custom theme key and grapheme-safe quick replies. |
+| `server/dispatch.test.ts`, `server/machine-herdr-switch-retry.test.ts`, `src/components/ChatTimeline.test.tsx`, `src/components/MachineSidebar.loading.test.tsx`, `src/components/ShellPcs.test.tsx` | Follow `d3924b310` in dropping these suites; fork changes were fixture or import updates only. |
+| `server/hc-machines.test.ts`, `server/project-favicon.test.ts`, `src/lib/filePanelWidth.test.ts`, `src/pwa-notification.test.ts` | Follow upstream's pruning and keep fork assertions in `server/fork-hc-machines.test.ts`, `server/fork-project-favicon.test.ts`, `src/lib/fork-filePanelWidth.test.ts`, and `src/fork-pwa-notification.test.ts`. |
+
+No fork feature was replaced. `3bbb02696`, `e1c621e9d` and `385cb3fa3` replace the old upstream account controls and admission flow, not the fork's separate integrations. Bun regenerated the root lockfile from upstream's copy with the fork's Notes dependencies.
 
 ## Upstream sync to 869f4a97c
 
@@ -288,7 +306,7 @@ Hooks added/changed by this task (upstream files only):
   row-class suffix. Fork diff **+2/-1 → +8/-6** (first review **+7/-5**).
 - `src/App.tsx`: one import plus one `ForkInboxBack` mount in the existing inbox-only branch. The sidebar's foot is upstream's own, extracted from `MachineSidebar.tsx` into `src/components/SidebarFooter.tsx` (a move, a candidate upstream PR; its row sizes move from `.sidebar-shell` to a shared rule in `Sidebar.css`). The Footer navigation that reused it in the inbox's column was removed: a stored Footer, or the older Inbox footer switch on, reads as Rail (`withNavigation` in `src/fork/settings/settings.ts`).
   Fork diff **+43/-62 → +45/-63**.
-- Settings → Fork (`src/fork/settings/SettingsRows.tsx` `ForkPage`, `src/fork/settings/page.ts`): every fork switch on one page, grouped Places, Chat, Agents and Look, before About. Upstream hooks: `FORK_PAGE` in `PAGES`, `case "fork"` in `pageNote` and the page switch, the label in `SettingsDialog.tsx`, and the page id plus palette entry in `src/lib/paletteSettings.ts`. Follow Omarchy stays in Appearance.
+- Settings → Fork (`src/fork/settings/SettingsRows.tsx` `ForkPage`, `src/fork/settings/page.ts`): every fork switch on one page, grouped Places, Chat, Agents and Look, before About. Upstream hooks: `FORK_PAGE` in `SETTINGS_PAGES` in `src/lib/settingsPages.ts`, `case "fork"` in `pageNote` and the page switch, the label in `SettingsDialog.tsx`, and the page id plus palette entry in `src/lib/paletteSettings.ts`. Follow Omarchy stays in Appearance.
 - Navigation (Settings → Fork → Places): Default (upstream: rail in the inbox with Pull requests and Notes under its inbox button, the sidebar's inbox row replaced by an inbox icon alone at the end of the gear's row) or Rail (also what a stored Footer and the old Inbox footer switch became). Rail (`src/fork/inbox/Rail.tsx`, `Rail.css`): `ForkWorkspaceRail` draws upstream's `InboxRail` before the workspaces sidebar too (one line in `App.tsx`, which builds the rail once as `inboxRail` for both columns), `ForkRailPlaces` wraps the rail's inbox button (`InboxRail.tsx`) to add Pull requests and Notes, and `ForkInboxBack rail` puts a Workspaces place where the Ovis mark was. A phone has no rail, its inbox, Pull requests and Notes being full-screen pages: there `useNavigation` draws Rail as Default (upstream's Inbox entry in the drawer's foot, the round Notes and Pull requests buttons in the inbox's top row). Only under Rail, the current place has a heavier glyph but no idle or hover fill; Default keeps upstream’s selection fill, and both show a press. `scripts/fork-rail-demo-regression.ts` checks the Rail treatment, the landscape inset and the phone fallback.
 - Mute sub-agents (Settings → Fork, on by default): `shared/fork/alerts.ts` `helperAlertsMuted` mutes a
   pane with a `parent_pane_id` on every channel. Hooks: `server/core/status.ts` (the push `muted` option),
