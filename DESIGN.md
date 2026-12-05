@@ -3132,7 +3132,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   are unchanged. A native coding-agent app can open a link in Apple's in-app Safari view
   (`SFSafariViewController`); a Home Screen web app has no such view, so it hands the link to Safari
   instead.
-  Markdown files use the same renderer in the file viewer. **Open in a new tab** opens an
+  Markdown files use the same renderer in the file viewer. Copying a selection with rendered
+  math uses the chat's TeX extraction and Markdown delimiters. **Open in a new tab** opens an
   app link to the resolved absolute file on its own PC, independent of the originating pane.
   **Open raw file** (Code glyph) opens the original bytes; Download still saves those bytes.
   The reader page and dialog share **Show source** (Braces glyph, pressed while the source shows, so it
