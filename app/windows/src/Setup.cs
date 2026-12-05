@@ -128,8 +128,10 @@ namespace Ovis
                     var kind = source == null ? null : Text(source, "kind");
                     var owner = source == null ? null : Text(source, "owner");
                     var repo = source == null ? null : Text(source, "repo");
-                    // herdr 0.9.x names a GitHub install's owner and repo; one that does not is taken as ours
+                    // herdr 0.9.x names a GitHub install's owner and repo; one that does not is taken as ours. An install
+                    // made before the repository moved to ovis-sh still names devswha.
                     var fork = kind == "github" && owner != null && repo != null &&
+                               !(string.Equals(owner, "ovis-sh", StringComparison.OrdinalIgnoreCase) && string.Equals(repo, "ovis", StringComparison.OrdinalIgnoreCase)) &&
                                !(string.Equals(owner, "devswha", StringComparison.OrdinalIgnoreCase) && (string.Equals(repo, "ovis", StringComparison.OrdinalIgnoreCase) || string.Equals(repo, "herdr-web-ui", StringComparison.OrdinalIgnoreCase)));
                     return new Plugin
                     {
