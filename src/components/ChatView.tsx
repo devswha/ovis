@@ -1,7 +1,7 @@
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ChevronRight, SquareTerminal } from "lucide-react";
+import { ArrowDown, ChevronRight, Layers, SquareTerminal } from "lucide-react";
 
 import "./ChatView.css";
 // the timeline's styles stay in the entry: its chunk loads apart (chatTimelineLoader.ts), but
@@ -1770,14 +1770,18 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}</p>
           : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}
       {showBackgroundWait && (onOpenBackgroundTasks !== undefined && backgroundTasks > 0 ? (
-        <button type="button" className={`${activityClass} chat-activity-line is-interactive`} aria-hidden={activityReserved || undefined} onPointerDown={(event) => event.stopPropagation()} onClick={onOpenBackgroundTasks}>
-          <span className="chat-activity-dot" aria-hidden="true" />
-          <span className="chat-activity-text">{t("Waiting for background tasks…")}</span>
-          <span className="chat-activity-meta">· {t("{n} running", { n: backgroundTasks })}</span>
-          <ChevronRight className="chat-activity-caret" aria-hidden="true" />
+        <button type="button" className={`${activityClass} chat-background-status is-interactive`} aria-hidden={activityReserved || undefined} onPointerDown={(event) => event.stopPropagation()} onClick={onOpenBackgroundTasks}>
+          <Layers className="chat-background-icon" aria-hidden="true" />
+          <span className="chat-background-label">{t("{n} running in background", { n: backgroundTasks })}</span>
+          {" "}<span className="chat-background-ready">· {t("Ready for input")}</span>
+          <ChevronRight className="chat-background-caret" aria-hidden="true" />
         </button>
       ) : (
-        <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{t("Waiting for background tasks…")}</p>
+        <p className={`${activityClass} chat-background-status`} role="status" aria-hidden={activityReserved || undefined}>
+          <Layers className="chat-background-icon" aria-hidden="true" />
+          <span className="chat-background-label">{backgroundTasks > 0 ? t("{n} running in background", { n: backgroundTasks }) : t("Running in background")}</span>
+          {" "}<span className="chat-background-ready">· {t("Ready for input")}</span>
+        </p>
       ))}
       {loaded && empty && error === null && prompt === null && activity === "idle" && !showBackgroundWait && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
       {ended && <p className="chat-endcap">{t("terminal ended")}</p>}

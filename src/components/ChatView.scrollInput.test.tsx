@@ -195,7 +195,7 @@ test("the open terminal preview follows the end when only the background wait fo
   const node = box();
   // The simulated browser gives the footer one line of height only when it's rendered.
   Object.defineProperties(node, {
-    scrollHeight: { get: () => scroller.scrollHeight + (node.querySelector(".chat-activity-line") === null ? 0 : 24) },
+    scrollHeight: { get: () => scroller.scrollHeight + (node.querySelector(".chat-background-status") === null ? 0 : 24) },
     scrollTop: {
       get: () => scroller.top,
       set: (top: number) => { scroller.top = Math.max(0, Math.min(top, node.scrollHeight - node.clientHeight)); },
@@ -206,7 +206,9 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(gap()).toBe(0);
 
   await render(true);
-  expect(page.one(".chat-activity-line").textContent).toBe("Waiting for background tasks…");
+  const bgStatus = page.one(".chat-background-status");
+  expect(bgStatus.textContent).toBe("Running in background · Ready for input");
+  expect(bgStatus.querySelector(".chat-activity-dot")).toBeNull();
   expect(gap()).toBe(0);
 });
 

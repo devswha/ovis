@@ -5,7 +5,9 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { OpenFileContext } from "../lib/filePaths.ts";
+import type { GalleryImage } from "../lib/imageViewer.ts";
 import { Turn } from "./ChatTurn.tsx";
+import { ImageViewerContext } from "./ChatWork.tsx";
 
 const turnProps = (turn: ConversationTurn) => ({ paneId: "p1", turn, rowKey: "row", live: false, waiting: false, showThinking: false });
 
@@ -128,14 +130,28 @@ describe("Antigravity tool inputs and media thumbnails in ChatWork", () => {
       ],
     };
 
-    await renderWithOpen(turn, []);
-    const collapsedImg = page.container.querySelector<HTMLImageElement>("img");
+    const openedImages: [GalleryImage[], number][] = [];
+    await page.render(
+      <SettingsProvider>
+        <ImageViewerContext.Provider value={(images, index) => openedImages.push([images, index])}>
+          <Turn {...turnProps(turn)} />
+        </ImageViewerContext.Provider>
+      </SettingsProvider>,
+    );
+    const strip = page.container.querySelector(".work-images.is-strip");
+    expect(strip).not.toBeNull();
+    expect(strip?.closest(".work-block-line")).toBeNull();
+    const collapsedImg = strip?.querySelector<HTMLImageElement>("img");
     expect(collapsedImg).not.toBeNull();
     expect(collapsedImg?.getAttribute("src")).toContain(encodeURIComponent(ref));
+    await act(async () => { strip?.querySelector<HTMLButtonElement>(".work-image")?.click(); });
+    expect(openedImages).toHaveLength(1);
+    expect(openedImages[0]![1]).toBe(0);
 
     const groupToggle = page.container.querySelector<HTMLButtonElement>(".work-block-summary");
     expect(groupToggle).not.toBeNull();
     await act(async () => { groupToggle!.click(); });
+    expect(page.container.querySelector(".work-images.is-strip")).toBeNull();
 
     const rowToggle = page.container.querySelector<HTMLButtonElement>(".work-row-head");
     expect(rowToggle).not.toBeNull();

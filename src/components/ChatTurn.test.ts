@@ -53,7 +53,7 @@ describe("an agent turn's work blocks", () => {
     const memory: ChatRowMemory = { toggles: new Map([["tool:0", true]]), outputs: new Map(), runs: new Map(), dormant: new Map() };
     const legacy = "--- note.txt\nold note\n+++ note.txt\nnew note";
     for (const result of ["", "\ncompleted"]) {
-      const html = render([{ kind: "tool", name: "edit", input: "", output: legacy + result, summary: "", edits: [edit] }], { live: true }, "assistant", {}, memory);
+      const html = render([{ kind: "tool", name: "edit", input: "", output: legacy + result, summary: "", edits: [edit] }], { live: true }, "assistant", { foldWork: false }, memory);
       expect(html.match(/new note/g)).toHaveLength(1);
       expect(html.includes("chat-tool-output")).toBe(result !== "");
       if (result) expect(html).toContain("completed");
@@ -77,19 +77,20 @@ describe("an agent turn's work blocks", () => {
     expect(expanded(settled)).toEqual([false, false]);
     const live = render(parts, { live: true });
     expect(titles(live)).toEqual(["Worked", "Working…"]);
-    expect(expanded(live)).toEqual([false, true]);
+    expect(expanded(live)).toEqual([false, false]);
+    expect(expanded(render(parts, { live: true }, "assistant", { foldWork: false }))).toEqual([false, true]);
     expect(titles(render(parts, { live: true, waiting: true }))).toEqual(["Worked", "Needs you"]);
   });
 
   it("names an MCP tool's row by its server and tool, keeping its id in the title (#3875)", () => {
     const id = "mcp__claude_ai_HomeAssistant__get_entity_state";
     const part: ConversationPart = { kind: "tool", name: id, summary: "light.kitchen", input: JSON.stringify({ entity_id: "light.kitchen" }), output: "on" };
-    const html = render([part], { live: true });
+    const html = render([part], { live: true }, "assistant", { foldWork: false });
     expect(html).toContain('<span class="work-row-name">HomeAssistant get_entity_state</span>');
     expect(html).toContain(`title="${id} · light.kitchen"`);
     expect(html).not.toContain(`>${id}<`);
     const memory: ChatRowMemory = { toggles: new Map([["tool:0", true]]), outputs: new Map(), runs: new Map(), dormant: new Map() };
-    expect(render([part], { live: true }, "assistant", {}, memory)).toContain(`<p class="work-row-tool">${id}</p>`);
+    expect(render([part], { live: true }, "assistant", { foldWork: false }, memory)).toContain(`<p class="work-row-tool">${id}</p>`);
   });
 
   it("keeps one block for tools followed by the answer", () => {
@@ -102,27 +103,30 @@ describe("an agent turn's work blocks", () => {
 describe("the folds Settings → Chat starts a turn with", () => {
   const commentary = (value: string): ConversationPart => ({ kind: "text", text: value, phase: "commentary" });
 
-  it("starts every work block folded with Collapse work on, the running one included, but one that needs you (#2228)", () => {
+  it("starts every work block folded with Collapse work on (and by default), including running and waiting blocks", () => {
     const parts = [tool("ls"), tool("cat a")];
     const running = render(parts, { live: true }, "assistant", { foldWork: true });
     expect(titles(running)).toEqual(["Working…"]);
     expect(expanded(running)).toEqual([false]);
     expect(running).toContain("2 commands");
-    expect(expanded(render(parts, { live: true, waiting: true }, "assistant", { foldWork: true }))).toEqual([true]);
+    expect(expanded(render(parts, { live: true, waiting: true }, "assistant", { foldWork: true }))).toEqual([false]);
     expect(expanded(render([...parts, commentary("Still looking.")], { live: false }, "assistant", { foldWork: true }))).toEqual([false]);
-    expect(expanded(render(parts, { live: true }))).toEqual([true]);
-    expect(expanded(render([...parts, commentary("Still looking.")], { live: false }))).toEqual([true]);
+    expect(expanded(render(parts, { live: true }))).toEqual([false]);
+    expect(expanded(render(parts, { live: true, waiting: true }))).toEqual([false]);
+    expect(expanded(render(parts, { live: true }, "assistant", { foldWork: false }))).toEqual([true]);
+    expect(expanded(render(parts, { live: true, waiting: true }, "assistant", { foldWork: false }))).toEqual([true]);
+    expect(expanded(render([...parts, commentary("Still looking.")], { live: false }, "assistant", { foldWork: false }))).toEqual([true]);
   });
 
   it("starts the agent's reasoning open with Expand thinking on, and folded otherwise (#2346)", () => {
     const parts = [reasoning, tool("ls")];
-    const open = render(parts, { live: true }, "assistant", { showThinking: true, expandThinking: true });
+    const open = render(parts, { live: true }, "assistant", { showThinking: true, expandThinking: true, foldWork: false });
     expect(thoughtsOpen(open)).toEqual([true]);
     expect(open).toContain("Weighing it.");
-    const folded = render(parts, { live: true }, "assistant", { showThinking: true });
+    const folded = render(parts, { live: true }, "assistant", { showThinking: true, foldWork: false });
     expect(thoughtsOpen(folded)).toEqual([false]);
     expect(folded).not.toContain("Weighing it.");
-    expect(thoughtsOpen(render(parts, { live: true }, "assistant", { expandThinking: true }))).toEqual([]);
+    expect(thoughtsOpen(render(parts, { live: true }, "assistant", { expandThinking: true, foldWork: false }))).toEqual([]);
   });
 });
 
@@ -183,7 +187,7 @@ describe("a run of todo updates, opened", () => {
     let html: string;
     try {
       html = renderToStaticMarkup(createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
-        paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts }, rowKey: "turn:1", live: true, waiting: false, showThinking: false,
+        paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts }, rowKey: "turn:1", live: true, waiting: false, showThinking: false, foldWork: false,
       }) }) }));
     } finally {
       if (languages) Object.defineProperty(navigator, "languages", languages);
@@ -211,7 +215,7 @@ describe("a run of todo updates, opened", () => {
     let html: string;
     try {
       html = renderToStaticMarkup(createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
-        paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [part] }, rowKey: "turn:1", live: true, waiting: false, showThinking: false,
+        paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [part] }, rowKey: "turn:1", live: true, waiting: false, showThinking: false, foldWork: false,
       }) }) }));
     } finally {
       if (languages) Object.defineProperty(navigator, "languages", languages);
@@ -228,10 +232,10 @@ describe("an agent turn's folded work, drawn again", () => {
   let page: Page;
   let resizeObserver: PropertyDescriptor | undefined;
 
-  const view = (parts: ConversationPart[], folds: Folds = {}) => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
+  const view = (parts: ConversationPart[], folds: Folds = { foldWork: false }) => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
     paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts }, rowKey: "turn:1", live: true, waiting: false, showThinking: false, ...folds,
   }) }) });
-  const draw = async (parts: ConversationPart[], folds: Folds = {}) => {
+  const draw = async (parts: ConversationPart[], folds: Folds = { foldWork: false }) => {
     await page.render(view(parts, folds));
   };
   const heads = () => [...page.container.querySelectorAll<HTMLButtonElement>('button[class="work-block-head"]')];
@@ -270,7 +274,7 @@ describe("an agent turn's folded work, drawn again", () => {
   });
 
   it("keeps reasoning as the reader opened or closed it for its message, whatever Expand thinking says", async () => {
-    const expand = { showThinking: true, expandThinking: true };
+    const expand = { showThinking: true, expandThinking: true, foldWork: false };
     await draw([reasoning, tool("ls")], expand);
     expect(thoughtOpened()).toEqual(["true"]);
     await act(async () => { thoughts()[0]!.click(); });
@@ -281,7 +285,7 @@ describe("an agent turn's folded work, drawn again", () => {
     expect(thoughtOpened()).toEqual(["false"]);
     await nextMessage([reasoning, tool("ls")], expand);
     expect(thoughtOpened()).toEqual(["true"]);
-    await draw([reasoning, tool("ls")], { showThinking: true });
+    await draw([reasoning, tool("ls")], { showThinking: true, foldWork: false });
     expect(thoughtOpened()).toEqual(["false"]);
   });
 
@@ -406,6 +410,15 @@ describe("a user message's images", () => {
     const html = render([text(imageMention(shot))], { live: false }, "user");
     expect(numbers(html)).toEqual(["[Image #1]"]);
     expect(html).not.toContain("chat-bubble");
+  });
+
+  it("sets data-count on the user image gallery for single and collage layouts", () => {
+    const attach = (n: number): ConversationPart[] =>
+      Array.from({ length: n }, (_, index) => ({ kind: "image" as const, ref: `r${index}`, media_type: "image/png" }));
+    expect(render(attach(1), { live: false }, "user")).toContain('class="chat-user-images" data-count="1"');
+    expect(render(attach(2), { live: false }, "user")).toContain('class="chat-user-images" data-count="2"');
+    expect(render(attach(3), { live: false }, "user")).toContain('class="chat-user-images" data-count="3"');
+    expect(render(attach(4), { live: false }, "user")).toContain('class="chat-user-images" data-count="many"');
   });
 
   describe("mounted", () => {

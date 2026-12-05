@@ -13,7 +13,7 @@ import { SHARED_SETTING_KEYS } from "../../shared/preferences.ts";
 import { TELEMETRY_SETTINGS_KEYS, TELEMETRY_THEME_SIDE_KEYS, telemetrySettings } from "../../shared/telemetry.ts";
 import { NOTICE_VERSION } from "../../shared/telemetry-notice.ts";
 import { SETTING_SCOPE, telemetrySettingsSnapshot, alertPrefs, CHAT_FONT_MAX, CHAT_FONT_MIN, CHAT_LANE_MAX_REM, CHAT_LANE_MIN, CHAT_WIDTHS, chatFontSize, chatLaneLength, chatLaneWidth, DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, quickReplyButtons, sanitizeSettings, terminalTheme, forgetPaneViews, DICTATION_LANGUAGES, VOICE_BUTTONS, VOICE_ENGINES, wantsVoiceInput } from "./settings.ts";
-import { applyToDocument, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
+import { applyToDocument, FOLD_WORK_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, pcLoadOn, saveBootRows, saveSettings, secretFieldOn, TERMINAL_SECRET_FIELD_STORAGE_KEY } from "./settings.ts";
 import { customRow, NO_CUSTOM_THEMES, readThemeFile, withTheme } from "./customThemes.ts";
 import { CUSTOM_ROWS_STORAGE_KEY, CUSTOM_THEMES_STORAGE_KEY } from "./themeBoot.ts";
 import { sanitizeSettings as oldSanitizeSettings, saveSettings as oldSaveSettings } from "./settings.legacy-fixture.ts";
@@ -492,7 +492,7 @@ describe("saved theme migration", () => {
   });
 
   it("keeps Expand thinking, Collapse work and Files beside the pane in keys of their own, out of an old tab's whole-record save", () => {
-    for (const [key, stored, initial] of [["expandThinking", "ovis:expand-thinking", false], ["foldWork", "ovis:fold-work", true], ["filesPanel", "ovis:files-panel", false]] as const) {
+    for (const [key, stored, initial] of [["expandThinking", "ovis:expand-thinking", false], ["foldWork", FOLD_WORK_STORAGE_KEY, true], ["filesPanel", "ovis:files-panel", false]] as const) {
       expect(loadSettings()[key]).toBe(initial);
       saveSettings(sanitizeSettings({ [key]: !initial }));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty(key);
@@ -506,6 +506,14 @@ describe("saved theme migration", () => {
       records.set(stored, "not json");
       expect(loadSettings()[key]).toBe(initial);
     }
+    // Stale pre-migration ovis:fold-work="false" must not override the new folded default
+    records.delete(FOLD_WORK_STORAGE_KEY);
+    records.set("ovis:fold-work", "false");
+    expect(loadSettings().foldWork).toBe(true);
+    // An explicit toggle going forward is honored under the v2 key
+    saveSettings({ ...loadSettings(), foldWork: false });
+    expect(records.get(FOLD_WORK_STORAGE_KEY)).toBe("false");
+    expect(loadSettings().foldWork).toBe(false);
   });
 
   it("keeps Reuse tab for external links in its own key, out of an old tab's whole-record save", () => {

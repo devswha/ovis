@@ -98,7 +98,7 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
   } finally { act(() => { forgetWaitingSends(key); }); }
 });
 
-const backgroundLine = "Waiting for background tasks…";
+const backgroundLine = "Running in background · Ready for input";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
 async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", initial: Partial<ComponentProps<typeof ChatView>>) {
@@ -118,6 +118,9 @@ test("the Chat wait line appears and clears as a resting pane's background wait 
   expect(activityLine()).toBeNull();
   await render({ backgroundWait: true });
   expect(activityLine()).toBe(backgroundLine);
+  const pill = page.one(".chat-virtual-footer .chat-background-status");
+  expect(pill.classList.contains("chat-activity-line")).toBe(false);
+  expect(pill.querySelector(".chat-activity-dot")).toBeNull();
   await render({ backgroundWait: false });
   expect(activityLine()).toBeNull();
 });
@@ -152,9 +155,11 @@ test("interactive background wait row opens the tasks drawer on click without du
   expect(activityLine()).toBeNull();
 
   await render({ backgroundWait: true, backgroundTasks: 2, onOpenBackgroundTasks });
-  const waitBtn = page.one<HTMLButtonElement>(".chat-activity-line.is-interactive");
-  expect(waitBtn.textContent).toContain("Waiting for background tasks…");
-  expect(waitBtn.textContent).toContain("2 running");
+  const waitBtn = page.one<HTMLButtonElement>(".chat-background-status.is-interactive");
+  expect(waitBtn.classList.contains("chat-activity-line")).toBe(false);
+  expect(waitBtn.querySelector(".chat-activity-dot")).toBeNull();
+  expect(waitBtn.textContent).toContain("2 running in background");
+  expect(waitBtn.textContent).toContain("Ready for input");
   await act(async () => { waitBtn.click(); });
   expect(opened).toBe(1);
 });
