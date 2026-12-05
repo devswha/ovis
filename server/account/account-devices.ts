@@ -165,7 +165,7 @@ export class AccountDeviceStore implements AccountRowSource {
         two_step: entry.two_step ?? "unknown", ...(entry.provider === undefined ? {} : { provider: entry.provider }) });
     }
     const devices = [...retained, ...rows];
-    this.write({ account: list.account, version: list.version, snapshot: list.snapshot, devices, removed: this.removalsThrough(list) });
+    this.write({ account: list.account, version: list.version, snapshot: list.snapshot, devices, removed: this.removalsThrough(list) }, true);
     this.legacy = false;
     return { admitted: added.map(entry => entry.key), dropped };
   }
@@ -213,13 +213,13 @@ export class AccountDeviceStore implements AccountRowSource {
     if (this.error !== null) throw new Error(this.error);
   }
 
-  private write(next: DevicesFile): void {
+  private write(next: DevicesFile, complete = false): void {
     for (let entry = this.pendingDrops[0]; entry; entry = this.pendingDrops[0]) {
       this.ports.journal?.(entry);
       this.pendingDrops.shift();
     }
     // A pre-upgrade hold or expired row is not evidence of current eligibility. Keep its state until a whole read replaces it.
-    if (next.devices.some(row => row.state !== "live")) writePrivateState(this.path, { v: 1, server_id: this.serverId, ...next });
+    if ((this.legacy && !complete) || next.devices.some(row => row.state !== "live")) writePrivateState(this.path, { v: 1, server_id: this.serverId, ...next });
     else writePrivateState(this.path, { v: 2, server_id: this.serverId, ...next,
       devices: next.devices.map(({ state: _state, hold_until: _until, approval: _approval, ...row }) => row) });
     this.file = next;

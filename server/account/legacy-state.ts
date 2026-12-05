@@ -171,7 +171,7 @@ export function migrateAccountState(dir: string): string | null {
         if (file.devices.some(row => prior.has(row.key))) writePrivateState(join(dir, "account-devices.json"), { ...file, v: 1,
           devices: file.devices.filter(row => !prior.has(row.key)) });
       } else {
-        if (awaiting || devices.length !== file.devices.length) {
+        if (file.v === 1 || awaiting || devices.length !== file.devices.length) {
           // Do not turn a legacy held row into an offline credential. A complete read of the same service version may grant it.
           writePrivateState(join(dir, "account-devices.json"), { ...file, v: 1,
             devices: file.devices.filter(row => !endedRow(row.id) && !local.has(row.key) && !(file.account && removed.get(file.account)?.has(row.key))) });

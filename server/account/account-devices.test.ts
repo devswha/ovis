@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../devices.ts";
 import { privateStateFs } from "../private-state.ts";
+import { migrateAccountState } from "./legacy-state.ts";
 import { JOIN_HOLD_MS } from "./join-hold.ts";
 import { ACCOUNT_DEVICES_FILE, AccountDeviceStore, type AccountRowPorts, accountRowsFor } from "./account-devices.ts";
 import { keyOf, listOrigins, snapshotList as list, nameOf, SERVER } from "./account-devices.test-helpers.ts";
@@ -84,6 +85,19 @@ describe("S2-25 account-joined rows in their own file (T34, T35, T44, T49)", () 
     store.commitList({ ...list([], [], 2), removed: [{ key, no: 9 }] });
     const reopened = new AccountDeviceStore(dir, SERVER, p);
     expect([reopened.observedRemoval(key), reopened.observedRemoval(other)]).toEqual(["acct_1:12", "acct_1:3"]);
+  });
+
+  test("a complete same-version read fills an all-live legacy cache even after an interim write and restart", () => {
+    const dir = stateDir(), p = ports(dir).ports, file = join(dir, ACCOUNT_DEVICES_FILE);
+    const original = new AccountDeviceStore(dir, SERVER, p);
+    original.commitList(list(["present"]));
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), v: 1, devices: original.rows() }), { mode: 0o600 });
+    expect(migrateAccountState(dir)).toBeNull();
+    const migrated = new AccountDeviceStore(dir, SERVER, p);
+    migrated.seen(original.rows()[0]!.id);
+    const restarted = new AccountDeviceStore(dir, SERVER, p);
+    expect(restarted.commitList(list(["present", "eligible"])).admitted).toEqual([keyOf("eligible")]);
+    expect(JSON.parse(readFileSync(file, "utf8")).v).toBe(2);
   });
 
   test("failure to replace the cache cannot restore a removed credential on restart", () => {
