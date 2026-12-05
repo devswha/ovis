@@ -162,8 +162,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Not inserted: the terminal is disconnected.": "未挿入: ターミナルが切断されています。",
   "Not confirmed: the terminal did not confirm the text. Check it before inserting again.": "未確認: ターミナルがテキストの受信を確認しませんでした。もう一度挿入する前にターミナルを確認してください。",
   "Reading the clipboard…": "クリップボードを読み取っています…",
-  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未貼り付け: その間に入力行かターミナルが変わりました。もう一度貼り付けてください。",
-  "Nothing to paste: the clipboard is empty.": "貼り付けるものがありません: クリップボードが空です。",
   "No text on the clipboard. To paste an image, press and hold the input line, then choose Paste.": "クリップボードにテキストがありません。画像は入力行を長押しして「貼り付け」を選んでください。",
   "Wait for the paste on its way, then paste again.": "処理中の貼り付けが終わってから、もう一度貼り付けてください。",
   "Not pasted: the line has no room for the file's path. Shorten it, then paste again.": "未貼り付け: 入力行にファイルのパスが入る余地がありません。行を短くしてから、もう一度貼り付けてください。",

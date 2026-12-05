@@ -162,8 +162,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Not inserted: the terminal is disconnected.": "未插入：终端已断开连接。",
   "Not confirmed: the terminal did not confirm the text. Check it before inserting again.": "未确认：终端未确认收到文本。请先检查终端，再重新插入。",
   "Reading the clipboard…": "正在读取剪贴板…",
-  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未粘贴：期间输入行或终端已发生变化。请重新粘贴。",
-  "Nothing to paste: the clipboard is empty.": "没有可粘贴的内容：剪贴板为空。",
   "No text on the clipboard. To paste an image, press and hold the input line, then choose Paste.": "剪贴板中没有文本。要粘贴图片，请长按输入行，然后选择“粘贴”。",
   "Wait for the paste on its way, then paste again.": "请等正在进行的粘贴完成后，再重新粘贴。",
   "Not pasted: the line has no room for the file's path. Shorten it, then paste again.": "未粘贴：输入行已没有空间放下文件路径。请先缩短该行，再重新粘贴。",

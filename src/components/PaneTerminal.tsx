@@ -789,18 +789,22 @@ export function PaneTerminal({
   // the key bar's Paste: into the input line when it is open, else straight into the terminal
   const pasteIntoLine = useCallback(() => {
     if (!inputLineRef.current) {
-      // typing goes straight to the terminal: the clipboard is read in the tap and pasted into the grid
+      // typing goes straight to the terminal: the clipboard is read in the tap and pasted into the grid, only while
+      // the tap's target (pane, connection, input lease, the line still put away) holds when the clipboard answers
       const read = navigator.clipboard?.readText;
-      const pane = paneRef.current;
-      if (typeof read !== "function" || pane === null) { setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")); return; }
+      if (typeof read !== "function") { setInputError(t("Paste is not available here. Use the keyboard's own paste in the input line.")); return; }
+      const target = inputTarget(false);
+      if (target === null) { setInputError(t("Not pasted: the terminal is not ready.")); return; }
       void read.call(navigator.clipboard).then((text) => {
-        if (paneRef.current !== pane || secretActiveRef.current || text === "") return;
+        if (secretActiveRef.current) return;
+        if (text === "") { setInputError(t("Nothing to paste: the clipboard is empty.")); return; }
+        if (inputTarget(false) !== target) { setInputError(t("Not pasted: the line or the terminal changed meanwhile. Paste again.")); return; }
         if (!gridPasteRef.current(text)) setInputError(t("Not pasted: the terminal is not ready."));
       }, () => setInputError(t("The clipboard could not be read. Use the keyboard's own paste in the input line.")));
       return;
     }
     lineRef.current?.paste();
-  }, [t]);
+  }, [inputTarget, t]);
   // a quick reply from the key bar's Quick replies key: a line sent as the input line sends one
   const sendReply = useCallback((reply: string) => {
     commitComposing();

@@ -738,6 +738,8 @@ const BASE: Record<string, string> = {
   "Paste": "粘贴",
   "Not pasted: the terminal is not ready.": "未粘贴：终端尚未就绪。",
   "The clipboard could not be read. Use the keyboard's own paste in the input line.": "无法读取剪贴板。请在输入行中使用键盘自带的粘贴。",
+  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未粘贴：期间输入行或终端已发生变化。请重新粘贴。",
+  "Nothing to paste: the clipboard is empty.": "没有可粘贴的内容：剪贴板为空。",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
