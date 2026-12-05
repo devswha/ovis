@@ -47,12 +47,12 @@ https://github.com/user-attachments/assets/2f030569-1004-425e-835d-9e775ec6e4c8
 
 **With the desktop app, in four steps:**
 
-1. **Get the app** for [Mac](https://ovis.sh/Ovis-mac-arm64.dmg) ([Intel](https://ovis.sh/Ovis-mac-x64.dmg)), [Windows](https://ovis.sh/Ovis-win-x64.exe) or [Linux](https://ovis.sh/Ovis-linux-x64.deb) ([all builds](#the-desktop-app)). It needs nothing else.
+1. **Get the app** for [Mac](https://ovis.sh/Ovis-mac-arm64.dmg) ([Intel](https://ovis.sh/Ovis-mac-x64.dmg)), [Windows](https://ovis.sh/Ovis-win-x64.exe) or [Linux](https://ovis.sh/Ovis-linux-x64.deb) (Debian or Ubuntu, x64; [all builds](#the-desktop-app) has the others). It needs nothing else.
 2. **Open it and start an agent.** The app runs terminals of its own: **New workspace** starts Claude Code, Codex or another agent installed on this computer, in a folder you pick.
 3. **Add this PC to your account.** Open **Settings → PCs & devices → Add a connection → Ovis relay**, sign in with GitHub, Google or Apple, and choose **Add this PC to my account**.
 4. **Open it on your phone.** Get the [iPhone app](https://apps.apple.com/app/id6824664162) or the [Android app](https://play.google.com/store/apps/details?id=sh.ovis.app), or open [app.ovis.sh](https://app.ovis.sh) in any browser, sign in to the same account and open this PC.
 
-Stuck? [The desktop app](#the-desktop-app) has the details, [Through an account](#through-an-account) the sign-in, and [Support](https://ovis.sh/support/) the rest. A [daily check](../.github/workflows/first-run.yml) downloads the Linux app from step 1 and replays steps 1 and 2 in a fresh home folder, and checks that the pages steps 3 and 4 lead to answer.
+Stuck? [The desktop app](#the-desktop-app) has the details, [Through an account](#through-an-account) the sign-in, and [Support](https://ovis.sh/support/) the rest. A [daily check](../.github/workflows/first-run.yml) downloads the latest Linux AppImage, opens it in a fresh home folder with no herdr, starts a terminal and an agent in it, and checks that the pages steps 3 and 4 lead to answer.
 
 ### With herdr or the Herdr app
 
