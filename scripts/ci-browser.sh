@@ -54,7 +54,6 @@ run_script scripts/demo-build.ts "$HERDR_DEMO_BUILD"
 run_script scripts/ui-regression.ts
 run_script scripts/ui-terminal-regression.ts
 run_script scripts/ui-ime-regression.ts
-run_script scripts/terminal-ime-echo-gap-regression.ts
 run_script scripts/ui-access-regression.ts
 run_script scripts/ui-contexts-regression.ts
 run_script scripts/ui-contexts-layout-regression.ts
@@ -66,6 +65,7 @@ run_script scripts/herdr-restart-regression.ts
 run_script scripts/sticky-modifiers-regression.ts
 run_script scripts/terminal-early-keys-demo-regression.ts
 run_script scripts/terminal-arrows-clicks-regression.ts
+run_script scripts/terminal-ime-echo-gap-regression.ts
 run_script scripts/terminal-viewport-regression.ts
 run_script scripts/omo-question-wheel-regression.ts
 run_script scripts/mirror-scroll-demo-regression.ts
