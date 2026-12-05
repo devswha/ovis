@@ -94,7 +94,7 @@ function AppUpdateRow({ app }: { app: DesktopAppUpdate }) {
       case "checking": return t("Checking for updates…");
       case "latest": return state.update === null ? t("Up to date.") : t("Up to date. Ovis {version} goes to some installs first and reaches this one later.", { version: state.update });
       case "downloading": return state.percent === null ? t("Downloading Ovis {version}…", { version: update }) : t("Downloading Ovis {version}… {percent}%", { version: update, percent: state.percent });
-      case "ready": return app.installWhenIdle ? t("Will restart to update to Ovis {version} when work finishes.", { version: update }) : t("Ovis {version} is ready.", { version: update });
+      case "ready": return t("Ovis {version} is ready.", { version: update });
     }
   })();
   // one line: the updater's errors run to several (an HTTP answer's headers), the first says what went wrong
@@ -104,15 +104,8 @@ function AppUpdateRow({ app }: { app: DesktopAppUpdate }) {
     <span className="settings-fact">{t("Running {version}", { version: `v${state.version}` })}</span>
     {error !== null ? <span className="settings-hint update-app-error" role="alert" title={state.error ?? undefined}>{error}</span>
       : line !== null && <span className="settings-hint" role="status">{line}</span>}
-    {state.phase === "ready" ? (
-      app.installWhenIdle ? <>
-        <button type="button" className="btn" disabled={app.installing} onClick={app.cancelInstallWhenIdle}>{t("Cancel")}</button>
-        <button type="button" className="btn btn-primary" disabled={app.installing} onClick={app.install}>{t("Restart now")}</button>
-      </> : app.agentsBusy && app.scheduleInstallWhenIdle ? <>
-        <button type="button" className="btn btn-primary" disabled={app.installing} onClick={app.scheduleInstallWhenIdle}>{t("Install when work finishes")}</button>
-        <button type="button" className="btn" disabled={app.installing} onClick={app.install}>{t("Restart to Update")}</button>
-      </> : <button type="button" className="btn btn-primary" disabled={app.installing} onClick={app.install}>{t("Restart to Update")}</button>
-    ) : state.phase !== "off" && <button type="button" className="btn" disabled={busy} onClick={app.check}>{t("Check for updates")}</button>}
+    {state.phase === "ready" ? <button type="button" className="btn btn-primary" disabled={app.installing} onClick={app.install}>{t("Restart to Update")}</button>
+      : state.phase !== "off" && <button type="button" className="btn" disabled={busy} onClick={app.check}>{t("Check for updates")}</button>}
   </>;
 }
 
@@ -306,18 +299,10 @@ export function UpdateNotice({ updates, onOpen }: { updates: UpdatesModel; onOpe
 export function DesktopUpdateNotice({ update }: { update: DesktopUpdateLine | null }) {
   const t = useT();
   if (update === null) return null;
-  const text = update.installWhenIdle
-    ? t("Will restart to update to Ovis {version} when work finishes.", { version: update.version })
-    : t("Ovis {version} is ready.", { version: update.version });
+  const text = t("Ovis {version} is ready.", { version: update.version });
   return <div className="update-notice is-line" role="status">
     <span title={text}>{text}</span>
-    {update.installWhenIdle ? <>
-      <button type="button" className="btn btn-ghost" disabled={update.installing} onClick={update.cancelInstallWhenIdle}>{t("Cancel")}</button>
-      <button type="button" className="btn btn-primary" disabled={update.installing} onClick={update.install}>{t("Restart now")}</button>
-    </> : update.agentsBusy && update.scheduleInstallWhenIdle ? <>
-      <button type="button" className="btn btn-primary" disabled={update.installing} onClick={update.scheduleInstallWhenIdle}>{t("Install when work finishes")}</button>
-      <button type="button" className="btn btn-ghost" disabled={update.installing} onClick={update.install}>{t("Restart to Update")}</button>
-    </> : <button type="button" className="btn btn-primary" disabled={update.installing} onClick={update.install}>{t("Restart to Update")}</button>}
+    <button type="button" className="btn btn-primary" disabled={update.installing} onClick={update.install}>{t("Restart to Update")}</button>
     <button type="button" className="icon-button update-notice-dismiss" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={(event) => {
       const focused = event.currentTarget === document.activeElement;
       update.close();

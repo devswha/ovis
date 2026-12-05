@@ -172,7 +172,7 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
   expect(changes).toEqual([true, false, true]);
 });
 
-test("the open terminal preview follows the end when only the background wait footer appears", async () => {
+test("the open terminal preview stays pinned at the end when backgroundWait toggles without adding a footer row", async () => {
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("pane/conversation?")) return Response.json({ source: "scrollback", turns: [], unavailable: "unreadable" });
@@ -193,9 +193,8 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(page.one(".chat-terminal-fallback pre").textContent).toBe("Terminal output");
 
   const node = box();
-  // The simulated browser gives the footer one line of height only when it's rendered.
   Object.defineProperties(node, {
-    scrollHeight: { get: () => scroller.scrollHeight + (node.querySelector(".chat-background-status") === null ? 0 : 24) },
+    scrollHeight: { get: () => scroller.scrollHeight },
     scrollTop: {
       get: () => scroller.top,
       set: (top: number) => { scroller.top = Math.max(0, Math.min(top, node.scrollHeight - node.clientHeight)); },
@@ -206,9 +205,7 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(gap()).toBe(0);
 
   await render(true);
-  const bgStatus = page.one(".chat-background-status");
-  expect(bgStatus.textContent).toBe("Running in background · Ready for input");
-  expect(bgStatus.querySelector(".chat-activity-dot")).toBeNull();
+  expect(node.querySelector(".chat-activity")).toBeNull();
   expect(gap()).toBe(0);
 });
 

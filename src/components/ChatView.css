@@ -2273,85 +2273,6 @@ button.chat-turn-file-btn:focus-visible {
   animation-play-state: paused;
 }
 
-/* Passive, non-blocking background activity pill: no pulsing dot so the user clearly sees they can keep typing */
-.chat-background-status {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  width: fit-content;
-  max-width: 100%;
-  min-height: var(--chip-h);
-  margin: 0;
-  padding: var(--space-1) var(--space-3);
-  border: var(--hairline) solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-regular);
-  text-align: left;
-}
-
-.chat-background-status.is-interactive {
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .chat-background-status.is-interactive:hover {
-    border-color: var(--border-strong);
-    background: var(--bg-hover);
-    color: var(--text);
-  }
-}
-
-.chat-background-status.is-interactive:focus-visible {
-  outline: var(--ring);
-  outline-offset: var(--ring-offset);
-}
-
-.chat-background-icon {
-  flex: none;
-  width: var(--fs-sm);
-  height: var(--fs-sm);
-  color: var(--text-dim);
-}
-
-.chat-background-label {
-  min-width: 0;
-  color: var(--text-dim);
-  font-weight: var(--fw-medium);
-  font-variant-numeric: var(--font-numeric);
-}
-
-.chat-background-ready {
-  color: var(--text-dim);
-  opacity: 0.85;
-}
-
-.chat-background-caret {
-  flex: none;
-  width: var(--fs-sm);
-  height: var(--fs-sm);
-  color: var(--text-dim);
-  opacity: 0.6;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .chat-background-status.is-interactive:hover .chat-background-caret {
-    opacity: 0.9;
-  }
-}
-
-@media (pointer: coarse) {
-  .chat-background-status.is-interactive {
-    min-height: var(--touch-target);
-    touch-action: manipulation;
-  }
-}
-
 /* the Working head while herdr's status may still trail an answer: its place is kept, unseen */
 .chat-activity-reserved { visibility: hidden; }
 
@@ -2507,9 +2428,7 @@ button.chat-turn-file-btn:focus-visible {
   .work-block-head,
   .work-row-head,
   .work-row-caret,
-  .chat-turn-file-btn,
-  .chat-background-status,
-  .chat-background-caret { transition: none; }
+  .chat-turn-file-btn { transition: none; }
   .work-block.is-live .work-block-title::before,
   .work-row-spinner { animation: none; }
 }

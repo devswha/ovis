@@ -1,7 +1,7 @@
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ChevronRight, Layers, SquareTerminal } from "lucide-react";
+import { ArrowDown, SquareTerminal } from "lucide-react";
 
 import "./ChatView.css";
 // the timeline's styles stay in the entry: its chunk loads apart (chatTimelineLoader.ts), but
@@ -409,7 +409,7 @@ function TerminalFallback({ paneId, visible, explained = false }: { paneId: stri
   </details>;
 }
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundTasks = 0, onOpenBackgroundTasks, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -1120,15 +1120,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const turns = useMemo(() => older.length > 0 ? [...older, ...state.turns] : state.turns, [older, state.turns]);
   const blank = !ended && chatIsBlank({ loaded, failed: error !== null, transcript: state.source === "conversation", turns: turns.length, older: typeof olderCursor === "string", abandoned: abandoned?.count ?? 0, prompt: prompt !== null, agent });
   const showActivity = connected && loaded && !ended && !blocked && prompt === null && !(greeted && blank);
-  const showBackgroundWait = showActivity && settledBackgroundWait;
-  const fallbackWaitVisible = state.source !== "conversation" && showBackgroundWait;
   useLayoutEffect(() => {
     const node = scroller.current;
     if (node !== null && stickToBottom.current && !selecting.current) {
       if (state.source === "conversation") timeline.current?.scrollToEnd({ animated: false, layoutScroll: true });
       else layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     }
-  }, [state, prompt, agentStatus, connected, ended, fallbackWaitVisible]);
+  }, [state, prompt, agentStatus, connected, ended]);
 
   // A resized composer, a raised keyboard or a narrower window shrinks the view
   // without a scroll event; a reader at the end stays at the end, at once. So does a
@@ -1773,21 +1771,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         : answerOnlyLive
           ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}</p>
           : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}
-      {showBackgroundWait && (onOpenBackgroundTasks !== undefined && backgroundTasks > 0 ? (
-        <button type="button" className={`${activityClass} chat-background-status is-interactive`} aria-hidden={activityReserved || undefined} onPointerDown={(event) => event.stopPropagation()} onClick={onOpenBackgroundTasks}>
-          <Layers className="chat-background-icon" aria-hidden="true" />
-          <span className="chat-background-label">{t("{n} running in background", { n: backgroundTasks })}</span>
-          {" "}<span className="chat-background-ready">· {t("Ready for input")}</span>
-          <ChevronRight className="chat-background-caret" aria-hidden="true" />
-        </button>
-      ) : (
-        <p className={`${activityClass} chat-background-status`} role="status" aria-hidden={activityReserved || undefined}>
-          <Layers className="chat-background-icon" aria-hidden="true" />
-          <span className="chat-background-label">{backgroundTasks > 0 ? t("{n} running in background", { n: backgroundTasks }) : t("Running in background")}</span>
-          {" "}<span className="chat-background-ready">· {t("Ready for input")}</span>
-        </p>
-      ))}
-      {loaded && empty && error === null && prompt === null && activity === "idle" && !showBackgroundWait && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
+      {loaded && empty && error === null && prompt === null && activity === "idle" && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
       {ended && <p className="chat-endcap">{t("terminal ended")}</p>}
   </>;
   const jump = newMessages ? <button type="button" className="btn chat-new-messages chat-virtual-jump" onClick={() => scrollToBottom("reader")}>{t("New messages")} <ArrowDown aria-hidden="true" /></button>

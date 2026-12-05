@@ -74,7 +74,4 @@ export const UPDATES_KO: Record<string, string> = {
   "The update did not go through: {error}": "업데이트하지 못했습니다: {error}",
   "Update": "업데이트",
   "This phone's preview app. A check downloads a newer preview, and Restart to Update installs it.": "이 휴대폰의 미리보기 앱입니다. 확인하면 새 미리보기를 내려받고, '다시 시작해서 업데이트'로 설치합니다.",
-  "Install when work finishes": "작업 끝나면 설치",
-  "Restart now": "지금 다시 시작",
-  "Will restart to update to Ovis {version} when work finishes.": "작업이 끝나면 Ovis {version}으로 업데이트하기 위해 다시 시작합니다.",
 };

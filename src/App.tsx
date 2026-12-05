@@ -84,7 +84,7 @@ import type { AppActions, PaneView, PaneControls } from "./lib/actions.ts";
 import { removePushSubscription } from "./lib/push.ts";
 import { resetPushHealth, usePushHealth } from "./lib/pushHealth.ts";
 import { useUpdates } from "./lib/updates.ts";
-import { desktopUpdateBridge, reportAgentsBusy, useDesktopUpdate } from "./lib/desktopUpdate.ts";
+import { desktopUpdateBridge, useDesktopUpdate } from "./lib/desktopUpdate.ts";
 import { DesktopUpdateNotice, UpdateNotice } from "./components/UpdateControls.tsx";
 import { RestoreNotice } from "./components/RestoreNotice.tsx";
 import { LanExposureNotice } from "./components/LanExposureNotice.tsx";
@@ -141,7 +141,7 @@ import { LensToggle } from "./components/LensToggle.tsx";
 import { PcLoadStatus } from "./components/MachineStats.tsx";
 import logoDark from "./assets/brand/logo-dark.png";
 import logoLight from "./assets/brand/logo-light.png";
-import { hasActiveWorkAcross, nextWaitingTarget, pageTitle, sessionCountsAcross, setIconBadge, tabPosition, useDrawerDialog, useWaitingRosters } from "./lib/headerSessions.ts";
+import { nextWaitingTarget, pageTitle, sessionCountsAcross, setIconBadge, tabPosition, useDrawerDialog, useWaitingRosters } from "./lib/headerSessions.ts";
 import { selectionStill } from "./lib/selectionMark.ts";
 import { carryMovedPane, movedView } from "./lib/paneMove.ts";
 import { useScreenWakeLock } from "./lib/wakeLock.ts";
@@ -806,11 +806,6 @@ export function App() {
 
   const waitingRosters = useWaitingRosters(sidebarMachines, machines.find((machine) => machine.id === selectedMachineId), activity.status);
   const sessionTally = sessionCountsAcross(waitingRosters);
-  const agentsBusy = hasActiveWorkAcross(waitingRosters);
-  useEffect(() => {
-    reportAgentsBusy(agentsBusy);
-    return () => { reportAgentsBusy(false); };
-  }, [agentsBusy]);
   useEffect(() => {
     document.title = pageTitle(tabTitle, APP_TITLE, sessionTally.waiting);
   }, [tabTitle, sessionTally.waiting]);

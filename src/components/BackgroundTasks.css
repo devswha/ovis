@@ -123,6 +123,27 @@
   color: var(--text-dim);
 }
 
+/* Foreground session is idle & ready to type while background tasks run quietly: calm neutral chip, no pulsing dot */
+.bg-tasks-toggle[data-state="background"] {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.bg-tasks-toggle[data-state="background"] .bg-tasks-dot {
+  animation: none;
+  opacity: 0.65;
+}
+
+/* Foreground session is blocked waiting for user approval/input */
+.bg-tasks-toggle[data-state="blocked"] {
+  background: var(--status-blocked-tint);
+  color: var(--status-blocked);
+}
+
+.bg-tasks-toggle[data-state="blocked"] .bg-tasks-dot {
+  animation: none;
+}
+
 .bg-tasks-toggle[aria-expanded="true"] {
   color: var(--text-strong);
 }

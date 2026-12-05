@@ -74,7 +74,4 @@ export const UPDATES_JA: Record<string, string> = {
   "The update did not go through: {error}": "アップデートできませんでした: {error}",
   "Update": "更新",
   "This phone's preview app. A check downloads a newer preview, and Restart to Update installs it.": "このスマートフォンのプレビューアプリです。確認すると新しいプレビューをダウンロードし、「再起動してアップデート」でインストールします。",
-  "Install when work finishes": "作業終了後にインストール",
-  "Restart now": "今すぐ再起動",
-  "Will restart to update to Ovis {version} when work finishes.": "作業が終わると Ovis {version} へアップデートするため再起動します。",
 };

@@ -65,17 +65,6 @@ export function sessionCountsAcross<T extends PaneInfo>(rosters: readonly Machin
   return total;
 }
 
-/** Whether any pane across the visible PCs has active or waiting agent work. */
-export function hasActiveWorkAcross<T extends PaneInfo>(rosters: readonly MachineRoster<T>[]): boolean {
-  for (const roster of rosters) {
-    for (const pane of rosterPanes(roster.panes)) {
-      const status = knownStatus(roster.status(pane));
-      if (status === "working" || status === "blocked") return true;
-    }
-  }
-  return false;
-}
-
 function hiddenByTabZoom<T extends PaneInfo>(panes: readonly T[], layouts: Layouts, pane: T): boolean {
   const layout = layouts?.find((candidate) => candidate.tab_id === pane.tab_id);
   return !!layout?.zoomed && layout.focused_pane_id !== pane.pane_id && panes.some((other) => other.pane_id === layout.focused_pane_id);

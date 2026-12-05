@@ -5,8 +5,6 @@
   `.txt` file chip with a one-click **Paste as text** undo action.
 - Recently closed file, diff, and web panels can now be restored with `Cmd/Ctrl+Shift+T`, from the
   command palette (**Reopen closed panel**), or from the Files header.
-- Desktop app updates ready while agents are working now offer **Install when work finishes** to
-  restart automatically once all agents settle idle.
 - Composer image attachments can now be clicked to preview in the lightbox before sending, and
   multi-image lightbox views include a bottom thumbnail filmstrip and click-outside-to-close backdrop.
 
@@ -15,8 +13,9 @@
   (with a scroll cap when expanded manually), tool-returned images surface cleanly below folded work
   lines, and multi-image turns arrange into a compact collage grid.
 - Removed distracting horizontal divider rules inside the composer and under editorial `##` headings,
-  softened Markdown tables and rules, and replaced the pulsing background-wait bar with a calm
-  non-blocking **Ready for input** status indicator.
+  softened Markdown tables and rules, and moved background-task status cleanly into the composer
+  pill (color-coded by working, blocked, and quiet background states) instead of displaying a
+  blocking-looking bar above the input box.
 - Streaming chat replies now split settled Markdown paragraphs into cached blocks with subtle fade-in
   arrival, bounded progressive reveal for coarse block updates, and faster 250ms live refresh.
 - Improved UI rendering and typing responsiveness by removing ancestor `:has()` layout thrash above

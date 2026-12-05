@@ -74,7 +74,4 @@ export const UPDATES_ZH: Record<string, string> = {
   "The update did not go through: {error}": "更新未完成：{error}",
   "Update": "更新",
   "This phone's preview app. A check downloads a newer preview, and Restart to Update installs it.": "此手机上的预览版应用。检查会下载更新的预览版，“重启以更新”会安装它。",
-  "Install when work finishes": "工作完成后安装",
-  "Restart now": "立即重启",
-  "Will restart to update to Ovis {version} when work finishes.": "工作完成后将重启并更新至 Ovis {version}。",
 };

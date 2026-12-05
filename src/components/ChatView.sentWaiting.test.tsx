@@ -98,7 +98,6 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
   } finally { act(() => { forgetWaitingSends(key); }); }
 });
 
-const backgroundLine = "Running in background · Ready for input";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
 async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", initial: Partial<ComponentProps<typeof ChatView>>) {
@@ -112,16 +111,13 @@ async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", init
   return render;
 }
 
-test("the Chat wait line appears and clears as a resting pane's background wait changes", async () => {
+test("a resting pane waiting on background tasks shows no blocking activity line above the composer", async () => {
   answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
   const render = await mountBackgroundChat("claude-background-wait", "claude", {});
   expect(activityLine()).toBeNull();
-  await render({ backgroundWait: true });
-  expect(activityLine()).toBe(backgroundLine);
-  const pill = page.one(".chat-virtual-footer .chat-background-status");
-  expect(pill.classList.contains("chat-activity-line")).toBe(false);
-  expect(pill.querySelector(".chat-activity-dot")).toBeNull();
-  await render({ backgroundWait: false });
+  await render({ backgroundWait: true, backgroundTasks: 2 });
+  expect(activityLine()).toBeNull();
+  await render({ backgroundWait: false, backgroundTasks: 0 });
   expect(activityLine()).toBeNull();
 });
 
@@ -129,7 +125,7 @@ test("a settled Antigravity turn waiting in the background no longer looks like 
   // A background command with no final answer can leave only the user turn and `working` in the read.
   answer = { source: "agy-transcript", activity: "working", turns: [{ role: "user", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "Run the build" }] }] };
   const render = await mountBackgroundChat("agy-background-wait", "agy", { backgroundWait: true });
-  expect(activityLine()).toBe(backgroundLine);
+  expect(activityLine()).toBeNull();
 
   await render({ backgroundWait: true, agentStatus: "working" });
   expect(activityLine()).toBe("Working…");
@@ -145,21 +141,4 @@ test("a disconnected empty Chat keeps its empty message even if the last pane sn
   await render({ backgroundWait: true, connected: false });
   expect(activityLine()).toBeNull();
   expect(page.one(".chat-empty").textContent).toBe("No conversation yet — say something below");
-});
-
-test("interactive background wait row opens the tasks drawer on click without duplicating non-waiting tasks", async () => {
-  answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "Tests passed.", phase: "final_answer" }] }] };
-  let opened = 0;
-  const onOpenBackgroundTasks = () => { opened += 1; };
-  const render = await mountBackgroundChat("bg-tasks-open", "claude", { backgroundTasks: 2, onOpenBackgroundTasks });
-  expect(activityLine()).toBeNull();
-
-  await render({ backgroundWait: true, backgroundTasks: 2, onOpenBackgroundTasks });
-  const waitBtn = page.one<HTMLButtonElement>(".chat-background-status.is-interactive");
-  expect(waitBtn.classList.contains("chat-activity-line")).toBe(false);
-  expect(waitBtn.querySelector(".chat-activity-dot")).toBeNull();
-  expect(waitBtn.textContent).toContain("2 running in background");
-  expect(waitBtn.textContent).toContain("Ready for input");
-  await act(async () => { waitBtn.click(); });
-  expect(opened).toBe(1);
 });
