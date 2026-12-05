@@ -598,9 +598,11 @@ Signed Android APKs built from `main` are published on the [android-nightly](htt
 - **Obtainium.** To track updates in [Obtainium](https://obtainium.imranr.dev/) without depending on GitHub's recent-releases page limit, add the app with:
   - **App Source URL:** `https://github.com/ovis-sh/ovis/releases/expanded_assets/android-nightly`
   - **Override Source:** `HTML`
-  - **Custom APK Link Filter (RegEx):** `Ovis-android-nightly-\d{8}-[0-9a-f]{9}\.apk$`
-  - **Extract Version from Link (RegEx):** `Ovis-android-nightly-(\d{8}-[0-9a-f]{9})\.apk$` (Match Group: `$1`)
-- **Without Google Play Services.** Connecting over the Ovis relay, Tailscale, Wi-Fi and SSH works without Google Play Services; native app push alerts currently rely on FCM, so use the installed browser app (Web Push) if you need alerts on a device without Google Play Services.
+  - **Custom APK link filter by regular expression:** `Ovis-android-nightly-\d{8}-[0-9a-f]{9}\.apk$`
+  - **Version string extraction regular expression:** `Ovis-android-nightly-(\d{8}-[0-9a-f]{9})\.apk$`, with **Match group to use** set to `1`
+
+  The app reports the same version name in every Nightly, so Obtainium turns off its version detection after the first install and tracks the version taken from the APK's name.
+- **Without Google Play Services.** Connecting over the Ovis relay, Tailscale, Wi-Fi and SSH works without Google Play Services. Push alerts don't: the app's alerts go through Firebase Cloud Messaging, which needs Google Play Services.
 
 ### Through the Ovis relay
 
