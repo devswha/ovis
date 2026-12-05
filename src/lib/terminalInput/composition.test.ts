@@ -823,6 +823,9 @@ describe("a commit waiting for its echo", () => {
     editors.push(e);
     let cursor = start;
     e.host.cursor = () => cursor;
+    // the cells the program has drawn on the row typed into
+    const shown: string[] = [];
+    e.host.cellText = (x, y) => y === start.y ? shown[x] ?? "" : "";
     const { textarea } = e.term;
     const compose = (preedit: string) => {
       const prefix = textarea.value;
@@ -835,9 +838,18 @@ describe("a commit waiting for its echo", () => {
       dispatch(textarea, "compositionend", { data: syllable });
       jest.advanceTimersByTime(1);
     };
-    // the program's echo parsed (the cursor moved), then drawn
+    // the program's echo of what was sent, up to column x, parsed (the cursor moved), then drawn
     const parsed = (x: number) => { cursor = { x, y: start.y }; e.term.cursorMoved(); };
-    const drawn = (x: number) => { parsed(x); e.term.drawn(); };
+    const drawn = (x: number) => {
+      let column = start.x;
+      for (const character of e.sent.join("")) {
+        if (column >= x) break;
+        shown[column] = character;
+        column += /[\uac00-\ud7a3]/.test(character) ? 2 : 1;
+      }
+      parsed(x);
+      e.term.drawn();
+    };
     const held = () => e.echo.style.display === "none" ? "" : e.echo.textContent;
     return { e, compose, commit, parsed, drawn, held };
   }
@@ -914,15 +926,16 @@ describe("a commit waiting for its echo", () => {
     expect([e.sent, held()]).toEqual([["\uc548", " ", "a"], ""]);
   });
 
-  it("keeps it while a frame draws the cursor elsewhere, as herdr's redraw of a pane in parts does", () => {
-    const { e, compose, commit, held } = korean();
+  it("keeps it until a drawn frame shows it, wherever the cursor is, as herdr's redraw of a pane in parts leaves it", () => {
+    const { e, compose, commit, parsed, drawn, held } = korean();
     compose("\uc548");
     commit("\uc548");
-    for (const [x, y] of [[0, 7], [0, 2], [6, 2]] as const) {
-      e.host.cursor = () => ({ x, y });
-      e.term.drawn();
-      expect(held()).toBe(x === 6 ? "" : "\uc548");
-    }
+    // the cursor past the syllable, its row not drawn yet
+    parsed(6);
+    e.term.drawn();
+    expect(held()).toBe("\uc548");
+    drawn(6);
+    expect(held()).toBe("");
   });
 
   it("keeps it when the input viewport is set again, as the mount does after every drawn frame", () => {

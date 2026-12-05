@@ -36,6 +36,8 @@ export interface TerminalInputHost {
   pixelCell?(): { readonly width: number; readonly height: number };
   cursor(): { readonly x: number; readonly y: number } | null;
   cellWidth(x: number, y: number): number;
+  // The text the drawn screen shows in a cell ("" for a blank one).
+  cellText?(x: number, y: number): string;
   modes(): TerminalInputModes;
   font(): { readonly family: string; readonly size: number };
   // The alternate screen always has no scrollback. A normal screen can opt out too.

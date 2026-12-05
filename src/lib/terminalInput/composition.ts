@@ -734,9 +734,9 @@ export class CompositionHelper {
   }
 
   /**
-   * A frame was drawn: the held text the cursor has moved past on its row is on the screen now. A cursor anywhere
-   * else (another row, before the text, inside a character) leaves it: herdr's redraw of a pane can come in parts, the
-   * cursor parked elsewhere between them, and the row is drawn with the next part.
+   * A frame was drawn: the held characters the screen now shows in the cells they were typed in are let go, in order,
+   * and the rest stays held. The cursor tells nothing here: herdr's redraw of a pane can come in parts, the cursor
+   * already past the text or parked elsewhere before the part that draws its row.
    */
   public echoDrawn(): void {
     const echo = this._echo;
@@ -747,15 +747,15 @@ export class CompositionHelper {
       this._dropEcho();
       return;
     }
-    if (cursor.y !== echo.y || cursor.x <= echo.x) return;
     const rest = Array.from(echo.text);
     let x = echo.x;
-    while (rest.length > 0 && x + displayWidth(rest[0]!) <= cursor.x) x += displayWidth(rest.shift()!);
+    // a held space is shown by a blank cell as by its own
+    while (rest.length > 0 && (rest[0]!.trim() === '' || this.host.cellText?.(x, echo.y) === rest[0])) x += displayWidth(rest.shift()!);
     if (rest.length === 0) {
       this._dropEcho();
       return;
     }
-    if (x !== cursor.x) return;
+    if (x === echo.x) return;
     clearTimeout(echo.timer);
     this._echo = { text: rest.join(''), x, y: echo.y, width: echo.width - (x - echo.x), timer: setTimeout(() => this._dropEcho(), ECHO_HOLD_MS) };
     this._drawEcho();

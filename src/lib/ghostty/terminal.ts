@@ -320,6 +320,7 @@ export class GhosttyTerminal {
       pixelCell: () => this.pixelCell(),
       cursor: () => this.cursorInView(),
       cellWidth: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.width === 2 ? 2 : 1,
+      cellText: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.text ?? "",
       modes: () => this.inputModes(),
       font: () => ({ family: this.options.fontFamily, size: this.options.fontSize }),
       hasScrollback: () => !this.vt?.alternate() && this.options.scrollback > 0,
