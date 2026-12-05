@@ -345,7 +345,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   const backgroundFolded = filter.active ? backgroundFilterFold ?? false : backgroundCollapsed;
   const restingShown = filter.active ? restingFilterOpen ?? true : restingOpen;
   const readerKey = [filter.query, restingShown, selectedMachineId, selectedPaneId, ...pinned].join("\n");
-  const held = useRef<{ readerKey: string; order: readonly string[]; groups: ReadonlyMap<string, AgentGroup>; active: ReadonlySet<string> } | null>(null);
+  const held = useRef<{ readerKey: string; order: readonly string[]; groups: ReadonlyMap<string, AgentGroup>; states: ReadonlyMap<string, AgentGroup>; active: ReadonlySet<string> } | null>(null);
   // the pointer or a finger on the list holds every row where it stands; the keyboard's focus holds the flat list only,
   // as a focused row that moves to a folded state group hands its focus to that group's heading
   const holding = (pointerIn || touchHeld || (focusIn && groups === null && named === null)) && held.current?.readerKey === readerKey;
@@ -357,7 +357,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     // what stands above the resting line is held by family: a helper leaving or ending keeps its agent in place
     const drawn = named?.flatMap((group) => group.rows) ?? groups?.flatMap((group) => group.rows) ?? people;
     const drawnGroups = new Map(groups?.flatMap(({ group, rows: groupRows }) => groupRows.map((row) => [rowKey(row), group] as const)));
-    held.current = { readerKey, order: drawn.map(rowKey), groups: drawnGroups, active: new Set(agentFamilies(people).filter((family) => family.some(busy)).flat().map(rowKey)) };
+    held.current = { readerKey, order: drawn.map(rowKey), groups: drawnGroups, states: new Map(drawn.map((row) => [rowKey(row), agentGroup(rowStatus(row))])), active: new Set(agentFamilies(people).filter((family) => family.some(busy)).flat().map(rowKey)) };
   });
   const heldOrder = holding ? held.current?.order : undefined;
   // a held row's place in the order drawn when the hold began; a row that came during the hold takes the place of its
@@ -374,7 +374,23 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
       }
       return Number.MAX_SAFE_INTEGER;
     };
-    return new Map(parts.people.map((row) => [row, at(row)]));
+    const places = new Map(parts.people.map((row) => [row, at(row)]));
+    // a row that came above held ones (an agent back from Background over its waiting helper) stands just before the
+    // first of them, so its helpers stay nested under it
+    const under = (row: AgentRow, top: AgentRow): boolean => {
+      const passed = new Set<AgentRow>();
+      for (let up = row.entry.pane.parent_pane_id === undefined ? undefined : byKey.get(sidebarPinKey(row.machine.id, row.entry.pane.parent_pane_id)); up && !passed.has(up); up = up.entry.pane.parent_pane_id === undefined ? undefined : byKey.get(sidebarPinKey(up.machine.id, up.entry.pane.parent_pane_id))) {
+        if (up === top) return true;
+        passed.add(up);
+      }
+      return false;
+    };
+    for (const row of parts.people) {
+      if (places.get(row) !== Number.MAX_SAFE_INTEGER) continue;
+      const first = Math.min(...parts.people.filter((other) => under(other, row)).map((other) => places.get(other)!));
+      if (first < Number.MAX_SAFE_INTEGER) places.set(row, first - 0.5);
+    }
+    return places;
   }, [parts, heldOrder]);
   // the order drawn, which the tree lines below are read from too
   const shownPeople = useMemo(() => heldPlaces === null ? people : inPlaces(people, heldPlaces), [people, heldPlaces]);
@@ -651,6 +667,12 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     </li>;
   };
   const isSelected = (row: AgentRow) => row.machine.id === selectedMachineId && row.entry.pane.pane_id === selectedPaneId;
+  const shownThrough = (row: AgentRow): boolean => {
+    if (heldPlaces === null) return false;
+    const before = held.current?.states.get(rowKey(row));
+    const now = agentGroup(rowStatus(row));
+    return before !== undefined && before !== now && !stateFolds.includes(now);
+  };
   const peopleItems = shownNamed !== null
     ? shownNamed.length === 1 && shownNamed[0]!.name === null ? listItems(shownNamed[0]!.rows)
       : shownNamed.flatMap(({ name, rows: groupRows }) => {
@@ -667,8 +689,9 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
             <span className="agent-group-count">{groupRows.length}</span>
           </button>
         </li>,
-        // a held row whose new state's group is open shows through the fold it is held under, as the resting line's rows do
-        ...groupRows.flatMap((row) => listItems([row], groupFolded && !isSelected(row) && !(heldPlaces !== null && !stateFolds.includes(agentGroup(rowStatus(row)))), group)),
+        // a held row whose state changed during the hold, to a group that is open, shows through the fold it is held
+        // under, as the resting line's rows do
+        ...groupRows.flatMap((row) => listItems([row], groupFolded && !isSelected(row) && !shownThrough(row), group)),
       ];
     }) : underLine !== null ? [...listItems(underLine.active),
         ...!restingLine ? [] : [<li className="agent-background-label agent-resting-label" key="resting">

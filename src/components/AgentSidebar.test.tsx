@@ -936,6 +936,37 @@ describe("AgentSidebar fold memory", () => {
     expect(foldedRows()).toEqual(["w1E:p1", "w1F:p1"]);
   });
 
+  it("keeps a held family's rows hidden under its folded group when the pointer only comes in", async () => {
+    stored.set("ovis:agent-groups", "true");
+    stored.set("ovis:agent-state-folds", JSON.stringify(["working"]));
+    const family = roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === "w1F:p1" ? { ...pane, agent_status: "working" as const, parent_pane_id: "w1E:p1" } : pane) },
+    }));
+    await page.render(groupedList(inactive, family));
+    expect(foldedRows()).toEqual([paneId, "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, family));
+    expect(foldedRows()).toEqual([paneId, "w1E:p1", "w1F:p1"]);
+  });
+
+  it("draws an agent back from Background during a hold just above its held helper, so the helper stays nested under it", async () => {
+    stored.set("ovis:agent-groups", "true");
+    stored.set("ovis:agents-background-collapsed", "0");
+    const family = (parent: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) =>
+        pane.pane_id === paneId ? { ...pane, tokens: { role: "background" }, agent_status: parent }
+        : pane.pane_id === "w1E:p1" ? { ...pane, agent_status: "blocked" as const, parent_pane_id: paneId } : pane) },
+    }));
+    const nested = () => all('li[data-pane]').map((node) => `${node.getAttribute("data-pane")}${node.getAttribute("data-depth") ? `>${node.getAttribute("data-depth")}` : ""}`);
+    await page.render(groupedList(inactive, family("working")));
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, family("blocked")));
+    const drawn = nested();
+    expect(drawn.indexOf(paneId)).toBe(drawn.indexOf("w1E:p1>1") - 1);
+  });
+
   it("holds the rows of a named group in their order while the pointer is in the list, and orders them by state once it leaves", async () => {
     stored.set("ovis:agent-groups", "true");
     const panes = ["w1C:p1", "w1D:p1", "w1E:p1", "w1F:p1"];
