@@ -32,6 +32,8 @@ export interface TerminalInputHost {
   cols(): number;
   rows(): number;
   cell(): { readonly width: number; readonly height: number };
+  // The cell in the pixels its size reports give the program, where they are not CSS pixels (device pixels).
+  pixelCell?(): { readonly width: number; readonly height: number };
   cursor(): { readonly x: number; readonly y: number } | null;
   cellWidth(x: number, y: number): number;
   modes(): TerminalInputModes;

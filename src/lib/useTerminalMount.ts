@@ -1797,7 +1797,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       let userTyped = false;
       const userInputSubscription = term.onUserInput(() => { userTyped = true; });
       const userInput = { wasUserInput: (): boolean => { const was = userTyped; userTyped = false; return was; } };
-      const onData = term.onData((data) => {
+      const typeData = (data: string): void => {
         const automatic = !userInput.wasUserInput();
         if (!touchWheelDispatching && (barKeyRef.current !== null || stopKeyRef.current !== null || pasting)) cancelTouchRef.current();
         // the split half following the other half's grid of the same tab draws it only: the active
@@ -1899,6 +1899,14 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         sendTyped(current, typed);
+      };
+      const onData = term.onData(typeData);
+      // a click a program asked for without SGR (mode 1000 alone) is reported in X10 bytes: within 95 columns
+      // and rows they are ASCII and go as typing does; past that they are no text the pane's input could carry
+      const onBinary = term.onBinary((data) => {
+        if (!/^[\x00-\x7f]*$/.test(data)) return;
+        userTyped = true;
+        typeData(data);
       });
 
       // Browsers expose dropped files as bytes, not local paths. Save them beside
@@ -2861,6 +2869,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         for (const type of keepTextOn) textarea?.removeEventListener(type, keepText, true);
         host.removeEventListener("keydown", onCommandArrow);
         onData.dispose();
+        onBinary.dispose();
         userInputSubscription.dispose();
         host.removeEventListener("paste", onPaste, true);
         host.removeEventListener("keydown", onTyped, true);

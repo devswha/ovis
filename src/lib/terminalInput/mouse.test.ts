@@ -45,10 +45,20 @@ for (const [protocol, encoding, bytes] of cases) {
   });
 }
 
-function disposableFixture() {
-  const e = fixture({ cell: { width: 10, height: 16 } });
+function disposableFixture(pixelCell?: { width: number; height: number }) {
+  const e = fixture({ cell: { width: 10, height: 16 }, ...(pixelCell ? { pixelCell } : {}) });
   return { ...e, [Symbol.dispose]: () => e.term.dispose() };
 }
+
+test("pixel reports use the pixels the program was told a cell has, not CSS pixels", () => {
+  // a 3x screen: the size reports say 30x48 pixels for a cell drawn 10x16 CSS pixels
+  using e = disposableFixture({ width: 30, height: 48 });
+  e.modes.mouseProtocol = "vt200";
+  e.modes.mouseEncoding = "sgrPixels";
+  dispatch(e.host.element, "mousedown", { clientX: 22, clientY: 57, buttons: 1 });
+  dispatch(e.page, "mouseup", { clientX: 22, clientY: 57 });
+  expect(e.sent).toEqual(["\x1b[<0;66;171M", "\x1b[<0;66;171m"]);
+});
 
 test("no-scrollback wheel accumulates pixels without the trackpad discount or Ctrl multiplier", () => {
   using e = disposableFixture();
