@@ -9,16 +9,16 @@ export interface OwnStatusKind {
   readonly status: OwnStatus;
   /**
    * It runs another agent's program in the pane, and herdr names that program (OmO its claude or pi child, GJC its
-   * provider's): the rules the hub keeps for that other agent read nothing there. An agent herdr names as itself
-   * (Letta) wraps none.
+   * provider's): the hub asks `wraps` where a rule it keeps for that other agent must not read such a pane. An agent
+   * herdr names as itself (Letta) wraps none.
    */
   readonly wraps: boolean;
 }
 
 /**
  * The agents that tell their own status, as the hub asks them together: one entry here is what a new one costs the hub,
- * not a name at each place it asks. Their order is the order a snapshot is given to them, and the first wrapper found
- * in a pane is the one that names it.
+ * not a name at each place it asks. Their order is the order a snapshot is given to them (`apply`: where two found a
+ * pane, the later one names it there) and the order the wrappers are asked in (`wrapper`: the first that found it).
  */
 export function ownStatuses(kinds: readonly OwnStatusKind[]) {
   const wrappers = kinds.filter((kind) => kind.wraps);

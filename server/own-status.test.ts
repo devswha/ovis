@@ -30,17 +30,17 @@ describe("the agents that tell their own status, asked together", () => {
     expect(own.wrapper("b")?.status.backgroundOf("b")).toBe(3);
   });
 
-  it("says a pane's status is read from a record only once one of them reads it, found or not", () => {
+  it("says a pane's status is read from a record only once one of them reads it, not when it is only found", () => {
     const own = ownStatuses([reader("omo", true, ["found", "read"], ["read"]), reader("letta", false, ["letta"], ["letta"])]);
     expect(["found", "read", "letta", "none"].map((paneId) => own.tracks(paneId))).toEqual([false, true, true, false]);
   });
 
   it("gives a snapshot to each in their order, and tells each of a pane that ended and of the start", () => {
     const log: string[] = [];
-    const own = ownStatuses([reader("omo", true, ["a"], ["a"], log), reader("gjc", true, ["a", "b"], [], log), reader("letta", false, [], [], log)]);
-    // the later reader names the pane both found: what `letta.apply(gjc.apply(omo.apply(snapshot)))` gave
-    const applied = own.apply({ panes: [pane("a", "claude"), pane("b", "codex"), pane("c", "claude")] });
-    expect(applied.panes.map((entry) => [entry.agent, entry.agent_status])).toEqual([["gjc", "idle"], ["gjc", "working"], ["claude", "working"]]);
+    const own = ownStatuses([reader("omo", true, ["a"], ["a"], log), reader("gjc", true, ["a", "b", "d"], [], log), reader("letta", false, ["d"], [], log)]);
+    // the later reader names a pane two found: what `letta.apply(gjc.apply(omo.apply(snapshot)))` gave
+    const applied = own.apply({ panes: [pane("a", "claude"), pane("b", "codex"), pane("c", "claude"), pane("d", "letta")] });
+    expect(applied.panes.map((entry) => [entry.agent, entry.agent_status])).toEqual([["gjc", "idle"], ["gjc", "working"], ["claude", "working"], ["letta", "working"]]);
     own.start();
     own.ended("a");
     expect(log).toEqual(["omo start", "gjc start", "letta start", "omo ended a", "gjc ended a", "letta ended a"]);
