@@ -13,6 +13,7 @@ import { relayResourcePath } from "../shared/relay-mux.ts";
 import { fileUrl } from "../src/lib/api.ts";
 import { userMessageImages } from "../src/lib/chatImages.ts";
 import { readerHref } from "../src/lib/fileReader.ts";
+import { waitUntil } from "./browser-page.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { loadPagesSite, pagesResponse } from "./pages-static.ts";
 import { relayBrowserSocket, relayServerTree } from "./relay-browser-bridge.ts";
@@ -271,23 +272,27 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       assert.ok(dimensions > 0);
     }
     async function pdf(page: Page, p: typeof pcs[number], machine = "local", blob = false, name = "document.pdf"): Promise<void> {
-      const response = blob ? null : page.waitForResponse((response) => response.url().includes("/~/api/")
-        && new URL(response.url()).searchParams.get("path")?.endsWith(name) === true
-        && new URL(response.url()).searchParams.get("download") !== "1");
+      // The viewer reads the file through the relay's socket (transport.fetch), which no browser response
+      // shows, so the read is checked where it arrives: at the PC.
+      const before = requests.length;
       await read(page, p, name, machine);
-      if (response) {
-        const read = await response;
-        assert.equal(read.status(), 200);
-        assert.equal(read.headers()["content-type"], "application/pdf");
-      }
+      const pcName = machine === "local" ? p.name : "remote";
+      await waitUntil(() => requests.slice(before).some((entry) => entry.pc === pcName && entry.target.includes(encodeURIComponent(name))
+        && !entry.target.includes("download=1")), `the PC served ${name}`);
       // pdf.js draws the file into canvases: a spoofed PDF is refused before anything is drawn
       if (name === "spoof.pdf") {
         await page.getByRole("alert").filter({ hasText: "The file could not be opened." }).waitFor();
         assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
       } else {
-        const first = page.locator(".file-viewer-pdf-page canvas").first();
-        await first.waitFor();
-        await page.waitForFunction(() => (document.querySelector(".file-viewer-pdf-page canvas") as HTMLCanvasElement | null)?.width !== 0, undefined, { timeout: 10_000 });
+        // drawn, not merely sized: the fixture's heading (the PC's name) is in the text layer, and the canvas has ink
+        await page.locator(".file-viewer-pdf-page .textLayer").first().getByText(p.name, { exact: true }).waitFor();
+        await page.waitForFunction(() => {
+          const canvas = document.querySelector<HTMLCanvasElement>(".file-viewer-pdf-page canvas");
+          const pixels = canvas && canvas.width > 0 ? canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data : null;
+          if (!pixels) return false;
+          for (let at = 0; at < pixels.length; at += 4) if (pixels[at]! < 128) return true;
+          return false;
+        }, undefined, { timeout: 10_000 });
       }
       await shot(page, `${p.name}-${blob ? "blob" : machine === "local" ? "local" : "remote"}-${name}`);
       note(`PDF ${p.name}/${blob ? "blob" : machine}/${name}: drawn by pdf.js`);

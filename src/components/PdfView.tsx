@@ -1,14 +1,47 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist";
+// The legacy build: the standard one needs Uint8Array.prototype.toHex and other built-ins Safari 16.4 lacks.
+import { getDocument, PDFWorker, TextLayer, type PDFDocumentProxy, type PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { useT } from "../lib/i18n.ts";
 import { getTransport } from "../lib/transport.ts";
 import { relayResourceBlob, RelayResourceTooLargeError } from "../lib/relay/resources.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
 import { pageLinks, type PdfLink } from "../lib/pdfLinks.ts";
+import { PDFJS_WASM_DIR } from "../../shared/pdfjs-assets.ts";
 
-// Vite bundles the worker as a same-origin `.js` asset; this chunk loads only with a PDF, and every PDF shares it.
-GlobalWorkerOptions.workerPort = new Worker(new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url), { type: "module" });
+/**
+ * Decoders for JBIG2, CCITT and JPEG 2000 images (scanned pages), copied into the build by vite.config.ts
+ * (`pdfAssets`). The worker loads them itself, from the app's own origin.
+ */
+const WASM_URL = new URL(`${import.meta.env.BASE_URL}${PDFJS_WASM_DIR}/`, location.href).href;
+
+/**
+ * A worker of the document's own, started from the bundled legacy worker. The worker has no window, so
+ * `pdfWorker.ts` gives it the built-ins Safari 16.4 lacks before pdf.js loads. One per document: a worker
+ * shared across documents is refused while the previous document is still being destroyed.
+ *
+ * Handed over only once it says it is ready: pdf.js trusts a port it is given to be listening already, and
+ * a message sent while the module worker is still loading can be lost, leaving the document open forever.
+ */
+async function startWorker(signal: AbortSignal): Promise<PDFWorker> {
+  const port = new Worker(new URL("../lib/pdfWorker.ts", import.meta.url), { type: "module" });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const ready = (event: MessageEvent): void => {
+        if ((event.data as { action?: unknown } | null)?.action !== "ready") return;
+        port.removeEventListener("message", ready);
+        resolve();
+      };
+      port.addEventListener("message", ready);
+      port.addEventListener("error", () => reject(new Error("the PDF worker did not start")), { once: true });
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  } catch (error) {
+    port.terminate();
+    throw error;
+  }
+  return new PDFWorker({ port: port as never });
+}
 
 interface PageShape {
   /** height over width */
@@ -33,6 +66,7 @@ export default function PdfView({ src, title }: { src: string; title: string }):
   useEffect(() => {
     const abort = new AbortController();
     let task: ReturnType<typeof getDocument> | null = null;
+    let worker: PDFWorker | null = null;
     setLoad({ state: "loading" });
     void (async () => {
       try {
@@ -42,7 +76,9 @@ export default function PdfView({ src, title }: { src: string; title: string }):
         const body = getTransport().kind === "relay" ? await relayResourceBlob(response) : await response.blob();
         const data = new Uint8Array(await body.arrayBuffer());
         if (abort.signal.aborted) return;
-        task = getDocument({ data });
+        worker = await startWorker(abort.signal);
+        if (abort.signal.aborted) return;
+        task = getDocument({ data, worker, wasmUrl: WASM_URL });
         const doc = await task.promise;
         const pages: PageShape[] = [];
         for (let number = 1; number <= doc.numPages; number++) {
@@ -54,7 +90,12 @@ export default function PdfView({ src, title }: { src: string; title: string }):
         if (!abort.signal.aborted) setLoad({ state: "failed", tooLarge: error instanceof RelayResourceTooLargeError });
       }
     })();
-    return () => { abort.abort(); void task?.destroy(); };
+    return () => {
+      abort.abort();
+      const ending = task;
+      const owned = worker;
+      void (ending ? ending.destroy() : Promise.resolve()).finally(() => owned?.destroy());
+    };
   }, [src]);
 
   if (load.state === "loading") return <p className="file-viewer-note">{t("Opening…")}</p>;
@@ -79,6 +120,7 @@ function PdfPage({ doc, number, shape, label, node, onGoTo }: {
 }): ReactElement {
   const box = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
+  const text = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   const [near, setNear] = useState(false);
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
@@ -97,32 +139,42 @@ function PdfPage({ doc, number, shape, label, node, onGoTo }: {
 
   useEffect(() => {
     const target = canvas.current;
-    if (!near || width === 0 || !target) return;
+    const layer = text.current;
+    if (!near || width === 0 || !target || !layer) return;
     let live = true;
+    let page: PDFPageProxy | null = null;
     let render: ReturnType<PDFPageProxy["render"]> | null = null;
+    let words: TextLayer | null = null;
     void (async () => {
-      const page = await doc.getPage(number);
+      page = await doc.getPage(number);
       if (!live) return;
       const scale = width / page.getViewport({ scale: 1 }).width;
       const viewport = page.getViewport({ scale: scale * (globalThis.devicePixelRatio || 1) });
       target.width = Math.floor(viewport.width);
       target.height = Math.floor(viewport.height);
       render = page.render({ canvas: target, viewport });
-      await render.promise.catch(() => {});
-      const found = await pageLinks(doc, page);
-      if (live) setLinks(found);
+      // The page's words as transparent text over the canvas: what selection, copy and screen readers read.
+      layer.style.setProperty("--total-scale-factor", String(scale));
+      words = new TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: page.getViewport({ scale }) });
+      const [, , found] = await Promise.all([render.promise, words.render(), pageLinks(doc, page)]).catch(() => [null, null, null]);
+      if (live && found) setLinks(found);
     })();
     return () => {
       live = false;
       render?.cancel();
+      words?.cancel();
+      layer.replaceChildren();
       target.width = 0;
       target.height = 0;
+      // the page's decoded images stay cached on its proxy until cleaned up; a cancelled render is let finish first
+      void (render?.promise ?? Promise.resolve()).catch(() => {}).finally(() => page?.cleanup());
     };
   }, [doc, number, near, width]);
 
   return <div ref={(element) => { box.current = element; node(element); }} className="file-viewer-pdf-page"
     style={{ aspectRatio: `1 / ${shape.ratio}` }} aria-label={label} role="group">
-    <canvas ref={canvas} />
+    <canvas ref={canvas} aria-hidden="true" />
+    <div ref={text} className="textLayer" />
     {width > 0 && links.map((link, index) => {
       const style = { left: link.left * width, top: link.top * width, width: link.width * width, height: link.height * width };
       const target = link.target;
