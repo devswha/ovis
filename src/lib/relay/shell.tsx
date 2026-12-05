@@ -363,9 +363,11 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let wiped = false, savedHere = false;
   // something is saved here now: the browser keeps it, and the front page no longer says it was cleared
   const keepSaved = (): void => { savedHere = true; wiped = false; void kept?.keep(); };
-  if (kept?.before() === true) {
+  // what this load finds saved is kept, whether or not its PC answers (a PC page whose PC is off never reaches the app)
+  if (kept !== null) {
     void Promise.all([store.list(), account.stored()]).then(([devices, signIn]) => {
-      if (savedHere || devices.length > 0 || signIn !== undefined) return;
+      if (devices.length > 0 || signIn !== undefined) { keepSaved(); return; }
+      if (savedHere || !kept.before()) return;
       wiped = true;
       if (shell !== null && app === null && shown !== null) show(shown);
     }, (error: unknown) => { console.warn("Ovis: this browser's saved pairings could not be read", error); });

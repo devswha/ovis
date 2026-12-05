@@ -1131,6 +1131,15 @@ describe("the hosted shell's front page", () => {
       expect([last().wiped, cleared.calls]).toEqual([false, ["keep", "drop"]]);
     });
 
+    it("keeps a saved pairing's mark on its PC's own page, though the PC is off and the app never opens", async () => {
+      const { server_id, server_public_key } = keyFor();
+      const [saved] = await pcs(server_id);
+      const kept = mark(false);
+      await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), navigate() {}, open: async (): Promise<never> => { throw new RelayPcOfflineError(); }, kept: kept.kept }));
+      await until(() => kept.calls.includes("keep"), "the saved pairing kept");
+      expect(last().wiped).toBe(false);
+    });
+
     it("drops the mark at a sign-out that leaves nothing saved, while the sign-in is still being removed", async () => {
       const cleared = mark(true);
       await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept, ...await registeredSignIn(), accountFetch: directoryOf([]) }));
