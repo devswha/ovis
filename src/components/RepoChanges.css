@@ -248,6 +248,10 @@
   padding-right: var(--space-2);
 }
 
+.repo-changes-list:has(.repo-change-viewed) .repo-change-folder {
+  padding-right: calc(var(--control-h) + var(--space-2));
+}
+
 .repo-change-viewed {
   flex: none;
   width: var(--control-h);
@@ -464,6 +468,10 @@
 
   .repo-change-viewed {
     width: var(--touch-target);
+  }
+
+  .repo-changes-list:has(.repo-change-viewed) .repo-change-folder {
+    padding-right: calc(var(--touch-target) + var(--space-2));
   }
 
   .repo-changes-note {
