@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import * as clipboard from "../lib/clipboard.ts";
 
-import type { ConversationPart, ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../../shared/protocol.ts";
 import { ChatRowMemoryContext, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
 import { imageMention } from "../lib/compose.ts";
@@ -474,6 +474,287 @@ describe("a user message's images", () => {
         await act(async () => { page.container.querySelector<HTMLButtonElement>(".markdown-code-copy")!.click(); });
         expect(copied).toHaveBeenCalledWith(`open @${shot}`);
       } finally { copied.mockRestore(); }
+    });
+  });
+});
+
+describe("background task completions, notices, and teammate messages (B1-B3)", () => {
+  const makeTask = (overrides: Partial<OmoTaskResult> = {}): OmoTaskResult => ({
+    id: "task-1",
+    title: "bun test",
+    agent: "command",
+    model: null,
+    status: "completed",
+    duration_ms: 4000,
+    turns: null,
+    tool_calls: null,
+    tokens: null,
+    result: "Command exited with code 0.\n\nCommand output:\n42 pass, 0 fail",
+    ...overrides,
+  });
+
+  const renderTurn = (turn: ConversationTurn, opts: { fresh?: boolean; memory?: ChatRowMemory } = {}): string => {
+    const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    try {
+      const chat = createElement(SettingsProvider, {
+        children: createElement(Turn, {
+          paneId: "w1:p1", turn, rowKey: "turn:bg", live: false, waiting: false, showThinking: false, fresh: opts.fresh ?? false,
+        }),
+      });
+      return renderToStaticMarkup(opts.memory === undefined ? chat : createElement(ChatRowMemoryContext.Provider, { value: opts.memory, children: chat }));
+    } finally {
+      if (languages) Object.defineProperty(navigator, "languages", languages);
+      else Reflect.deleteProperty(navigator, "languages");
+    }
+  };
+
+  it("renders collapsed command rows with preview, preserved timestamp, no exit-0 chip, and hidden done text", () => {
+    const html = renderTurn({ role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [makeTask()] }] });
+    expect(html).toContain('class="chat-task-results is-settled"');
+    expect(html).not.toContain("chat-task-result-dot");
+    expect(html).toContain('class="chat-task-result-icon"');
+    expect(html).toContain('<span class="chat-task-result-preview">42 pass, 0 fail</span>');
+    expect(html).toContain('<span class="visually-hidden">done</span>');
+    expect(html).not.toContain("chat-task-result-status");
+    expect(html).not.toContain("chat-task-result-exit");
+    expect(html).toContain('class="chat-task-result-clock"');
+    expect(html).toContain("<time ");
+    expect(html).toContain('<span class="chat-task-result-time">4s</span>');
+    expect(html).not.toContain("chat-task-result-body");
+  });
+
+  it("shows non-zero exit chip and visible failed status without settled recession on failed tasks", () => {
+    const failed = makeTask({
+      id: "task-fail",
+      status: "failed",
+      duration_ms: null,
+      result: "Command exited with code 2.\n\nCommand output:\nType error in /work/src/app.ts",
+    });
+    const html = renderTurn({ role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [failed] }] });
+    expect(html).toContain('class="chat-task-results"');
+    expect(html).not.toContain("is-settled");
+    expect(html).toContain('<span class="chat-task-result-exit">exit 2</span>');
+    expect(html).toContain('<span class="chat-task-result-status">failed</span>');
+    expect(html).toContain('<span class="chat-task-result-preview">Type error in /work/src/app.ts</span>');
+    // When duration_ms is null, timestamp renders inline inside .chat-task-result-time
+    expect(html).not.toContain("chat-task-result-clock");
+    expect(html).toMatch(/class="chat-task-result-time"><time /);
+  });
+
+  it("summarizes multi-task batches with pass/fail rollup, total duration, timestamp, and settled state", () => {
+    const allOk = renderTurn({
+      role: "user", ts: "2026-01-01T12:00:00Z",
+      parts: [{ kind: "task_result", tasks: [
+        makeTask({ id: "a", title: "Lint", duration_ms: 2000 }),
+        makeTask({ id: "b", title: "Typecheck", duration_ms: 3000 }),
+      ] }],
+    });
+    expect(allOk).toContain('class="chat-task-results is-settled"');
+    expect(allOk).toContain("<span>2 background tasks ended</span>");
+    expect(allOk).toContain('<span class="chat-task-results-duration">5s</span>');
+    expect(allOk).toContain("<time ");
+
+    const mixed = renderTurn({
+      role: "user", ts: "2026-01-01T12:00:00Z",
+      parts: [{ kind: "task_result", tasks: [
+        makeTask({ id: "a", status: "completed", duration_ms: 2000 }),
+        makeTask({ id: "b", status: "completed", duration_ms: null }),
+        makeTask({ id: "c", status: "failed", duration_ms: 1000, result: "Command exited with code 1.\nBoom" }),
+      ] }],
+    });
+    expect(mixed).toContain('class="chat-task-results"');
+    expect(mixed).not.toContain("is-settled");
+    expect(mixed).toContain('<span class="chat-task-results-done">2 done</span>');
+    expect(mixed).toContain('<span class="chat-task-results-failed">1 failed</span>');
+    expect(mixed).toContain('<span class="chat-task-results-duration">3s</span>');
+  });
+
+  it("renders notices with .chat-notice, kind classes, smart non-duplicate previews, and data-fresh only when fresh", () => {
+    const asyncNotice = renderTurn(
+      { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "notice", source: "async-result", text: "Background job bg_1 completed.\nPASS all" }] },
+      { fresh: true },
+    );
+    expect(asyncNotice).toContain("chat-notice");
+    expect(asyncNotice).toContain('data-fresh="true"');
+    expect(asyncNotice).toContain("Background result delivered");
+    expect(asyncNotice).toContain('<span class="chat-task-result-preview">Background job bg_1 completed.</span>');
+
+    const errorNotice = renderTurn(
+      { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "notice", source: "error", text: "rate limited" }] },
+      { fresh: false },
+    );
+    expect(errorNotice).toContain("chat-notice is-failed is-error");
+    expect(errorNotice).not.toContain("data-fresh");
+    expect(errorNotice).not.toContain("chat-task-result-preview");
+
+    const shellNotice = renderTurn({ role: "user", ts: null, parts: [{ kind: "notice", source: "shell", text: "$ ls\nREADME.md" }] });
+    expect(shellNotice).toContain("chat-notice is-command");
+    expect(shellNotice).toContain('<span class="chat-task-result-preview">README.md</span>');
+
+    const freshTasks = renderTurn({ role: "user", ts: null, parts: [{ kind: "task_result", tasks: [makeTask()] }] }, { fresh: true });
+    expect(freshTasks).toContain('data-fresh="true"');
+
+    const freshTeammate = renderTurn(
+      { role: "user", ts: null, parts: [text('<teammate-message teammate_id="reviewer" summary="Checked parser">Looks good</teammate-message>')] },
+      { fresh: true },
+    );
+    expect(freshTeammate).toContain('class="chat-turn chat-teammate-messages" data-fresh="true"');
+    expect(freshTeammate).toContain("Checked parser");
+  });
+
+  describe("mounted", () => {
+    let page: Page;
+    let resizeObserver: PropertyDescriptor | undefined;
+    let memory: ChatRowMemory;
+
+    beforeEach(() => {
+      page = openPage();
+      resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+      Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: page.window.ResizeObserver });
+      memory = { toggles: new Map(), outputs: new Map(), runs: new Map(), dormant: new Map() };
+    });
+
+    afterEach(async () => {
+      await page.close();
+      if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+      else Reflect.deleteProperty(globalThis, "ResizeObserver");
+    });
+
+    it("expands command tasks as monospace pre with clickable file paths, full command header, copy button, and settled toggle", async () => {
+      const files: string[] = [];
+      const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+      try {
+        const longCmd = "bun test ./src/lib/taskResultSummary.test.ts ./src/components/ChatTurn.test.ts --bail";
+        const task = makeTask({
+          id: "cmd-1",
+          title: longCmd,
+          agent: "command",
+          result: "Command exited with code 0.\n\nCommand output:\nChecked /work/src/app.ts\n**not markdown**",
+        });
+        const turn: ConversationTurn = { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [task] }] };
+        await page.render(createElement(ChatRowMemoryContext.Provider, {
+          value: memory,
+          children: createElement(SettingsProvider, {
+            children: createElement(OpenFileContext.Provider, {
+              value: (path: string) => { files.push(path); },
+              children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:cmd", live: false, waiting: false, showThinking: false }),
+            }),
+          }),
+        }));
+
+        const section = page.container.querySelector(".chat-task-results")!;
+        const head = page.container.querySelector<HTMLButtonElement>(".chat-task-result-head")!;
+        expect(section.classList.contains("is-settled")).toBe(true);
+        expect(head.getAttribute("aria-expanded")).toBe("false");
+        expect(page.container.querySelector(".chat-task-result-body")).toBeNull();
+
+        await act(async () => { head.click(); });
+        expect(head.getAttribute("aria-expanded")).toBe("true");
+        expect(section.classList.contains("is-settled")).toBe(false);
+        expect(page.container.querySelector(".chat-task-result-preview")).toBeNull();
+
+        // Full command header shown for long clipped command
+        expect(page.container.querySelector(".chat-task-result-cmd")?.textContent).toContain(longCmd);
+        // Command output uses monospace pre.chat-tool-io (NOT Markdown) with clickable file path
+        const pre = page.container.querySelector<HTMLPreElement>("pre.chat-tool-io.chat-task-result-output")!;
+        expect(pre).not.toBeNull();
+        expect(pre.textContent).toContain("**not markdown**");
+        expect(page.container.querySelector(".chat-task-result-body .markdown")).toBeNull();
+        await act(async () => { pre.querySelector<HTMLButtonElement>(".markdown-file")!.click(); });
+        expect(files).toEqual(["/work/src/app.ts"]);
+
+        // Copy output button copies raw task.result
+        const copyBtns = [...page.container.querySelectorAll<HTMLButtonElement>(".chat-task-result-copy")];
+        const copyOutputBtn = copyBtns.find((btn) => btn.getAttribute("aria-label") === "Copy output")!;
+        await act(async () => { copyOutputBtn.click(); });
+        expect(copied).toHaveBeenCalledWith(task.result);
+
+        // Collapsing unmounts body cleanly and restores settled state
+        await act(async () => { head.click(); });
+        expect(head.getAttribute("aria-expanded")).toBe("false");
+        expect(section.classList.contains("is-settled")).toBe(true);
+        expect(page.container.querySelector(".chat-task-result-body")).toBeNull();
+      } finally {
+        copied.mockRestore();
+      }
+    });
+
+    it("renders subagent tasks as Markdown when expanded and guards clicks when text is selected", async () => {
+      const subagent = makeTask({
+        id: "sub-1",
+        title: "Explore codebase",
+        agent: "explore",
+        result: "<analysis>\nFound **two** issues\n</analysis>",
+      });
+      const turn: ConversationTurn = { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [subagent] }] };
+      await page.render(createElement(ChatRowMemoryContext.Provider, {
+        value: memory,
+        children: createElement(SettingsProvider, {
+          children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:sub", live: false, waiting: false, showThinking: false }),
+        }),
+      }));
+
+      const head = page.container.querySelector<HTMLButtonElement>(".chat-task-result-head")!;
+      const selectionSpy = spyOn(window, "getSelection").mockImplementation(() => ({ isCollapsed: false } as unknown as Selection));
+      try {
+        await act(async () => { head.click(); });
+        expect(head.getAttribute("aria-expanded")).toBe("false");
+        // Pointerdown sees active selection, then browser collapses selection before click fires
+        await act(async () => { head.dispatchEvent(new page.window.Event("pointerdown", { bubbles: true }) as unknown as Event); });
+        selectionSpy.mockImplementation(() => ({ isCollapsed: true } as unknown as Selection));
+        await act(async () => { head.click(); });
+        expect(head.getAttribute("aria-expanded")).toBe("false");
+      } finally {
+        selectionSpy.mockRestore();
+      }
+
+      await act(async () => { head.click(); });
+      expect(head.getAttribute("aria-expanded")).toBe("true");
+      expect([...page.container.querySelectorAll(".chat-task-result-body .markdown strong")].map((node) => node.textContent)).toEqual(["Analysis", "two"]);
+      expect(page.container.querySelector("pre.chat-task-result-output")).toBeNull();
+    });
+
+    it("expands and copies notices and teammate messages cleanly", async () => {
+      const copied = spyOn(clipboard, "copyText").mockImplementation(() => Promise.resolve(true));
+      try {
+        const noticeTurn: ConversationTurn = {
+          role: "user", ts: "2026-01-01T12:00:00Z",
+          parts: [{ kind: "notice", source: "async-result", text: "Job finished\nSee /work/log.txt" }],
+        };
+        await page.render(createElement(ChatRowMemoryContext.Provider, {
+          value: memory,
+          children: createElement(SettingsProvider, {
+            children: createElement(Turn, { paneId: "w1:p1", turn: noticeTurn, rowKey: "turn:notice", live: false, waiting: false, showThinking: false }),
+          }),
+        }));
+        const noticeHead = page.container.querySelector<HTMLButtonElement>(".chat-notice .chat-task-result-head")!;
+        expect(noticeHead.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => { noticeHead.click(); });
+        expect(noticeHead.getAttribute("aria-expanded")).toBe("true");
+        await act(async () => { page.container.querySelector<HTMLButtonElement>(".chat-notice .chat-task-result-copy")!.click(); });
+        expect(copied).toHaveBeenCalledWith("Job finished\nSee /work/log.txt");
+
+        const teammateTurn: ConversationTurn = {
+          role: "user", ts: "2026-01-01T12:00:00Z",
+          parts: [text('<teammate-message teammate_id="verifier" summary="All checks pass">Verified **everything**.</teammate-message>')],
+        };
+        await page.render(createElement(ChatRowMemoryContext.Provider, {
+          value: memory,
+          children: createElement(SettingsProvider, {
+            children: createElement(Turn, { paneId: "w1:p1", turn: teammateTurn, rowKey: "turn:mate", live: false, waiting: false, showThinking: false }),
+          }),
+        }));
+        const mateHead = page.container.querySelector<HTMLButtonElement>(".chat-teammate-message .chat-task-result-head")!;
+        expect(mateHead.getAttribute("aria-expanded")).toBe("false");
+        await act(async () => { mateHead.click(); });
+        expect(mateHead.getAttribute("aria-expanded")).toBe("true");
+        expect(page.container.querySelector(".chat-teammate-message .markdown strong")?.textContent).toBe("everything");
+        await act(async () => { page.container.querySelector<HTMLButtonElement>(".chat-teammate-message .chat-task-result-copy")!.click(); });
+        expect(copied).toHaveBeenCalledWith("Verified **everything**.");
+      } finally {
+        copied.mockRestore();
+      }
     });
   });
 });
