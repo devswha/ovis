@@ -227,18 +227,26 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
           return node.hasAttribute("data-touch-fling");
         }, { x, y: direction > 0 ? y : y + 250, direction });
         const clicks = () => terminal.evaluate((node) => Number(node.dataset["testClicks"] ?? 0));
+        const handledEnds = () => terminal.evaluate((node) => Number(node.dataset["testHandledEnds"] ?? 0));
         await terminal.evaluate((node) => {
           node.addEventListener("click", () => { node.dataset["testClicks"] = String(Number(node.dataset["testClicks"] ?? 0) + 1); }, true);
+          document.addEventListener("touchend", (event) => {
+            if (event.defaultPrevented) node.dataset["testHandledEnds"] = String(Number(node.dataset["testHandledEnds"] ?? 0) + 1);
+          });
           (document.activeElement as HTMLElement | null)?.blur();
         });
         assert.ok(await glide(1), "a quick swipe on the mirror glides");
         const focused = await page.evaluate(() => document.activeElement?.className ?? null);
+        const endsBefore = await handledEnds();
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await settled(page);
         assert.equal(await terminal.evaluate((node) => node.hasAttribute("data-touch-fling")), false, "a tap stops the glide");
         assert.equal(await clicks(), 0, "the tap that stops a glide is not a click on the terminal");
         assert.equal(await page.evaluate(() => document.activeElement?.className ?? null), focused, "the tap that stops a glide does not focus the terminal");
+        // Chrome on Android raises the keyboard of a focused field (the terminal's, kept after Back put the keyboard
+        // away) for every touchend a page handles: the stopping touch is taken at its start
+        assert.equal(await handledEnds(), endsBefore, "the tap that stops a glide leaves its touchend to the browser");
         await waitForStep("stopped glide's writes settle", () => page.waitForFunction(() => !document.querySelector("[data-touch-fling]")));
 
         // A page put away mid-glide, then shown again, does not glide on.
