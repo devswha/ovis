@@ -71,7 +71,7 @@ the downstream push policy. No assumption that a pending event arrives before re
 
 ## Measured runs
 
-Local runs on the P620, one process each, Bun 1.4.4, collector at `f3a21b4b1f`.
+Fork runs used Bun 1.4.5, one process per run, with the collector forwarding the destination workspace ID on pane moves. Moves are outside the explored schedules.
 Bounds below are **initial panes / max status changes / max open-or-close / max status
 loss-or-refusal / max backstop fires**. Rest is `idle` except `backstop` (`done`).
 Executions count distinct terminal schedules, not distinct internal states; the excluded
@@ -81,15 +81,15 @@ elapsed search time and exclude the slot wait and process startup.
 
 | Run | Bound | Executions | Excluded | Depth | Seconds | Verdict |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| tiny | 1/1/0/0/0 | 9 | 0 | 6 | 0.004 | holds |
-| growth | 1/2/1/1/0 | 5,071,366 | 0 | 20 | 422.397 | holds |
-| shrink | 2/2/1/1/0 | 2,205,698 | 0 | 20 | 190.707 | holds |
-| backstop | 1/3/0/1/1 | 188,717 | 0 | 16 | 12.805 | holds |
-| repeated-loss | 2/2/0/2/0 | 23,062 | 0 | 16 | 1.823 | holds |
-| broken-col-1 | 1/1/0/0/0 | 1 | 0 | 5 | 0.003 | COL-1: swallowed event |
-| broken-col-2 | 1/2/0/0/0 | 14 | 0 | 8 | 0.010 | COL-2: replay of revision 1 after event 2 |
+| tiny | 1/1/0/0/0 | 9 | 0 | 6 | 0.008 | holds |
+| growth | 1/2/1/1/0 | 5,071,366 | 0 | 20 | 413.025 | holds |
+| shrink | 2/2/1/1/0 | 2,205,698 | 0 | 20 | 188.890 | holds |
+| backstop | 1/3/0/1/1 | 188,717 | 0 | 16 | 14.268 | holds |
+| repeated-loss | 2/2/0/2/0 | 23,062 | 0 | 16 | 2.082 | holds |
+| broken-col-1 | 1/1/0/0/0 | 1 | 0 | 5 | 0.004 | COL-1: swallowed event |
+| broken-col-2 | 1/2/0/0/0 | 14 | 0 | 8 | 0.009 | COL-2: replay of revision 1 after event 2 |
 | broken-col-3 | 2/1/0/0/0 | 1 | 0 | 1 | 0.002 | COL-3: multi-pane set never subscribed |
-| broken-col-4 | 1/1/0/0/0 | 6 | 0 | 5 | 0.004 | COL-4: gap finish only baselined |
+| broken-col-4 | 1/1/0/0/0 | 6 | 0 | 5 | 0.005 | COL-4: gap finish only baselined |
 | broken-col-5 | 1/1/0/1/0 | 1 | 0 | 7 | 0.003 | COL-5: no post-loss resync |
 
 ## Recheck or diagnose a break
