@@ -249,16 +249,21 @@ describe("netsim mobile and WAN transport profiles", () => {
     expect((await bounded(transport.fetch("/api/devices"))).status).toBe(200);
     expect(clientLinks).toHaveLength(1);
 
+    const carrierDown = deferred<void>();
+    const carrierBack = deferred<void>();
+    cleanups.push(transport.onRouteChange(() => {
+      if (transport.route === undefined) carrierDown.resolve();
+      else if (clientLinks.length >= 2 && transport.route === "relay") carrierBack.resolve();
+    }));
+
     // Wi-Fi -> 5G handoff with no OS sleep jump: active link silently blackholes while TCP stays OPEN.
     clientLinks[0]!.setBlackhole(true);
     globalThis.dispatchEvent(new Event("online"));
     clock.advance(3_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // the carrier going down has scheduled its immediate redial on the test clock
+    await bounded(carrierDown.promise);
     clock.advance(0);
-    await bounded(new Promise<void>((resolve) => {
-      const check = () => { if (clientLinks.length >= 2 && transport.route === "relay") resolve(); else setTimeout(check, 20); };
-      check();
-    }));
+    await bounded(carrierBack.promise);
 
     expect(clientLinks.length).toBeGreaterThanOrEqual(2);
     expect((await bounded(transport.fetch("/api/devices"))).status).toBe(200);
