@@ -151,8 +151,9 @@ jobs:
         with:
           bun-version: '1.4.4'
           no-cache: true
-      - id: measure
-        name: Compare with the last published Ovis release
+      # its own step: only finding the release needs the token, not the old release's install, build and run
+      - id: baseline
+        name: Find the last published Ovis release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -164,6 +165,14 @@ jobs:
             baseline=$(jq -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | max_by(.published_at) | .tag_name // empty' <<< "$releases")
             if [ -n "$baseline" ]; then break; fi
           done
+          [[ "$baseline" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$baseline" >> "$GITHUB_OUTPUT"
+      - id: measure
+        name: Compare with the last published Ovis release
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: |
+          baseline="$BASELINE"
           [[ "$baseline" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           scratch=$(mktemp -d "$RUNNER_TEMP/render-bench.XXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT

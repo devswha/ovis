@@ -55,7 +55,9 @@ desktop apps; one without the PTY hosts gets them from **Actions → Attach the 
 
 Release validation reports same-runner demo rendering times for the candidate and the previous published
 Ovis release. The render check vetoes tagging only for a measured slowdown of at least 1.5× and more
-than 100 ms in a scene's main latency; an unavailable measurement is reported as inconclusive.
+than 100 ms in a scene's main latency; an unavailable measurement is reported as inconclusive. A slowdown
+that is meant (or a false alarm that keeps coming back) is let through by changing the limits in
+`scripts/render-bench-report.ts` in a reviewed pull request, not by skipping the check.
 
 ### The server binary's signing key
 
