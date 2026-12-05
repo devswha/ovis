@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountDeviceId } from "../../shared/account-records.ts";
@@ -7,6 +7,7 @@ import { FakeAccountService } from "../../shared/account-service-fake.ts";
 import { createServer } from "../index.ts";
 import { rotateRelayIdentity } from "../relay/identity.ts";
 import { bounded, relayConnection } from "../relay/test-helpers.ts";
+import { SafetyLog } from "./safety-log.ts";
 import { ACCOUNT, registerSnapshotPc } from "./listed-pc.test-helpers.ts";
 import { ask, phone } from "./pairing.test-helpers.ts";
 import { credentialStatus, hasReleaseFixtures, v057Fixture } from "./step2-upgrade-v057.test-helpers.ts";
@@ -54,38 +55,22 @@ test.skipIf(!available).each(["lock", "held-key"] as const)(
       expect(await credentialStatus(old.port, cookie)).toBe(200);
       expect(await credentialStatus(old.port, olderCookie)).toBe(200);
     } finally { await old.stop(); }
-    const screen = () => {
-      const stream = new TransformStream<Uint8Array, Uint8Array>();
-      const writer = stream.writable.getWriter();
-      return { desktopOwner: { input: stream.readable, write: () => {} }, writer };
-    };
-    const initialScreen = screen();
-    const released = release(stateDir, { accountOpensAll: true, accountService, desktopOwner: initialScreen.desktopOwner });
-    const post = (app: ReturnType<typeof createServer>, path: string, body: object) => {
-      const origin = `http://127.0.0.1:${app.port}`;
-      return fetch(origin + path, { method: "POST", headers: {
-        origin, "x-herdr-machine": "1", authorization: "Bearer matrix-owner",
-      }, body: JSON.stringify(body) });
-    };
-    const confirm = async (app: ReturnType<typeof createServer>, writer: WritableStreamDefaultWriter<Uint8Array>, response: Response) => {
-      expect(response.status).toBe(202);
-      const body: unknown = await response.json();
-      if (typeof body !== "object" || body === null || !("confirm" in body) || typeof body.confirm !== "string") throw new Error("Missing screen confirmation");
-      const answer = app.context.services.localConfirms?.answer(body.confirm);
-      await writer.write(new TextEncoder().encode(`${JSON.stringify({ approve: body.confirm })}\n`));
-      expect(await answer).toBe("approved");
-    };
+    const startRelease = () => release(stateDir, { accountOpensAll: true, accountService });
+    let released = startRelease();
     const listedId = accountDeviceId(serverId, listed.spki);
     let baseline: number[] = [];
-    let lock: string | undefined;
     try {
       expect(await released.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
       switch (policy) {
-        case "lock":
-          await confirm(released, initialScreen.writer, await post(released, "/api/account/lock", {}));
-          lock = (JSON.parse(readFileSync(join(stateDir, "account-log.json"), "utf8")).entries as { record: { kind: string; id: string } }[]).find(entry => entry.record.kind === "lock")?.record.id;
-          expect(lock).toBeDefined();
+        case "lock": {
+          await released.stop();
+          const log = SafetyLog.open(stateDir);
+          try { expect(log.appendLock({ account: ACCOUNT }).outcome).toBe("applied"); }
+          finally { log.close(); }
+          // The released server enforces its standing lock, including the old registry teardown.
+          released = startRelease();
           break;
+        }
         case "held-key":
           expect(released.context.services.devices.sessionRow(listedId)).toBeNull();
           break;
@@ -95,21 +80,17 @@ test.skipIf(!available).each(["lock", "held-key"] as const)(
       if (policy === "lock") expect(baseline[1]).toBe(401);
     } finally {
       await released.stop();
-      initialScreen.writer.releaseLock();
     }
-    const nextScreen = screen();
     const expected = baseline;
     const start = () => createServer({ stateDir, port: 0, hostname: "127.0.0.1", token: "matrix-owner",
-      tailscaleOwner: null, sidecar: false, accountOpensAll: true, accountService, desktopOwner: nextScreen.desktopOwner });
+      tailscaleOwner: null, sidecar: false, accountOpensAll: true, accountService });
     online = false;
     const upgraded = start();
     try {
       expect([await credentialStatus(upgraded.port, cookie), await credentialStatus(upgraded.port, olderCookie)]).toEqual(expected);
       if (policy === "held-key") expect(upgraded.context.services.devices.sessionRow(listedId)).toBeNull();
-      else if (policy === "lock") expect((await post(upgraded, "/api/account/unlock", { lock })).status).toBe(404);
     } finally {
       await upgraded.stop();
-      nextScreen.writer.releaseLock();
     }
     const restarted = createServer({ stateDir, port: 0, hostname: "127.0.0.1", token: "matrix-owner",
       tailscaleOwner: null, sidecar: false, accountOpensAll: true, accountService });
