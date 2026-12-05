@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { createPortal } from "react-dom";
 import { Check, Copy, RefreshCw, Smartphone, X } from "lucide-react";
 
+import "./PendingKeys.css";
 import "./ConnectPhoneDialog.css";
 import "./DevicesPanel.css";
 
@@ -166,11 +167,7 @@ export interface ConnectPhoneDialogProps {
   accountId?: string | null;
   /** how this page is signed in: the relay tab's QR code for a PC in this account opens that sign-in on the phone */
   provider?: AccountProvider | null;
-  /**
-   * Signed in, with this PC in that account and its relay on: a new device joins by signing in to the
-   * same account, and a device already in it approves it once by picking the matching number
-   * (AccountApprovals, docs/account.md "Who may admit a device").
-   */
+  /** Signed in, with this PC in that account and its relay on: a new device connects by signing in. */
   joinBySignIn: boolean;
   account: RelayAccount | null;
   onAddPc: ((preset?: AddPcPreset) => void) | null;
