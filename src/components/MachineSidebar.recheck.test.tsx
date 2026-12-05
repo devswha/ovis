@@ -102,6 +102,22 @@ it("asks the server to try an off PC now on Check again, once per hold however o
   }
 });
 
+it("says on the off row how long until the server tries the PC again on its own, counting down, and nothing once the time has come", async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date("2026-12-05T12:00:00Z"));
+  const retryIn = () => page.container.querySelector(".machine-retry-in")?.textContent ?? null;
+  await mount([local, sshPc({ id: "count", retry_at: "2026-12-05T12:00:08Z" })]);
+  expect(retryIn()).toBe("Trying again in 8 s");
+  await act(async () => { jest.advanceTimersByTime(3_000); });
+  expect(retryIn()).toBe("Trying again in 5 s");
+  await act(async () => { jest.advanceTimersByTime(5_000); });
+  expect(retryIn()).toBeNull();
+  await page.render(null);
+  // a server that does not say (an older one, or one trying it right now) gets no count
+  await mount([local, sshPc({ id: "count" })]);
+  expect(retryIn()).toBeNull();
+});
+
 it("tells a failed ask on the off row, and drops it for good when the PC answers", async () => {
   const fetched = spyOn(globalThis, "fetch").mockImplementation((async (_input: RequestInfo | URL, _init?: RequestInit) =>
     new Response(JSON.stringify({ error: { code: "remote_unavailable", message: "Temporary gateway error" } }), { status: 502, headers: { "content-type": "application/json" } })) as typeof fetch);

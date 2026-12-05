@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../lib/i18n.ts";
 import { outOfReachWord } from "./relayPcState.tsx";
+import { secondsLeft } from "./RelayPairingPrompt.tsx";
 import "./Machines.css";
 
 /** How long Check again stays held after a press: a burst of presses is one check (the server's own floor is 5 s too). */
@@ -41,14 +42,30 @@ export function useRecheck(key: string, run: () => Promise<void>, away: boolean)
   return { checking, failure, check };
 }
 
+/** Whole seconds until the server tries the PC again on its own (Machine.retry_at), counting down; null when it does not say or the time has come. */
+function useRetryIn(retryAt: string | undefined): number | null {
+  const at = retryAt === undefined ? NaN : Date.parse(retryAt);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (Number.isNaN(at)) return;
+    setNow(Date.now());
+    const timer = setInterval(() => { const time = Date.now(); setNow(time); if (time >= at) clearInterval(timer); }, 1000);
+    return () => clearInterval(timer);
+  }, [at]);
+  const left = Number.isNaN(at) ? 0 : secondsLeft(at, now);
+  return left > 0 ? left : null;
+}
+
 /**
  * A PC that does not answer, on its sidebar row: one word for its state, why under it, and Check again (the
  * account's PCs list and Needs you say the same, relayPcState.tsx). `off`: nothing answered for the PC;
  * `unreachable`: it could not be reached, so it may be on. Without `onCheck` (a device that only watches) the
- * row explains and offers nothing.
+ * row explains and offers nothing. `retryAt`: when the server tries it again on its own, said as the time left, so
+ * nobody presses Check again only to wait.
  */
-export function MachineOffLine({ state, reason, title, checking, failure = null, onCheck, returnFocus }: { state: "off" | "unreachable"; reason: string | null; title?: string; checking: boolean; failure?: string | null; onCheck?: () => void; returnFocus?: () => HTMLElement | null }) {
+export function MachineOffLine({ state, reason, title, retryAt, checking, failure = null, onCheck, returnFocus }: { state: "off" | "unreachable"; reason: string | null; title?: string; retryAt?: string; checking: boolean; failure?: string | null; onCheck?: () => void; returnFocus?: () => HTMLElement | null }) {
   const t = useT();
+  const retryIn = useRetryIn(retryAt);
   const button = useRef<HTMLButtonElement>(null);
   const focusBack = useRef(returnFocus);
   focusBack.current = returnFocus;
@@ -58,6 +75,8 @@ export function MachineOffLine({ state, reason, title, checking, failure = null,
     <p className="machine-state is-off" role="status" title={title}>
       <span className="machine-state-word">{state === "off" ? t("The PC is not answering") : outOfReachWord("unreachable", t)}</span>
       {reason !== null && <span className="machine-state-detail">{reason}</span>}
+      {/* a status that changed every second would be read out every second: the count is for the eye */}
+      {retryIn !== null && !checking && <span className="machine-state-detail machine-retry-in" aria-hidden="true">{t("Trying again in {n} s", { n: retryIn })}</span>}
     </p>
     {onCheck !== undefined && <button ref={button} type="button" className="btn machine-recheck" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking) onCheck(); }}>{t(checking ? "Checking…" : "Check again")}</button>}
     {failure !== null && <p className="machine-error machine-recheck-failure" role="alert">{failure}</p>}

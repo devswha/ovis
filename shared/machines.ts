@@ -74,6 +74,11 @@ export interface Machine {
   enabled: boolean;
   state: MachineState;
   error: string | null;
+  /**
+   * While the server waits to try this PC again on its own (`reconnecting`), when it will, by the server's wall clock.
+   * Absent while it is trying, once it is connected, for a PC it does not retry, and from an older server.
+   */
+  retry_at?: string;
   /** Attention needed; windows_login retries, windows_start_failed waits for a startup decision. */
   action_required?: MachineAction | null;
   /** herdr daemons found on the PC before this bridge was started */
