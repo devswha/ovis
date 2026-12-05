@@ -1080,6 +1080,42 @@ describe("the hosted shell's front page", () => {
     await until(() => confirm().account === undefined, "the missing sign-in");
   });
 
+  describe("a browser that cleared what was saved here", () => {
+    const mark = (before: boolean) => {
+      const calls: string[] = [];
+      return { calls, kept: { before: () => before, keep: async () => { calls.push("keep"); }, drop: () => { calls.push("drop"); } } };
+    };
+    const listed = (count: number) => (): boolean => { const state = last().state; return count === 0 ? state.kind === "empty" : state.kind === "list" && state.devices.length === count; };
+
+    it("says so on the front page when the host's mark outlived every pairing and sign-in, and not without the mark", async () => {
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept }));
+      await until(() => rendered.length > 0 && last().wiped === true, "the cleared storage");
+      expect(last().state.kind).toBe("empty");
+      expect(cleared.calls).toEqual([]);
+      rendered = [];
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: mark(false).kept }));
+      await until(listed(0), "the front page");
+      await drain();
+      expect(last().wiped).toBe(false);
+    });
+
+    it("keeps what is saved and its mark, and drops the mark once the last saved PC is forgotten", async () => {
+      const [a, b] = ["a".repeat(32), "b".repeat(32)];
+      const saved = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore(await pcs(a, b)), kept: saved.kept }));
+      await until(listed(2), "My PCs");
+      await drain();
+      expect([last().wiped, saved.calls.includes("keep")]).toEqual([false, true]);
+      last().onForgetSaved!(a);
+      await until(listed(1), "one PC left");
+      expect(saved.calls).not.toContain("drop");
+      last().onForgetSaved!(b);
+      await until(listed(0), "no PC left");
+      expect([last().wiped, saved.calls.filter((call) => call === "drop")]).toEqual([false, ["drop"]]);
+    });
+  });
+
   describe("a launch", () => {
     const launch = (): void => { browser.sessionStore.delete("ovis-launched"); };
 
