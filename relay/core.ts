@@ -589,11 +589,10 @@ export class Room<S extends object> {
       return;
     }
     this.count(socket, "up", size, now);
+    // charged once, as it comes in: before the PC answers too, and a frame held for the PC is not charged again
+    if (this.meterFrame(socket, info, size, now)) return;
     const data = this.find("data", connectionId);
-    if (data) {
-      if (info.answered && this.meterFrame(socket, info, size, now)) return;
-      return this.host.send(data.socket, frame);
-    }
+    if (data) return this.host.send(data.socket, frame);
     // frames were held for this client by an instance that is gone: holding more would hand the PC a stream with a hole
     if (info.buffered && !this.held.has(connectionId)) return this.lostHeld(socket);
     const held = this.held.get(connectionId) ?? { frames: [], bytes: 0 };

@@ -449,6 +449,29 @@ describe("Bun relay backpressure budgets and channel metering", () => {
     }
   });
 
+  test("charges a client's frames before the PC answers, held or forwarded, against the PC byte cap", async () => {
+    const meteredRelay = startBunRelay({ port: 0, limits: { perAddressPerMinute: 10_000, globalPerMinute: 10_000 }, meter: new RelayMeter({ maxBytesPerPc: 500 }) });
+    try {
+      const server = newServer();
+      const urls = relayUrls(`ws://127.0.0.1:${meteredRelay.port}`, server);
+      const control = await openServer(urls.control, server);
+      await control.json("sync");
+      // held: the PC has not attached a data socket for this client yet
+      const early = await Peer.open(urls.client);
+      await early.json("assigned");
+      await control.json("connected");
+      early.socket.send(new Uint8Array(300));
+      // forwarded: the data socket is there, but the PC has not answered
+      const { client } = await openPair(`ws://127.0.0.1:${meteredRelay.port}`, server, control);
+      client.socket.send(new Uint8Array(300));
+      expect(await client.closeCode("over the cap before an answer")).toBe(CLOSE.OVER_CAP);
+      expect(await early.closeCode("every metered client")).toBe(CLOSE.OVER_CAP);
+      control.socket.close();
+    } finally {
+      await meteredRelay.stop();
+    }
+  });
+
   test("forwards an empty frame without reading it as a dropped one", async () => {
     const { client, data } = await openPair(`ws://127.0.0.1:${relay.port}`, newServer());
     data.socket.send("ok");
