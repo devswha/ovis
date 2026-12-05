@@ -1,50 +1,60 @@
 import { describe, expect, it } from "bun:test";
 
-import { foldDisplayOf, foldRailOf } from "./foldRail.ts";
+import { foldRailOf } from "./foldRail.ts";
 
-describe("which display of the foldable iPhone the window is", () => {
-  it("knows the open display in either orientation", () => {
-    expect(foldDisplayOf(669, 951, 3, null)).toBe("inner");
-    expect(foldDisplayOf(951, 669, 3, null)).toBe("inner");
+// safe areas as the iOS 27.2 simulator reports them to the app's web view
+const none = { top: 0, right: 0, bottom: 0, left: 0 };
+const coverUpright = { ...none, right: 84, bottom: 34 };
+const openLandscape = { ...none, right: 84, bottom: 34 };
+const openPortrait = { ...none, top: 82, bottom: 34 };
+const iphoneSideways = { ...none, left: 62, right: 62, bottom: 20 };
+const iphoneUpright = { ...none, top: 62, bottom: 34 };
+const ipad = { ...none, top: 24, bottom: 20 };
+
+describe("where the foldable iPhone's status bar band is", () => {
+  it("is the side column on the cover display, which the app calls compact", () => {
+    expect(foldRailOf(coverUpright, false, true)).toEqual({ side: "right", band: 84, cover: true });
+    expect(foldRailOf(coverUpright, false, false)).toEqual({ side: "right", band: 84, cover: true });
   });
 
-  it("knows the cover display", () => {
-    expect(foldDisplayOf(466, 678, 3, null)).toBe("cover");
+  it("is the side column on the open display in landscape, on whichever side the island is", () => {
+    expect(foldRailOf(openLandscape, true, false)).toEqual({ side: "right", band: 84, cover: false });
+    expect(foldRailOf({ ...none, left: 84, bottom: 34 }, true, false)).toEqual({ side: "left", band: 84, cover: false });
   });
 
-  it("knows no other screen", () => {
-    expect(foldDisplayOf(393, 852, 3, null)).toBeNull();
-    expect(foldDisplayOf(820, 1180, 2, null)).toBeNull();
-    expect(foldDisplayOf(1920, 1080, 1, null)).toBeNull();
+  it("is the top band on the open display in portrait", () => {
+    expect(foldRailOf(openPortrait, true, true)).toEqual({ side: "top", band: 82, cover: false });
   });
 
-  it("keeps a display seen whole while the keyboard shortens the window", () => {
-    expect(foldDisplayOf(669, 560, 3, "inner")).toBe("inner");
-    expect(foldDisplayOf(466, 400, 3, "cover")).toBe("cover");
-    expect(foldDisplayOf(669, 560, 3, null)).toBeNull();
-    expect(foldDisplayOf(466, 400, 3, "inner")).toBeNull();
+  it("tells the cover display by the window standing upright where no app says the width", () => {
+    expect(foldRailOf(coverUpright, null, true)).toEqual({ side: "right", band: 84, cover: true });
+    expect(foldRailOf(openLandscape, null, false)).toEqual({ side: "right", band: 84, cover: false });
+  });
+
+  it("leaves the top band out where no app says the window is wide", () => {
+    expect(foldRailOf(openPortrait, null, true)).toBeNull();
   });
 });
 
-describe("where the status bar's band is", () => {
-  const none = { top: 0, right: 0, bottom: 0, left: 0 };
-
-  it("is the top band in the open display's portrait", () => {
-    expect(foldRailOf("inner", { ...none, top: 82, bottom: 34 })).toEqual({ side: "top", band: 82, cover: false });
+describe("every other device keeps its header", () => {
+  it("an iPhone held sideways, whose island's inset stands at both sides", () => {
+    expect(foldRailOf(iphoneSideways, false, false)).toBeNull();
+    expect(foldRailOf(iphoneSideways, true, false)).toBeNull();
+    expect(foldRailOf(iphoneSideways, null, false)).toBeNull();
   });
 
-  it("is the side column in landscape, on whichever side the island is", () => {
-    expect(foldRailOf("inner", { ...none, right: 84, bottom: 34 })).toEqual({ side: "right", band: 84, cover: false });
-    expect(foldRailOf("inner", { ...none, left: 84, bottom: 34 })).toEqual({ side: "left", band: 84, cover: false });
+  it("an iPhone held upright, whose island's band is the compact width's", () => {
+    expect(foldRailOf(iphoneUpright, false, true)).toBeNull();
+    expect(foldRailOf(iphoneUpright, null, true)).toBeNull();
   });
 
-  it("puts the cover display's whole header in its column", () => {
-    expect(foldRailOf("cover", { ...none, right: 84, bottom: 34 })).toEqual({ side: "right", band: 84, cover: true });
+  it("an iPad, whose status bar is too short to hold a button", () => {
+    expect(foldRailOf(ipad, true, true)).toBeNull();
+    expect(foldRailOf(ipad, true, false)).toBeNull();
   });
 
-  it("waits for a band wide enough to hold a button", () => {
-    expect(foldRailOf("inner", none)).toBeNull();
-    expect(foldRailOf("inner", { ...none, right: 20 })).toBeNull();
-    expect(foldRailOf(null, { ...none, right: 84 })).toBeNull();
+  it("a screen with no safe area, or a side inset too narrow for a button", () => {
+    expect(foldRailOf(none, true, false)).toBeNull();
+    expect(foldRailOf({ ...none, right: 20 }, false, true)).toBeNull();
   });
 });

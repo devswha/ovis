@@ -1,48 +1,37 @@
 /**
  * The foldable iPhone ("iPhone Duo") draws its status bar and Dynamic Island in a wide safe-area band: a
- * column at the side held upright on the cover display or turned to landscape, a tall band at the top in
- * the open display's portrait. The app puts its header controls into that band instead of laying a header
- * row beside it (styles.css, `:root[data-fold-rail]`), and the room that frees goes to the tabs and the
- * transcript. Nothing else changes on any other device.
+ * column at one side on the closed cover display and on the open display turned to landscape, a tall band
+ * at the top of the open display in portrait. The app puts its header controls into that band instead of
+ * laying a header row beside it (styles.css, `:root[data-fold-rail]`), and the room that frees goes to the
+ * tabs and the transcript. Nothing else changes on any other device.
  *
- * A page cannot read the device model, so the display is told by its fixed size in device pixels, which
- * holds under iOS's display zoom (that changes the points, not the pixels). The size is the window's, not
- * `screen`'s: the iOS web view reports a screen of 466 x 678 points on either display.
+ * The band is told from facts, never from the device's size: the safe area the page reads, and in the
+ * phone app the window's width size class (OvisLayout, app/ios/App/App/OvisLayoutPlugin.swift). A column
+ * stands at one side only, where every other iPhone held sideways keeps the same inset at both sides for
+ * its island; a top band only counts on a regular width window, which an iPhone held upright is not and
+ * an iPad's short status bar never fills.
  */
 
-export type FoldDisplay = "inner" | "cover";
+import { callNative, hasNativePlugin } from "./nativeApp.ts";
+
 export type FoldRail = { side: "left" | "right" | "top"; band: number; cover: boolean };
 type Insets = { top: number; right: number; bottom: number; left: number };
 
-/** [short side, long side] in device pixels: the display open (inner), and closed (cover) */
-const DISPLAYS: Record<FoldDisplay, readonly [number, number]> = { inner: [2007, 2853], cover: [1398, 2034] };
+const LAYOUT_PLUGIN = "OvisLayout";
 /** a button (44px) must fit in it */
-const MIN_SIDE_BAND = 44;
-const MIN_TOP_BAND = 44;
-
-const near = (points: number, pixels: number, dpr: number): boolean => Math.abs(Math.round(points * dpr) - pixels) <= 2;
+const MIN_BAND = 44;
 
 /**
- * The display a window of this size is, or null. The keyboard shortens the window: a display seen whole
- * (`previous`) stays told while the width is still one of its sides.
+ * Where the status bar's band is, or null. `wide`: the app's word that the window is of the regular width
+ * size class; null where no app says it (a browser, or an app built before OvisLayout), which leaves the
+ * top band out and tells the closed display by the window standing upright.
  */
-export function foldDisplayOf(width: number, height: number, dpr: number, previous: FoldDisplay | null): FoldDisplay | null {
-  const [short, long] = width < height ? [width, height] : [height, width];
-  for (const name of Object.keys(DISPLAYS) as FoldDisplay[]) {
-    if (near(short, DISPLAYS[name][0], dpr) && near(long, DISPLAYS[name][1], dpr)) return name;
-  }
-  return previous !== null && DISPLAYS[previous].some((side) => near(width, side, dpr)) ? previous : null;
-}
-
-/**
- * Where the status bar's band is: the widest inset, a side in landscape and on the cover display (whose
- * island sits at the edge of the phone held upright), the top in the open display's portrait.
- */
-export function foldRailOf(display: FoldDisplay | null, insets: Insets): FoldRail | null {
-  if (display === null) return null;
+export function foldRailOf(insets: Insets, wide: boolean | null, upright: boolean): FoldRail | null {
   const sideBand = Math.max(insets.left, insets.right);
-  if (sideBand >= insets.top && sideBand >= MIN_SIDE_BAND) return { side: insets.left > insets.right ? "left" : "right", band: sideBand, cover: display === "cover" };
-  if (insets.top >= MIN_TOP_BAND) return { side: "top", band: insets.top, cover: false };
+  if (sideBand >= MIN_BAND && Math.min(insets.left, insets.right) === 0 && sideBand >= insets.top) {
+    return { side: insets.left > insets.right ? "left" : "right", band: sideBand, cover: wide === null ? upright : !wide };
+  }
+  if (wide === true && insets.top >= MIN_BAND && insets.left === 0 && insets.right === 0) return { side: "top", band: insets.top, cover: false };
   return null;
 }
 
@@ -57,12 +46,24 @@ function measureInsets(): Insets {
   return insets;
 }
 
-let display: FoldDisplay | null = null;
+async function nativeWide(): Promise<boolean | null> {
+  if (!hasNativePlugin(LAYOUT_PLUGIN)) return null;
+  try {
+    return (await callNative<{ wide?: unknown }>(LAYOUT_PLUGIN, "get")).wide === true;
+  } catch {
+    return null;
+  }
+}
 
-function apply(): void {
+let asked = 0;
+
+async function apply(): Promise<void> {
+  const ask = ++asked;
+  const wide = await nativeWide();
+  // a later resize asked again: its answer is the one that counts
+  if (ask !== asked) return;
   const root = document.documentElement;
-  display = foldDisplayOf(root.clientWidth || window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, display);
-  const rail = display === null ? null : foldRailOf(display, measureInsets());
+  const rail = foldRailOf(measureInsets(), wide, window.innerHeight > window.innerWidth);
   if (rail === null) {
     delete root.dataset.foldRail;
     delete root.dataset.foldCover;
@@ -81,14 +82,15 @@ export function startFoldRail(): void {
   if (navigator.maxTouchPoints < 1) return;
   let frame = 0;
   let later: ReturnType<typeof setTimeout> | undefined;
+  const run = (): void => { void apply(); };
   const schedule = (): void => {
     cancelAnimationFrame(frame);
     clearTimeout(later);
     // iOS reports the new safe area a moment after the rotation's resize
-    frame = requestAnimationFrame(() => { apply(); later = setTimeout(apply, 300); });
+    frame = requestAnimationFrame(() => { run(); later = setTimeout(run, 300); });
   };
-  if (document.body) apply();
-  else document.addEventListener("DOMContentLoaded", apply, { once: true });
+  if (document.body) run();
+  else document.addEventListener("DOMContentLoaded", run, { once: true });
   // a home-screen app reports its safe area a moment after it starts too: measure again
   window.addEventListener("load", schedule, { once: true });
   for (const delay of [250, 1000, 2500]) setTimeout(schedule, delay);
