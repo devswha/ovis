@@ -184,7 +184,7 @@ const wallNow = (): number => performance.timeOrigin + performance.now();
  */
 function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
   try {
-    const stat = statSync(lock, { bigint: true });
+    const stat = bindingFs.statSync(lock, { bigint: true });
     const holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? "";
     return { id: `${stat.ino}-${stat.ctimeNs}-${holder}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
@@ -259,8 +259,11 @@ export function withFileLock<T>(path: string, work: () => T): T {
   try { return work(); } finally { if (held) { try { bindingFs.unlinkSync(lock); } catch { /* already gone */ } } }
 }
 
-/** What the lock is made and deleted with and the file read with: one place, so a test can make a lock that will not go and a read that fails. */
-export const bindingFs = { openSync, unlinkSync, readFileSync };
+/**
+ * What the lock is made, looked at and deleted with and the file read with: one place, so a test can make a lock that
+ * will not go, a lock made again that looks like the one before, and a read that fails.
+ */
+export const bindingFs = { openSync, statSync, unlinkSync, readFileSync };
 
 /**
  * The document a file holds now; null only when there is no file. A file that is there and cannot be read, or does

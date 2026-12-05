@@ -438,7 +438,13 @@ test("a stale lock another server took over first is not removed again: only the
     }
     return text;
   }) as typeof read);
-  try { expect(() => withFileLock(path, () => "entered")).toThrow("another Ovis"); } finally { racing.mockRestore(); }
+  // where change times move only with the kernel's tick, the lock made again keeps the inode and change time of the one gone
+  const look = bindingFs.statSync;
+  const sameFile = spyOn(bindingFs, "statSync").mockImplementation(((...args: Parameters<typeof look>) => {
+    const found = look(...args);
+    return String(args[0]) === lock && found ? Object.assign(found, { ino: 1n, ctimeNs: 1n }) : found;
+  }) as typeof look);
+  try { expect(() => withFileLock(path, () => "entered")).toThrow("another Ovis"); } finally { racing.mockRestore(); sameFile.mockRestore(); }
   expect(replaced).toBe(true);
   expect(readFileSync(lock, "utf8")).toBe(alive);
 });
