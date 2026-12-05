@@ -70,6 +70,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "No room": "공간 없음",
   "Attached": "첨부됨",
   "{name} detached from the message": "{name}을(를) 메시지에서 뗐습니다",
+  "Preview {file}": "{file} 미리보기",
   "Remove {file}": "{file} 제거",
   "Message": "메시지",
   "Attach": "첨부",

@@ -70,6 +70,7 @@ export const COMPOSER_JA: Record<string, string> = {
   "No room": "入りきりません",
   "Attached": "添付済み",
   "{name} detached from the message": "{name} をメッセージから外しました",
+  "Preview {file}": "{file} をプレビュー",
   "Remove {file}": "{file} を削除",
   "Message": "メッセージ",
   "Attach": "添付",

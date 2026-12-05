@@ -70,6 +70,7 @@ export const COMPOSER_ZH: Record<string, string> = {
   "No room": "放不下",
   "Attached": "已附加",
   "{name} detached from the message": "已将 {name} 从消息中移除",
+  "Preview {file}": "预览 {file}",
   "Remove {file}": "移除 {file}",
   "Message": "消息",
   "Attach": "附加",

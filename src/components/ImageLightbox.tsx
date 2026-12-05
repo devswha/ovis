@@ -19,6 +19,34 @@ import { useResourceUrl } from "../lib/useResourceUrl.ts";
 import { getTransport } from "../lib/transport.ts";
 import { FIT, MAX_ZOOM, MIN_ZOOM, PAN_STEP, STEP, zoomAt, type View } from "./MermaidLightbox.tsx";
 
+const CLICK_DRAG_PX = 4;
+
+function LightboxThumb({ image, active, label, onSelect }: {
+  image: GalleryImage;
+  active: boolean;
+  label: string;
+  onSelect: () => void;
+}) {
+  const src = useResourceUrl(image.src);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (active) ref.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [active]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`image-lightbox-thumb${active ? " is-active" : ""}`}
+      aria-label={label}
+      aria-current={active ? "true" : undefined}
+      title={image.name}
+      onClick={onSelect}
+    >
+      <img src={src ?? undefined} alt="" draggable={false} />
+    </button>
+  );
+}
+
 export function ImageLightbox({ images, index, onClose }: { images: GalleryImage[]; index: number; onClose: () => void }) {
   const t = useT();
   const close = useRef<HTMLButtonElement>(null);
@@ -36,8 +64,10 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
   const [copied, setCopied] = useState<"done" | "failed" | null>(null);
   const [dragging, setDragging] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ primary: boolean; downOnImage: boolean; moved: boolean; multi: boolean; x: number; y: number } | null>(null);
   const count = images.length;
-  const image = images[current];
+  const activeIndex = count > 0 ? Math.min(current, count - 1) : 0;
+  const image = images[activeIndex];
   const src = useResourceUrl(image?.src ?? null);
   // where a download link would replace the app (the iOS app, a home-screen app), Download hands
   // the shown picture to the share sheet instead: its own bytes keep their image type, which a
@@ -105,14 +135,23 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
     return { x: (box?.width ?? 0) / 2, y: (box?.height ?? 0) / 2 };
   };
   const zoomBy = (factor: number): void => { const c = center(); setView((v) => zoomAt(v, factor, c.x, c.y)); };
-  const step = (by: -1 | 1): void => {
-    setCurrent((at) => wrapIndex(at + by, count));
+  const resetView = (): void => {
     setView(FIT);
     setFit(1);
     setCopied(null);
     setSaveFailed(false);
     setSaved(false);
     preparing.current?.abort();
+  };
+  const goTo = (target: number): void => {
+    const next = wrapIndex(target, count);
+    if (next === activeIndex) return;
+    setCurrent(next);
+    resetView();
+  };
+  const step = (by: -1 | 1): void => {
+    setCurrent((at) => wrapIndex(at + by, count));
+    resetView();
   };
 
   useEffect(() => {
@@ -158,8 +197,24 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
     return () => node.removeEventListener("wheel", onWheel);
   }, []);
 
+  const isOnImage = (target: EventTarget | null): boolean =>
+    picture.current !== null && target instanceof Node && (target === picture.current || picture.current.contains(target));
+
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (pointers.current.size === 0) {
+      gesture.current = {
+        primary: event.button === 0,
+        downOnImage: isOnImage(event.target),
+        moved: false,
+        multi: false,
+        x: event.clientX,
+        y: event.clientY,
+      };
+    } else if (gesture.current !== null) {
+      gesture.current.multi = true;
+    }
+    try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch {}
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     setDragging(true);
   };
@@ -168,6 +223,10 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
     const before = held.get(event.pointerId);
     if (!before) return;
     const after = { x: event.clientX, y: event.clientY };
+    if (gesture.current !== null && !gesture.current.moved
+      && Math.hypot(after.x - gesture.current.x, after.y - gesture.current.y) > CLICK_DRAG_PX) {
+      gesture.current.moved = true;
+    }
     const box = event.currentTarget.getBoundingClientRect();
     if (held.size === 2) {
       const other = [...held.entries()].find(([id]) => id !== event.pointerId)![1];
@@ -184,6 +243,24 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
   const up = (event: ReactPointerEvent<HTMLDivElement>): void => {
     pointers.current.delete(event.pointerId);
     if (pointers.current.size === 0) setDragging(false);
+  };
+  const cancel = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size === 0) {
+      setDragging(false);
+      gesture.current = null;
+    }
+  };
+  const onStageClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const currentGesture = gesture.current;
+    gesture.current = null;
+    if (currentGesture !== null) {
+      if (!currentGesture.primary || currentGesture.downOnImage || currentGesture.moved || currentGesture.multi) return;
+      onClose();
+      return;
+    }
+    if (isOnImage(event.target)) return;
+    onClose();
   };
   const toggle = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -202,7 +279,7 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
   const unavailable = failed === image.src;
   return createPortal(
     <div className="modal-scrim image-lightbox-scrim">
-      <div ref={surface} className="image-lightbox" role="dialog" aria-modal="true" aria-label={t("Image viewer")} tabIndex={-1}>
+      <div ref={surface} className={`image-lightbox${many ? " has-strip" : ""}`} role="dialog" aria-modal="true" aria-label={t("Image viewer")} tabIndex={-1}>
         <div className="image-lightbox-bar">
           <button type="button" className="icon-button" onClick={() => zoomBy(1 / STEP)} disabled={view.scale <= MIN_ZOOM} aria-label={t("Zoom out")} title={t("Zoom out")}><Minus aria-hidden="true" /></button>
           <span className="image-lightbox-zoom" aria-live="off">{zoomPercent(view.scale, fit)}%</span>
@@ -222,7 +299,8 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
-          onPointerCancel={up}
+          onPointerCancel={cancel}
+          onClick={onStageClick}
           onDoubleClick={toggle}
         >
           <div className="image-lightbox-canvas" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
@@ -243,10 +321,25 @@ export function ImageLightbox({ images, index, onClose }: { images: GalleryImage
             {many && <button type="button" className="icon-button" onClick={() => step(-1)} aria-label={t("Previous image")} title={t("Previous image")}><ChevronLeft aria-hidden="true" /></button>}
             <p className="image-lightbox-caption" aria-live="polite">
               <span className="image-lightbox-name">{image.name}</span>
-              {many && <span className="image-lightbox-count">{t("{n} of {count}", { n: current + 1, count })}</span>}
+              {many && <span className="image-lightbox-count">{t("{n} of {count}", { n: activeIndex + 1, count })}</span>}
             </p>
             {many && <button type="button" className="icon-button" onClick={() => step(1)} aria-label={t("Next image")} title={t("Next image")}><ChevronRight aria-hidden="true" /></button>}
           </div>
+          {many && (
+            <div className="image-lightbox-strip" role="group" aria-label={t("Image viewer")}>
+              {images.map((item, idx) => (
+                <LightboxThumb
+                  key={`${idx}:${item.src}`}
+                  image={item}
+                  active={idx === activeIndex}
+                  label={item.name
+                    ? `${item.name} (${t("{n} of {count}", { n: idx + 1, count })})`
+                    : t("{n} of {count}", { n: idx + 1, count })}
+                  onSelect={() => goTo(idx)}
+                />
+              ))}
+            </div>
+          )}
           {copied === "failed" && <p className="image-lightbox-note" role="alert">{t("Couldn't copy the image. Download it instead.")}</p>}
           {saveFailed && <p className="image-lightbox-note" role="alert">{t("Couldn't save the image.")}</p>}
           {saved && <p className="image-lightbox-note is-done" role="status">{t("Saved to Downloads.")}</p>}

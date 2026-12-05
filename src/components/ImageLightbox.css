@@ -1,13 +1,23 @@
 .image-lightbox-scrim {
   padding: 0;
-  background: var(--bg);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+@media (prefers-contrast: more) {
+  .image-lightbox-scrim {
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 .image-lightbox {
   position: relative;
   width: 100%;
   height: 100%;
-  background: var(--bg);
+  background: transparent;
   overflow: hidden;
 }
 
@@ -47,12 +57,13 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  cursor: grab;
+  cursor: default;
   touch-action: none;
   user-select: none;
 }
 
-.image-lightbox-stage.is-dragging { cursor: grabbing; }
+.image-lightbox-stage.is-dragging,
+.image-lightbox-stage.is-dragging .image-lightbox-canvas img { cursor: grabbing; }
 
 .image-lightbox-canvas {
   position: absolute;
@@ -63,12 +74,17 @@
   transform-origin: 0 0;
 }
 
+.image-lightbox.has-strip .image-lightbox-canvas {
+  padding-bottom: 52px;
+}
+
 .image-lightbox-canvas img {
   display: block;
   width: auto;
   height: auto;
   max-width: calc(100% - 2 * var(--space-4));
   max-height: calc(100% - 2 * (var(--control-h) + 2 * var(--space-3)));
+  cursor: grab;
 }
 
 .image-lightbox-failed {
@@ -143,6 +159,70 @@
 
 .image-lightbox-note.is-done {
   color: var(--status-done);
+}
+
+.image-lightbox-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.image-lightbox-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.image-lightbox-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  overflow: hidden;
+  cursor: pointer;
+  opacity: 0.65;
+  touch-action: manipulation;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.image-lightbox-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.image-lightbox-thumb.is-active {
+  opacity: 1;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+@media (hover: hover) {
+  .image-lightbox-thumb:hover:not(.is-active) {
+    opacity: 0.9;
+    border-color: var(--border-strong);
+  }
+}
+
+.image-lightbox-thumb:focus-visible {
+  outline: var(--ring);
+  outline-offset: var(--ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-lightbox-thumb {
+    transition: none;
+  }
 }
 
 /* Installed app with the title bar folded away: the header's drag region and the browser's window

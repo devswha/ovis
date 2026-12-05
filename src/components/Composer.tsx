@@ -78,8 +78,10 @@ import { enterSendsOn, quickReplyButtons, useSettings } from "../lib/settings.ts
 import { composerUsage, formatPercent, formatResetIn, HIGH_PERCENT, isCurrent, meterPercent, meterText, planForPane, recordedNote, statusWindows, usageName, useUsage, windowLabel } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { Artifacts } from "./Artifacts.tsx";
+import { ImageLightbox } from "./ImageLightbox.tsx";
 import { OmpBtw } from "./OmpBtw.tsx";
 import { SideQuestions } from "./SideQuestions.tsx";
+import type { GalleryImage } from "../lib/imageViewer.ts";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
 import { MicButton, VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
@@ -429,6 +431,7 @@ export function Composer({
   const highlightedSearchKey = useRef<string | null>(null);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [previewAttachmentId, setPreviewAttachmentId] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<ComposerNote | null>(null);
   const pastedTextCount = useRef(0);
@@ -467,6 +470,24 @@ export function Composer({
   const terminalTyped = useMemo(() => typedTerminalCommand(commands, text), [commands, text]);
   const uploading = attachments.some((attachment) => attachment.state === "uploading");
   const roomless = attachments.find((attachment) => attachment.state === "no-room");
+  const previewAttachments = useMemo(
+    () => attachments.filter((attachment) => attachment.previewUrl !== ""),
+    [attachments],
+  );
+  const previewGallery = useMemo<GalleryImage[]>(
+    () => previewAttachments.map((attachment) => ({
+      src: attachment.previewUrl,
+      name: attachment.file.name,
+      file: attachment.file.name,
+    })),
+    [previewAttachments],
+  );
+  const previewIndex = previewAttachmentId === null
+    ? -1
+    : previewAttachments.findIndex((attachment) => attachment.id === previewAttachmentId);
+  useEffect(() => {
+    if (previewAttachmentId !== null && previewIndex < 0) setPreviewAttachmentId(null);
+  }, [previewAttachmentId, previewIndex]);
   const agentLabel = agentDisplayLabel(agent);
   const offered = connected && answerHint === null && suggestion !== null ? suggestion : null;
   const offlineSentence = t(connectedBefore ? "Reconnecting…" : "Connecting…");
@@ -1798,22 +1819,60 @@ export function Composer({
 
         {attachments.length > 0 && (
           <div className="composer-attachments" aria-label={t("Attached files")}>
-            {attachments.map((attachment) => (
-              <div className={`composer-attachment is-${attachment.state}`} key={attachment.id}>
-                {attachment.previewUrl ? <img src={attachment.previewUrl} alt={attachment.file.name} />
-                  : <span className="composer-attachment-file" title={attachment.file.name}><FileText aria-hidden="true" /><span>{attachment.file.name}</span></span>}
-                <span className="composer-attachment-state">
-                  {/* a tile that failed or has no room shows the glyph alone: the line above or below the box
-                      already says what happened, once */}
-                  {attachment.state === "no-room" || attachment.state === "error"
-                    ? <><TriangleAlert aria-hidden="true" /><span className="visually-hidden">{t(attachment.state === "error" ? "Failed" : "No room")}</span></>
-                    : t(attachment.state === "uploading" ? "Uploading" : "Attached")}
-                </span>
-                <button type="button" aria-label={t("Remove {file}", { file: attachment.file.name })} onClick={() => removeAttachment(attachment)}>
-                  <X aria-hidden="true" />
-                </button>
-              </div>
-            ))}
+            {attachments.map((attachment) => {
+              const ready = attachment.state === "ready";
+              const attachedWord = t("Attached");
+              return (
+                <div
+                  className={`composer-attachment is-${attachment.state}`}
+                  data-kind={attachment.previewUrl ? "image" : "file"}
+                  key={attachment.id}
+                >
+                  {attachment.previewUrl ? (
+                    <button
+                      type="button"
+                      className="composer-attachment-preview"
+                      aria-label={ready
+                        ? `${t("Preview {file}", { file: attachment.file.name })} (${attachedWord})`
+                        : t("Preview {file}", { file: attachment.file.name })}
+                      title={ready ? `${attachment.file.name} · ${attachedWord}` : attachment.file.name}
+                      onClick={() => setPreviewAttachmentId(attachment.id)}
+                    >
+                      <img src={attachment.previewUrl} alt={attachment.file.name} />
+                    </button>
+                  ) : (
+                    <span
+                      className="composer-attachment-file"
+                      title={ready ? `${attachment.file.name} · ${attachedWord}` : attachment.file.name}
+                      aria-label={ready ? `${attachment.file.name} (${attachedWord})` : attachment.file.name}
+                    >
+                      <FileText aria-hidden="true" />
+                      <span>{attachment.file.name}</span>
+                    </span>
+                  )}
+                  {!ready && (
+                    <span className="composer-attachment-state">
+                      {/* a tile that failed or has no room shows the glyph alone: the line above or below the box
+                          already says what happened, once */}
+                      {attachment.state === "no-room" || attachment.state === "error"
+                        ? <><TriangleAlert aria-hidden="true" /><span className="visually-hidden">{t(attachment.state === "error" ? "Failed" : "No room")}</span></>
+                        : t("Uploading")}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="composer-attachment-remove"
+                    aria-label={t("Remove {file}", { file: attachment.file.name })}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      removeAttachment(attachment);
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -2002,6 +2061,13 @@ export function Composer({
       </div>
       {/* above the whole composer: inside the surface it would cover the text being dictated */}
       {dictation.shown && <VoiceRecordingPill dictation={dictation} align="start" />}
+      {previewIndex >= 0 && (
+        <ImageLightbox
+          images={previewGallery}
+          index={previewIndex}
+          onClose={() => setPreviewAttachmentId(null)}
+        />
+      )}
     </div>
   );
 }
