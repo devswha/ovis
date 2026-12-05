@@ -1720,8 +1720,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     setReplyAnnouncement({ scope: timelineScope, key: answerKey, text: text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text });
   }, [answerIndex, answerKey, canAnnounce, replyRead, state.turns, timelineScope, turnsRead, workStatus]);
   const replyWords = useAnnouncedText(canAnnounce && replyAnnouncement?.scope === timelineScope ? replyAnnouncement.text : null);
+  // the sends the last settling matched to their turns, for the send timings below
+  const settledSends = useRef<ReturnType<typeof settleWaitingSends>>(undefined);
   useLayoutEffect(() => {
-    const settled = settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
+    settledSends.current = settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
+  }, [sentWaiting, state.conversationSource, state.turns, turnsRead, waitKey]);
+  useLayoutEffect(() => {
+    const settled = settledSends.current;
     if (!active || !visible || covered || !connected || away || state.source !== "conversation") return;
     const view = scroller.current;
     if (view === null) return;
@@ -1738,7 +1743,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         return box.height > 0 && box.bottom > Math.max(0, clip.top) && box.top < Math.min(window.innerHeight, clip.bottom);
       });
     }
-  }, [active, away, connected, covered, sentWaiting, state.conversationSource, state.source, state.turns, timelineRows, turnsRead, visible, waitKey]);
+  }, [active, away, connected, covered, sentWaiting, state.source, state.turns, timelineRows, visible]);
   const waitWords = useAnnouncedText(!loaded && error === null ? t("Loading conversation…") : waiting ? t("Waiting for the PC…") : null);
   const retryRead = useCallback(() => { setFailures(0); conversationRefresh.refresh(); }, [conversationRefresh]);
   const footer = <>

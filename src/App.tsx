@@ -493,8 +493,11 @@ export function App() {
 
   const contentKey = paneContentKey(selectedMachine, selectedPane, view);
   const { dialogCover, webDialogCover, contentReady } = usePaneCoverage({ contentKey });
+  // a page load that showed the sign-in screen first would count the time spent on it
+  const lockedOnce = useRef(false);
   useEffect(() => {
-    if (locked === false) firstScreenPaint(() => document.querySelector(".app-header.is-zoned") !== null);
+    if (locked === true) lockedOnce.current = true;
+    else if (locked === false && !lockedOnce.current) firstScreenPaint(() => document.querySelector(".app-header.is-zoned") !== null);
   }, [locked]);
   useEffect(() => {
     if (selectedPaneId !== null && contentReady && !dialogCover && !drawerOpen)

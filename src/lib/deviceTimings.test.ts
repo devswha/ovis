@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { deviceTimingReport, recordDeviceTiming } from "./deviceTimings.ts";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { deviceTimingReport, finishPaneTiming, readDeviceTimingReport, recordDeviceTiming, startPaneTiming, timingPaint } from "./deviceTimings.ts";
 
 function storage() {
   const values = new Map<string, string>();
@@ -52,4 +52,55 @@ test("ignores invalid persisted values and recovers from invalid JSON on the nex
   recordDeviceTiming(store, { build: "beta", kind: "first screen", ms: 17 });
 
   expect(deviceTimingReport(store).firstScreenMedian).toBe(17);
+});
+
+// the browser side: a frame and the task after it run at once, and the clock is set by each test
+let clock = 0;
+const realFrame = globalThis.requestAnimationFrame;
+beforeEach(() => {
+  clock = 0;
+  // no test sees a window by default (scripts/test-dom.ts): this one gets the storage and visibility it reads
+  Object.assign(globalThis, { window: { localStorage: storage() }, document: { visibilityState: "visible" } });
+  globalThis.requestAnimationFrame = (run: FrameRequestCallback) => { run(clock); return 0; };
+  spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => { run(); return 0; }) as unknown as typeof setTimeout);
+  spyOn(performance, "now").mockImplementation(() => clock);
+});
+afterEach(() => {
+  mock.restore();
+  globalThis.requestAnimationFrame = realFrame;
+  Reflect.deleteProperty(globalThis, "window");
+  Reflect.deleteProperty(globalThis, "document");
+});
+
+test("records a timing once, at the first paint that shows it", () => {
+  const paint = timingPaint("send", 0);
+  clock = 120;
+  paint(() => false);
+  clock = 180;
+  paint(() => true);
+  clock = 900;
+  paint(() => true);
+  expect(readDeviceTimingReport().text).toMatch(/send median 180 ms \(p90 180, n=1\)$/);
+});
+
+test("drops a send or a pane open that waited longer than the person would wait on the app, but not the first screen", () => {
+  const send = timingPaint("send", 0);
+  clock = 30_001;
+  send(() => true);
+  clock = 30_500;
+  send(() => true);
+  expect(readDeviceTimingReport().count).toBe(0);
+  timingPaint("first screen", 0)(() => true);
+  expect(readDeviceTimingReport().text).toMatch(/first screen median 30500 ms/);
+});
+
+test("times a pane open from the last pick, and never for a pane picked before it", () => {
+  startPaneTiming("pc:a");
+  clock = 40;
+  startPaneTiming("pc:b");
+  clock = 100;
+  finishPaneTiming("pc:a", () => true);
+  expect(readDeviceTimingReport().count).toBe(0);
+  finishPaneTiming("pc:b", () => true);
+  expect(readDeviceTimingReport().text).toMatch(/pane open median 60 ms/);
 });

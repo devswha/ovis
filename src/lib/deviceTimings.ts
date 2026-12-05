@@ -5,6 +5,8 @@ const KEY = "ovis:device-timings";
 const BUILDS = 2;
 const SAMPLES = 40;
 const KINDS = ["first screen", "pane open", "send"] as const;
+/** Longer than this, a pane open or a send waited on the person (another pane, a locked phone, a dialog), not on the app */
+const WAITED_MS = 30_000;
 
 type Kind = typeof KINDS[number];
 type StorageAccess = Pick<Storage, "getItem" | "setItem">;
@@ -104,9 +106,12 @@ export function timingPaint(kind: Kind, start = performance.now()) {
   return (presented: () => boolean): void => {
     if (recorded || typeof requestAnimationFrame !== "function") return;
     afterTimingPaint(() => {
-      if (recorded || document.visibilityState !== "visible" || !presented()) return;
+      if (recorded || document.visibilityState !== "visible") return;
+      const ms = performance.now() - start;
+      if (kind !== "first screen" && ms > WAITED_MS) { recorded = true; return; }
+      if (!presented()) return;
       recorded = true;
-      if (recordDeviceTiming(browserStorage, { build: currentBuild, kind, ms: performance.now() - start })) {
+      if (recordDeviceTiming(browserStorage, { build: currentBuild, kind, ms })) {
         for (const listener of listeners) listener();
       }
     });
@@ -118,12 +123,7 @@ export const firstScreenPaint = timingPaint("first screen", 0);
 let paneOpening: { readonly target: string; readonly paint: ReturnType<typeof timingPaint> } | null = null;
 
 export function startPaneTiming(target: string | null): void {
-  const start = performance.now();
-  const paint = timingPaint("pane open", start);
-  paneOpening = target === null ? null : {
-    target,
-    paint: (presented) => paint(() => performance.now() - start <= 30_000 && presented()),
-  };
+  paneOpening = target === null ? null : { target, paint: timingPaint("pane open") };
 }
 
 export function finishPaneTiming(target: string, presented: () => boolean): void {
