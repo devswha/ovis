@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, type RefObject } from "react";
 import * as api from "./api.ts";
 import type { HerdrIdentity, Machine } from "../../shared/machines.ts";
-import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection } from "../../shared/protocol.ts";
+import type { CreateWorktreeRequest, OpenWorktreeRequest, PaneDirection, PluginActionRequest, RemoveWorktreeRequest, SessionContinueRequest, SessionHistoryAgent, SessionResumeRequest, SplitPaneDirection } from "../../shared/protocol.ts";
 import type { ZoomMode } from "./layoutMap.ts";
 import { ReorderCoordinator } from "./workspaceOrder.ts";
 export const MachineContext = createContext("local");
@@ -80,6 +80,7 @@ export function useMachineApi() {
     clearPane: (pane: string) => api.clearPane(pane, id),
     renameWorkspace: (workspace: string, label: string) => api.renameWorkspace(workspace, label, id),
     moveWorkspace: (workspace: string, index: number) => api.moveWorkspace(workspace, index, id),
+    fetchAgents: () => api.fetchAgents(id),
     fetchAgentKinds: () => api.fetchAgentKinds(id),
     fetchIntegrations: () => api.fetchIntegrations(id),
     fetchDirectories: (path: string, hidden: boolean, files = false, pane: string | null = null) => api.fetchDirectories(path, hidden, id, files, pane),
@@ -98,6 +99,7 @@ export function useMachineApi() {
     createTab: (request: api.CreateTabRequest) => api.createTab(request, id),
     fetchSessionHistory: (workspace: string, agent: SessionHistoryAgent, pane: string | null = null) => api.fetchSessionHistory(workspace, agent, id, pane),
     resumeSession: (request: SessionResumeRequest) => api.resumeSession(request, id),
+    continueSession: (request: SessionContinueRequest) => api.continueSession(request, id),
     sessionHistoryOffered: () => api.sessionHistoryOffered(id),
     renameTab: (tab: string, label: string) => api.renameTab(tab, label, id),
     closeTab: (tab: string) => api.closeTab(tab, id),

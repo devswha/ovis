@@ -147,6 +147,31 @@ describe("GET /api/agents", () => {
     }
   });
 
+  it("advertises continues when found on PATH or in ~/.local/bin, except on another machine of the core", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ovis-agents-continues-"));
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    writeFileSync(join(home, ".local", "bin", "continues"), "#!/bin/sh\n");
+    chmodSync(join(home, ".local", "bin", "continues"), 0o755);
+    const detector = new AgentDetector({ home, locate: async () => null });
+    const found = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", machines: false, sidecar: false, shellAgents, agentDetector: detector });
+    try {
+      process.env["PATH"] = bin;
+      const localBody = await (await fetch(`http://127.0.0.1:${found.port}/api/agents`)).json() as { continues?: boolean };
+      expect(localBody.continues).toBe(true);
+
+      const machine = spyOn(runtime, "hcMachine").mockReturnValue({ name: "lab", id: "lab-id" });
+      try {
+        const remoteBody = await (await fetch(`http://127.0.0.1:${found.port}/api/agents`)).json() as { continues?: boolean };
+        expect(remoteBody.continues).toBeUndefined();
+      } finally {
+        machine.mockRestore();
+      }
+    } finally {
+      found.stop();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("passes herdr's own error through, hides any other, and refuses anything but GET", async () => {
     manifests.mockImplementationOnce(async () => { throw new HerdrError("connect_failed", "herdr is not answering"); });
     const unreachable = await fetch(url("/api/agents"));

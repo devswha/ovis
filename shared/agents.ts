@@ -5,3 +5,9 @@ export interface AgentKind {
   /** whether the server finds the agent's command (its kind) on its PATH; absent from an older bridge */
   installed?: boolean;
 }
+
+/** GET /api/agents: the agents this PC can start, plus whether `continues` is installed on PATH. */
+export interface AgentsResponse {
+  agents: AgentKind[];
+  continues?: boolean;
+}

@@ -14,14 +14,21 @@
  * `shell_pid` in the process table. A source with no CLAUDE_CONFIG_DIR exported is bound only where
  * the environment a new tab inherits exports none either (claude-store.ts herdrLaunchSource).
  */
-import type { SessionHistoryResponse, SessionResumeResponse, SessionSnapshot } from "../shared/protocol.ts";
+import { basename, dirname } from "node:path";
+import { continuesTargetForAgent } from "../shared/continues.ts";
+import type { SessionContinueResponse, SessionHistoryResponse, SessionResumeResponse, SessionSnapshot } from "../shared/protocol.ts";
 import { AmbiguousClaudeStore, claudeRecordOnlyIn, claudeStoreOf, herdrLaunchSource, hintedClaudeSource, isClaudeProcess, paneClaudeSource, processLaunchSource, windowsShellClaude, type ClaudeSource, type PaneProcess } from "./claude-store.ts";
-import { coreConnection } from "./herdr-core/runtime.ts";
+import { rolloutThread } from "./codex.ts";
+import { paneTranscript, type NativeTranscript } from "./conversation.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
+import { coreConnection, hcMachine } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
-import { agentLaunch } from "./agent-launch.ts";
+import { agentLaunch, continueAgentLaunch, type ContinueLaunchOptions } from "./agent-launch.ts";
+import { findContinuesExecutable } from "./agents-routes.ts";
 import { recentProcessTable } from "./gjc-runtime.ts";
 import { herdrSocketPath, paneProcessInfo, sessionSnapshot, tabClose, tabCreate } from "./herdr/client.ts";
 import { badRequest, errorResponse, jsonResponse, readJsonObject } from "./http.ts";
+import { resolveAgent } from "./pane-context.ts";
 import { isSessionHistoryAgent, listSessions, type SessionHistoryOptions } from "./session-history.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 import { userHome } from "./user-home.ts";
@@ -30,6 +37,7 @@ import { lockSessionResume, resumeSessionId } from "./session-resume.ts";
 
 export const SESSION_HISTORY_PATH = "/api/sessions/history";
 export const SESSION_RESUME_PATH = "/api/sessions/resume";
+export const SESSION_CONTINUE_PATH = "/api/sessions/continue";
 
 type Snapshot = Pick<SessionSnapshot, "workspaces" | "tabs" | "panes">;
 export interface PaneProcesses { shell_pid?: number | null; foreground_processes?: PaneProcess[] }
@@ -308,6 +316,204 @@ async function resumeIn(
       }
     }
     return jsonResponse({ action: "created", workspace_id: created.tab.workspace_id, pane_id: created.root_pane.pane_id, ...launched } satisfies SessionResumeResponse);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export interface ContinueOptions extends StoreOptions {
+  continuesExecutable?: () => Promise<string | null>;
+  paneTranscript?: (paneId: string, codexHome?: string, snapshot?: SessionSnapshot, devinDbPath?: string, opencodeDb?: string, hermesHome?: string) => Promise<NativeTranscript>;
+  continueLaunch?: (paneId: string, launch: ContinueLaunchOptions) => ReturnType<typeof continueAgentLaunch>;
+}
+
+const CONTINUE_SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9_.:+-]{0,255}$/;
+const continueTimedOut = () => refuse(504, "continue_timed_out", "continuing took too long, so it was stopped; a tab it started is closed once its start ends");
+
+function sessionFromTranscript(transcript: NativeTranscript): { agent: string | null; id: string | null } {
+  switch (transcript.source) {
+    case "claude-transcript":
+      return { agent: "claude", id: basename(transcript.path, ".jsonl") || null };
+    case "codex-transcript":
+      return { agent: "codex", id: rolloutThread(transcript.path) };
+    case "agy-transcript":
+      return { agent: "agy", id: ("agy" in transcript ? transcript.agy?.session : undefined) ?? null };
+    case "grok-transcript":
+      return { agent: "grok", id: basename(dirname(transcript.path)) || null };
+    case "cmd-transcript":
+      return { agent: "cmd", id: basename(transcript.path, ".jsonl") || null };
+    case "opencode-transcript":
+      return { agent: "opencode", id: transcript.session || null };
+    case "devin-transcript":
+      return { agent: "devin", id: transcript.session || null };
+    case "copilot-transcript":
+      return { agent: "copilot", id: basename(dirname(transcript.path)) || null };
+    case "kimi-transcript":
+      return { agent: "kimi", id: basename(dirname(transcript.path)) || null };
+    case "kiro-transcript":
+      return { agent: "kiro", id: transcript.session || null };
+    case "dsh-transcript":
+      return { agent: "dsh-tui", id: basename(dirname(transcript.path)) || null };
+    default:
+      return { agent: null, id: null };
+  }
+}
+
+/**
+ * POST /api/sessions/continue (SessionContinueRequest): hands off an agent session to a different
+ * agent via `continues resume <id> --in <target> --no-tui` in a fresh tab of `workspace_id`.
+ */
+export async function handleSessionContinueRequest(
+  request: Request,
+  options: { readOnly: boolean; holdOpen?: (seconds: number) => void; deadline?: Promise<void> } & ContinueOptions,
+): Promise<Response> {
+  if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
+  if (options.readOnly) return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
+  const body = await readJsonObject<{ workspace_id?: unknown; target?: unknown; pane_id?: unknown; session?: unknown }>(request);
+  if (body instanceof Response) return body;
+  options.holdOpen?.(RESUME_BUDGET_S);
+  if (typeof body.workspace_id !== "string" || body.workspace_id === "") return badRequest("missing_workspace_id", "workspace_id is required");
+  if (typeof body.target !== "string" || body.target === "") return badRequest("invalid_target", "target is required");
+  const continuesTarget = continuesTargetForAgent(body.target);
+  if (continuesTarget === null) return badRequest("invalid_target", "continues does not support that target agent");
+  if (body.pane_id !== undefined && (typeof body.pane_id !== "string" || body.pane_id === "")) {
+    return badRequest("invalid_pane_id", "pane_id must name a pane");
+  }
+  let explicitSession: { agent: string; id: string; cwd?: string | null } | null = null;
+  if (body.session !== undefined) {
+    if (body.session === null || typeof body.session !== "object" || Array.isArray(body.session)) {
+      return badRequest("invalid_session", "session must be an object");
+    }
+    const raw = body.session as { agent?: unknown; id?: unknown; cwd?: unknown };
+    if (typeof raw.agent !== "string" || raw.agent === "" || typeof raw.id !== "string" || !CONTINUE_SESSION_ID.test(raw.id)) {
+      return badRequest("invalid_session", "session.agent and a valid session.id are required");
+    }
+    if (raw.cwd !== undefined && raw.cwd !== null && typeof raw.cwd !== "string") {
+      return badRequest("invalid_session", "session.cwd must be a string");
+    }
+    explicitSession = { agent: raw.agent, id: raw.id, ...(raw.cwd !== undefined ? { cwd: raw.cwd } : {}) };
+  }
+  if (body.pane_id === undefined && explicitSession === null) {
+    return badRequest("missing_session", "pane_id or session is required");
+  }
+  const run = { late: false };
+  const work = continueIn({
+    workspaceId: body.workspace_id,
+    targetKind: body.target,
+    continuesTarget,
+    paneId: body.pane_id as string | undefined,
+    session: explicitSession,
+  }, options, run).catch((error: unknown) => errorResponse(error));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const due = options.deadline ?? new Promise<void>((resolve) => { timer = setTimeout(resolve, RESUME_ANSWER_MS); });
+  const deadline = due.then(() => { run.late = true; return continueTimedOut(); });
+  try { return await Promise.race([work, deadline]); } finally { clearTimeout(timer); }
+}
+
+async function continueIn(
+  { workspaceId, targetKind, continuesTarget, paneId, session }: {
+    workspaceId: string;
+    targetKind: string;
+    continuesTarget: string;
+    paneId?: string;
+    session: { agent: string; id: string; cwd?: string | null } | null;
+  },
+  options: ContinueOptions,
+  run: { late: boolean },
+): Promise<Response> {
+  if (hcMachine() !== null) return refuse(409, "other_machine", "Continue in starts only on the PC that runs Ovis");
+  const continuesExecutable = await (options.continuesExecutable ?? findContinuesExecutable)();
+  if (continuesExecutable === null) return refuse(409, "continues_unavailable", "continues is not installed on this PC");
+  let snapshot: Snapshot;
+  try { snapshot = await (options.snapshot ?? sessionSnapshot)(); } catch (error) { return errorResponse(error); }
+  if (!snapshot.workspaces.some((entry) => entry.workspace_id === workspaceId)) return refuse(404, "workspace_not_found", "no such workspace");
+  const sourcePane = paneId === undefined ? undefined : snapshot.panes.find((pane) => pane.pane_id === paneId);
+  if (paneId !== undefined) {
+    if (sourcePane === undefined) return refuse(409, "stale_source", "the pane the session was asked for is gone");
+    if (sourcePane.workspace_id !== workspaceId) return badRequest("pane_not_in_workspace", "pane_id must name a pane of the workspace");
+  }
+  let sourceAgent = session?.agent ?? (sourcePane ? resolveAgent(sourcePane).agent ?? null : null);
+  let sessionId = session?.id ?? null;
+  if (sessionId === null && sourcePane !== undefined) {
+    if (sourceAgent) {
+      sessionId = resumeSessionId(sourceAgent, sourcePane.agent_session);
+      if (sessionId === null && sourceAgent === "codex" && sourcePane.agent_session?.kind === "path") {
+        sessionId = rolloutThread(sourcePane.agent_session.value);
+      }
+    }
+    if (sessionId === null || sourceAgent === null) {
+      try {
+        const transcript = await (options.paneTranscript ?? paneTranscript)(
+          sourcePane.pane_id,
+          options.stores?.codexHome,
+          snapshot as SessionSnapshot,
+          undefined,
+          options.stores?.opencodeDb,
+          options.stores?.hermesHome,
+        );
+        const fromTranscript = sessionFromTranscript(transcript);
+        if (sourceAgent === null && fromTranscript.agent !== null) sourceAgent = fromTranscript.agent;
+        if (sessionId === null && fromTranscript.id !== null) sessionId = fromTranscript.id;
+      } catch (error) {
+        if (!(error instanceof ConversationUnavailable) && !(error instanceof ConversationNotStarted)) throw error;
+      }
+    }
+  }
+  if (sourceAgent === null) return refuse(409, "no_session_id", "this pane has no agent session to continue");
+  const sourceContinues = continuesTargetForAgent(sourceAgent);
+  if (sourceContinues === null) return badRequest("unsupported_source", "continues does not support continuing from that agent");
+  if (sourceContinues === continuesTarget || sourceAgent === targetKind) {
+    return badRequest("same_agent", "choose a different agent to continue in");
+  }
+  if (sessionId === null || !CONTINUE_SESSION_ID.test(sessionId)) {
+    return refuse(409, "no_session_id", "this pane has no saved session id yet to continue");
+  }
+  const cwd = (session?.cwd && session.cwd !== "" ? session.cwd : null)
+    ?? (sourcePane?.foreground_cwd && sourcePane.foreground_cwd !== "" ? sourcePane.foreground_cwd : null)
+    ?? (sourcePane?.cwd && sourcePane.cwd !== "" ? sourcePane.cwd : null)
+    ?? workspaceFolder(snapshot, workspaceId);
+  if (cwd === null) return refuse(409, "no_folder", "the workspace has no folder to open the new tab in");
+  let claudeEnv: Record<string, string> | null = null;
+  if (sourceAgent === "claude" && paneId !== undefined) {
+    claudeEnv = await paneStore(paneId, options, { reportedClaude: sourcePane?.agent === "claude" }).then((found) => found?.store.env ?? null, () => null);
+  }
+  const tabs = options.tabs ?? { create: tabCreate, close: tabClose };
+  if (run.late) return continueTimedOut();
+  try {
+    const created = await tabs.create({ workspaceId, cwd, ...(claudeEnv === null ? {} : { env: claudeEnv }) });
+    const abandon = async () => { await tabs.close(created.tab.tab_id); return continueTimedOut(); };
+    if (run.late) return await abandon();
+    const launchOptions: ContinueLaunchOptions = {
+      continuesExecutable,
+      sessionId,
+      targetKind,
+      continuesTarget,
+      cwd,
+      ...(options.platform ? { platform: options.platform } : {}),
+      ...(options.paneProcesses ? { paneProcesses: options.paneProcesses } : {}),
+      ...(options.launchCheckMs !== undefined ? { shellTimeoutMs: options.launchCheckMs, startTimeoutMs: options.launchCheckMs } : {}),
+    };
+    const launched = await (options.continueLaunch ?? continueAgentLaunch)(created.root_pane.pane_id, launchOptions);
+    if (run.late) return await abandon();
+    if (!launched.agent_started) {
+      if (launched.error.code === "agent_still_starting") {
+        return jsonResponse({
+          action: "created",
+          workspace_id: created.tab.workspace_id,
+          pane_id: created.root_pane.pane_id,
+          ...launched,
+        } satisfies SessionContinueResponse);
+      }
+      await tabs.close(created.tab.tab_id).catch(() => {});
+      const status = launched.error.code === "other_machine" || launched.error.code === "agent_pane_busy" ? 409 : 502;
+      return refuse(status, launched.error.code, launched.error.message);
+    }
+    return jsonResponse({
+      action: "created",
+      workspace_id: created.tab.workspace_id,
+      pane_id: created.root_pane.pane_id,
+      ...launched,
+    } satisfies SessionContinueResponse);
   } catch (error) {
     return errorResponse(error);
   }

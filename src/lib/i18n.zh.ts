@@ -337,6 +337,7 @@ const BASE: Record<string, string> = {
   "Open {path}": "打开 {path}",
 
   "Continue": "继续",
+  "Continue in…": "在其他代理中继续…",
 
   "Reload app": "重新加载应用",
   "Details": "详情",

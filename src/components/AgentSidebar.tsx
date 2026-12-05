@@ -1,10 +1,11 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { BellOff, ChevronDown, ChevronRight, Ellipsis, Lock, Pin, Terminal } from "lucide-react";
+import { BellOff, ChevronDown, ChevronRight, Ellipsis, Forward, Lock, Pin, Terminal } from "lucide-react";
 
 import type { Machine } from "../../shared/machines.ts";
+import { canContinueAgent, filterContinueTargets } from "../../shared/continues.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { paneTokenValues } from "../../shared/pane-tokens.ts";
-import type { AgentStatus, HerdrPane, HerdrWorkspace, PaneContext, PlanSummary, TabInfo } from "../../shared/protocol.ts";
+import type { AgentsResponse, AgentStatus, HerdrPane, HerdrWorkspace, PaneContext, PlanSummary, TabInfo } from "../../shared/protocol.ts";
 import { currentAgentRowTokens, subscribeAgentRowTokens } from "../lib/agentRowTokens.ts";
 import { useT } from "../lib/i18n.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
@@ -35,6 +36,7 @@ import { useAgentOwnMenu } from "./agentOwnMenu.ts";
 import { agentTabMenuItems, agentTabMoveItems } from "./agentTabMenu.ts";
 import { moveDestinations } from "../lib/layoutTargets.ts";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
+import type { ContinueInTarget } from "./ContinueInDialog.tsx";
 import { BackgroundBadge, compactWorktreeName, ContextBadge, displayPaneTitle, onRowContextMenu, PlanBadge, StatusBadge } from "./Sidebar.tsx";
 import "./AgentSidebar.css";
 
@@ -142,6 +144,8 @@ export interface AgentSidebarProps {
   appLayout?: (machineId: string) => LayoutOffer;
   /** the sidebar's only list (the switch's Agents): no heading, never folded, its agents in state groups */
   alone?: boolean;
+  continuesByMachine?: ReadonlyMap<string, AgentsResponse>;
+  onContinueIn?(target: ContinueInTarget): void;
 }
 
 function rowTitle({ pane, agent }: AgentRow["entry"]): string {
@@ -250,7 +254,7 @@ function initialFold(): boolean {
 /** `workspaces`: Move to workspace… turned the menu into its second level, the workspaces the tab can go to */
 interface PinMenu { key: string; anchor: HTMLElement; point?: { x: number; y: number }; previousFocus?: HTMLElement | null; workspaces?: boolean }
 
-export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stateWord, watching = false, foldRequest = null, listId: givenListId, onSelect, tabActions, appLayout, alone = false }: AgentSidebarProps) {
+export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stateWord, watching = false, foldRequest = null, listId: givenListId, onSelect, tabActions, appLayout, alone = false, continuesByMachine, onContinueIn }: AgentSidebarProps) {
   const t = useT();
   const [now, setNow] = useState(() => Date.now());
   const ownListId = useId();
@@ -730,14 +734,39 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
     if (snapshot === null || appLayout?.(machine.id).move === false || snapshot.panes.filter((pane) => pane.tab_id === entry.pane.tab_id).length !== 1) return [];
     return moveDestinations(snapshot.workspaces, entry.pane, entry.workspace.workspace_id);
   };
+  const continueInItem = (row: AgentRow | undefined): RowMenuItem[] => {
+    if (row === undefined || !onContinueIn || watching || row.machine.view_only === true || row.machine.state !== "connected") return [];
+    const agent = row.entry.canonicalAgent;
+    if (!agent || !canContinueAgent(agent)) return [];
+    const offer = continuesByMachine?.get(row.machine.id);
+    if (!offer?.continues || filterContinueTargets(offer.agents, agent).length === 0) return [];
+    const title = describe(row).title;
+    return [{
+      id: "continue-in",
+      label: t("Continue in…"),
+      icon: Forward,
+      run: () => onContinueIn({
+        machineId: row.machine.id,
+        workspaceId: row.entry.workspace.workspace_id,
+        paneId: row.entry.pane.pane_id,
+        session: {
+          agent,
+          title: title || agent,
+          cwd: row.entry.pane.cwd ?? null,
+        },
+      }),
+    }];
+  };
   const withTabItems = (row: AgentRow | undefined, own: RowMenuItem[]): RowMenuItem[] => {
-    if (row === undefined || tabActions === undefined || row.machine.state !== "connected") return own;
+    const continueItems = continueInItem(row).map((item) => (own.length > 0 ? { ...item, divider: true } : item));
+    const head = [...own, ...continueItems];
+    if (row === undefined || tabActions === undefined || row.machine.state !== "connected") return head;
     const { machine, entry } = row;
     const target = { machineId: machine.id, paneId: entry.pane.pane_id };
     const tabPanes = (machine.snapshot?.panes ?? []).filter((pane) => pane.tab_id === entry.pane.tab_id);
     const tabLocked = tabPanes.some((pane) => locked.has(sidebarPinKey(machine.id, pane.pane_id)));
     const { renameTabOf, closeTabOf } = tabActions;
-    return [...own, ...agentTabMenuItems({
+    return [...head, ...agentTabMenuItems({
       // the menu closes before an item runs: the second level reopens it from the state it had, as the tab row's does
       move: moveTargets(row).length === 0 ? null : () => { if (menu) setMenu({ ...menu, workspaces: true }); },
       newTab: () => tabActions.openNewTab({ machineId: machine.id, workspaceId: entry.workspace.workspace_id }),
@@ -745,7 +774,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
       close: closeTabOf === null || tabLocked ? null : () => closeTabOf(target),
       panes: tabPanes.length,
       watching: watching || machine.view_only === true,
-      divided: own.length > 0,
+      divided: own.length > 0 && continueItems.length === 0,
       t,
     })];
   };

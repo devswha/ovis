@@ -417,4 +417,26 @@ describe("the pane canvas on a PC the Herdr app lays out", () => {
       expect(told).toEqual(["close_pane_by_menu"]);
     } finally { counting.mockRestore(); }
   });
+
+  it("includes continue-in in pane menu items only when onContinueIn returns a callback", async () => {
+    const picked: string[] = [];
+    actionsRef = { current: null };
+    await page.render(createElement(SettingsProvider, null, createElement(AppLayoutContext.Provider, { value: TUI },
+      createElement(PaneCanvas, {
+        snapshot,
+        pane: snapshot.panes[0] as HerdrPane,
+        selectedPaneId: "p1",
+        onSelect: () => {},
+        onChanged: () => {},
+        renderPane: () => null,
+        actionsRef,
+        onContinueIn: (target) => target.pane_id === "p1" ? () => { picked.push(target.pane_id); } : null,
+      }))));
+    const p1Items = actionsRef.current!(snapshot.panes[0] as HerdrPane);
+    const p2Items = actionsRef.current!(snapshot.panes[1] as HerdrPane);
+    expect(p1Items.some((item) => item.id === "continue-in")).toBe(true);
+    expect(p2Items.some((item) => item.id === "continue-in")).toBe(false);
+    p1Items.find((item) => item.id === "continue-in")?.run();
+    expect(picked).toEqual(["p1"]);
+  });
 });

@@ -334,6 +334,7 @@ const BASE: Record<string, string> = {
   "Open {path}": "{path} 열기",
 
   "Continue": "계속",
+  "Continue in…": "다른 에이전트로 이어하기…",
 
   "Reload app": "앱 새로 고침",
   "Details": "자세히",
