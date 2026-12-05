@@ -93,7 +93,7 @@ export function MachineOffLine({ state, reason, title, retryAt, checking, failur
         {reason !== null && <span className="machine-state-detail">{reason}</span>}
       </p>
       {/* outside the status: read when the reader comes to it, not out loud every second */}
-      {retryIn !== null && !checking && <p className="machine-state-detail machine-retry-in">{t("Trying again in {n} s", { n: retryIn })}</p>}
+      {retryIn !== null && <p className="machine-state-detail machine-retry-in">{t("Trying again in {n} s", { n: retryIn })}</p>}
     </div>
     {onCheck !== undefined && <button ref={button} type="button" className="btn machine-recheck" aria-disabled={checking || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking) onCheck(); }}>{t(checking ? "Checking…" : "Check again")}</button>}
     {failure !== null && <p className="machine-error machine-recheck-failure" role="alert">{failure}</p>}
