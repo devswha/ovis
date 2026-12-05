@@ -901,6 +901,43 @@ describe("AgentSidebar fold memory", () => {
     expect(all('[class="agent-list"]')).toHaveLength(0);
   });
 
+  it("holds a row under its state group's heading while the pointer is in the list, its own mark saying the new state, and moves it once the pointer leaves", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const inState = (status: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === paneId ? { ...pane, agent_status: status } : pane) },
+    }));
+    const drawn = (): string[] => [...one('[class="agent-list agent-list-grouped"]').children]
+      .map((child) => child.className === "agent-group-label" ? `# ${child.getAttribute("data-group")}` : `${child.getAttribute("data-pane")}${child.getAttribute("data-state-own") === "" ? " (own)" : ""}`);
+    await page.render(groupedList(inactive, inState("working")));
+    expect(drawn()).toEqual(["# blocked", "w1D:p1", "# working", paneId, "# idle", "w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, inState("blocked")));
+    expect(drawn()).toEqual(["# blocked", "w1D:p1", "# working", `${paneId} (own)`, "# idle", "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerout"); });
+    expect(drawn()).toEqual(["# blocked", paneId, "w1D:p1", "# idle", "w1E:p1", "w1F:p1"]);
+  });
+
+  it("holds the rows of a named group in their order while the pointer is in the list, and orders them by state once it leaves", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const panes = ["w1C:p1", "w1D:p1", "w1E:p1", "w1F:p1"];
+    stored.set("ovis:settings", JSON.stringify({ agentNamedGroups: true, agentGroupNames: ["Tasks"], agentGroupOf: Object.fromEntries(panes.map((pane) => [`local:${pane}`, "Tasks"])) }));
+    const withBlocked = (pane: string | null) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((each) => each.pane_id === pane ? { ...each, agent_status: "blocked" as const } : each) },
+    }));
+    const order = () => all("li[data-pane]").map((node) => node.getAttribute("data-pane"));
+    await page.render(groupedList(inactive, withBlocked(null)));
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, withBlocked("w1F:p1")));
+    expect(order()).toEqual(["w1D:p1", "w1C:p1", "w1E:p1", "w1F:p1"]);
+    await act(async () => { pointer(one("section"), "pointerout"); });
+    expect(order()).toEqual(["w1D:p1", "w1F:p1", "w1C:p1", "w1E:p1"]);
+  });
+
   it("keeps a row's own mark where its heading says another state than its own: BG under Working, a state nobody knows under Idle (#3505)", async () => {
     stored.set("ovis:agent-groups", "true");
     const machines = roster().map((machine) => ({
