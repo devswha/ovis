@@ -339,12 +339,24 @@
   overflow: visible;
 }
 
+.chat-task-result-note {
+  margin: var(--space-1) 0 0;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
 .chat-notice {
   margin: var(--space-2) 0;
 }
 
 .chat-notice-text {
+  margin: 0;
   max-height: 55dvh;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-task-result-body .chat-notice-text {
@@ -362,6 +374,27 @@
 
 .chat-teammate-message {
   border-top: 0;
+}
+
+.chat-teammate-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-teammate-raw {
+  margin-top: var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+
+.chat-teammate-raw > summary {
+  cursor: pointer;
+}
+
+.chat-teammate-raw > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 :is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"] {

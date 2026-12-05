@@ -18,8 +18,14 @@
   pill (color-coded by working, blocked, and quiet background states) instead of displaying a
   blocking-looking bar above the input box.
 - Replaced boxed in-chat background-task result cards and full-width notice dividers with quiet
-  frameless work-log rows (single-line mono rows for completed background commands, subtle status
-  dots, hidden redundant `done` badges on completed rows, and left-railed expandable output).
+  frameless work-log rows featuring kind-specific icons (command, subagent, notice, failure),
+  cleaned 1-line outcome previews, non-zero exit code chips, preserved completion timestamps,
+  monospace file-linked command output with copy buttons, smooth animated expansion, one-shot
+  arrival fades, and multi-task pass/fail batch rollups.
+- Upgraded live `Working…` and sidebar/task activity indicators with a calm GPU shimmer sweep, a
+  shared zero-rerender 1s elapsed clock across work headers, activity lines, and the background
+  tasks popover, smooth breathing/spinner curves with synchronized sidebar phase, and calm
+  opacity-only aliveness under `prefers-reduced-motion: reduce`.
 - Streaming chat replies now push coalesced real-time `conversation-delta` WebSocket frames from
   ACP sessions, Codex app-server threads, and OpenCode SSE streams into a zero-flicker live preview
   overlay, split settled Markdown blocks with subtle fade-in arrival, apply a zero-latency 180ms
