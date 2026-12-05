@@ -460,6 +460,8 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   const copied = (ok: boolean): void => setCopyFailed(!ok);
   const metaTap = useMetaTap();
   const time = turn.ts === null ? null : <TurnTime ts={turn.ts} />;
+  // every hook stands above the first early return: a row keyed by index can turn from a question into an answer
+  const turnFiles = useMemo(() => (turn.role === "user" ? [] : turnChangedFiles(turn.parts)), [turn.role, turn.parts]);
   const wait = turn.parts.find((part): part is GoalWait => part.kind === "goal_wait");
   if (wait !== undefined) return <GoalWaitRow wait={wait} />;
   const compact = turn.parts.find((part): part is Extract<ConversationPart, { kind: "compact" }> => part.kind === "compact");
@@ -540,7 +542,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
       defaultOpen={workBlockStartsOpen({ live: live && isHead, waiting: waiting && isHead, last: run !== null && run === segments.at(-1) }, turn.parts, foldWork)}
       showThinking={showThinking} expandThinking={expandThinking} pendingHead={isHead && answer.length === 0} />;
   };
-  const changedFiles = useMemo(() => (!live && answer.length > 0 ? turnChangedFiles(turn.parts) : []), [live, answer.length, turn.parts]);
+  const changedFiles = !live && answer.length > 0 ? turnFiles : [];
   const agentName = agent ? agentDisplayLabel(agent) : null;
   return <article className={`chat-turn chat-turn-agent${live ? " is-live" : ""}`} {...metaTap}>
     {agentName !== null && <div className="chat-agent-head" aria-hidden="true">
