@@ -388,25 +388,61 @@ const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copi
 function demoAnswerText(agent: string, userText: string): string {
   const base = `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.`;
   if (!STREAM_DEMO) return base;
-  const mode = DELTA_STREAM_AGENTS.has(agent)
+  const isDelta = DELTA_STREAM_AGENTS.has(agent);
+  const mode = isDelta
     ? "Option B · Real-time WebSocket `conversation-delta` streaming (ACP / Codex app-server / OpenCode SSE)"
     : "Option A · Smooth client-side progressive reveal for one-shot JSONL answers (Terminal Claude Code / Pi / Omp)";
-  const topic = userText.trim().slice(0, 60);
+  const topic = userText.trim().slice(0, 60) || "live streaming walkthrough";
   return [
     `### ${mode}`,
     "",
-    `${base}`,
+    `Here is a full-length streaming walkthrough for **"${topic}"** so you can watch headings, paragraphs, fenced code blocks, tables, and lists arrive cleanly in real time. ${base}`,
     "",
-    `> Prompt: \`${topic || "hello"}\``,
+    "### 1. How the streaming pipeline works",
+    "",
+    isDelta
+      ? "As soon as the server receives live token chunks from the agent process (ACP `agent_message_chunk`, Codex `item/agentMessage/delta`, or OpenCode SSE `message.part.delta`), a **40ms coalescer** batches bursts into compact `conversation-delta` frames on the existing WebSocket. The chat renders every chunk immediately without waiting for `/api/pane/conversation` HTTP round-trips."
+      : "Terminal harnesses such as Claude Code, Pi, and Omp write each completed assistant reply to `.jsonl` in a single block rather than exposing a live token socket. Once a pane has finished its initial load, newly arriving assistant answers on that active visible pane smoothly reveal along word boundaries instead of snapping onto screen all at once.",
     "",
     "```ts",
-    "export function streamPreview(delta: string, settled: boolean) {",
-    "  return settled ? delta : `${delta}▋`;",
+    "export interface ConversationDeltaFrame {",
+    "  type: \"conversation-delta\";",
+    "  pane_id: string;",
+    "  kind?: \"text\" | \"thinking\";",
+    "  delta?: string;",
+    "  reset?: true;",
+    "  final?: true;",
+    "}",
+    "",
+    "export function reconcileStream(overlay: string, snapshot: string): string {",
+    "  // Keep the exact same row key and split-block DOM tree so active text",
+    "  // selections survive the handoff from live deltas to the final transcript.",
+    "  return snapshot.length >= overlay.length ? snapshot : overlay;",
     "}",
     "```",
     "",
-    "- **Zero-unmount handoff**: text selection stays intact when the live stream settles into the transcript.",
-    "- **Strict guardrails**: never animates on pane load, tab switching, history paging, or `prefers-reduced-motion`.",
+    "### 2. Streaming coverage by harness",
+    "",
+    "| Harness / transport | Streaming path | First-token latency | Selection stability |",
+    "| --- | --- | --- | --- |",
+    "| Codex (`codex app-server`) | Option B (`item/agentMessage/delta` -> WS) | ~40ms | Zero-unmount handoff |",
+    "| ACP (`claude-agent-acp`, `gemini`, `agy`, etc.) | Option B (`agent_message_chunk` -> WS) | ~40ms | Zero-unmount handoff |",
+    "| OpenCode v2 (`GET /api/event` SSE) | Option B (`message.part.delta` + lifecycle) | ~40ms | Zero-unmount handoff |",
+    "| Terminal Claude Code / Pi / Omp | Option A (new-answer word-boundary reveal) | Right on turn write | Preserved (`keepSplitTree`) |",
+    "",
+    "### 3. Rendering and regression guardrails",
+    "",
+    "1. **Never animates stale history**: initial pane load, tab switching, background completions, and loading older pages always render immediately at 100%.",
+    "2. **Selection stays anchored**: settled Markdown blocks stay cached in place while only the active trailing block re-parses, so dragging to select text mid-stream never detaches when the turn ends.",
+    "3. **Respects reading position**: stick-to-bottom follows smoothly while you stay at the end of the chat, and immediately yields if you scroll up to read earlier messages.",
+    "",
+    "```diff",
+    "- const streaming = live && !waiting ? turn.parts.at(-1) : undefined;",
+    "+ const streaming = (live || liveStreamActive) && !waiting ? turn.parts.at(-1) : undefined;",
+    "+ const reveal = revealParts?.has(partIndex) ?? false;",
+    "```",
+    "",
+    "Watch the headings, syntax-highlighted blocks, table rows, and final settlement transition — there should be zero flash when the authoritative transcript lands.",
   ].join("\n");
 }
 
@@ -863,12 +899,24 @@ function submitToChat(paneId: string, text: string): void {
   setStatus(paneId, "working");
   const answerText = demoAnswerText(agent, text);
   const streamsViaDelta = DELTA_STREAM_AGENTS.has(agent);
-  const finishDelay = STREAM_DEMO ? (streamsViaDelta ? 2600 : 900) : CHAT_ANSWER_MS;
+  const thoughtText = STREAM_DEMO && streamsViaDelta
+    ? "Reviewing the live WebSocket conversation-delta pipeline, harness streaming matrix, and zero-unmount reconciliation path before composing the walkthrough..."
+    : null;
+  const finishDelay = STREAM_DEMO ? (streamsViaDelta ? 7200 : 800) : CHAT_ANSWER_MS;
   if (streamsViaDelta) {
     conversationDelta(paneId, { reset: true });
-    const chunks = chunkStreamText(answerText, STREAM_DEMO ? 32 : 18);
-    const startDelay = 260;
-    const spanMs = Math.max(400, finishDelay - startDelay - 160);
+    if (thoughtText !== null) {
+      const thoughtChunks = chunkStreamText(thoughtText, 10);
+      thoughtChunks.forEach((delta, index) => {
+        setTimeout(() => {
+          if (!replying.has(paneId)) return;
+          conversationDelta(paneId, { kind: "thinking", delta });
+        }, 120 + index * 55);
+      });
+    }
+    const chunks = chunkStreamText(answerText, STREAM_DEMO ? 105 : 18);
+    const startDelay = STREAM_DEMO ? 740 : 260;
+    const spanMs = Math.max(400, finishDelay - startDelay - 220);
     const stepMs = Math.max(35, Math.floor(spanMs / Math.max(1, chunks.length)));
     chunks.forEach((delta, index) => {
       setTimeout(() => {
@@ -879,7 +927,10 @@ function submitToChat(paneId: string, text: string): void {
   }
   setTimeout(() => {
     if (streamsViaDelta) conversationDelta(paneId, { reset: true, final: true });
-    chat.turns.push({ role: "assistant", ts: now(), end_ts: now(), parts: [{ kind: "text", phase: "final_answer", text: answerText }] });
+    const parts: ConversationTurn["parts"] = thoughtText !== null
+      ? [{ kind: "thinking", text: thoughtText }, { kind: "text", phase: "final_answer", text: answerText }]
+      : [{ kind: "text", phase: "final_answer", text: answerText }];
+    chat.turns.push({ role: "assistant", ts: now(), end_ts: now(), parts });
     conversationChanged(paneId);
     for (const settle of settleAtTurnEnd.get(paneId) ?? []) settle();
     settleAtTurnEnd.delete(paneId);

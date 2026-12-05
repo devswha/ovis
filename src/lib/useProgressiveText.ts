@@ -8,10 +8,10 @@ export const PROGRESSIVE_STEP_MS = 30;
 export const PROGRESSIVE_MAX_STEPS = 10;
 /** Minimum characters before one-shot fresh-answer reveal animates on mount (short one-liners appear intact). */
 export const REVEAL_MIN_CHARS = 40;
-/** Target characters revealed per step for one-shot newly arrived answers (~530 chars/sec). */
-export const REVEAL_CHARS_PER_STEP = 16;
-/** Maximum steps for a one-shot newly arrived answer (~1.14s ceiling even on very long replies). */
-export const REVEAL_MAX_STEPS = 38;
+/** Target characters revealed per step for one-shot newly arrived answers (~460 chars/sec). */
+export const REVEAL_CHARS_PER_STEP = 14;
+/** Maximum steps for a one-shot newly arrived answer (~2.25s ceiling so long replies feel smooth without dragging). */
+export const REVEAL_MAX_STEPS = 75;
 
 const WORD_LOOKAHEAD = 16;
 const WORD_LOOKBACK = 12;
