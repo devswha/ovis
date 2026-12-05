@@ -399,7 +399,9 @@ function LineImages({ paneId, images, strip = false }: { paneId: string; images:
   const at = !strip && preview !== null ? usable.findIndex((entry) => entry.image.src === preview.src) : -1;
   const previewed = at >= hidden ? usable[at] : undefined;
   const more = hidden > 0 ? <button type="button" className="work-image is-more" aria-label={t("All {count} pictures", { count: usable.length })} onClick={(event) => open(0, event.currentTarget)}>+{hidden}</button> : null;
-  return <div className={strip ? "work-images is-strip" : "work-images"} role="group" aria-label={t("Pictures from this work")}>
+  const totalShown = shown.length + (hidden > 0 ? 1 : 0);
+  const count = totalShown === 1 ? "1" : totalShown === 2 ? "2" : totalShown === 3 ? "3" : totalShown > 3 ? "many" : undefined;
+  return <div className={strip ? "work-images is-strip" : "work-images"} data-count={strip ? count : undefined} role="group" aria-label={t("Pictures from this work")}>
     {!strip && more}
     {shown.map(({ image }, offset) => <LineThumb key={image.src} image={image}
       onOpen={(target) => open(hidden + offset, target)}

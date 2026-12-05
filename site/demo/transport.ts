@@ -86,7 +86,11 @@ for (const machine of machines) if (machine.snapshot) {
   machine.snapshot.herdr_lifetime = `demo-${machine.id}`;
   for (const pane of machine.snapshot.panes) {
     pane.finish_id = pane.agent_status === "done" ? 1 : 0;
-    if (STREAM_DEMO && pane.pane_id === (panesFixture as Record<string, string>).web && pane.agent_status === "blocked") {
+    const streamReadyPane = STREAM_DEMO && (
+      (pane.pane_id === (panesFixture as Record<string, string>).web && pane.agent_status === "blocked")
+      || (pane.pane_id === (panesFixture as Record<string, string>).api && pane.agent_status === "working")
+    );
+    if (streamReadyPane) {
       pane.agent_status = "idle";
       const agent = machine.snapshot.agents.find((entry) => entry.pane_id === pane.pane_id);
       if (agent) agent.agent_status = "idle";
@@ -110,6 +114,10 @@ const chats = new Map<string, { turns: ConversationTurn[]; metadata: { model: st
     if (turn.end_ts) turn.end_ts = new Date(Date.parse(turn.end_ts) + shift).toISOString();
     const last = turn.parts.at(-1);
     if (turn.role === "assistant" && turn.end_ts && last?.kind === "text") last.phase = "final_answer";
+  }
+  if (STREAM_DEMO) {
+    const apiTurn = chats.get("api")?.turns.at(-1);
+    if (apiTurn && apiTurn.role === "assistant" && !apiTurn.end_ts) apiTurn.end_ts = new Date(Date.now() - 2 * 60_000).toISOString();
   }
 }
 let promptOpen = !STREAM_DEMO;
@@ -2986,7 +2994,7 @@ function finishOpeningTurn(): void {
   finishDemoTurn(paneId);
 }
 if (Reflect.get(window, "__ovisDemoHoldTurn") === true) Reflect.set(window, "__ovisDemoFinishTurn", finishOpeningTurn);
-else setTimeout(finishOpeningTurn, 4500);
+else if (!STREAM_DEMO) setTimeout(finishOpeningTurn, 4500);
 
 
 for (const pane of snapshot().panes) {

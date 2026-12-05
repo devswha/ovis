@@ -1,5 +1,5 @@
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
-import { BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, CircleSlash, CircleX, Copy, FileDiff, Hourglass, Layers, SquareTerminal, Target, type LucideProps } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleQuestionMark, Copy, FileDiff, Hourglass, SquareTerminal, Target, type LucideProps } from "lucide-react";
 
 import { AgentMark } from "./AgentMark.tsx";
 import { InlineImagesContext, Markdown, type InlineImages } from "./Markdown.tsx";
@@ -254,28 +254,33 @@ interface TurnProps {
   revealParts?: ReadonlySet<number> | null;
 }
 
-const TASK_RESULT_ICONS: Record<OmoTaskResult["status"], ComponentType<LucideProps>> = { completed: CircleCheck, failed: CircleX, cancelled: CircleSlash };
-
-function TaskResultRow({ task }: { task: OmoTaskResult }) {
+function TaskResultRow({ task, time = null }: { task: OmoTaskResult; time?: ReactNode }) {
   const t = useT();
-  const Icon = TASK_RESULT_ICONS[task.status];
   const word: Record<OmoTaskResult["status"], string> = { completed: t("done"), failed: t("failed"), cancelled: t("cancelled") };
-  const meta = [
-    task.agent, task.model, task.duration_ms === null ? null : formatElapsed(task.duration_ms),
+  const details = [
+    task.model,
     task.turns === null ? null : t(task.turns === 1 ? "{n} turn" : "{n} turns", { n: task.turns }),
     task.tool_calls === null ? null : t(task.tool_calls === 1 ? "{n} tool call" : "{n} tool calls", { n: task.tool_calls }),
     task.tokens === null || task.tokens === 0 ? null : t("{n} tokens", { n: formatTokens(task.tokens) }),
-  ].filter((item) => item !== null).join(" · ");
+  ].filter((item) => item !== null);
+  const inlineKind = details.length === 0 && task.agent !== null ? task.agent : null;
+  const meta = details.length > 0 ? [task.agent, ...details].filter((item) => item !== null).join(" · ") : "";
+  const elapsed = task.duration_ms === null ? null : formatElapsed(task.duration_ms);
+  const isCommand = task.agent === "command";
+  const rightMeta = [inlineKind, elapsed].filter((item) => item !== null).join(" · ");
   const [opened, setOpened] = useChatRowToggle(`task-loaded:${task.id}`, false);
-  return <ChatDetails memoryKey={`task:${task.id}`} className={`chat-task-result is-${task.status}`} onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>
-      <Icon className="chat-task-result-icon" aria-hidden="true" />
+  return <ChatDetails memoryKey={`task:${task.id}`} className={`chat-task-result is-${task.status}${isCommand ? " is-command" : ""}`} onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary title={task.title}>
+      <span className="chat-task-result-dot" aria-hidden="true" />
       <span className="chat-task-result-main">
         <span className="chat-task-result-title">{task.title}</span>
         {meta.length > 0 && <span className="chat-task-result-meta">{meta}</span>}
       </span>
-      <span className="chat-task-result-status">{word[task.status]}</span>
-      <ChevronDown className="chat-skill-caret" aria-hidden="true" />
+      {task.status === "completed"
+        ? <span className="visually-hidden">{word[task.status]}</span>
+        : <span className="chat-task-result-status">{word[task.status]}</span>}
+      {rightMeta.length > 0 ? <span className="chat-task-result-time">{rightMeta}</span> : time}
+      <ChevronRight className="chat-task-result-caret" aria-hidden="true" />
     </summary>
     {opened && <div className="chat-task-result-body">
       {task.result.length > 0 ? <Markdown>{taskResultMarkdown(task.result)}</Markdown> : <p className="chat-task-result-note">{t("The task reported no result")}</p>}
@@ -291,13 +296,13 @@ function TeammateMessageRow({ message, stateKey }: { message: TeammateMessage; s
   const [opened, setOpened] = useChatRowToggle(`teammate-loaded:${stateKey}`, false);
   return <ChatDetails memoryKey={`teammate:${stateKey}`} className="chat-task-results chat-task-result chat-teammate-message" onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
     <summary>
-      <Layers className="chat-task-result-icon" aria-hidden="true" />
+      <span className="chat-task-result-dot" aria-hidden="true" />
       <span className="chat-task-result-main">
         <span className="chat-task-result-title">{message.name}</span>
         {message.summary && <span className="chat-task-result-meta chat-teammate-preview">{message.summary}</span>}
       </span>
       <span className="chat-task-result-status">{message.status === "idle" ? t("Teammate idle") : t("Teammate message")}</span>
-      <ChevronDown className="chat-skill-caret" aria-hidden="true" />
+      <ChevronRight className="chat-task-result-caret" aria-hidden="true" />
     </summary>
     {opened && <div className="chat-task-result-body">
       {message.text ? <Markdown>{message.text}</Markdown> : <p className="chat-task-result-note">{t("The teammate is available; no result was included")}</p>}
@@ -478,8 +483,8 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   if (ended !== undefined) {
     const heading = ended.tasks.length === 1 ? t("Background task ended") : t("{n} background tasks ended", { n: ended.tasks.length });
     return <section className="chat-task-results" aria-label={heading}>
-      <p className="chat-task-results-head"><Layers aria-hidden="true" /><span>{heading}</span>{time !== null && <> · {time}</>}</p>
-      {ended.tasks.map((task) => <TaskResultRow key={task.id} task={task} />)}
+      {ended.tasks.length > 1 && <p className="chat-task-results-head"><span>{heading}</span>{time !== null && <> · {time}</>}</p>}
+      {ended.tasks.map((task) => <TaskResultRow key={task.id} task={task} time={ended.tasks.length === 1 ? time : null} />)}
     </section>;
   }
   const notice = turn.parts.find((part): part is Extract<ConversationPart, { kind: "notice" }> => part.kind === "notice");
@@ -487,7 +492,7 @@ export const Turn = memo(function Turn({ paneId, agent = null, turn, rowKey, liv
   if (notice?.source === "stopped") return <p className="chat-goal-wait chat-stopped"><span>{t("Stopped|chat")}{time !== null && <> · {time}</>}</span></p>;
   if (notice !== undefined) {
     return <ChatDetails memoryKey="notice" className="chat-compact chat-notice">
-      <summary><span className="chat-notice-label">{noticeLabel(t, notice)}</span>{time !== null && <> · {time}</>}</summary>
+      <summary><span className="chat-task-result-dot" aria-hidden="true" /><span className="chat-notice-label">{noticeLabel(t, notice)}</span>{time !== null && <span className="chat-task-result-time">{time}</span>}<ChevronRight className="chat-task-result-caret" aria-hidden="true" /></summary>
       <pre className="chat-compact-text chat-notice-text">{notice.text}</pre>
     </ChatDetails>;
   }

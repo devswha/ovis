@@ -444,8 +444,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   liveStreamRef.current = liveStream;
   const activeVisibleRef = useRef(false);
   activeVisibleRef.current = active && visible && !covered;
-  const revealTrackerRef = useRef<{ scope: string; liveLoaded: boolean; seenParts: Set<string>; freshByRow: Map<string, Set<number>> }>({
+  const revealTrackerRef = useRef<{ scope: string; paneKey: string; historyId: string | null; liveLoaded: boolean; seenParts: Set<string>; freshByRow: Map<string, Set<number>> }>({
     scope: "",
+    paneKey: "",
+    historyId: null,
     liveLoaded: false,
     seenParts: new Set(),
     freshByRow: new Map(),
@@ -667,9 +669,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     }
     if (next.source === "conversation") {
       const scopeKey = JSON.stringify(slots.current.scope);
+      const paneKey = `${machineId}:${paneId}`;
+      const nextHistory = history.current ?? null;
       let tracker = revealTrackerRef.current;
       if (tracker.scope !== scopeKey) {
-        tracker = { scope: scopeKey, liveLoaded: false, seenParts: new Set(), freshByRow: new Map() };
+        // Carry liveLoaded across the first transcript creation of an already-open empty pane so its very first reply still reveals smoothly.
+        const firstTranscriptBorn = !fromCache && tracker.liveLoaded && tracker.paneKey === paneKey && tracker.historyId === null && nextHistory !== null;
+        tracker = { scope: scopeKey, paneKey, historyId: nextHistory, liveLoaded: firstTranscriptBorn, seenParts: new Set(), freshByRow: new Map() };
         revealTrackerRef.current = tracker;
       }
       const rowList = slots.current.rows;
@@ -701,9 +707,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
             if (tracker.seenParts.has(partKey)) continue;
             tracker.seenParts.add(partKey);
             if (isTail && allowReveal && part.failed !== true && !matchesAbsorbedStreamText(part.text, absorbedText)) {
-              let set = tracker.freshByRow.get(rowKey);
-              if (set === undefined) { set = new Set(); tracker.freshByRow.set(rowKey, set); }
-              set.add(p);
+              const nextSet = new Set(tracker.freshByRow.get(rowKey));
+              nextSet.add(p);
+              tracker.freshByRow.set(rowKey, nextSet);
             }
           }
         }

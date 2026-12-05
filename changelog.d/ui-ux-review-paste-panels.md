@@ -10,12 +10,16 @@
 
 ### Changed
 - Chat work blocks now stay folded by default while running or waiting behind an approval card
-  (with a scroll cap when expanded manually), tool-returned images surface cleanly below folded work
-  lines, and multi-image turns arrange into a compact collage grid.
+  (with a scroll cap when expanded manually), tool-returned images surface inline at comfortable
+  chat-media scale below folded work lines instead of cramped header thumbnails, and user/work
+  multi-image turns arrange into clean readable grids.
 - Removed distracting horizontal divider rules inside the composer and under editorial `##` headings,
   softened Markdown tables and rules, and moved background-task status cleanly into the composer
   pill (color-coded by working, blocked, and quiet background states) instead of displaying a
   blocking-looking bar above the input box.
+- Replaced boxed in-chat background-task result cards and full-width notice dividers with quiet
+  frameless work-log rows (single-line mono rows for completed background commands, subtle status
+  dots, hidden redundant `done` badges on completed rows, and left-railed expandable output).
 - Streaming chat replies now push coalesced real-time `conversation-delta` WebSocket frames from
   ACP sessions, Codex app-server threads, and OpenCode SSE streams into a zero-flicker live preview
   overlay, smoothly reveal newly arrived one-shot transcript answers (e.g. terminal Claude Code) on
