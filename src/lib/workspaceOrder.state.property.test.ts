@@ -22,4 +22,3 @@ test("a new lifetime's roster arriving before a move receipt is recovered after 
     });
   }));
 });
-
