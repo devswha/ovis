@@ -13,7 +13,6 @@ import { relayResourcePath } from "../shared/relay-mux.ts";
 import { fileUrl } from "../src/lib/api.ts";
 import { userMessageImages } from "../src/lib/chatImages.ts";
 import { readerHref } from "../src/lib/fileReader.ts";
-import { waitUntil } from "./browser-page.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
 import { loadPagesSite, pagesResponse } from "./pages-static.ts";
 import { relayBrowserSocket, relayServerTree } from "./relay-browser-bridge.ts";
@@ -168,10 +167,10 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       return { name, dir, stateDir, app, service, offer: { ...offer, name }, id, pane };
     }
 
-    async function context(blob = false): Promise<BrowserContext> {
+    async function context(blob = false, phone = false): Promise<BrowserContext> {
       // Native WebViews expose no navigator.serviceWorker. Do not use Playwright's blocking init
       // script: it reads that property in opaque sandbox frames and throws there before our code.
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
       contexts.push(ctx);
       await ctx.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => relayBrowserSocket(ws, () => relayAddress(ws.url())));
       await ctx.addInitScript(({ blob }) => {
@@ -272,30 +271,64 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       assert.ok(dimensions > 0);
     }
     async function pdf(page: Page, p: typeof pcs[number], machine = "local", blob = false, name = "document.pdf"): Promise<void> {
-      // The viewer reads the file through the relay's socket (transport.fetch), which no browser response
-      // shows, so the read is checked where it arrives: at the PC.
-      const before = requests.length;
+      const viewer = page.waitForEvent("framenavigated", { predicate: (frame) => frame.url().startsWith("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/") });
+      const response = blob ? null : page.waitForResponse((response) => response.url().includes("/~/api/")
+        && new URL(response.url()).searchParams.get("path")?.endsWith(name) === true
+        && new URL(response.url()).searchParams.get("download") !== "1");
       await read(page, p, name, machine);
-      const pcName = machine === "local" ? p.name : "remote";
-      await waitUntil(() => requests.slice(before).some((entry) => entry.pc === pcName && entry.target.includes(encodeURIComponent(name))
-        && !entry.target.includes("download=1")), `the PC served ${name}`);
-      // pdf.js draws the file into canvases: a spoofed PDF is refused before anything is drawn
-      if (name === "spoof.pdf") {
-        await page.getByRole("alert").filter({ hasText: "The file could not be opened." }).waitFor();
-        assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
-      } else {
-        // drawn, not merely sized: the fixture's heading (the PC's name) is in the text layer, and the canvas has ink
-        await page.locator(".file-viewer-pdf-page .textLayer").first().getByText(p.name, { exact: true }).waitFor();
-        await page.waitForFunction(() => {
-          const canvas = document.querySelector<HTMLCanvasElement>(".file-viewer-pdf-page canvas");
-          const pixels = canvas && canvas.width > 0 ? canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data : null;
-          if (!pixels) return false;
-          for (let at = 0; at < pixels.length; at += 4) if (pixels[at]! < 128) return true;
-          return false;
-        }, undefined, { timeout: 10_000 });
+      if (response) {
+        const navigation = await response;
+        assert.equal(navigation.status(), 200);
+        assert.equal(navigation.headers()["content-type"], "application/pdf");
+        assert.ok(navigation.fromServiceWorker());
+        assert.equal(navigation.request().isNavigationRequest(), true);
       }
+      await page.locator("iframe.file-viewer-pdf").waitFor();
+      const frame = await viewer;
+      const loaded = await bounded(frame.evaluate(async () => {
+        await customElements.whenDefined("pdf-viewer");
+        const loaded = new Promise<string>((resolve) => addEventListener("message", function receive(event) {
+          if (event.data?.type !== "documentLoaded") return;
+          removeEventListener("message", receive);
+          resolve(event.data.load_state);
+        }));
+        // Chrome's viewer reports its completed parser/render state through its scripting API.
+        postMessage({ type: "getSelectedText" }, "*");
+        return loaded;
+      }), "Chrome PDF viewer documentLoaded");
+      assert.equal(loaded, name === "spoof.pdf" ? "failed" : "success", "Chrome reports the PDF parser state, not just iframe navigation");
       await shot(page, `${p.name}-${blob ? "blob" : machine === "local" ? "local" : "remote"}-${name}`);
-      note(`PDF ${p.name}/${blob ? "blob" : machine}/${name}: drawn by pdf.js`);
+      note(`PDF ${p.name}/${blob ? "blob" : machine}/${name}: Chrome documentLoaded=${loaded}`);
+    }
+    /** A phone's PDF, drawn by the viewer itself (PdfView): drawn, not merely sized, and read from the PC once. */
+    async function pdfPages(page: Page, p: typeof pcs[number], blob: boolean): Promise<void> {
+      const before = requests.length;
+      await read(page, p, "document.pdf");
+      assert.equal(await page.locator("iframe.file-viewer-pdf").count(), 0, "a touch screen does not frame the browser's viewer");
+      // the fixture's heading (the PC's name) is in the text layer, and the canvas has ink
+      await page.locator(".file-viewer-pdf-page .textLayer").first().getByText(p.name, { exact: true }).waitFor();
+      // pdf.js paints a page in animation frames, which the frozen clock holds: step them, one at a time
+      const inked = (): Promise<boolean> => page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".file-viewer-pdf-page canvas");
+        const pixels = canvas && canvas.width > 0 ? canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data : null;
+        if (!pixels) return false;
+        for (let at = 0; at < pixels.length; at += 4) if (pixels[at]! < 128) return true;
+        return false;
+      });
+      for (let frame = 0; !(await inked()); frame++) {
+        assert.ok(frame < 600, "the page's canvas has ink within 600 frames");
+        await page.clock.runFor(17);
+      }
+      // the pages and the Download link share one read: the relay carries the file once
+      const reads = requests.slice(before).filter((entry) => entry.pc === p.name && entry.target.startsWith("/api/fs/file?")
+        && entry.target.includes(encodeURIComponent("document.pdf")));
+      assert.equal(reads.length, 1, `one read of the PDF, not ${reads.length}`);
+      if (blob) assert.equal((await page.evaluate(() => (window as Window & { blobSizes: number[] }).blobSizes)).length, 1, "one blob, for the pages and Download");
+      await shot(page, `${p.name}-phone-${blob ? "blob" : "sw"}-document.pdf`);
+      await read(page, p, "spoof.pdf");
+      await page.getByRole("alert").filter({ hasText: "The file could not be opened." }).waitFor();
+      assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
+      note(`PDF ${p.name}/phone ${blob ? "blob" : "SW"}: every page drawn by pdf.js from one read; spoof.pdf refused`);
     }
     async function isolation(page: Page): Promise<Record<string, string>> {
       return bounded(page.evaluate(async () => {
@@ -410,7 +443,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
         await page.frameLocator("iframe.file-viewer-page").locator("body").evaluate(() => (window as Window & { painted: Promise<void> }).painted);
         await shot(page, `${p.name}-render`);
         await seek(page, p);
-        note(`${p.name}: image decoded, real transcript attachment decoded, PDF drawn, rendered inline script ran`);
+        note(`${p.name}: image decoded, real transcript attachment decoded, PDF iframe navigated, rendered inline script ran`);
       }
       const page = tabs[0];
       assert.ok(page);
@@ -522,7 +555,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
           await check(async (page) => {
             await read(page, first, "large.pdf");
             await page.getByRole("alert").filter({ hasText: "Too large to open on the phone" }).waitFor();
-            assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
+            assert.equal(await page.locator('iframe[src^="blob:"]').count(), 0);
             assert.deepEqual(await page.evaluate(() => (window as Window & { blobSizes: number[] }).blobSizes), []);
             await shot(page, "too-large");
             for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
@@ -530,10 +563,21 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
               await page.evaluate((theme) => { document.documentElement.dataset["theme"] = theme; }, theme);
               await shot(page, `too-large-${width}-${theme}`);
             }
-            note("blob limit: 70 MiB refused with too-large state; no page drawn");
+            note("blob limit: 70 MiB refused with too-large state; no blob iframe created");
           });
           await closeContext(ctx);
         }
+      }
+
+      // A phone draws a PDF's pages itself: Chrome on Android shows nothing in a frame, iOS only the first page.
+      for (const blob of [false, true]) {
+        const ctx = await context(blob, true);
+        const paired = await pair(ctx, first);
+        if (!blob) await controlled(paired);
+        else await closePage(paired);
+        const page = blob ? await mediaPage(ctx) : paired;
+        await pdfPages(page, first, blob);
+        await closeContext(ctx);
       }
 
       {

@@ -220,6 +220,14 @@ button.file-viewer-more-item {
 }
 
 .file-viewer-pdf {
+  width: 100%;
+  height: 78vh;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--pdf-page);
+}
+
+.file-viewer-pdf-pages {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -610,6 +618,7 @@ button.file-viewer-more-item {
   }
 
   .file-viewer-media { max-height: max(0px, calc(var(--app-height, 100dvh) - 120px)); }
+  .file-viewer-pdf { height: max(0px, calc(var(--app-height, 100dvh) - 120px)); }
   .file-viewer-page { height: max(0px, calc(var(--app-height, 100dvh) - 170px)); }
 }
 
@@ -736,6 +745,7 @@ button.file-viewer-more-item {
 
 .file-viewer-docked video.file-viewer-media { width: 100%; }
 
+.file-viewer-docked .file-viewer-pdf,
 .file-viewer-docked .file-viewer-page,
 .file-viewer-docked .file-viewer-page-frame {
   flex: 1 1 auto;
