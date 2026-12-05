@@ -4387,14 +4387,15 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   New workspace, pane operations and plugin actions keep the selected PC's context and are not
   retargeted by hovering or searching another PC's panes.
 - Status chips (`.palette-filter`, a `radiogroup`) sit between the search and the list: All, then
-  Needs you, Working, Ready, Done, Background in `STATUS_WORD`'s words with counts over all connected PCs. Where
-  the row is too narrow for them (a phone, in every language) the chips wrap to a second row,
-  where they scrolled sideways with no scrollbar: the words are whole words now, and a chip past
-  the edge was a filter nobody saw. The
+  Needs you, Working, Ready, Done, Background in `STATUS_WORD`'s words with counts over all connected PCs. The
   checked chip takes its badge's tint and text (All and Ready the neutral hover fill); a chip no
   pane answers to keeps a dashed edge. A chip is `--control-h` minus `--space-2` tall, and on a
-  coarse pointer `--control-h` minus 2px with a `--touch-target` hit area. The row scrolls sideways
-  without a scrollbar where it does not fit. A status filter leaves the actions out; `>` at the
+  coarse pointer `--control-h` minus 2px with a `--touch-target` hit area. The chips stay one row,
+  so a short phone screen keeps the list's height (a second row left a 390x420 list 46px under a
+  plugin's traceback): where the row does not fit (a phone, in every language) it scrolls sideways
+  without a scrollbar, and the edge with chips past it fades by `--space-6` (`lib/useEdgeFades.ts`
+  marks it, as the Agents list's edges; the hairline under the row stays whole), so a chip past the
+  edge is never a filter nobody sees. A status filter leaves the actions out; `>` at the
   start of the query shows the actions alone and hides the chips.
 - The footer (`.palette-footer`) names the picked row's place (PC › workspace › tab, omitting
   the PC for a single-PC roster) and its path in
