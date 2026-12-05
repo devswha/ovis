@@ -691,11 +691,15 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
     if (streaming && children !== "") rememberSeenStreamingText(children);
   }, [streaming, children]);
 
+  // Once a mounted instance renders via block-splitting while streaming, keep that tree shape
+  // when `streaming` flips to false so settled text nodes never unmount and drop an active selection.
+  const keepSplitTree = useRef(false);
   const splitBlocks = useMemo(
-    () => (streaming && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
+    () => ((streaming || keepSplitTree.current) && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
     [streaming, held, displayedText],
   );
-  const useIncremental = streaming && held === null && splitBlocks !== null && splitBlocks.length >= 1;
+  const useIncremental = (streaming || keepSplitTree.current) && held === null && splitBlocks !== null && splitBlocks.length >= 1;
+  if (streaming && useIncremental) keepSplitTree.current = true;
   const blocks = useMemo(() => {
     if (useIncremental) return null;
     return held === null
@@ -712,21 +716,21 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
   const wrapperClass = className === undefined ? "markdown" : `markdown ${className}`;
   return (
     <SkillMatcherContext.Provider value={skills ?? around}>
-      {useIncremental ? (
-        <div className={wrapperClass} data-streaming={animateStreaming ? "true" : undefined}>
-          {splitBlocks.map((blockSource, index) => (
+      <div className={wrapperClass} data-streaming={animateStreaming ? "true" : undefined}>
+        {useIncremental ? (
+          splitBlocks.map((blockSource, index) => (
             <SettledMarkdownBlock
               key={index}
               source={blockSource}
               html={html}
               visualizations={visualizations}
-              active={index === splitBlocks.length - 1}
+              active={streaming && index === splitBlocks.length - 1}
             />
-          ))}
-        </div>
-      ) : (
-        <ParsedMarkdown blocks={blocks!} className={className} streaming={animateStreaming} />
-      )}
+          ))
+        ) : (
+          <Blocks blocks={blocks!} />
+        )}
+      </div>
     </SkillMatcherContext.Provider>
   );
 });

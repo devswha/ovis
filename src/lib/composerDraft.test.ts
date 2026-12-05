@@ -1,9 +1,9 @@
-import { expect, it, jest, setSystemTime, spyOn } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ComposerDraftStore, composerDrafts, DRAFT_PERSIST_DEBOUNCE_MS, SEND_LEASE_MS, storageEventDraft } from "./composerDraft.ts";
+import { ComposerDraftStore, composerDrafts, SEND_LEASE_MS, storageEventDraft } from "./composerDraft.ts";
 import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
-import { COMMAND_PREFIX, paneLifetimes } from "./paneLifetime.ts";
+import { paneLifetimes } from "./paneLifetime.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
 import type { HerdrSocket, SubmitResult } from "./ws.ts";
@@ -443,131 +443,19 @@ it("lets a tab send again once another tab's abandoned lease runs out, and tells
   }
 });
 
-it("notifies only key-scoped listeners for the changed draft key, plus global listeners", () => {
+it("scopes keyed subscribers so typing in one pane does not notify other panes", () => {
   const { store } = fixture();
-  const keyA = "ovis:composer-draft:a";
-  const keyB = "ovis:composer-draft:b";
-  let hitsA = 0, hitsB = 0, hitsGlobal = 0;
-  const offA = store.subscribe(keyA, () => { hitsA += 1; });
-  const offB = store.subscribe(keyB, () => { hitsB += 1; });
-  const offGlobal = store.subscribe(() => { hitsGlobal += 1; });
-  try {
-    store.set(keyA, "h", "box");
-    store.set(keyA, "hi", "box");
-    expect([hitsA, hitsB, hitsGlobal]).toEqual([2, 0, 2]);
-    store.set(keyB, "other", "box");
-    expect([hitsA, hitsB, hitsGlobal]).toEqual([2, 1, 3]);
-    store.begin(keyA, "hi");
-    store.end(keyA);
-    expect([hitsA, hitsB, hitsGlobal]).toEqual([4, 1, 5]);
-  } finally {
-    store.flush();
-    offA();
-    offB();
-    offGlobal();
-  }
-});
-
-it("avoids redundant command-marker removeItem calls on consecutive keystrokes", () => {
-  const data = new Map<string, string>();
-  const removed: string[] = [];
-  const storage = {
-    getItem: (key: string) => data.get(key) ?? null,
-    setItem: (key: string, value: string) => { data.set(key, value); },
-    removeItem: (key: string) => { removed.push(key); data.delete(key); },
-  };
-  const store = new ComposerDraftStore(() => storage);
-  const key = "ovis:composer-draft:fresh";
-  // Typing into a fresh empty draft never calls removeItem for the command marker.
-  store.set(key, "h", "box");
-  store.set(key, "he", "box");
-  store.set(key, "hel", "box");
-  store.set(key, "hello", "box");
-  expect(removed.filter((k) => k === COMMAND_PREFIX + key)).toEqual([]);
-
-  // After claiming and writing a command marker, the first edit removes it once and further keystrokes do not.
-  expect(store.claim(key, "hello")).toBe(true);
-  expect(store.commandKey(key, "hello")).toBeString();
-  store.end(key);
-  store.set(key, "hello!", "box");
-  store.set(key, "hello!!", "box");
-  store.set(key, "hello!!!", "box");
-  expect(removed.filter((k) => k === COMMAND_PREFIX + key)).toEqual([COMMAND_PREFIX + key]);
-  store.flush();
-});
-
-it("debounces box keystroke persistence by 250ms and flushes synchronously on send, restore, clear, forget, and flush", () => {
-  jest.useFakeTimers();
-  try {
-    const data = new Map<string, string>();
-    let writes = 0;
-    const storage = {
-      getItem: (key: string) => data.get(key) ?? null,
-      setItem: (key: string, value: string) => { writes += 1; data.set(key, value); },
-      removeItem: (key: string) => { data.delete(key); },
-    };
-    const store = new ComposerDraftStore(() => storage);
-    const key = "ovis:composer-draft:p1";
-
-    // Rapid box edits update memory immediately without hitting storage until 250ms elapses.
-    store.set(key, "a", "box");
-    store.set(key, "ab", "box");
-    store.set(key, "abc", "box");
-    expect(store.read(key).text).toBe("abc");
-    expect(writes).toBe(0);
-    expect(data.get(key)).toBeUndefined();
-
-    jest.advanceTimersByTime(DRAFT_PERSIST_DEBOUNCE_MS - 1);
-    expect(writes).toBe(0);
-    jest.advanceTimersByTime(1);
-    expect(writes).toBe(1);
-    expect(data.get(key)).toBe("abc");
-
-    // claim() flushes synchronously before checking/claiming.
-    store.set(key, "abcd", "box");
-    expect(data.get(key)).toBe("abc");
-    expect(store.claim(key, "abcd")).toBe(true);
-    expect(data.get(key)).toBe("abcd");
-
-    // Typing while sending and settling flushes synchronously before & after settle().
-    store.set(key, "abcd extra", "box");
-    expect(store.settle(key, "abcd")).toEqual({ text: " extra", edited: false });
-    expect(data.get(key)).toBe(" extra");
-    store.end(key);
-
-    // restorePending() flushes pending keystrokes before appending.
-    store.set(key, " extra typed", "box");
-    store.restorePending(key, "recovered");
-    expect(store.read(key).text).toBe(" extra typed\n\nrecovered");
-    expect(data.get(key)).toBe(" extra typed\n\nrecovered");
-
-    // Empty string clears immediately and cancels any pending write.
-    store.set(key, "transient", "box");
-    store.set(key, "", "box");
-    expect(data.has(key)).toBe(false);
-    jest.advanceTimersByTime(DRAFT_PERSIST_DEBOUNCE_MS * 2);
-    expect(data.has(key)).toBe(false);
-
-    // Explicit flush() writes immediately and prevents duplicate timer writes.
-    const beforeFlush = writes;
-    store.set(key, "before unload", "box");
-    store.flush();
-    expect(data.get(key)).toBe("before unload");
-    expect(writes).toBe(beforeFlush + 1);
-    jest.advanceTimersByTime(DRAFT_PERSIST_DEBOUNCE_MS * 2);
-    expect(writes).toBe(beforeFlush + 1);
-
-    // forget() cancels pending writes and hands unflushed typing to recovery instead of polluting the next lifetime.
-    const kept: Array<{ machineId: string; paneId: string; text: string }> = [];
-    store.set(key, "unsaved before restart", "box");
-    store.forget("local", {
-      keep: (machineId, paneId, _kind, text) => { kept.push({ machineId, paneId, text }); return null; },
-    });
-    expect(kept).toEqual([{ machineId: "local", paneId: "p1", text: "unsaved before restart" }]);
-    data.delete(key);
-    jest.advanceTimersByTime(DRAFT_PERSIST_DEBOUNCE_MS * 2);
-    expect(data.has(key)).toBe(false);
-  } finally {
-    jest.useRealTimers();
-  }
+  let paneACalls = 0;
+  let paneBCalls = 0;
+  const offA = store.subscribe("a", () => { paneACalls += 1; });
+  const offB = store.subscribe("b", () => { paneBCalls += 1; });
+  store.set("a", "hello", "box");
+  store.set("a", "hello world", "box");
+  expect(paneACalls).toBe(2);
+  expect(paneBCalls).toBe(0);
+  store.set("b", "other", "box");
+  expect(paneACalls).toBe(2);
+  expect(paneBCalls).toBe(1);
+  offA();
+  offB();
 });

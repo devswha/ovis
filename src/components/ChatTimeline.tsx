@@ -431,6 +431,21 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     </ChatRowMemoryContext.Provider>;
   }, [memories, renderRow]);
 
+  const itemTypes = useRef<Map<string, string>>(new Map());
+  const itemTypesScope = useRef(scope);
+  if (itemTypesScope.current !== scope) {
+    itemTypesScope.current = scope;
+    itemTypes.current = new Map();
+  }
+  const stableItemType = useCallback((row: Row): string => {
+    let type = itemTypes.current.get(row.key);
+    if (type === undefined) {
+      type = getItemType(row);
+      itemTypes.current.set(row.key, type);
+    }
+    return type;
+  }, []);
+
   const headerElement = useMemo(() => <div className="chat-virtual-header">{header}</div>, [header]);
   const footerElement = useMemo(() => <div ref={footerRef} className="chat-virtual-footer">{footer}</div>, [footer, footerRef]);
   const handleScroll = useCallback(() => heard(), [heard]);
@@ -456,7 +471,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     data={rows}
     extraData={extraData}
     keyExtractor={rowKey}
-    getItemType={getItemType}
+    getItemType={stableItemType}
     renderItem={rendered}
     estimatedItemSize={120}
     drawDistance={400}
