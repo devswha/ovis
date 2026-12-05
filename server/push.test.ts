@@ -238,7 +238,7 @@ describe("push delivery", () => {
     expect(received!.vapidValid).toBe(true);
     expect(received!.vapidKey).toBe(push.publicKey());
     expect(received!.vapidClaims.aud).toBe(new URL(fake.subscription.endpoint).origin);
-    expect(received!.vapidClaims.sub).toBe("https://github.com/devswha/ovis");
+    expect(received!.vapidClaims.sub).toBe("https://github.com/ovis-sh/ovis");
   });
 
   it("keeps equal pane IDs, titles, status baselines and push links separated by PC", async () => {
