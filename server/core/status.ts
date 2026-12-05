@@ -415,13 +415,18 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const codexAlertTurn = new Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean }>();
   const displayStatus = (paneId: string, status: AgentStatus): AgentStatus =>
     status !== "blocked" && toldFailures.has(paneId) ? "idle" : status;
-  // the tracker's failed rest is the agent's that was in the pane when it was first seen: another program there, or none, did not fail
-  const failedAgents = new Map<string, string | null>();
+  // the tracker's failed rest is the agent's that was in the pane when it was first seen, for that stay of the agent:
+  // another program there, or none, did not fail, nor did the one that failed once it comes back with no new work. A
+  // failed rest the tracker began since (work in between ended the last) is bound anew, read or not in between.
+  const failedAgents = new Map<string, { rest: number; agent: string | null; lifetime: number }>();
   const trackedFailure = (paneId: string): boolean => {
-    if (!completions.failed(paneId)) { failedAgents.delete(paneId); return false; }
+    const rest = completions.failure(paneId);
+    if (rest === undefined) { failedAgents.delete(paneId); return false; }
     const agent = agentNow.get(paneId) ?? null;
-    if (!failedAgents.has(paneId)) failedAgents.set(paneId, agent);
-    return failedAgents.get(paneId) === agent;
+    const lifetime = agentLifetime.get(paneId) ?? 0;
+    let bound = failedAgents.get(paneId);
+    if (bound?.rest !== rest) failedAgents.set(paneId, bound = { rest, agent, lifetime });
+    return bound.agent === agent && bound.lifetime === lifetime;
   };
   // a snapshot's panes say a failed rest where its finishes are numbered (Finishes.snapshot), the overlay's with the tracker's
   finishes.failed = (pane) => (pane.agent_status === "idle" && trackedFailure(pane.pane_id))
@@ -993,7 +998,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number; time?: CoreStatusTime } = {}): void {
     const told = toldFailures.get(paneId);
     if (told !== undefined) {
-      if (told.agent !== agent || (told.rested && raw === "working")) toldFailures.delete(paneId);
+      // after resting on its failure the agent works or asks again: that failure is over
+      if (told.agent !== agent || (told.rested && (raw === "working" || raw === "blocked"))) toldFailures.delete(paneId);
       else if (atRest(raw)) told.rested = true;
     }
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
