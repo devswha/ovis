@@ -10,7 +10,6 @@ import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { readFileSync } from "node:fs";
 import { AccountDeviceStore } from "./account-devices.ts";
 import { DeviceJournal } from "./device-journal.ts";
-import { JOIN_HOLD_MS } from "./join-hold.ts";
 import { PcAccountState } from "./pc-binding.ts";
 import { RemovalEvidence } from "./removal-evidence.ts";
 import { SafetyLog } from "./safety-log.ts";
@@ -104,12 +103,11 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
   });
 
   test("a previously admitted listed signer keeps its own credential after restart", async () => {
-    const { devices, rows, clock, dir } = pc();
+    const { devices, rows, dir } = pc();
     await member(devices);
     const [signer, target] = [await key(), await key()];
     rows.commitList(listed(signer, target));
     expect(rows.rowsByKey(target.spki)).toHaveLength(1);
-    clock.now += JOIN_HOLD_MS;
     expect(rows.access(accountDeviceId(SERVER, signer.spki))).toEqual({ ok: true });
     const restarted = pc(dir);
     expect(restarted.devices.accountSigner(signer.spki, ACCOUNT, true)?.id).toBe(accountDeviceId(SERVER, signer.spki));
@@ -171,12 +169,11 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
   });
 
   test("T53: once its hold is over, the row signs in as a drive principal", async () => {
-    const { devices, rows, clock } = pc();
+    const { devices, rows } = pc();
     await member(devices);
     const phone = await key();
     rows.commitList(listed(phone));
     const [row] = rows.rows();
-    clock.now += JOIN_HOLD_MS;
     expect(await signIn(devices, row!.id, phone)).toEqual({ match: { id: row!.id, label: "Device 0", role: "drive" } });
     expect(devices.sessionRow(row!.id)).toEqual({ role: "drive", key: phone.spki, provisional: false });
   });
@@ -188,7 +185,6 @@ describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", (
     await member(devices);
     const phone = await key();
     rows.commitList(listed(phone));
-    clock.now += JOIN_HOLD_MS;
     const [row] = rows.rows();
     expect(rows.usedReport()).toEqual([]);
     expect(await signIn(devices, row!.id, phone)).toMatchObject({ match: { id: row!.id } });

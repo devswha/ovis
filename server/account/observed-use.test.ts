@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCOUNT_DEVICES_FILE, AccountDeviceStore, type AccountRowPorts } from "./account-devices.ts";
 import { keyOf, listOrigins, nameOf, SERVER, snapshotList } from "./account-devices.test-helpers.ts";
-import { JOIN_HOLD_MS } from "./join-hold.ts";
 
 const DAY = 24 * 60 * 60_000;
 const dirs: string[] = [];
@@ -28,7 +27,6 @@ function machine() {
   const list = (names: readonly string[]) => snapshotList(names);
   const live = (keys: readonly string[]) => {
     store.commitList(list(keys));
-    clock.now += JOIN_HOLD_MS;
     for (const row of store.rows()) store.access(row.id);
     events.length = 0;
   };
