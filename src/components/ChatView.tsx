@@ -23,7 +23,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { continuesHistory, createChatRowSlots, growChatRowSlots, prependChatRowSlots } from "../lib/chatRows.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
-import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex } from "../lib/panePresentation.ts";
+import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex, paneCovered } from "../lib/panePresentation.ts";
 import { seenKey } from "../lib/seenFinishes.ts";
 import { ApiError, pinPaneConversation, unpinPaneConversation } from "../lib/api.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
@@ -1721,8 +1721,24 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [answerIndex, answerKey, canAnnounce, replyRead, state.turns, timelineScope, turnsRead, workStatus]);
   const replyWords = useAnnouncedText(canAnnounce && replyAnnouncement?.scope === timelineScope ? replyAnnouncement.text : null);
   useLayoutEffect(() => {
-    settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
-  }, [sentWaiting, state.conversationSource, state.turns, turnsRead, waitKey]);
+    const settled = settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
+    if (!active || !visible || covered || !connected || away || state.source !== "conversation") return;
+    const view = scroller.current;
+    if (view === null) return;
+    for (const send of sentWaiting) {
+      if (send.timing === undefined || send.unanswered === true) continue;
+      // A fast transcript can replace the waiting bubble before it gets a frame of its own.
+      const match = settled?.get(send);
+      const row = match === undefined ? undefined : timelineRows.find(({ turn }) => turn === match);
+      send.timing(() => {
+        const bubble = view.querySelector(`[data-timed-send="${send.id}"]`)
+          ?? (row === undefined ? null : view.querySelector(`[data-chat-row="${CSS.escape(row.key)}"] .chat-turn-user`));
+        if (bubble === null || !view.isConnected || paneCovered()) return false;
+        const box = bubble.getBoundingClientRect(), clip = view.getBoundingClientRect();
+        return box.height > 0 && box.bottom > Math.max(0, clip.top) && box.top < Math.min(window.innerHeight, clip.bottom);
+      });
+    }
+  }, [active, away, connected, covered, sentWaiting, state.conversationSource, state.source, state.turns, timelineRows, turnsRead, visible, waitKey]);
   const waitWords = useAnnouncedText(!loaded && error === null ? t("Loading conversation…") : waiting ? t("Waiting for the PC…") : null);
   const retryRead = useCallback(() => { setFailures(0); conversationRefresh.refresh(); }, [conversationRefresh]);
   const footer = <>
