@@ -104,10 +104,11 @@ it("asks the server to try an off PC now on Check again, once per hold however o
 
 it("says on the off row how long until the server tries the PC again on its own, counting down, and nothing once the time has come", async () => {
   jest.useFakeTimers();
-  jest.setSystemTime(new Date("2026-12-05T12:00:00Z"));
   const retryIn = () => page.container.querySelector(".machine-retry-in")?.textContent ?? null;
-  await mount([local, sshPc({ id: "count", retry_at: "2026-12-05T12:00:08Z" })]);
+  await mount([local, sshPc({ id: "count", retry_in_ms: 8_000 })]);
   expect(retryIn()).toBe("Trying again in 8 s");
+  // read where the reader comes to it, not out loud each second from the row's status
+  expect(page.container.querySelector('[role="status"] .machine-retry-in')).toBeNull();
   await act(async () => { jest.advanceTimersByTime(3_000); });
   expect(retryIn()).toBe("Trying again in 5 s");
   await act(async () => { jest.advanceTimersByTime(5_000); });

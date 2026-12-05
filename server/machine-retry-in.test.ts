@@ -13,7 +13,7 @@ type Internals = { runtime(machine: Machine): Runtime; machines: Map<string, Run
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
-it("tells when it will try a PC again on its own only while that try waits, by the wall clock", () => {
+it("tells how long until it tries a PC again on its own only while that try waits", () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-retry-at-"));
   const manager = new MachineManager(dir, {} as PushService, {} as CompletionTracker, async () => { throw new Error("fixture local offline"); });
   const internals = manager as unknown as Internals;
@@ -22,16 +22,19 @@ it("tells when it will try a PC again on its own only while that try waits, by t
   const runtime = internals.runtime({ id: "pc", kind: "ssh", name: "PC", target: { destination: "pc" }, enabled: true, state: "reconnecting", snapshot: null, error: "ssh: connect to host pc port 22: Connection refused" });
   internals.machines.set("pc", runtime);
   const listed = () => manager.list().find((machine) => machine.id === "pc")!;
-  expect(listed().retry_at).toBeUndefined();
+  expect(listed().retry_in_ms).toBeUndefined();
 
-  const now = spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-05T12:00:00Z"));
+  let clock = 1_000;
+  const now = spyOn(performance, "now").mockImplementation(() => clock);
   cleanups.push(() => now.mockRestore());
   runtime.attempts = 3;
   internals.retryLater(runtime);
   // the fourth try waits 8 s
-  expect(listed().retry_at).toBe("2026-12-05T12:00:08.000Z");
+  expect(listed().retry_in_ms).toBe(8_000);
+  clock += 3_000;
+  expect(listed().retry_in_ms).toBe(5_000);
 
   manager.retryNow("pc");
   expect(reconnect).toHaveBeenCalledTimes(1);
-  expect(listed().retry_at).toBeUndefined();
+  expect(listed().retry_in_ms).toBeUndefined();
 });
