@@ -1,6 +1,6 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { feedShare, mergeFeeds, ROLLOUT_START, scheduledShare, stageFeed } from "./feed.ts";
+import { feedShare, mergeFeeds, ROLLOUT_START, rolloutStartedAt, scheduledShare, stageFeed } from "./feed.ts";
 import { installedHelpers, releaseHelpers } from "./native.ts";
 import { stageServerArtifact } from "../../../scripts/server-artifact.ts";
 import { BUN, BUN_LICENSE, BUN_VERSION, download, HC, HC_VERSION, hostTarget, sha256, type Pinned } from "./runtimes.ts";
@@ -16,22 +16,23 @@ if (step === "merge-feed") {
   writeFileSync(out, mergeFeeds(inputs.map((name) => ({ name, text: readFileSync(name, "utf8") }))));
   process.exit(0);
 }
-// a release's rollout share (feed.ts): `start` for a new release, `due` for the share its age has
-// reached (RELEASE_PUBLISHED_AT), or a percent a person chose. Prints changed=true when a feed changed.
+// a release's rollout share (feed.ts): `start` for a new release, `due` for the share its rollout's
+// age has reached, or a percent a person chose. Prints the first feed's share before (`before=`), for
+// the upload to check nothing changed meanwhile, and changed=true when a feed changed.
 if (step === "stage-feed") {
   const [to, ...inputs] = process.argv.slice(3);
   if (!to || inputs.length === 0) throw new Error("Usage: bun scripts/build.ts stage-feed <start|due|0-100> <feed>…");
-  const published = new Date(process.env["RELEASE_PUBLISHED_AT"] ?? "");
-  if (to === "due" && Number.isNaN(published.getTime())) throw new Error("stage-feed due needs RELEASE_PUBLISHED_AT, the release's publishing time");
   if (to !== "start" && to !== "due" && !/^\d+$/.test(to)) throw new Error(`stage-feed takes start, due or a percent, not ${to}`);
+  const now = new Date();
   let changed = false;
-  for (const name of inputs) {
+  for (const [index, name] of inputs.entries()) {
     const text = readFileSync(name, "utf8");
     const share = feedShare(text, name);
-    const next = to === "start" ? ROLLOUT_START : to === "due" ? scheduledShare(share, published, new Date()) : Number(to);
-    console.error(`${name}: ${share}% -> ${next}%`);
+    if (index === 0) console.log(`before=${share}`);
+    const next = to === "start" ? ROLLOUT_START : to === "due" ? scheduledShare(share, rolloutStartedAt(text, name), now) : Number(to);
+    console.error(`${name.split("/").at(-1)}: ${share}% -> ${next}%`);
     if (next === share && to !== "start") continue;
-    writeFileSync(name, stageFeed(text, name, next));
+    writeFileSync(name, stageFeed(text, name, next, to === "start" ? now : undefined));
     changed = true;
   }
   console.log(`changed=${changed}`);

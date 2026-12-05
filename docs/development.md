@@ -91,9 +91,10 @@ are `true`.
 Installed desktop apps take a release in stages: its update feeds offer it to a quarter of installs
 first, and **Desktop rollout** (`.github/workflows/desktop-rollout.yml`, hourly) offers it to every
 install once it is a day old. A fresh download from the release page is not staged. When a release
-turns out bad, run **Actions → Desktop rollout** with percent `0`: no further install takes it, and the
-ones that did get the fix as the next patch release (an installed app never moves back a version).
-Percent `100` ends a rollout at once, and the schedule leaves a paused release paused.
+turns out bad, run **Actions → Desktop rollout** with percent `0` (and its tag, if it is not the latest
+release yet): no further install takes it, and the ones that did get the fix as the next patch release
+(an installed app never moves back a version). Percent `100` ends a rollout at once, and the schedule
+leaves a paused release paused. To change a share again, dispatch a new run rather than re-running one.
 
 Do not push release tags by hand: installed updaters read Git tags directly, so a tag is
 visible to them even without a GitHub release. Existing tags cannot be reused; fix a

@@ -188,7 +188,7 @@ describe("checkForUpdates", () => {
     }
   });
 
-  it("offers a staged release only to the share of installs its feed names, and tells the others it is rolling out", async () => {
+  it("offers a staged release only to the share of installs its feed names, and tells the others it is rolling out unless it is paused", async () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-desktop-rollout-"));
     try {
       mkdirSync(join(root, "resources"));
@@ -196,11 +196,11 @@ describe("checkForUpdates", () => {
       writeFileSync(config, "provider: generic\nurl: https://updates.example/desktop\nupdaterCacheDirName: ovis-desktop-updater\n");
       const released = "version: 0.5.4\nfiles:\n  - url: Ovis-linux-x64.deb\n    sha512: c2hhNTEy\n    size: 12\npath: Ovis-linux-x64.deb\nsha512: c2hhNTEy\n";
       // electron-updater reads an install's place in the rollout from the last 4 bytes of the id it keeps in .updaterId
-      const outcome = async (place: string, feed: string) => {
+      const outcome = async (place: string, feed: string, running = "0.5.3") => {
         const userDataPath = join(root, place);
         mkdirSync(userDataPath, { recursive: true });
         writeFileSync(join(userDataPath, ".updaterId"), `00000000-0000-4000-8000-0000${place}`);
-        const app = { version: "0.5.3", name: "Ovis", isPackaged: true, appUpdateConfigPath: config, userDataPath, baseCachePath: join(root, "cache"),
+        const app = { version: running, name: "Ovis", isPackaged: true, appUpdateConfigPath: config, userDataPath, baseCachePath: join(root, "cache"),
           whenReady: () => Promise.resolve(), quit() {}, relaunch() {}, onQuit() {} };
         const httpExecutor = { request: async () => feed, download: async () => { throw new Error("not downloaded here"); } };
         const updater = Object.assign(new DebUpdater(null, app), { httpExecutor, logger: null, autoInstallOnAppQuit: false, autoDownload: false });
@@ -211,8 +211,10 @@ describe("checkForUpdates", () => {
       const quarter = stageFeed(released, "latest-linux.yml", 25);
       expect(await outcome(early, quarter)).toEqual({ is: "skipped" });
       expect(await outcome(late, quarter)).toEqual({ is: "rolling", version: "0.5.4" });
-      // paused: no install takes it
-      expect(await outcome(early, stageFeed(released, "latest-linux.yml", 0))).toEqual({ is: "rolling", version: "0.5.4" });
+      // an install already on the version is up to date, whatever its place
+      expect(await outcome(late, quarter, "0.5.4")).toEqual({ is: "latest" });
+      // paused: no install takes it, and none is told it comes later
+      expect(await outcome(early, stageFeed(released, "latest-linux.yml", 0))).toEqual({ is: "latest" });
       expect(await outcome(late, stageFeed(released, "latest-linux.yml", 100))).toEqual({ is: "skipped" });
     } finally {
       rmSync(root, { recursive: true, force: true });

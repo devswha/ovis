@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { feedShare, mergeFeeds, ROLLOUT_FULL_AFTER_MS, scheduledShare, stageFeed } from "./feed.ts";
+import { feedShare, mergeFeeds, ROLLOUT_FULL_AFTER_MS, rolloutStartedAt, scheduledShare, stageFeed } from "./feed.ts";
 
 const feed = (arch: string, date: string, version = "0.5.0") => `version: ${version}
 files:
@@ -50,6 +50,14 @@ describe("stageFeed", () => {
     expect(Bun.YAML.parse(staged)).toEqual({ ...(Bun.YAML.parse(linux) as object), stagingPercentage: 25 });
   });
 
+  it("keeps when the rollout began across later changes of its share", () => {
+    const started = new Date("2026-12-01T09:00:00.000Z");
+    const first = stageFeed(linux, "latest.yml", 25, started);
+    expect(rolloutStartedAt(first, "latest.yml")).toEqual(started);
+    expect(rolloutStartedAt(stageFeed(first, "latest.yml", 0), "latest.yml")).toEqual(started);
+    expect(rolloutStartedAt(linux, "latest.yml")).toBeNull();
+  });
+
   it("refuses a share that is not a whole percent", () => {
     for (const share of [-1, 101, 2.5, Number.NaN]) expect(() => stageFeed(linux, "latest.yml", share)).toThrow(/whole percent/);
   });
@@ -64,8 +72,9 @@ describe("scheduledShare", () => {
     expect(scheduledShare(25, published, after(ROLLOUT_FULL_AFTER_MS))).toBe(100);
   });
 
-  it("leaves a paused or finished rollout alone", () => {
+  it("leaves a paused or finished rollout alone, and one with no start time", () => {
     expect(scheduledShare(0, published, after(ROLLOUT_FULL_AFTER_MS * 3))).toBe(0);
     expect(scheduledShare(100, published, after(ROLLOUT_FULL_AFTER_MS * 3))).toBe(100);
+    expect(scheduledShare(25, null, after(ROLLOUT_FULL_AFTER_MS * 3))).toBe(25);
   });
 });

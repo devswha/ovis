@@ -180,9 +180,10 @@ export async function checkForUpdates(updater: Pick<AppUpdater, "checkForUpdates
   if (failure !== null) return { is: "failed", error: failure };
   if (!result) return { is: "latest" };
   if (!result.isUpdateAvailable) {
-    // electron-updater says no to a newer version this install's number keeps out of the rollout
+    // electron-updater says no to a newer version this install's number keeps out of the rollout; a
+    // paused one (0) may never come, so that is plain up to date
     const { version, stagingPercentage } = result.updateInfo;
-    return stagingPercentage !== undefined && stagingPercentage < 100 && updater.currentVersion.compare(version) < 0 ? { is: "rolling", version } : { is: "latest" };
+    return stagingPercentage !== undefined && stagingPercentage > 0 && stagingPercentage < 100 && updater.currentVersion.compare(version) < 0 ? { is: "rolling", version } : { is: "latest" };
   }
   if (!wanted(result.updateInfo.version)) return { is: "skipped" };
   let download: Promise<unknown>;
