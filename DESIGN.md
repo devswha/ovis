@@ -1438,7 +1438,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - Each PC's header stays the head of its workspaces, and has no button but its title: a press on the name folds
   those workspaces (Enter and Space from the keyboard). The section's caret folds the whole roster instead. A folded
   PC is one row, with no gap to the next: a `--space-4` gap of its own made each about a row and a half (issue 2617).
-  An open PC's workspaces end with a `--space-2` gap before the next header. The header's trailing cell always says
+  An open PC's workspaces end with a `--space-2` gap before the next header. Each visible PC after the first, and the
+  folded **n PCs off** row, opens with a `--border` hairline that takes no space of its own. The header's trailing cell always says
   how many agents run on that PC (`.machine-agent-count`, its words, **3 agents running**, for a screen reader), and a
   disconnected PC, whose snapshot is the last one seen, counts nothing. Beside a PC's name a small word says how this
   PC reaches it (`lib/pcWay.ts`): **Relay**, **Tailscale** or **Same Wi-Fi** for a PC added through the relay, by the
