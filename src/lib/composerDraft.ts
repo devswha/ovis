@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { RECEIPT_RESUME_ID } from "../../shared/receipt-resume.ts";
-import { COMMAND_PREFIX, paneLifetimes, paneStateKey, type PaneLifetimes } from "./paneLifetime.ts";
+import { COMMAND_PREFIX, PAGE_LEAVING_EVENT, paneLifetimes, paneStateKey, type PaneLifetimes } from "./paneLifetime.ts";
 import { newReceiptId } from "./receiptResume.ts";
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -21,6 +21,7 @@ export type DraftWrite = "box" | "append" | "replace";
  * is still legitimately on its way is never seconded by a second tab.
  */
 export const SEND_LEASE_MS = 120_000;
+export const DRAFT_PERSIST_DEBOUNCE_MS = 250;
 const SENDING_PREFIX = "ovis:composer-sending:";
 const DRAFT_PREFIX = "ovis:composer-draft:";
 export const composerDraftKey = (paneKey: string): string => DRAFT_PREFIX + paneKey;
@@ -48,7 +49,10 @@ export class ComposerDraftStore {
   private agentOnly = new Set<string>();
   private pending = new Map<string, { sent: string; edited: boolean }>();
   private commands = new Map<string, { message: string; id: string; shared: boolean }>();
-  private listeners = new Set<() => void>();
+  private keyListeners = new Map<string, Set<() => void>>();
+  private globalListeners = new Set<() => void>();
+  private commandMarkerKnownAbsent = new Set<string>();
+  private pendingWrites = new Map<string, ReturnType<typeof setTimeout>>();
   private own = new Set<string>();
   private expiries = new Map<string, unknown>();
   private sends = new Map<string, { id: number; lifetime: string | null | undefined }>();
@@ -66,14 +70,90 @@ export class ComposerDraftStore {
       return pane ? paneLifetimes.generation(pane.machineId) : undefined;
     },
   ) {}
-  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private notify(): void { for (const listener of this.listeners) listener(); }
+  subscribe: {
+    (listener: () => void): () => void;
+    (key: string, listener: () => void): () => void;
+  } = (keyOrListener: string | (() => void), listener?: () => void): (() => void) => {
+    if (typeof keyOrListener === "function") {
+      this.globalListeners.add(keyOrListener);
+      return () => { this.globalListeners.delete(keyOrListener); };
+    }
+    const key = keyOrListener;
+    const callback = listener!;
+    let set = this.keyListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.keyListeners.set(key, set);
+    }
+    set.add(callback);
+    return () => {
+      const current = this.keyListeners.get(key);
+      if (!current) return;
+      current.delete(callback);
+      if (current.size === 0) this.keyListeners.delete(key);
+    };
+  };
+  private notify(key?: string): void {
+    if (key !== undefined) {
+      const scoped = this.keyListeners.get(key);
+      if (scoped) for (const listener of scoped) listener();
+    } else {
+      for (const scoped of this.keyListeners.values()) for (const listener of scoped) listener();
+    }
+    for (const listener of this.globalListeners) listener();
+  }
+  private clearCommandMarker(key: string): void {
+    if (this.commandMarkerKnownAbsent.has(key)) return;
+    try {
+      this.storage().removeItem(COMMAND_PREFIX + key);
+      this.commandMarkerKnownAbsent.add(key);
+    } catch {}
+  }
+  private cancelPendingWrite(key: string): boolean {
+    const timer = this.pendingWrites.get(key);
+    if (timer === undefined) return false;
+    globalThis.clearTimeout(timer);
+    this.pendingWrites.delete(key);
+    return true;
+  }
+  private persist(key: string, text: string): void {
+    try {
+      if (text) {
+        // an agent-only draft is stored only with its mark: another tab or a reload never reads it unmarked
+        if (this.agentOnly.has(key)) this.storage().setItem(agentOnlyKey(key), "1");
+        this.storage().setItem(key, text);
+      } else { this.storage().removeItem(key); this.storage().removeItem(agentOnlyKey(key)); }
+      this.saved.set(key, text || null);
+      this.unsaved.delete(key);
+    } catch { this.unsaved.add(key); }
+  }
+  private schedulePersist(key: string): void {
+    this.cancelPendingWrite(key);
+    const timer = globalThis.setTimeout(() => {
+      this.pendingWrites.delete(key);
+      const current = this.drafts.get(key);
+      if (current !== undefined) this.persist(key, current.text);
+    }, DRAFT_PERSIST_DEBOUNCE_MS);
+    this.pendingWrites.set(key, timer);
+  }
+  /** Flushes any debounced draft write synchronously to storage (one key, or all pending keys). */
+  flush(key?: string): void {
+    if (key !== undefined) {
+      if (!this.cancelPendingWrite(key)) return;
+      const current = this.drafts.get(key);
+      if (current !== undefined) this.persist(key, current.text);
+      return;
+    }
+    for (const pendingKey of [...this.pendingWrites.keys()]) this.flush(pendingKey);
+  }
   read(key: string): Draft {
     let draft = this.drafts.get(key);
     if (!draft) {
       let text: string | null = null;
-      try { text = this.storage().getItem(key); } catch {}
+      let readOk = false;
+      try { text = this.storage().getItem(key); readOk = true; } catch {}
       this.saved.set(key, text);
+      if (readOk && text === null) this.commandMarkerKnownAbsent.add(key);
       if (text) this.adoptMark(key, text);
       draft = { text: text ?? "", sending: false };
       this.drafts.set(key, draft);
@@ -89,23 +169,30 @@ export class ComposerDraftStore {
     // another tab's send is on its way: its draft must not be sent a second time from here
     const lease = this.inFlight(key);
     const sending = this.own.has(key) || lease !== null;
+    if (lease !== null) this.commandMarkerKnownAbsent.delete(key);
     if (lease !== null && !this.own.has(key) && !this.expiries.has(key)) {
       this.expiries.set(key, this.schedule(() => { this.expiries.delete(key); this.refresh(key); }, lease.at + SEND_LEASE_MS - Date.now() + 1));
     }
     let text: string | null = null;
     try { text = this.storage().getItem(key); } catch { return; }
-    this.adoptMark(key, text);
     // A storage event replaces the draft even if a later write already restored the same text.
-    if (text !== this.saved.get(key) || writtenElsewhere) {
+    const textChanged = text !== this.saved.get(key) || writtenElsewhere;
+    if (textChanged) {
+      this.cancelPendingWrite(key);
+      this.adoptMark(key, text);
       this.commands.delete(key);
+      this.commandMarkerKnownAbsent.delete(key);
       const pending = this.pending.get(key);
       if (pending && !(text ?? "").startsWith(pending.sent)) pending.edited = true;
       this.saved.set(key, text);
       // another tab wrote it: whatever that write was, it was not this tab's box
       this.replace(key);
-    } else if (sending === draft.sending) return;
-    this.drafts.set(key, { text: text ?? "", sending });
-    this.notify();
+    } else {
+      if (!this.pendingWrites.has(key)) this.adoptMark(key, text);
+      if (sending === draft.sending) return;
+    }
+    this.drafts.set(key, { text: textChanged ? (text ?? "") : draft.text, sending });
+    this.notify(key);
   }
   set(key: string, value: string | ((previous: string) => string), write: DraftWrite): void {
     const draft = this.read(key);
@@ -113,7 +200,8 @@ export class ComposerDraftStore {
     if (write === "replace") this.replace(key);
     if (text !== draft.text) {
       this.commands.delete(key);
-      try { this.storage().removeItem(COMMAND_PREFIX + key); } catch {}
+      if (write !== "box") this.commandMarkerKnownAbsent.delete(key);
+      this.clearCommandMarker(key);
     }
     // cleared and retyped while on its way, a draft can end up starting with the sent text
     // again: once it stopped extending it, the whole of it is the user's own
@@ -121,21 +209,19 @@ export class ComposerDraftStore {
     if (pending && !text.startsWith(pending.sent)) pending.edited = true;
     this.drafts.set(key, { ...draft, text });
     if (!text) this.agentOnly.delete(key);
-    try {
-      if (text) {
-        // an agent-only draft is stored only with its mark: another tab or a reload never reads it unmarked
-        if (this.agentOnly.has(key)) this.storage().setItem(agentOnlyKey(key), "1");
-        this.storage().setItem(key, text);
-      } else { this.storage().removeItem(key); this.storage().removeItem(agentOnlyKey(key)); }
-      this.saved.set(key, text || null);
-      this.unsaved.delete(key);
-    } catch { this.unsaved.add(key); }
-    this.notify();
+    if (write === "box" && text !== "") {
+      this.schedulePersist(key);
+    } else {
+      this.cancelPendingWrite(key);
+      this.persist(key, text);
+    }
+    this.notify(key);
   }
   /** Never truncate recovered input: an oversized draft can be edited down. */
   restorePending(key: string, text: string, agentOnly = false): void {
     // its `> quote` lines must never reach a shell: the box stays agent-only until it is emptied, in this
     // page whatever storage does, and marked before the text is there to send (set stores the mark first)
+    this.flush(key);
     this.refresh(key);
     if (agentOnly) this.markAgentOnly(key);
     this.set(key, (draft) => draft ? `${draft}\n\n${text}` : text, "append");
@@ -155,27 +241,33 @@ export class ComposerDraftStore {
     try { return this.storage().getItem(agentOnlyKey(key)) !== null; } catch { return false; }
   }
   begin(key: string, sent?: string): boolean {
+    this.flush(key);
     const draft = this.read(key);
     if (this.own.has(key) || this.inFlight(key) !== null) return false;
     this.own.add(key);
+    this.commandMarkerKnownAbsent.delete(key);
     this.sends.set(key, { id: ++this.sendCount, lifetime: this.lifetimeOf(key) });
     if (sent !== undefined) this.pending.set(key, { sent, edited: false });
     this.drafts.set(key, { ...draft, sending: true });
     try { this.storage().setItem(SENDING_PREFIX + key, JSON.stringify({ sent: sent ?? "", at: Date.now() })); }
     catch {}
-    this.notify();
+    this.notify(key);
     return true;
   }
   claim(key: string, sent: string): boolean {
     // the lease is read before the text: a tab's acknowledgement clears the text and only then ends its
     // lease, so a claim sees either that send still on its way or the draft it settled
     if (this.own.has(key) || this.inFlight(key) !== null) return false;
+    this.commandMarkerKnownAbsent.delete(key);
+    this.flush(key);
     this.refresh(key);
     return this.read(key).text === sent && this.begin(key, sent);
   }
   sendOf(key: string): number | undefined { return this.sends.get(key)?.id; }
   /** Only a claimed composer draft, never a terminal line or a saved queue action. */
   commandKey(key: string, message: string): string | undefined {
+    this.flush(key);
+    this.commandMarkerKnownAbsent.delete(key);
     const claim = this.pending.get(key);
     if (!claim) return undefined;
     const prior = this.commands.get(key);
@@ -216,7 +308,7 @@ export class ComposerDraftStore {
     this.own.delete(key);
     try { this.storage().removeItem(SENDING_PREFIX + key); } catch {}
     this.drafts.set(key, { ...this.read(key), sending: false });
-    this.notify();
+    this.notify(key);
   }
   /**
    * herdr gave the draft's pane a new ID (lib/paneMove.ts): the text goes to the new key. A send of
@@ -224,6 +316,8 @@ export class ComposerDraftStore {
    * holds a draft already keeps its own.
    */
   move(from: string, to: string): void {
+    this.flush(from);
+    this.flush(to);
     this.refresh(from);
     this.refresh(to);
     const text = this.read(from).text;
@@ -234,6 +328,7 @@ export class ComposerDraftStore {
   }
   /** Another herdr took the PC's pane IDs: its drafts are read again from where they now are. */
   forget(machineId: string, lifetimes: Pick<PaneLifetimes, "keep"> = paneLifetimes): void {
+    const affected = new Set<string>();
     // a send begun for the earlier herdr's pane settles nothing in the draft that pane ID holds now,
     // and does not hold the new pane's box as sending
     for (const [key, send] of [...this.sends]) {
@@ -241,19 +336,36 @@ export class ComposerDraftStore {
       this.sends.delete(key);
       this.own.delete(key);
       this.pending.delete(key);
+      affected.add(key);
     }
     for (const [key, draft] of [...this.drafts]) {
       const pane = paneStateKey(key);
       if (pane?.machineId !== machineId) continue;
-      if (this.unsaved.has(key)) lifetimes.keep(machineId, pane.paneId, "message", draft.text, false, this.isAgentOnly(key));
+      const hadPending = this.cancelPendingWrite(key);
+      if (this.unsaved.has(key) || hadPending) lifetimes.keep(machineId, pane.paneId, "message", draft.text, false, this.isAgentOnly(key));
       this.drafts.delete(key);
       this.commands.delete(key);
+      this.commandMarkerKnownAbsent.delete(key);
       this.saved.delete(key);
       this.replace(key);
       this.unsaved.delete(key);
       this.agentOnly.delete(key);
+      affected.add(key);
     }
-    this.notify();
+    for (const key of [...this.pendingWrites.keys()]) {
+      if (paneStateKey(key)?.machineId === machineId) {
+        this.cancelPendingWrite(key);
+        affected.add(key);
+      }
+    }
+    for (const key of this.keyListeners.keys()) {
+      if (paneStateKey(key)?.machineId === machineId) affected.add(key);
+    }
+    for (const key of affected) {
+      const scoped = this.keyListeners.get(key);
+      if (scoped) for (const listener of scoped) listener();
+    }
+    for (const listener of this.globalListeners) listener();
   }
   isUnsaved(key: string): boolean { return this.unsaved.has(key); }
   /**
@@ -266,7 +378,9 @@ export class ComposerDraftStore {
   settle(key: string, sent: string, send?: number): { text: string; edited: boolean } | null {
     if (send !== undefined && this.sends.get(key)?.id !== send) return null;
     this.commands.delete(key);
-    try { this.storage().removeItem(COMMAND_PREFIX + key); } catch {}
+    this.commandMarkerKnownAbsent.delete(key);
+    this.clearCommandMarker(key);
+    this.flush(key);
     this.refresh(key);
     const current = this.read(key).text;
     const editedMeanwhile = this.pending.get(key)?.edited === true;
@@ -275,6 +389,7 @@ export class ComposerDraftStore {
     const text = edited ? current : current.slice(sent.length);
     // the composer's own send: it moves its upload places itself (Composer's settle)
     this.set(key, text, "box");
+    this.flush(key);
     return { text, edited };
   }
 }
@@ -310,4 +425,9 @@ export function onDraftStorage(eventKey: string | null): void {
   if (key === null) return;
   composerDrafts.refresh(key, key === eventKey);
 }
-if (typeof window !== "undefined") window.addEventListener("storage", (event) => onDraftStorage(event.key));
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => onDraftStorage(event.key));
+  window.addEventListener("pagehide", () => composerDrafts.flush());
+  window.addEventListener("beforeunload", () => composerDrafts.flush());
+  window.addEventListener(PAGE_LEAVING_EVENT, () => composerDrafts.flush(), true);
+}

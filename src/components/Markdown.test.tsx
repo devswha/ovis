@@ -9,13 +9,14 @@ import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { clearSeenStreamingText, Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
+import { clearKatexCache, clearSeenStreamingText, loadKatex, Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
 
 let page: Page;
 
 beforeEach(() => {
   page = openPage();
   clearSeenStreamingText();
+  clearKatexCache();
   markdownCache.clearMarkdownCache();
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
   jest.useFakeTimers();
@@ -199,4 +200,46 @@ test("streaming Markdown progressively reveals coarse chunks within <= 320ms whi
   await act(async () => { jest.advanceTimersByTime(320); });
   expect(page.container.querySelectorAll("p")).toHaveLength(2);
   expect(page.container.querySelectorAll("p")[1]?.textContent).toContain("bounded steps.");
+});
+
+test("MathExpression caches rendered KaTeX markup across remounts, separates inline vs display keys, and enforces LRU eviction at 512 entries", async () => {
+  jest.useRealTimers();
+  const katex = await loadKatex();
+  const renderSpy = spyOn(katex, "renderToString");
+  try {
+    // First render of inline + display of the same formula typesets each mode once.
+    const doc = "Inline $x^2 + 1$ and repeated $x^2 + 1$.\n\n$$\nx^2 + 1\n$$";
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: doc }) }));
+    expect(page.container.querySelectorAll(".markdown-math")).toHaveLength(2);
+    expect(page.container.querySelectorAll(".markdown-math-display")).toHaveLength(1);
+    expect(page.container.querySelector(".markdown-math .katex")).not.toBeNull();
+    expect(page.container.querySelector(".markdown-math-display .katex-display")).not.toBeNull();
+    expect(renderSpy).toHaveBeenCalledTimes(2);
+
+    // Unmount and remount with the same formulas: hits cache with zero extra renderToString calls.
+    await page.render(null);
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: doc }) }));
+    expect(page.container.querySelectorAll(".markdown-math")).toHaveLength(2);
+    expect(page.container.querySelectorAll(".markdown-math-display")).toHaveLength(1);
+    expect(renderSpy).toHaveBeenCalledTimes(2);
+
+    // Fill cache past 512 entries: touch entry 0 so entry 1 is least-recently-used and evicted first.
+    clearKatexCache();
+    renderSpy.mockClear();
+    const batch = Array.from({ length: 512 }, (_, i) => `$v_{${i}}$`).join(" ");
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: batch }) }));
+    expect(renderSpy).toHaveBeenCalledTimes(512);
+
+    // Refresh v_0 (LRU promotion), then insert v_512 (evicts v_1, keeps v_0).
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: "$v_{0}$ $v_{512}$" }) }));
+    expect(renderSpy).toHaveBeenCalledTimes(513);
+
+    // v_0 is still cached (0 new calls); v_1 was evicted (1 new call).
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: "$v_{0}$" }) }));
+    expect(renderSpy).toHaveBeenCalledTimes(513);
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: "$v_{1}$" }) }));
+    expect(renderSpy).toHaveBeenCalledTimes(514);
+  } finally {
+    renderSpy.mockRestore();
+  }
 });

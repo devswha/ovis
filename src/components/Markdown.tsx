@@ -71,6 +71,31 @@ function useKatex(): Katex | null {
   return katex;
 }
 
+const KATEX_CACHE_LIMIT = 512;
+const katexCache = new Map<string, string>();
+
+/** Clears rendered KaTeX markup cache so tests start from a clean slate. */
+export function clearKatexCache(): void {
+  katexCache.clear();
+}
+
+function renderCachedKatex(katex: Katex, tex: string, displayMode: boolean): string {
+  const key = `${displayMode ? "D" : "I"}:${tex}`;
+  const hit = katexCache.get(key);
+  if (hit !== undefined) {
+    katexCache.delete(key);
+    katexCache.set(key, hit);
+    return hit;
+  }
+  const html = katex.renderToString(tex, { displayMode, strict: "ignore" });
+  if (katexCache.size >= KATEX_CACHE_LIMIT) {
+    const oldest = katexCache.keys().next().value;
+    if (oldest !== undefined) katexCache.delete(oldest);
+  }
+  katexCache.set(key, html);
+  return html;
+}
+
 function MathExpression({ value, displayMode = false, dollar = false, oneLine = false, fallback }: { value: string; displayMode?: boolean; dollar?: boolean; oneLine?: boolean; fallback?: ReactNode }) {
   const katex = useKatex();
   const source = fallback ?? (dollar && displayMode
@@ -83,7 +108,7 @@ function MathExpression({ value, displayMode = false, dollar = false, oneLine = 
     // is what keeps \href and \includegraphics refused. `strict` only governs input LaTeX would
     // not accept: "ignore" draws Korean, Japanese or Chinese text inside an expression, which
     // `strict: true` throws on.
-    const html = katex.renderToString(value, { displayMode, strict: "ignore" });
+    const html = renderCachedKatex(katex, value, displayMode);
     return <span className={displayMode ? "markdown-math-display" : "markdown-math"} dangerouslySetInnerHTML={{ __html: html }} />;
   } catch {
     return source;
