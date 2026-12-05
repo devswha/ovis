@@ -159,12 +159,9 @@ jobs:
         run: |
           # Ignore sidecars, remote bundles, nightlies, and bare git tags that were never published.
           # Don't use releases/latest: Ovis may publish before making the release latest.
-          baseline=''
-          for page in 1 2 3; do
-            releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page")
-            baseline=$(jq -r '[.[] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | max_by(.published_at) | .tag_name // empty' <<< "$releases")
-            if [ -n "$baseline" ]; then break; fi
-          done
+          # every page: the list is not ordered by publication, and betas and bundles fill more than one
+          baseline=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -rs '[.[][] | select(.draft == false and .prerelease == false and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | max_by(.published_at) | .tag_name // empty')
           [[ "$baseline" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "tag=$baseline" >> "$GITHUB_OUTPUT"
       - id: measure
