@@ -20,6 +20,12 @@
  * that does not wait lets the turn go on or end (RUN or DONE until now) with the question still
  * open over the input box.
  *
+ * An OmO Ovis started tells, through its extension (approvals/omo.ts), when a run began and when it
+ * ended for good, which is how a failure OmO retries is told from one it gave up on: while a run it
+ * told began has not ended, the file's rest is not the turn's end. Only the rest is held, and for at
+ * most a minute of it (RUN_HOLD_MS), so a run whose end is never told (the relay failed, OmO was
+ * killed) is still over by the file's word: the file stays the status's source.
+ *
  * The status replaces herdr's for the pane before CompletionTracker sees it, in status events and
  * in snapshots alike, under the one identity `omo`: herdr has named such a pane `pi` and `claude`
  * by turns, and a finish is matched by identity.
@@ -37,6 +43,8 @@ import { omoJobCount, omoJobsAfter, omoJobTasks, type OmoJobs } from "./omo-jobs
 import type { OmoTask } from "../shared/protocol.ts";
 import type { OmoRest } from "./completion.ts";
 import { OMO_RUNNING, omoStateDir, type OmoStateOptions } from "./omo-state-dir.ts";
+import { processAlive } from "./process-start.ts";
+export { processAlive };
 
 const TURN_STARTS = new Set([
   "goal-continuation", "omo-senpi:wake", "senpi-monitor:notification", "senpi-terminal:notification",
@@ -122,10 +130,6 @@ export function omoBackgroundTasks(cwd: string, alive: (pid: number) => boolean 
   return running;
 }
 
-export function processAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
-}
-
 export interface OmoPane { path: string | null; startedAt: number | null }
 
 export interface OmoFile {
@@ -138,6 +142,8 @@ export interface OmoStatusDeps {
   snapshot: () => Promise<SessionSnapshot>;
   onChange: (paneId: string, status: AgentStatus, background: number, turn: boolean, rest?: OmoRest) => void;
   onFound?: (paneId: string, again: boolean) => void;
+  /** discovery no longer finds the agent's process in a pane it held: none there, or another (both starts known) */
+  onLost?: (paneId: string) => void;
   agent?: string;
   aliases?: readonly string[];
   turnAfter?: (turn: OmoTurn, line: OmoLine) => OmoTurn;
@@ -151,7 +157,7 @@ export interface OmoStatusDeps {
   now?: () => number;
 }
 
-interface Tracked extends OmoPane { cwd: string; sessionCwd?: string; offset: number; size: number; id: string; retell: boolean; turn: OmoTurn; status: OmoPaneStatus; failed: boolean; failedAt: number | null; history: boolean; background: number; available: boolean; complete: boolean; polled: boolean; authoritative: boolean }
+interface Tracked extends OmoPane { cwd: string; sessionCwd?: string; offset: number; size: number; id: string; retell: boolean; turn: OmoTurn; status: OmoPaneStatus; failed: boolean; failedAt: number | null; history: boolean; background: number; detached: readonly OmoDetachedCell[]; available: boolean; complete: boolean; polled: boolean; authoritative: boolean }
 
 const FILES: OmoFile = {
   stat: (path) => { try { const fd = openSync(path, "r"); try { const stat = fstatSync(fd); return { size: stat.size, id: `${stat.dev}:${stat.ino}` }; } finally { closeSync(fd); } } catch { return null; } },
@@ -168,10 +174,18 @@ const FILES: OmoFile = {
 };
 
 const STALE_TURN_MS = 2000;
+/** The longest the file's rest is held after a run told began: OmO's retries came 2 to 9 s apart (approvals/omo.ts). */
+const RUN_HOLD_MS = 60_000;
 
 export class OmoStatus {
   private readonly panes = new Map<string, Tracked>();
-  private readonly last = new Map<string, { status: OmoPaneStatus; failed: boolean; failedAt: number | null; background: number; path: string; startedAt: number | null }>();
+  private readonly last = new Map<string, { status: OmoPaneStatus; failed: boolean; failedAt: number | null; background: number; detached: readonly OmoDetachedCell[]; path: string; startedAt: number | null }>();
+  /**
+   * Panes whose OmO's extension told a run began (approvals/omo.ts): the session file it was told for, whether that file
+   * has read the turn running since, when it first read rest since the latest run began, and where the file was when the
+   * run's end was told.
+   */
+  private readonly running = new Map<string, { path: string | null; ran: boolean; restSince: number | null; endedAt: { id: string; size: number } | null }>();
   private refreshedAt = -Infinity;
   private refreshedFor = "";
   private refreshing: Promise<void> | null = null;
@@ -246,8 +260,22 @@ export class OmoStatus {
     return tracked === undefined ? [] : omoJobTasks(tracked.turn.jobs, tracked.startedAt);
   }
 
+  /** The pane's open detached work (a GJC session's background jobs) its background count was last read from, as running tasks. */
+  detachedOf(paneId: string): OmoTask[] {
+    return (this.panes.get(paneId)?.detached ?? []).map((cell) => ({
+      id: cell.id, title: cell.id, category: /^bg_\d+$/.test(cell.id) ? "bash" : "subagent", model: null, status: "running",
+      started_at: new Date(cell.at).toISOString(), ended_at: null, turns: null, tool_calls: null, tokens: null, detail_kind: null,
+    }));
+  }
+
   pathOf(paneId: string): string | null {
     return this.panes.get(paneId)?.path ?? null;
+  }
+
+  /** the session a pane's agent holds and when its process started, while discovery finds it there */
+  lifeOf(paneId: string): { path: string | null; startedAt: number | null } | undefined {
+    const tracked = this.panes.get(paneId);
+    return tracked && { path: tracked.path, startedAt: tracked.startedAt };
   }
 
   sessionOf(paneId: string): { cwd: string; sessionId: string } | null {
@@ -266,7 +294,9 @@ export class OmoStatus {
     }
     if (this.refreshing) {
       await this.refreshing;
-      if (generation === this.generation) await this.poll();
+      if (generation !== this.generation) return;
+      if (this.deps.refreshKey && key !== this.refreshedFor) return this.refresh(panes);
+      await this.poll();
       return;
     }
     this.refreshing = (async () => {
@@ -277,18 +307,23 @@ export class OmoStatus {
         if (found.has(paneId)) continue;
         this.remember(paneId, gone);
         this.panes.delete(paneId);
+        this.deps.onLost?.(paneId);
       }
       for (const paneId of [...this.last.keys()]) if (!cwds.has(paneId)) this.last.delete(paneId);
       for (const [paneId, pane] of found) {
         const before = this.panes.get(paneId);
         if (!before) this.deps.onFound?.(paneId, this.last.has(paneId));
+        // another process started in the pane since: what the one before ran is not its background work, nor is
+        // another session's (below)
+        const restarted = before !== undefined && before.startedAt !== null && pane.startedAt !== null && pane.startedAt !== before.startedAt;
+        if (restarted) this.deps.onLost?.(paneId);
         if (before && before.path === pane.path) before.startedAt = pane.startedAt ?? before.startedAt;
         else {
           if (before) this.remember(paneId, before);
           const prior = this.last.get(paneId);
           const startedAt = pane.startedAt ?? before?.startedAt ?? (prior?.path === pane.path ? prior.startedAt : null);
           const same = prior !== undefined && prior.path === pane.path;
-          this.panes.set(paneId, { ...pane, startedAt, cwd: cwds.get(paneId) ?? "", offset: -1, size: -1, id: "", retell: prior !== undefined, turn: noTurn(), status: prior?.status ?? "idle", failed: same && prior.failed, failedAt: same ? prior.failedAt : null, history: false, background: prior?.background ?? 0, available: false, complete: false, polled: this.deps.ready !== undefined && (before?.polled === true || prior !== undefined), authoritative: false });
+          this.panes.set(paneId, { ...pane, startedAt, cwd: cwds.get(paneId) ?? "", offset: -1, size: -1, id: "", retell: prior !== undefined, turn: noTurn(), status: prior?.status ?? "idle", failed: same && prior.failed, failedAt: same ? prior.failedAt : null, history: false, background: same && !restarted ? prior.background : 0, detached: same && !restarted ? prior.detached : [], available: false, complete: false, polled: this.deps.ready !== undefined && (before?.polled === true || prior !== undefined), authoritative: false });
         }
         if (pane.path !== null) this.last.delete(paneId);
       }
@@ -300,11 +335,12 @@ export class OmoStatus {
   }
 
   private remember(paneId: string, tracked: Tracked): void {
-    if (tracked.path !== null) this.last.set(paneId, { status: tracked.status, failed: tracked.failed, failedAt: tracked.failedAt, background: tracked.background, path: tracked.path, startedAt: tracked.startedAt });
+    if (tracked.path !== null) this.last.set(paneId, { status: tracked.status, failed: tracked.failed, failedAt: tracked.failedAt, background: tracked.background, detached: tracked.detached, path: tracked.path, startedAt: tracked.startedAt });
   }
 
   named(paneId: string, agent: string | null): boolean {
     if (agent === null || agent === this.agent || this.aliases.includes(agent)) return false;
+    this.running.delete(paneId);
     const held = this.panes.delete(paneId);
     const remembered = this.last.delete(paneId);
     if (!held && !remembered) return false;
@@ -313,7 +349,44 @@ export class OmoStatus {
     return true;
   }
 
+  /** What the extension of an OmO Ovis started in `paneId` told of its run. */
+  told(paneId: string, turn: "began" | "ended"): void {
+    const run = this.running.get(paneId);
+    const tracked = this.panes.get(paneId);
+    if (turn === "began") {
+      // a retry's run goes on with the turn as it is, its minute of rest counted from its start. One told after the
+      // file published the turn's rest, the file not written since (its relay was late), holds nothing until the file
+      // reads a turn running
+      if (run !== undefined && run.endedAt === null && run.path === (tracked?.path ?? null)) { run.restSince = null; return; }
+      const file = tracked?.path == null ? null : this.file.stat(tracked.path);
+      const written = file !== null && (file.id !== tracked!.id || file.size > tracked!.offset);
+      this.running.set(paneId, { path: tracked?.path ?? null, ran: tracked !== undefined && (tracked.status !== "idle" || written), restSince: null, endedAt: null });
+      return;
+    }
+    // held until a read of the file covers what it held when the end was told: a read begun before has not seen it
+    const file = tracked?.path == null ? null : this.file.stat(tracked.path);
+    if (run === undefined || file === null) this.running.delete(paneId);
+    else run.endedAt = file;
+  }
+
+  /**
+   * Whether the file's rest is held for a run told began, which the file read running: until a read covers the file
+   * as it was when its end was told, and for RUN_HOLD_MS of rest since the latest run began at most. A run told for
+   * another session file (OmO started anew in the pane) holds nothing.
+   */
+  private holds(paneId: string, tracked: Tracked): boolean {
+    const run = this.running.get(paneId);
+    if (run === undefined) return false;
+    if (run.path !== null && run.path !== tracked.path) { this.running.delete(paneId); return false; }
+    run.path ??= tracked.path;
+    const read = run.endedAt !== null && (tracked.id !== run.endedAt.id || tracked.offset >= run.endedAt.size);
+    run.restSince ??= this.now();
+    if (read || this.now() - run.restSince >= RUN_HOLD_MS) { this.running.delete(paneId); return false; }
+    return run.ran;
+  }
+
   ended(paneId: string): void {
+    this.running.delete(paneId);
     this.panes.delete(paneId);
     this.last.delete(paneId);
     this.generation += 1;
@@ -384,12 +457,15 @@ export class OmoStatus {
     if (tracked.turn.status === null && tracked.offset < tracked.size) { this.noteAuthority(tracked); return; }
     const stale = tracked.turn.status === "working" && tracked.turn.at !== null && tracked.startedAt !== null && tracked.turn.at < tracked.startedAt - STALE_TURN_MS;
     if (this.staleIsFailure && stale && tracked.turn.asks.length > 0) tracked.turn = { ...tracked.turn, asks: [] };
-    const status: OmoPaneStatus = tracked.turn.asks.length > 0 ? "blocked" : tracked.turn.status === "working" && !stale ? "working" : "idle";
+    const read: OmoPaneStatus = tracked.turn.asks.length > 0 ? "blocked" : tracked.turn.status === "working" && !stale ? "working" : "idle";
+    const run = this.running.get(paneId);
+    if (read !== "idle" && run !== undefined) { run.ran = true; run.restSince = null; }
+    const status: OmoPaneStatus = read === "idle" && this.holds(paneId, tracked) ? "working" : read;
     const sessionId = tracked.path === null ? null : omoSessionId(tracked.path);
     const cwd = tracked.sessionCwd ?? tracked.cwd;
     if (!counts.has(cwd)) counts.set(cwd, cwd ? this.background(cwd) : new Map());
-    const detached = tracked.turn.detached?.filter((cell) => tracked.startedAt === null || cell.at >= tracked.startedAt).length ?? 0;
-    const background = (sessionId ? counts.get(cwd)!.get(sessionId) ?? 0 : 0) + detached + omoJobCount(tracked.turn.jobs, tracked.startedAt);
+    const detached = tracked.turn.detached?.filter((cell) => tracked.startedAt === null || cell.at >= tracked.startedAt) ?? [];
+    const background = (sessionId ? counts.get(cwd)!.get(sessionId) ?? 0 : 0) + detached.length + omoJobCount(tracked.turn.jobs, tracked.startedAt);
     const failed = status === "idle" && (tracked.turn.failed === true || (this.staleIsFailure && stale));
     const answered = tracked.failed && tracked.failedAt !== null && status === "idle" && !failed && tracked.turn.status === "idle"
       && tracked.turn.at !== null && tracked.turn.at > tracked.failedAt;
@@ -402,6 +478,7 @@ export class OmoStatus {
     tracked.failedAt = failed ? tracked.turn.at : null;
     tracked.history = false;
     tracked.background = background;
+    tracked.detached = detached;
     const regained = this.noteAuthority(tracked);
     if ((changed || regained) && this.ready(tracked)) this.deps.onChange(paneId, status, background, turn || regained, rest);
   }

@@ -1,31 +1,55 @@
 import { Visualization } from "./Visualization.tsx";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import { BookOpen, Check, Copy, ImageOff, Maximize2 } from "lucide-react";
+import { BookOpen, Check, CircleDot, Copy, GitBranch, GitCommitHorizontal, GitMerge, GitPullRequest, Globe, ImageOff, Info, Lightbulb, Maximize2, MessageSquareWarning, OctagonAlert, TriangleAlert, WrapText } from "lucide-react";
 
-import { foldCode, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
+import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
+import { parseCachedMarkdown } from "../lib/markdownCache.ts";
+import { tableToCsv, tableToMarkdown } from "../lib/tableCopy.ts";
+import { classifyExternalLink, isBareUrlLink, linkHasVisibleText, type ExternalLinkKind } from "../lib/linkMeta.ts";
+import { extractMarkdownAlert, type MarkdownAlertKind } from "../lib/markdownAlerts.ts";
 import { codeIsFilePath, OpenFileContext, splitFilePaths } from "../lib/filePaths.ts";
-import { CodeFileName, FilePathLink } from "./FilePathLink.tsx";
+import { CodeFileName, FilePathLink, linkFilePaths } from "./FilePathLink.tsx";
 import { fileUriPath } from "../../shared/fileUri.ts";
 import { shouldOpenWebPage, WebPanelContext } from "../lib/webPanel.ts";
-import { MachineContext } from "../lib/machineContext.tsx";
+import { MachineContext, MachineRosterContext } from "../lib/machineContext.tsx";
 import { CHAT_HIGHLIGHT_LIMIT, languageForFence } from "../lib/highlight.ts";
 import { HighlightedCode } from "./HighlightedCode.tsx";
+import { showFoldedBlock, useFindableTail } from "../lib/textFold.ts";
 import { useT } from "../lib/i18n.ts";
 import { useResourceUrlState } from "../lib/useResourceUrl.ts";
 import { type MarkdownImagePreview } from "../lib/markdownImages.ts";
 import { imageSlotStyle, standaloneImage } from "../lib/imageBox.ts";
 import { formatBytes } from "../lib/bridgeProgress.ts";
 import { MermaidLightbox } from "./MermaidLightbox.tsx";
+import { drawnMermaid } from "../lib/mermaidCache.ts";
+import { useDarkTheme, useThemeKey } from "../lib/documentTheme.ts";
 import { svgFigurePalette, svgFigureUrl } from "../lib/svgFigure.ts";
 import { copyText } from "../lib/clipboard.ts";
 import { lazyChunk } from "../lib/lazyChunk.ts";
 import type { SkillMatcher } from "../lib/skillMentions.ts";
+import type { ImageMention, ImageTokens } from "../lib/chatImages.ts";
 import { previewChunks } from "../lib/textPreview.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
-import { useSettings } from "../lib/settings.ts";
-import { ExternalLink, isWebLink, openExternal } from "../lib/externalLink.ts";
+import { useSettingsRef } from "../lib/settings.ts";
+import { ExternalLink, isWebLink, openExternal, openRemoteLoopbackLink } from "../lib/externalLink.ts";
 
 const SkillMatcherContext = createContext<SkillMatcher | null>(null);
+
+/**
+ * The images a user message's words (`text`) name, held as tokens through the parse (lib/chatImages.ts):
+ * each is drawn as its chip, which opens it.
+ */
+export interface InlineImages extends ImageTokens { text: string; open: (mention: ImageMention) => void }
+export const InlineImagesContext = createContext<InlineImages | null>(null);
+
+/** An image a message names, labelled in its place as Claude Code labels a pasted one. */
+export function ImageChip({ mention, onOpen }: { mention: ImageMention; onOpen?: (mention: ImageMention) => void }) {
+  const t = useT();
+  const label = t("[Image #{n}]", { n: mention.n });
+  if (onOpen === undefined) return <span className="markdown-image-chip">{label}</span>;
+  // focused first, so the viewer gives the focus back here on close, as a thumbnail does (ChatWork.tsx)
+  return <button type="button" className="markdown-image-chip" title={t("Open image")} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(mention); }}>{label}</button>;
+}
 
 type Katex = typeof import("katex").default;
 /** KaTeX is a fifth of the app's script: the first expression loads it (lib/katex.ts), and every later one has it at once. */
@@ -67,32 +91,30 @@ type MermaidRender = typeof import("../lib/mermaid.ts").renderMermaid;
 
 const loadMermaid: () => Promise<MermaidRender> = lazyChunk(() => import("../lib/mermaid.ts").then((module) => module.renderMermaid));
 
-function useDarkTheme(): boolean {
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme !== "light");
-  useEffect(() => {
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => setDark(root.dataset.theme !== "light"));
-    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
-
 function MermaidDiagram({ value }: { value: string }) {
   const t = useT();
-  const [svg, setSvg] = useState<string | null>(null);
-  const [zoomed, setZoomed] = useState(false);
   const dark = useDarkTheme();
+  // a diagram drawn before is drawn at once, so the chat list mounting it again keeps its height
+  const [shown, setShown] = useState<{ value: string; dark: boolean; svg: string | null; failed?: true }>(() => ({ value, dark, svg: drawnMermaid(value, dark) }));
+  const [zoomed, setZoomed] = useState(false);
   useEffect(() => {
+    // runs again when what is shown changes too: a render for another source that lands late is replaced
+    if (shown.value === value && shown.dark === dark && (shown.svg !== null || shown.failed)) return;
+    const drawn = drawnMermaid(value, dark);
+    if (drawn !== null) {
+      setShown({ value, dark, svg: drawn });
+      return;
+    }
     let live = true;
     const timer = window.setTimeout(() => {
       loadMermaid().then((render) => render(value, dark)).then(
-        (markup) => { if (live) setSvg(markup); },
-        () => { if (live) setSvg(null); },
+        (markup) => { if (live) setShown({ value, dark, svg: markup }); },
+        () => { if (live) setShown({ value, dark, svg: null, failed: true }); },
       );
     }, 300);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [value, dark]);
+  }, [value, dark, shown]);
+  const { svg } = shown;
   if (svg === null) return <CodeBlock language="mermaid" value={value} />;
   return (
     <div className="markdown-mermaid-frame">
@@ -105,28 +127,30 @@ function MermaidDiagram({ value }: { value: string }) {
   );
 }
 
-function useThemeRevision(): number {
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setRevision((value) => value + 1));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette", "style", "class"] });
-    return () => observer.disconnect();
-  }, []);
-  return revision;
-}
-
 /**
  * A ```svg fence drawn as the figure it is (lib/svgFigure.ts), as an image so its markup never
  * joins the page. Until it is a whole figure (a reply still streaming) or when it does not draw,
  * it shows as the code block it is.
  */
+function sameSvgPalette(a: Record<string, string | undefined>, b: Record<string, string | undefined>): boolean {
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i]!;
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 function SvgFigure({ value }: { value: string }) {
   const t = useT();
-  const revision = useThemeRevision();
+  const theme = useThemeKey();
   const [zoomed, setZoomed] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const paletteKey = useMemo(() => JSON.stringify(svgFigurePalette((property) => getComputedStyle(document.documentElement).getPropertyValue(property))), [revision]);
-  const palette = useMemo(() => JSON.parse(paletteKey) as ReturnType<typeof svgFigurePalette>, [paletteKey]);
+  const nextPalette = useMemo(() => svgFigurePalette((property) => getComputedStyle(document.documentElement).getPropertyValue(property)), [theme]);
+  const stablePalette = useRef(nextPalette);
+  if (!sameSvgPalette(stablePalette.current, nextPalette)) stablePalette.current = nextPalette;
+  const palette = stablePalette.current;
   const src = useMemo(() => svgFigureUrl(value, palette), [value, palette]);
   if (src === null || failed === src) return <CodeBlock language="svg" value={value} />;
   return (
@@ -254,34 +278,50 @@ function MarkdownImage({ src, alt, width, fallback, resolve, interactive, standa
   }} />;
 }
 
+/** Isolated so ordinary `<Inline>` text/links do not subscribe to `SettingsContext` via `useT()`. */
+function MarkdownFileButton({ path, open, children }: { path: string; open: (path: string) => void; children: ReactNode }) {
+  const t = useT();
+  return <button type="button" className="markdown-file" title={t("Open {path}", { path })} onClick={() => open(path)}>{children}</button>;
+}
+
 /**
  * `interactive` is false inside a link or file label: nothing clickable nests in another.
  */
 function Inline({ nodes, interactive = true, standalone = false }: { nodes: InlineNode[]; interactive?: boolean; standalone?: boolean }) {
   const context = useContext(OpenFileContext);
   const open = interactive ? context : null;
-  const t = useT();
   const imageResolver = useContext(MarkdownImageContext);
   const skillMatcher = useContext(SkillMatcherContext);
+  const images = useContext(InlineImagesContext);
   const openWebPage = useContext(WebPanelContext);
   const machineId = useContext(MachineContext);
-  const { settings } = useSettings();
+  const roster = useContext(MachineRosterContext);
+  const settingsRef = useSettingsRef();
   const webClick = (href: string) => (event: MouseEvent<HTMLAnchorElement>): void => {
     if (shouldOpenWebPage(event, href, openWebPage, machineId)) event.preventDefault();
-    else if (settings.reuseExternalLinkTab && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && isWebLink(href)) {
-      event.preventDefault();
-      openExternal(href, "link", true);
+    else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && isWebLink(href)) {
+      const machine = roster?.current.find((candidate) => candidate.id === machineId);
+      const forwarded = openRemoteLoopbackLink(href, machine);
+      if (forwarded) event.preventDefault();
+      else if (settingsRef.current.reuseExternalLinkTab) {
+        event.preventDefault();
+        openExternal(href, "link", true);
+      }
     }
   };
   return <>{nodes.map((node, index) => {
     const key = `${node.type}-${index}`;
     switch (node.type) {
-      case "text":
-        return <span key={key}>{(interactive && skillMatcher !== null ? skillMatcher(node.value) : [node.value]).map((piece, p) => {
+      case "text": {
+        const words = (value: string) => (interactive && skillMatcher !== null ? skillMatcher(value) : [value]).map((piece, p) => {
           if (typeof piece !== "string") return <span key={p} className="markdown-skill"><BookOpen aria-hidden="true" />{piece.raw}</span>;
           if (open === null) return piece;
           return <Fragment key={p}>{splitFilePaths(piece).map((part, n) => typeof part === "string" ? part : <FilePathLink key={n} path={part.path} code={false} open={open} />)}</Fragment>;
-        })}</span>;
+        });
+        return <span key={key}>{images === null ? words(node.value) : images.split(node.value).map((piece, i) => typeof piece === "string"
+          ? <Fragment key={i}>{words(piece)}</Fragment>
+          : <ImageChip key={i} mention={piece} onOpen={interactive ? images.open : undefined} />)}</span>;
+      }
       case "code": {
         const file = fileUriPath(node.value);
         if (open !== null && file !== null) return <FilePathLink key={key} path={file} code open={open} />;
@@ -298,11 +338,21 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
       case "strong": return <strong key={key}><Inline nodes={node.children} interactive={interactive} /></strong>;
       case "em": return <em key={key}><Inline nodes={node.children} interactive={interactive} /></em>;
       case "del": return <del key={key}><Inline nodes={node.children} interactive={interactive} /></del>;
-      case "link": return <ExternalLink kind="link" key={key} href={node.href} title={node.title} onClick={webClick(node.href)}><Inline nodes={node.children} interactive={false} standalone={standalone} /></ExternalLink>;
+      case "link": {
+        const meta = linkHasVisibleText(node.children) ? classifyExternalLink(node.href) : null;
+        const compact = meta !== null && meta.shortLabel !== null && isBareUrlLink(node.children, node.href);
+        const className = meta === null ? undefined : `markdown-ext-link is-${meta.kind}${compact ? " is-chip" : ""}`;
+        const title = node.title ?? (compact ? node.href : undefined);
+        return <ExternalLink kind="link" key={key} className={className} href={node.href} title={title} onClick={webClick(node.href)}>
+          {meta === null ? <Inline nodes={node.children} interactive={false} standalone={standalone} />
+            : compact ? <><ExternalLinkIcon kind={meta.kind} /><span className="markdown-ext-label" data-raw-path={node.href}>{meta.shortLabel}</span></>
+            : <ExternalLinkBody kind={meta.kind} nodes={node.children} standalone={standalone} />}
+        </ExternalLink>;
+      }
       case "file": {
         const label = <Inline nodes={node.children} interactive={false} />;
         return open !== null
-          ? <button key={key} type="button" className="markdown-file" title={t("Open {path}", { path: node.path })} onClick={() => open(node.path)}>{label}</button>
+          ? <MarkdownFileButton key={key} path={node.path} open={open}>{label}</MarkdownFileButton>
           : <span key={key}>{label} (<code>{node.path}</code>)</span>;
       }
     }
@@ -319,10 +369,12 @@ function List({ block }: { block: ListBlock }) {
   let widest = first + block.items.length - 1;
   if (block.ordered) for (const item of block.items) if (item.number !== undefined && item.number > widest) widest = item.number;
   const digits = block.ordered ? String(widest).length : 1;
+  // a task's box hangs in the indent too, so a list holding one is indented for it (ChatView.css)
+  const tasks = block.items.some((item) => item.checked !== undefined);
   const t = useT();
   const id = useId();
   return (
-    <Tag className="markdown-list" start={block.ordered ? block.start : undefined} style={digits > 1 ? { "--markdown-list-digits": digits } as CSSProperties : undefined}>
+    <Tag className={tasks ? "markdown-list markdown-task-list" : "markdown-list"} start={block.ordered ? block.start : undefined} style={digits > 1 ? { "--markdown-list-digits": digits } as CSSProperties : undefined}>
       {block.items.map((item, index) => (
         <li key={index} value={block.ordered ? item.number : undefined} className={item.checked === undefined ? undefined : "markdown-task"}>
           {/* a task's box shows its state; the agent's text owns it, so it cannot be ticked here. Drawn,
@@ -350,8 +402,15 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   const [expanded, setExpanded] = useState(false);
   const block = useRef<HTMLDivElement>(null);
   const fold = useMemo(() => foldCode(value), [value]);
+  const folded = fold !== null && !expanded;
+  const tail = useFindableTail<HTMLSpanElement>(folded, setExpanded);
+  // a user message's image named here is its chip, and the block plain text around it (InlineImages)
+  const images = useContext(InlineImagesContext);
+  const typed = (code: string): string => images === null ? code : images.restore(code);
+  const shown = folded ? fold.head : value;
+  const named = images?.split(shown) ?? [];
   const copy = async (): Promise<void> => {
-    const ok = await copyText(value);
+    const ok = await copyText(typed(value));
     setCopied(ok);
     setCopyFailed(!ok);
     if (ok) window.setTimeout(() => setCopied(false), 1500);
@@ -364,20 +423,36 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   useLayoutEffect(() => {
     if (!folding.current) return;
     folding.current = false;
-    const node = block.current;
-    const view = node?.closest(".chat-view");
-    if (node && view && node.getBoundingClientRect().top < view.getBoundingClientRect().top) node.scrollIntoView({ block: "start" });
+    showFoldedBlock(block.current);
   }, [expanded]);
+  const [wrapped, setWrapped] = useState(false);
+  const fenceParts = language.trim().split(/\s+/);
+  const fenceLang = fenceParts[0] || "text";
+  const fenceTitle = fenceParts.length > 1 ? fenceParts.slice(1).join(" ").replace(/^title=["']?|["']$/g, "") : null;
+  const lineCount = value.length === 0 ? 0 : value.replace(/\n$/, "").split("\n").length;
   return (
-    <div className="markdown-code" ref={block}>
+    <div className={`markdown-code${wrapped ? " is-wrapped" : ""}`} ref={block}>
       <div className="markdown-code-header">
-        <span>{language || "text"}</span>
-        <button type="button" className="icon-button markdown-code-copy" onClick={() => void copy()} aria-label={t(copied ? "Code copied" : "Copy code")} title={t(copied ? "Code copied" : "Copy code")}>
-          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        </button>
+        <span className="markdown-code-meta">
+          <span>{fenceTitle ?? fenceLang}</span>
+          {fenceTitle !== null && fenceLang !== "text" && <span className="markdown-code-lang">{fenceLang}</span>}
+          {lineCount >= 6 && <span className="markdown-code-lines">· {t("{n} lines", { n: lineCount })}</span>}
+        </span>
+        <div className="markdown-code-actions">
+          <button type="button" className={`icon-button markdown-code-wrap${wrapped ? " is-active" : ""}`} aria-pressed={wrapped} onClick={() => setWrapped(!wrapped)} aria-label={t(wrapped ? "Disable line wrap" : "Wrap lines")} title={t(wrapped ? "Disable line wrap" : "Wrap lines")}>
+            <WrapText aria-hidden="true" />
+          </button>
+          <button type="button" className={`icon-button markdown-code-copy${copied ? " is-copied" : ""}`} onClick={() => void copy()} aria-label={t(copied ? "Code copied" : "Copy code")} title={t(copied ? "Code copied" : "Copy code")}>
+            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+            <span className="markdown-code-copy-label" aria-hidden="true">{t(copied ? "Copied" : "Copy")}</span>
+          </button>
+        </div>
       </div>
       {copyFailed && <p className="markdown-code-error" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
-      <HighlightedCode code={fold !== null && !expanded ? fold.head : value} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />
+      {images !== null && named.some((piece) => typeof piece !== "string")
+        ? <pre className="hl-code"><code>{named.map((piece, index) => typeof piece === "string" ? <Fragment key={index}>{linkFilePaths(piece, plain ? open : null)}</Fragment> : <ImageChip key={index} mention={piece} onOpen={images.open} />)}</code></pre>
+        : <HighlightedCode code={shown} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />}
+      {folded && tail.findable && <span ref={tail.ref} className="markdown-code-tail">{typed(value.slice(fold.head.length))}</span>}
       {fold !== null && (
         <button type="button" className="markdown-code-more" aria-expanded={expanded} onClick={toggle}>
           {expanded ? t("Show less") : t("Show all {n} lines", { n: fold.lines })}
@@ -387,8 +462,106 @@ function CodeBlock({ language, value }: { language: string; value: string }) {
   );
 }
 
+function TableBlock({ block }: { block: Extract<MarkdownBlock, { type: "table" }> }) {
+  const t = useT();
+  const [copied, setCopied] = useState<"md" | "csv" | null>(null);
+  const copy = async (format: "md" | "csv"): Promise<void> => {
+    const text = format === "md" ? tableToMarkdown(block.header, block.rows) : tableToCsv(block.header, block.rows);
+    const ok = await copyText(text);
+    if (!ok) return;
+    setCopied(format);
+    window.setTimeout(() => setCopied((current) => current === format ? null : current), 1500);
+  };
+  return (
+    <div className="markdown-table-card">
+      <div className="markdown-table-wrap">
+        <table><thead><tr>{block.header.map((cell, cellIndex) => <th key={cellIndex}><Inline nodes={cell} /></th>)}</tr></thead>
+          <tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}><Inline nodes={cell} /></td>)}</tr>)}</tbody>
+        </table>
+      </div>
+      <div className="markdown-table-bar">
+        <button type="button" className={`markdown-table-copy${copied === "md" ? " is-copied" : ""}`} onClick={() => void copy("md")} aria-label={t("Copy table as Markdown")} title={t("Copy table as Markdown")}>
+          {copied === "md" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          <span>{copied === "md" ? t("Copied") : "MD"}</span>
+        </button>
+        <button type="button" className={`markdown-table-copy${copied === "csv" ? " is-copied" : ""}`} onClick={() => void copy("csv")} aria-label={t("Copy table as CSV")} title={t("Copy table as CSV")}>
+          {copied === "csv" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          <span>{copied === "csv" ? t("Copied") : "CSV"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GitHubMark() {
+  return <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <path d="M8 0C3.58 0 0 3.58 0 8a8.01 8.01 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+  </svg>;
+}
+
+function leadingLinkPrefixLength(text: string): number {
+  const protocol = /^https?:\/\//i.exec(text)?.[0];
+  if (protocol !== undefined) return protocol.length;
+  return Array.from(text.slice(0, 2))[0]?.length ?? 0;
+}
+
+function ExternalLinkBody({ kind, nodes, standalone }: { kind: ExternalLinkKind; nodes: InlineNode[]; standalone: boolean }) {
+  const first = nodes[0];
+  if (first !== undefined && first.type === "text" && first.value.length > 0) {
+    const cut = leadingLinkPrefixLength(first.value);
+    const lead = first.value.slice(0, cut);
+    const tail = first.value.slice(cut);
+    const rest: InlineNode[] = tail.length > 0 ? [{ type: "text", value: tail }, ...nodes.slice(1)] : nodes.slice(1);
+    return <>
+      <span className="markdown-link-lead"><ExternalLinkIcon kind={kind} />{lead}</span>
+      {rest.length > 0 && <Inline nodes={rest} interactive={false} standalone={standalone} />}
+    </>;
+  }
+  return <><ExternalLinkIcon kind={kind} /><Inline nodes={nodes} interactive={false} standalone={standalone} /></>;
+}
+
+function ExternalLinkIcon({ kind }: { kind: ExternalLinkKind }) {
+  const glyph = kind === "github-pr" ? <GitPullRequest aria-hidden="true" />
+    : kind === "github-issue" || kind === "gitlab-issue" ? <CircleDot aria-hidden="true" />
+    : kind === "github-commit" ? <GitCommitHorizontal aria-hidden="true" />
+    : kind === "github" ? <GitHubMark />
+    : kind === "gitlab-mr" ? <GitMerge aria-hidden="true" />
+    : kind === "gitlab" || kind === "git" ? <GitBranch aria-hidden="true" />
+    : <Globe aria-hidden="true" />;
+  return <span className={`markdown-link-icon is-${kind}`} aria-hidden="true">{glyph}</span>;
+}
+
+const ALERT_ICONS: Record<MarkdownAlertKind, typeof Info> = {
+  note: Info,
+  tip: Lightbulb,
+  important: MessageSquareWarning,
+  warning: TriangleAlert,
+  caution: OctagonAlert,
+};
+
+function BlockquoteBlock({ blocks }: { blocks: MarkdownBlock[] }) {
+  const t = useT();
+  const alert = useMemo(() => extractMarkdownAlert(blocks), [blocks]);
+  if (alert === null) return <blockquote><Blocks blocks={blocks} /></blockquote>;
+  const Icon = ALERT_ICONS[alert.kind];
+  const label = alert.kind === "note" ? t("Note|markdown alert")
+    : alert.kind === "tip" ? t("Tip")
+    : alert.kind === "important" ? t("Important")
+    : alert.kind === "warning" ? t("Warning")
+    : t("Caution");
+  return (
+    <div role="note" className={`markdown-alert is-${alert.kind}`} data-markdown-alert={alert.kind}>
+      <p className="markdown-alert-title"><Icon aria-hidden="true" /><span>{label}</span></p>
+      {alert.blocks.length > 0 && <Blocks blocks={alert.blocks} />}
+    </div>
+  );
+}
+
 function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
   const visualizations = new Map<string, number>();
+  const images = useContext(InlineImagesContext);
+  // a block naming a user message's image shows it as its chip in a code block, whatever its language
+  const namesImage = (value: string): boolean => images !== null && images.split(value).some((piece) => typeof piece !== "string");
   return <>{blocks.map((block, index): ReactNode => {
     const key = `${block.type}-${index}`;
     switch (block.type) {
@@ -402,8 +575,9 @@ function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
       case "paragraph":
         return <p key={key} className={block.align ? "markdown-center" : undefined}>{block.lines.map((line, lineIndex) => <span key={lineIndex}><Inline nodes={line} standalone={standaloneImage(line)} />{lineIndex < block.lines.length - 1 && <br />}</span>)}</p>;
       case "list": return <List key={key} block={block} />;
-      case "blockquote": return <blockquote key={key}><Blocks blocks={block.blocks} /></blockquote>;
-      case "code": return block.language === "mermaid"
+      case "blockquote": return <BlockquoteBlock key={key} blocks={block.blocks} />;
+      case "code": return namesImage(block.value) ? <CodeBlock key={key} language={block.language} value={block.value} />
+        : block.language === "mermaid"
         ? <MermaidDiagram key={key} value={block.value} />
         : block.language.toLowerCase() === "svg"
           ? <SvgFigure key={key} value={block.value} />
@@ -411,30 +585,82 @@ function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
           : block.language === "math"
             ? <MathExpression key={key} value={block.value} displayMode fallback={<CodeBlock language="math" value={block.value} />} />
             : <CodeBlock key={key} language={block.language} value={block.value} />;
-      case "math": return <MathExpression key={key} value={block.value} displayMode dollar={block.dollar} oneLine={block.oneLine} />;
+      case "math": return namesImage(block.value) ? <CodeBlock key={key} language="math" value={block.value} />
+        : <MathExpression key={key} value={block.value} displayMode dollar={block.dollar} oneLine={block.oneLine} />;
       case "hr": return <hr key={key} />;
-      case "table": return (
-        <div className="markdown-table-wrap" key={key}>
-          <table><thead><tr>{block.header.map((cell, cellIndex) => <th key={cellIndex}><Inline nodes={cell} /></th>)}</tr></thead>
-            <tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}><Inline nodes={cell} /></td>)}</tr>)}</tbody>
-          </table>
-        </div>
-      );
+      case "table": return <TableBlock key={key} block={block} />;
     }
   })}</>;
 }
 
-export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false }: {
+/** `streaming`: the text is a reply still arriving, its last line drawn as it will read once whole (healStreamingMarkdown). */
+export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false, streaming = false }: {
   children: string; className?: string; html?: boolean; skills?: SkillMatcher | null;
-  visualizations?: boolean;
+  visualizations?: boolean; streaming?: boolean;
 }) {
-  const blocks = useMemo(() => parseMarkdown(children, 0, html, visualizations), [children, html, visualizations]);
+  const images = useContext(InlineImagesContext);
+  const held = images !== null && images.text === children ? images : null;
+  const blocks = useMemo(() => held === null
+    ? (streaming
+      ? parseMarkdown(healStreamingMarkdown(children), 0, html, visualizations)
+      : parseCachedMarkdown(children, html, visualizations))
+    : imagesOutOfCode(streaming ? parseMarkdown(held.source, 0, html, visualizations) : parseCachedMarkdown(held.source, html, visualizations), held), [children, held, html, visualizations, streaming]);
   // always a provider, which passes on the names around it when it has none of its own: the pane's skill names
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot
   const around = useContext(SkillMatcherContext);
   return <SkillMatcherContext.Provider value={skills ?? around}><ParsedMarkdown blocks={blocks} className={className} /></SkillMatcherContext.Provider>;
 });
+
+/**
+ * An image held as a token (InlineImages) that landed in inline code, math or a link's words leaves it for a text node of its own,
+ * which draws its chip, as the sent words' plain copy does (SentWaiting.tsx); a code block or display math keeps it for CodeBlock.
+ */
+function imagesOutOfCode(blocks: MarkdownBlock[], held: ImageTokens): MarkdownBlock[] {
+  const inline = (nodes: InlineNode[]): InlineNode[] => nodes.flatMap((node): InlineNode[] => {
+    switch (node.type) {
+      case "code": case "math": return held.split(node.value).map((piece): InlineNode => typeof piece !== "string" ? { type: "text", value: held.token(piece) }
+        : piece.trim() === "" && piece !== node.value ? { type: "text", value: piece } : { ...node, value: piece });
+      case "link": case "file": return runs(inline(node.children)).map((run): InlineNode => "token" in run ? { type: "text", value: run.token }
+        : run.nodes.every((child) => child.type === "text" && child.value.trim() === "") ? { type: "text", value: run.nodes.map((child) => child.type === "text" ? child.value : "").join("") }
+        : { ...node, children: run.nodes });
+      case "strong": case "em": case "del": return [{ ...node, children: inline(node.children) }];
+      case "image": return [{ ...node, fallback: inline(node.fallback) }];
+      default: return [node];
+    }
+  });
+  // a link's words cut around the images they name, so each chip opens its image and not the link
+  type Run = { token: string } | { nodes: InlineNode[] };
+  const runs = (nodes: InlineNode[]): Run[] => {
+    const out: Run[] = [];
+    const add = (node: InlineNode) => {
+      const last = out.at(-1);
+      if (last !== undefined && "nodes" in last) last.nodes.push(node); else out.push({ nodes: [node] });
+    };
+    for (const node of nodes) {
+      if (node.type === "text") {
+        for (const piece of held.split(node.value)) {
+          if (typeof piece !== "string") out.push({ token: held.token(piece) }); else if (piece !== "") add({ type: "text", value: piece });
+        }
+      } else if (node.type === "strong" || node.type === "em" || node.type === "del") {
+        for (const run of runs(node.children)) {
+          if ("token" in run) out.push(run); else add({ ...node, children: run.nodes });
+        }
+      } else add(node);
+    }
+    return out;
+  };
+  return blocks.map((block): MarkdownBlock => {
+    switch (block.type) {
+      case "heading": return { ...block, content: inline(block.content) };
+      case "paragraph": return { ...block, lines: block.lines.map(inline) };
+      case "list": return { ...block, items: block.items.map((item) => ({ ...item, content: inline(item.content), ...(item.blocks && { blocks: imagesOutOfCode(item.blocks, held) }) })) };
+      case "blockquote": return { ...block, blocks: imagesOutOfCode(block.blocks, held) };
+      case "table": return { ...block, header: block.header.map(inline), rows: block.rows.map((row) => row.map(inline)) };
+      default: return block;
+    }
+  });
+}
 
 function withoutLinks(nodes: InlineNode[]): InlineNode[] {
   return nodes.flatMap((node): InlineNode[] => {

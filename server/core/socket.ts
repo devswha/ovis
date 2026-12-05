@@ -1,24 +1,36 @@
 import type { WebSocketHandler } from "bun";
-import type { ClientMessage, ClientRole, ServerFeature, SessionSnapshot } from "../../shared/protocol.ts";
+import { ACCOUNT_OPENS_ALL_CAPABILITY, accountOpensAll } from "../../shared/account-devices-api.ts";
+import { refuseBlock } from "../account/block-receipt.ts";
+import type { NoticeReplay } from "../../shared/account-devices-api.ts";
+import type { ClientMessage, ClientRole, ServerBrowserFeature, ServerFeature, SessionSnapshot } from "../../shared/protocol.ts";
 import { ConnectionDiagnostics } from "../connection-diagnostics.ts";
 import { faultOf, HerdrError, type HerdrFailureView, LARGE_REPLY_BYTES } from "../herdr/client.ts";
 import { OUTPUT_HARD_BYTES } from "../output-window.ts";
 import { pasteDirectoryForAll } from "../paste.ts";
+import { fapRunning } from "../agent-tools/launch.ts";
 import { type Client, connectionOf, presenceOf, relayClient, send, setMachineEvents, type SocketData } from "./connections.ts";
 import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../shared/telemetry.ts";
 
-const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3"];
+const SERVER_FEATURES: ServerFeature[] = ["submit", "pending-input", "pending-hold", "secret-input", "input-ready", "take-over", "watch", "conversation-watch", "ping", "terminal-insert", "agent-only", "input-receipt", "conversation-search", "conversation-watch-detached", "prompt-watch", "secret-prompts-2", "secret-prompts-3", "fap-events"];
 
 type Frame<K extends ClientMessage["type"]> = Extract<ClientMessage, { type: K }>;
 
-export type FrameHandlers = { [K in Exclude<ClientMessage["type"], "presence">]: (client: Client, message: Frame<K>) => void | Promise<void> };
+/**
+ * Device notice frames (feature "account-opens-all/1"): typed in the protocol, with no handler until the PC's journal
+ * answers them, so until then they are dropped like any frame this server does not know.
+ */
+type AccountNoticeFrame = "notice-seen" | "notice-answer";
+
+export type FrameHandlers = { [K in Exclude<ClientMessage["type"], "presence" | AccountNoticeFrame>]: (client: Client, message: Frame<K>) => void | Promise<void> };
 
 export type SocketHandler = Omit<WebSocketHandler<SocketData>, "open" | "message" | "close" | "drain"> & {
   open(client: Client): void | Promise<void>;
   message(client: Client, message: string | Buffer): void | Promise<void>;
   close(client: Client, code: number, reason: string): void;
   drain(client: Client): void;
+  /** tells every connected device its features again, after one changed (this PC's browser was downloaded) */
+  featuresChanged(): void;
 };
 
 type ConnectionFrame = "ping" | "watch" | "unwatch" | "role" | "machine-events";
@@ -36,7 +48,8 @@ function watchablePane(paneId: unknown): paneId is string {
   return typeof paneId === "string" && paneId.length <= 256 && paneId.trim() !== "" && !paneId.trim().startsWith("-") && !/[\u0000-\u001f\u007f]/.test(paneId);
 }
 
-export function createSocket({ clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure }: {
+export function createSocket({ clients, present, stopped, admit, setRole, watchable, terminalHistory, terminalModes, watchPane, unwatchPane, end, holdPending, attachments, clientSnapshot, herdrLifetime, browserSnapshot, countVisit, drainOutput, frames, herdrFailure, chatLeft, accountEnabled = accountOpensAll(), serverBrowser = () => null, serverBrowserOff = () => false, notices: noticeHandlers }: {
+  chatLeft?: () => void;
   herdrFailure?: HerdrFailureView;
   clients: Set<Client>;
   present: Set<Client>;
@@ -63,7 +76,15 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
   countVisit: (snapshot?: Promise<SessionSnapshot>, visit?: { surface?: TelemetrySurface; ingress?: TelemetryIngress }) => void;
   drainOutput: (client: Client) => void;
   frames: Omit<FrameHandlers, ConnectionFrame>;
+  accountEnabled?: boolean | undefined;
+  /** what this PC's own browser offers (server/browser-host): running one, or Chrome for Testing to download for it */
+  serverBrowser?: () => ServerBrowserFeature | null;
+  /** that browser's setting is off: devices read none of its tabs (`server-browser-off`) */
+  serverBrowserOff?: () => boolean;
+  /** the device journal's notices for a paired device (server/devices.ts), with OVIS_ACCOUNT_OPENS_ALL on */
+  notices?: { replay(deviceId: string): NoticeReplay | null; seen(deviceId: string, seq: number): void;  };
 }): SocketHandler {
+  const notices = accountEnabled ? noticeHandlers : undefined;
   const websocketDiagnostics = new ConnectionDiagnostics("websocket");
   const connectionFrames = {
     "machine-events"(client: Client, message: Frame<"machine-events">): void {
@@ -127,8 +148,31 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     },
   };
   const handlers: FrameHandlers = { ...connectionFrames, ...frames };
+  const featuresOf = (client: Client): ServerFeature[] => {
+    const features: ServerFeature[] = SERVER_FEATURES.filter((feature) => (feature !== "watch" || watchable()) && (feature !== "fap-events" || fapRunning()));
+    if (terminalHistory()) features.push("terminal-history");
+    if (terminalModes()) features.push("terminal-modes");
+    if (client.data.machineEvents || client.data.localRoster) features.push("machine-events");
+    if (accountEnabled) features.push(ACCOUNT_OPENS_ALL_CAPABILITY);
+    const browser = serverBrowser();
+    if (browser !== null) features.push(browser);
+    if (browser === "server-browser" && serverBrowserOff()) features.push("server-browser-off");
+    // a tab is there to take only once the PC has a browser to run
+    if (browser === "server-browser") features.push("browser-control");
+    return features;
+  };
+  const sendFeatures = (client: Client, features: ServerFeature[]): void => {
+    const lifetime = herdrLifetime();
+    // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
+    // watch-only connection, which may list no folder, is not told where it is
+    const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
+    send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
+  };
 
   return {
+    featuresChanged(): void {
+      for (const client of clients) sendFeatures(client, featuresOf(client));
+    },
     // Only a last guard: send() holds each client to OUTPUT_HARD_BYTES itself, past which Bun would drop
     // the next frame, and the queue may also hold larger frames (connections.ts `backlog`), a snapshot among
     // them, as large as herdr's largest reply together (#2566, #2573).
@@ -140,21 +184,18 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
     async open(client) {
       if (!admit(client)) return;
       if (client.data.relay) { client.data.relay.bind(relayClient(client)); return; }
+      if (client.data.browserLive) { client.data.browserLive.open(client); return; }
       clients.add(client);
-      const lifetime = herdrLifetime();
-      const features: ServerFeature[] = watchable() ? [...SERVER_FEATURES] : SERVER_FEATURES.filter((feature) => feature !== "watch");
-      if (terminalHistory()) features.push("terminal-history");
-      if (terminalModes()) features.push("terminal-modes");
-      if (client.data.machineEvents) features.push("machine-events");
-      // a folder OVIS_PASTE_DIR names lets the page read an upload's path whole through it (#2771); a
-      // watch-only connection, which may list no folder, is not told where it is
-      const pasteDir = client.data.readOnly ? undefined : pasteDirectoryForAll();
-      send(client, { type: "features", features, connection: client.data.connectionId, server_time: Date.now(), ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }), ...(pasteDir === undefined ? {} : { paste_dir: pasteDir }) });
+      sendFeatures(client, featuresOf(client));
+      // what this device has not seen, before anything else on its stream (T57)
+      const replay = client.data.deviceId === undefined ? null : notices?.replay(client.data.deviceId);
+      if (replay) send(client, { type: "device-notice-replay", replay });
       const snapshot = clientSnapshot();
       countVisit(snapshot, { surface: client.data.surface, ingress: client.data.ingress });
       try {
         const read = await snapshot;
-        send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features, connection: client.data.connectionId });
+        // listed again: a feature can change while the snapshot is read (the browser downloaded meanwhile)
+        send(client, { type: "snapshot", snapshot: client.data.bridge ? read : browserSnapshot(read), features: featuresOf(client), connection: client.data.connectionId });
       } catch (error) {
         const fault = faultOf(error, "snapshot_failed", herdrFailure);
         send(client, { type: "error", code: fault.code, message: fault.message });
@@ -163,6 +204,7 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
 
     async message(client, raw) {
       if (stopped() || connectionOf(client).closing) return;
+      if (client.data.browserLive) { client.data.browserLive.message(raw); return; }
       const presence = presenceOf(raw);
       if (presence === true) {
         present.add(client);
@@ -177,10 +219,27 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         send(client, { type: "error", code: "invalid_json", message: "message must be JSON" });
         return;
       }
+      if (message.type === "notice-seen") {
+        // an acknowledgement moves this device's `seen` and decides nothing (T57)
+        if (client.data.deviceId !== undefined && Number.isSafeInteger(message.seq)) notices?.seen(client.data.deviceId, message.seq);
+        return;
+      }
+      if (message.type === "notice-answer") {
+        // An older app may acknowledge a retired notification. Only Not me needs a final named receipt.
+        if (typeof message.id !== "string" || message.answer !== "not_me" || !Array.isArray(message.blocks) || message.blocks.length > 2) return;
+        send(client, { type: "notice-answer-result", id: message.id, receipts: message.blocks.map(refuseBlock) });
+        return;
+      }
       try {
         const frame = typeof message.type === "string" && Object.hasOwn(handlers, message.type)
           ? handlers[message.type as keyof FrameHandlers] as (client: Client, message: ClientMessage) => void | Promise<void> : undefined;
         await frame?.(client, message);
+        if (message.type === "conversation-watch" && !message.detached) {
+          const attached = client.data.attached.get(message.pane_id);
+          if (attached) attached.visibleCards = message.enabled && message.visible_cards === true;
+        }
+        if (message.type === "detach" || (message.type === "role" && message.mode === "observe")
+          || ((message.type === "conversation-watch" || message.type === "prompt-watch") && !message.enabled)) chatLeft?.();
       } catch (error) {
         const code = error instanceof HerdrError ? error.code : "command_failed";
         // an attach that could not start names its pane: the panes of a PC share this connection, and one
@@ -196,7 +255,10 @@ export function createSocket({ clients, present, stopped, admit, setRole, watcha
         const operation = client.data.relay ? "remote" : "local";
         websocketDiagnostics.failed(operation, "closed", { operation, close_code: code });
       }
+      // a live watch of a browser tab leaves the tab (server/browser-host/live.ts); a revoked one is closed here too
+      client.data.browserLive?.close();
       end(client, "closed");
+      chatLeft?.();
     },
   };
 }

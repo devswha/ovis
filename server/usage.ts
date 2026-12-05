@@ -5,7 +5,7 @@
  * Read only, on purpose: an OAuth token is never refreshed here. Claude, Codex, Cursor and Grok
  * rotate refresh tokens, so a refresh the CLI did not make logs the CLI out. An expired token is
  * reported as `expired` instead; the CLI refreshes its own file the next time it runs.
- * Antigravity uses its official CLI only when HTTP omits Gemini quotas; the CLI owns its authentication.
+ * Antigravity's limits come from its own CLI's `/usage` alone: its sign-in is never read (its terms allow no other use).
  *
  * A sign-in another tool on this PC holds is never read at all. Where that tool keeps its own record of the limits
  * it read, the record is listed instead, named as that tool's (usage-recorded.ts).
@@ -20,12 +20,16 @@ import { createHash } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { readStatusline, type StatuslinePayload } from "./statusline.ts";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { AGENT_CATALOG, catalogPlatform, meetsMinVersion, parseVersion } from "../shared/agent-catalog.ts";
+import { AgentDetector, antigravityAuthMode, captureAgentCommand, catalogLocator, defaultLoginProbe } from "./agent-catalog-detect.ts";
+import { readStatusline, STALE_MS, type StatuslinePayload } from "./statusline.ts";
 import { installStatusline, removeStatusline, StatuslineInstallError, statuslineInstallState, type StatuslineInstallState } from "./statusline-install.ts";
-import type { ProviderUsage, UsageCredits, UsageProblem, UsageProviderId, UsageReport, UsageResets, UsageWindow } from "../shared/protocol.ts";
-import { jsonResponse } from "./http.ts";
+import type { ProviderUsage, UsageCredits, UsageFailure, UsageProblem, UsageProviderId, UsageReport, UsageResets, UsageWindow } from "../shared/protocol.ts";
+import { knownUsageProviders } from "../shared/usage.ts";
+import { isJsonObject, jsonResponse } from "./http.ts";
 import { opencodeDatabasePath } from "./opencode.ts";
+import { kimiUsage } from "./usage-kimi.ts";
 import { recordedUsages, type RecordedReading, type RecordedSource, type RecordedUsage } from "./usage-recorded.ts";
 import { gjcRecorded } from "./usage-recorded-gjc.ts";
 import { ompRecorded } from "./usage-recorded-omp.ts";
@@ -49,7 +53,7 @@ export interface UsageContext {
   platform: NodeJS.Platform;
   fetch(url: string, init: RequestInit): Promise<Response>;
   keychain(service: string, account?: string): Promise<KeychainRead>;
-  run(argv: string[], timeoutMs?: number): Promise<string | null>;
+  run(argv: string[], timeoutMs?: number, signal?: AbortSignal): Promise<string | null>;
   has(command: string): boolean;
   now(): number;
 }
@@ -63,6 +67,8 @@ interface SignIn {
   token: string;
   expiresAt: number | null;
   plan?: string | null;
+  /** Kimi: the regional API base this credential belongs to */
+  baseUrl?: string;
   chatgptAccount?: string | null;
   fallbacks?: string[];
   account?: Account | null;
@@ -70,6 +76,13 @@ interface SignIn {
   cliOnly?: boolean;
   /** Copilot: named editor accounts to match when an older CLI cannot identify its token */
   editorAccounts?: string[];
+  /**
+   * OpenCode: set for an OAuth sign-in alone, the console workspace its Go limits are asked for; null
+   * when it names none, or a console other than opencode.ai, so nothing is asked with its token.
+   */
+  opencodeOrg?: string | null;
+  /** Devin: the seat-management endpoint the key was issued against, from its credentials.toml. */
+  devinServer?: string;
 }
 
 type Found = { source: string; home?: CredentialHome } & (SignIn | { locked: true; account?: Account | null });
@@ -84,6 +97,8 @@ interface Reading {
   credits?: UsageCredits | null;
   account?: Account | null;
   checkedAt?: number;
+  /** a local reading that still describes every window it named: taken before the provider is asked */
+  current?: boolean;
 }
 
 export interface UsageProvider {
@@ -92,7 +107,8 @@ export interface UsageProvider {
   /** A token-free reading matched to this sign-in; checked before endpoint expiry/backoff gates. */
   readLocal?(ctx: UsageContext, signIn: SignIn): Reading | null;
   read(ctx: UsageContext, signIn: SignIn): Promise<Reading | null>;
-  missingCommand?(ctx: UsageContext): string | null;
+  /** Drop what the provider kept of its reads, as its sign-ins are looked up anew (UsageService.invalidate). */
+  forget?(ctx: UsageContext): void;
   /**
    * The tools on this PC that keep a record of this provider's limits for a sign-in of their own (usage-recorded.ts):
    * read for what they recorded, never for that sign-in.
@@ -100,7 +116,18 @@ export interface UsageProvider {
   recorded?: readonly RecordedSource[];
 }
 
-class UsageTooLarge extends Error {}
+/** A read that failed in a way the meter names (shared/usage.ts UsageFailure). */
+export class UsageFailed extends Error {
+  constructor(readonly failure: UsageFailure, message: string) {
+    super(message);
+  }
+}
+
+/** What a failed read ran into, as the meter names it; null when it is none of those (an HTTP status other than 5xx). */
+export function failureOf(error: unknown): UsageFailure | null {
+  if (error instanceof UsageFailed) return error.failure;
+  return error instanceof UsageHttpError && error.status >= 500 ? "upstream" : null;
+}
 
 export class UsageHttpError extends Error {
   constructor(readonly status: number, readonly retryAfterMs: number | null) {
@@ -108,15 +135,15 @@ export class UsageHttpError extends Error {
   }
 }
 
-type Json = Record<string, unknown>;
-const record = (value: unknown): Json => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
-const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;
+export type Json = Record<string, unknown>;
+export const record = (value: unknown): Json => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
+export const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;
 /** a number, or a proto-JSON int64 (sent as a string) */
-const number = (value: unknown): number | null => {
+export const number = (value: unknown): number | null => {
   const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
   return typeof parsed === "number" && Number.isFinite(parsed) ? parsed : null;
 };
-const percent = (value: number): number => Math.round(Math.min(100, Math.max(0, value)) * 10) / 10;
+export const percent = (value: number): number => Math.round(Math.min(100, Math.max(0, value)) * 10) / 10;
 const extras = (from: { resets?: UsageResets | null; credits?: UsageCredits | null }): { resets?: UsageResets; credits?: UsageCredits } =>
   ({ ...(from.resets ? { resets: from.resets } : {}), ...(from.credits ? { credits: from.credits } : {}) });
 
@@ -148,12 +175,12 @@ function keychainOrFile(keychain: SignIn | "locked" | null, file: SignIn | null,
   return file ? [{ ...file, account: file.account ?? account, source }] : keychainFound(keychain, source, account);
 }
 
-function parseJson(source: string | null): unknown {
+export function parseJson(source: string | null): unknown {
   if (source === null) return null;
   try { return JSON.parse(source); } catch { return null; }
 }
 
-function readText(path: string): string | null {
+export function readText(path: string): string | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
@@ -187,7 +214,7 @@ async function readCapped(stream: ReadableStream<Uint8Array> | null): Promise<st
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function isoTime(value: unknown): string | null {
+export function isoTime(value: unknown): string | null {
   const n = number(value);
   if (n !== null && n > 0) return new Date(n < 1e12 ? n * 1000 : n).toISOString();
   const s = text(value);
@@ -196,7 +223,7 @@ function isoTime(value: unknown): string | null {
   return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
 }
 
-function epochMs(value: unknown): number | null {
+export function epochMs(value: unknown): number | null {
   const iso = isoTime(value);
   return iso === null ? null : Date.parse(iso);
 }
@@ -235,15 +262,21 @@ function retryAfter(header: string | null): number | null {
   return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
-async function requestJson(ctx: UsageContext, url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Json> {
-  const response = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+export async function requestJson(ctx: UsageContext, url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Json> {
+  const host = new URL(url).host;
+  // the time allowed ran out (AbortSignal.timeout), else the connection itself failed (DNS, refused, dropped)
+  const unreachable = (error: unknown) => error instanceof UsageFailed ? error : new UsageFailed(
+    error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network", `${host}: ${error instanceof Error ? error.message : String(error)}`);
+  let response: Response;
+  try { response = await ctx.fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }); } catch (error) { throw unreachable(error); }
   if (!response.ok) {
     await response.body?.cancel();
     throw new UsageHttpError(response.status, retryAfter(response.headers.get("retry-after")));
   }
-  const body = await readCapped(response.body);
-  if (body === null) throw new UsageTooLarge(`${new URL(url).host} answered more than ${MAX_READ_BYTES} bytes`);
-  return record(JSON.parse(body));
+  let body: string | null;
+  try { body = await readCapped(response.body); } catch (error) { throw unreachable(error); }
+  if (body === null) throw new UsageFailed("bad_response", `${host} answered more than ${MAX_READ_BYTES} bytes`);
+  try { return record(JSON.parse(body)); } catch { throw new UsageFailed("bad_response", `${host} answered something other than JSON`); }
 }
 
 async function fromKeychain(ctx: UsageContext, service: string, accounts: Array<string | undefined>, parse: (value: string) => SignIn | null): Promise<SignIn | "locked" | null> {
@@ -340,6 +373,15 @@ function claudeCredits(value: unknown): UsageCredits | null {
   };
 }
 
+/** The span of a `limits` row: its kind (`session`, `weekly_all`, `weekly_scoped`), else its group (`session`, `weekly`). */
+function claudeLimitKind(kind: string | null, group: string | null): UsageWindow["kind"] | null {
+  for (const named of [kind, group]) {
+    if (named?.startsWith("session")) return "session";
+    if (named?.startsWith("weekly")) return "week";
+  }
+  return null;
+}
+
 const claude: UsageProvider = {
   id: "claude",
   recorded: [ompRecorded, gjcRecorded],
@@ -350,7 +392,10 @@ const claude: UsageProvider = {
     const local = readStatusline(ctx.home, ctx.now());
     if (!local?.account || local.account.id !== signIn.account?.id) return null;
     const windows = claudeStatuslineWindows(local);
-    return windows.length > 0 ? { plan: signIn.plan ?? null, windows, checkedAt: local.readAt } : null;
+    // a window that names no reset cannot be told to have started over: only a reading moments old counts for it; one
+    // whose window has started over never does
+    const current = !local.turnedOver && (windows.every((window) => window.resets_at !== null) || ctx.now() - local.readAt < FRESH_MS);
+    return windows.length > 0 ? { plan: signIn.plan ?? null, windows, checkedAt: local.readAt, current } : null;
   },
   async read(ctx, signIn) {
     const body = await requestJson(ctx, "https://api.anthropic.com/api/oauth/usage", {
@@ -362,12 +407,17 @@ const claude: UsageProvider = {
       claudeWindow(body["seven_day_opus"], "week", "Opus", SEVEN_DAYS),
       claudeWindow(body["seven_day_sonnet"], "week", "Sonnet", SEVEN_DAYS),
     ].filter((window): window is UsageWindow => window !== null);
-    // a model with a weekly limit of its own (Fable) is only in `limits`; the flat fields win
+    // a limit of its own (a model's week such as Fable's, a surface's) is only in `limits`, the rows Claude Code's /usage
+    // draws: classed by the row's kind and group, never its label, and named by its scope. The flat fields win
     for (const limit of (Array.isArray(body["limits"]) ? body["limits"] : []).map(record)) {
-      const model = text(record(record(limit["scope"])["model"])["display_name"]);
+      const scope = record(limit["scope"]);
+      const name = text(record(scope["model"])["display_name"]) ?? text(record(scope["surface"])["display_name"]);
+      const kind = claudeLimitKind(text(limit["kind"]), text(limit["group"]));
       const used = number(limit["percent"]);
-      if (limit["kind"] !== "weekly_scoped" || !model || used === null || windows.some((window) => window.scope === model)) continue;
-      windows.push({ kind: "week", scope: model, used_percent: percent(used), resets_at: isoTime(limit["resets_at"]), starts_at: null });
+      // a scoped row that names nothing cannot be told from the plan-wide one
+      if (kind === null || used === null || (name === null && limit["kind"] !== "session" && limit["kind"] !== "weekly_all")) continue;
+      if (windows.some((window) => window.kind === kind && window.scope === name)) continue;
+      windows.push({ kind, scope: name, used_percent: percent(used), resets_at: isoTime(limit["resets_at"]), starts_at: null });
     }
     return { plan: null, windows, credits: claudeCredits(body["extra_usage"]) };
   },
@@ -389,14 +439,14 @@ function codexSignIn(source: string | null): SignIn | null {
   return { token, expiresAt: jwtExpiry(token), plan: text(auth["chatgpt_plan_type"]), chatgptAccount: workspace, account: id ? { id, label: email } : null };
 }
 
-function codexWindow(value: unknown, now: number): UsageWindow | null {
+function codexWindow(value: unknown, now: number, scope: string | null = null): UsageWindow | null {
   const window = record(value);
   const used = number(window["used_percent"]);
   if (used === null) return null;
   const after = number(window["reset_after_seconds"]);
   const seconds = number(window["limit_window_seconds"]);
   const resetsAt = isoTime(window["reset_at"]) ?? (after === null ? null : new Date(now + after * 1000).toISOString());
-  return { kind: kindOf(seconds, "session"), scope: null, used_percent: percent(used), resets_at: resetsAt, starts_at: startOf(resetsAt, seconds) };
+  return { kind: kindOf(seconds, "session"), scope, used_percent: percent(used), resets_at: resetsAt, starts_at: startOf(resetsAt, seconds) };
 }
 
 function codexFileFound(home: string): Found[] {
@@ -462,6 +512,16 @@ const codex: UsageProvider = {
     const now = ctx.now();
     const windows = [codexWindow(limits["primary_window"], now), codexWindow(limits["secondary_window"], now)]
       .filter((window): window is UsageWindow => window !== null);
+    // a model metered on its own (GPT-5.3-Codex-Spark) has windows of its own, named as Codex's /status names them
+    for (const extra of (Array.isArray(body["additional_rate_limits"]) ? body["additional_rate_limits"] : []).map(record)) {
+      const name = text(extra["limit_name"]) ?? text(extra["metered_feature"]);
+      const own = record(extra["rate_limit"]);
+      if (name === null) continue;
+      for (const value of [own["primary_window"], own["secondary_window"]]) {
+        const window = codexWindow(value, now, name);
+        if (window) windows.push(window);
+      }
+    }
     return { plan: text(body["plan_type"]), windows, resets: await codexResets(ctx, signIn, body["rate_limit_reset_credits"]), credits: codexCredits(body["credits"]) };
   },
 };
@@ -681,23 +741,9 @@ const grok: UsageProvider = {
   },
 };
 
-// ---- Antigravity (Google's Gemini and third-party model quota): keychain `gemini` / `antigravity`,
-// or the CLI's `antigravity-oauth-token` file where there is no keychain (Linux) ----
-
-function antigravitySignIn(value: string | null): SignIn | null {
-  if (value === null) return null;
-  const encoded = value.startsWith("go-keyring-base64:") ? Buffer.from(value.slice("go-keyring-base64:".length), "base64").toString("utf8") : value;
-  const root = record(parseJson(encoded));
-  const token = record(root["token"]);
-  const access = text(token["access_token"]);
-  if (!access) return null;
-  const idToken = text(root["id_token"]);
-  const claims = idToken ? jwtClaims(idToken) : {};
-  const email = text(claims["email"]);
-  const sub = text(claims["sub"]);
-  const account = sub || email ? { id: sub ?? email!, label: email } : null;
-  return { token: access, expiresAt: epochMs(token["expiry"]), account };
-}
+// ---- Antigravity (Google's Gemini and third-party model quota): its own CLI's `/usage` ----
+// Antigravity's terms let other software run its unmodified CLI, not use its sign-in outside it
+// (https://antigravity.google/docs/faq): its token file and keyring item are never read, nor its quota service asked.
 
 const ANTIGRAVITY_BUCKETS: Record<string, { kind: UsageWindow["kind"]; scope: string | null }> = {
   "gemini-5h": { kind: "session", scope: null },
@@ -706,13 +752,23 @@ const ANTIGRAVITY_BUCKETS: Record<string, { kind: UsageWindow["kind"]; scope: st
   "3p-weekly": { kind: "week", scope: "Other models" },
 };
 
+/** The span a bucket the table does not list names at the end of its id or in its window (`claude-opus-weekly`, `5h`). */
+function antigravitySpan(named: string | null): UsageWindow["kind"] | null {
+  const span = /(?:^|[-_ ])(5h|daily|day|weekly|week|monthly|month)$/i.exec(named ?? "")?.[1]?.toLowerCase();
+  return span === "5h" ? "session" : span === "daily" || span === "day" ? "day" : span === "weekly" || span === "week" ? "week" : span ? "month" : null;
+}
+
 function antigravityWindows(groups: unknown): UsageWindow[] {
   const windows: UsageWindow[] = [];
   for (const group of Array.isArray(groups) ? groups : []) {
     const buckets = record(group)["buckets"];
     for (const bucket of Array.isArray(buckets) ? buckets : []) {
       const value = record(bucket);
-      const shape = ANTIGRAVITY_BUCKETS[text(value["bucketId"] ?? value["id"]) ?? ""];
+      const id = text(value["bucketId"] ?? value["id"]);
+      // a bucket of its own (a model's quota): its span from its id or window, its name as the CLI shows it
+      const kind = ANTIGRAVITY_BUCKETS[id ?? ""] ? null : antigravitySpan(text(value["window"])) ?? antigravitySpan(id);
+      const shape = ANTIGRAVITY_BUCKETS[id ?? ""]
+        ?? (kind === null ? undefined : { kind, scope: text(value["displayName"] ?? value["display_name"]) ?? text(record(group)["displayName"] ?? record(group)["display_name"]) ?? id });
       const remaining = number(value["remainingFraction"] ?? value["remaining_fraction"]);
       // Missing fractions are unknown, not exhausted; bucket names do not state a start time.
       if (shape && remaining !== null) windows.push({ ...shape, used_percent: percent((1 - remaining) * 100), resets_at: isoTime(value["resetTime"] ?? value["reset_time"]), starts_at: null });
@@ -721,62 +777,125 @@ function antigravityWindows(groups: unknown): UsageWindow[] {
   return windows;
 }
 
+async function antigravityUsesApiKey(ctx: UsageContext): Promise<boolean> {
+  return await antigravityAuthMode(ctx.home, ctx.env["ANTIGRAVITY_APP_DATA_DIR"]) === "gemini-api-key";
+}
+
+const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
+const ANTIGRAVITY_VERSION_TIMEOUT_MS = 2_000;
+const ANTIGRAVITY_USAGE_TIMEOUT_MS = 23_000;
+
+async function runAntigravityUsage(ctx: UsageContext): Promise<string | null> {
+  const reported = await ctx.run(["agy", "--version"], ANTIGRAVITY_VERSION_TIMEOUT_MS);
+  // switched to a Gemini API key while the version was read: no quota to ask for
+  if (await antigravityUsesApiKey(ctx)) return null;
+  const version = reported === null ? null : parseVersion(reported);
+  // Choose before asking for quota: either version gets one read, even when signed out or timed out.
+  const argv = version !== null && meetsMinVersion(version, ANTIGRAVITY_USAGE_MIN_VERSION)
+    ? ["agy", "usage", "--json"]
+    : ["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "20s"];
+  return ctx.run(argv, ANTIGRAVITY_USAGE_TIMEOUT_MS);
+}
+
+/** The usage read in flight for a context, including the version check, is shared between reports. */
+const antigravityRuns = new WeakMap<UsageContext, Promise<string | null>>();
+/**
+ * Per context, the `/usage` runs in a row that gave no answer since the last that gave numbers; absent until one does,
+ * and again after a signed-out answer, a lookup anew (UsageService.invalidate) or too many such runs. Only while it is
+ * present is a run with no answer a failure that keeps the last numbers, rather than nothing to show.
+ */
+const antigravityMisses = new WeakMap<UsageContext, number>();
+const ANTIGRAVITY_MISSES_KEPT = 3;
+
 const antigravity: UsageProvider = {
   id: "antigravity",
+  // the CLI holds its sign-in: one place stands for it where the CLI keeps its data (only that the folder exists is
+  // looked at), named by no account, its token a constant and never a credential. One set to a Gemini API key never
+  // asks (UsageService.collect)
   async signIns(ctx) {
-    const dir = ctx.env["ANTIGRAVITY_APP_DATA_DIR"] || join(ctx.home, ".gemini", "antigravity-cli");
-    const file = antigravitySignIn(readText(join(dir, "antigravity-oauth-token")));
-    const keychain = ctx.platform === "linux"
-      ? antigravitySignIn(await ctx.run(["secret-tool", "lookup", "service", "gemini", "username", "antigravity"]))
-      : await fromKeychain(ctx, "gemini", ["antigravity"], antigravitySignIn);
-    return keychainOrFile(keychain, file, "keychain");
+    try { statSync(ctx.env["ANTIGRAVITY_APP_DATA_DIR"] || join(ctx.home, ".gemini", "antigravity-cli")); } catch { return []; }
+    return [{ source: "cli", token: "agy-cli", expiresAt: null }];
   },
-  // Linux: the CLI keeps its sign-in in the Secret Service keyring, read here only through secret-tool
-  missingCommand: (ctx) => ctx.platform === "linux" && !ctx.has("secret-tool") ? "secret-tool" : null,
-  async read(ctx, signIn) {
-    const init: RequestInit = {
-      method: "POST",
-      headers: { authorization: `Bearer ${signIn.token}`, accept: "application/json", "content-type": "application/json", "user-agent": "antigravity" },
-      body: "{}",
-    };
-    let body: Json;
-    try {
-      body = await requestJson(ctx, "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", init);
-    } catch (error) {
-      if (error instanceof UsageHttpError && (error.status === 401 || error.status === 403 || error.status === 429)) throw error;
-      body = await requestJson(ctx, "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", init);
+  async read(ctx) {
+    let run = antigravityRuns.get(ctx);
+    if (!run) {
+      run = runAntigravityUsage(ctx);
+      antigravityRuns.set(ctx, run);
+      run.then(() => antigravityRuns.delete(ctx), () => antigravityRuns.delete(ctx));
     }
-    const windows = antigravityWindows(body["groups"] ?? record(body["response"])["groups"]);
-    if (windows.some((window) => window.scope === null)) return { plan: null, windows };
-    const cli = record(parseJson(await ctx.run(["agy", "--print", "/usage", "--output-format", "json", "--print-timeout", "30s"], 35_000).catch(() => null)));
-    if (cli["status"] === "SUCCESS") {
-      const cliWindows = antigravityWindows(record(record(cli["command"])["data"])["groups"]);
-      if (cliWindows.length > 0) return { plan: null, windows: cliWindows };
+    const parsed = parseJson(await run);
+    // a mode switched to a Gemini API key meanwhile: whatever the run gave is no longer its
+    if (await antigravityUsesApiKey(ctx)) return null;
+    // no JSON answer (a CLI that is gone, timed out, signed out with an error exit, or failed): where it gave numbers
+    // before, a failed read, which keeps them; elsewhere nothing to show
+    if (parsed === null || typeof parsed !== "object") {
+      const misses = antigravityMisses.get(ctx);
+      if (misses === undefined || misses >= ANTIGRAVITY_MISSES_KEPT) { antigravityMisses.delete(ctx); return null; }
+      antigravityMisses.set(ctx, misses + 1);
+      throw new UsageFailed("bad_response", "Antigravity CLI usage gave no JSON answer");
     }
+    const cli = record(parsed);
+    // signed out, or a CLI with no /usage: nothing to show
+    const windows = cli["status"] === "SUCCESS" ? antigravityWindows(record(record(cli["command"])["data"])["groups"]) : [];
+    if (windows.length === 0) { antigravityMisses.delete(ctx); return null; }
+    antigravityMisses.set(ctx, 0);
     return { plan: null, windows };
+  },
+  forget(ctx) {
+    antigravityMisses.delete(ctx);
   },
 };
 
-// ---- OpenCode Go: the key OpenCode 2 keeps in its own store, else <XDG data>/opencode/auth.json, else OPENCODE_API_KEY ----
+// ---- OpenCode Go: the sign-in OpenCode 2 keeps in its own store, else <XDG data>/opencode/auth.json, else OPENCODE_API_KEY ----
 
 /** OpenCode's service may hold the write lock for a moment; a read waits this long, never more. */
 const OPENCODE_DB_BUSY_TIMEOUT_MS = 250;
 
+const OPENCODE_ORIGIN = "https://opencode.ai";
+/** the console a sign-in is for when it names none, as OpenCode 2.4.1 defaults it; it reads `console.opencode.ai` as this too */
+const OPENCODE_CONSOLE = `${OPENCODE_ORIGIN}/console`;
+
+/**
+ * A device or browser sign-in to the OpenCode console: `{"type":"oauth","access":…,"expires":…}`, its
+ * `metadata` naming the account (`accountID`, `email`), the workspace (`orgID`) and the console
+ * (`server`). OpenCode 2.4.1 asks the Go endpoint with the access token and the workspace in
+ * `x-opencode-org-id`, and asks nothing without a workspace. The token goes to opencode.ai alone:
+ * a sign-in to another console is listed without limits. An account is one person in one workspace;
+ * a sign-in that names neither is known by its row, and by the row's label when it names no email.
+ */
+function opencodeOauth(entry: Json, row: { id: string | null; label: string | null }): SignIn | null {
+  const token = text(entry["access"]);
+  if (!token) return null;
+  const metadata = record(entry["metadata"]);
+  const org = text(metadata["orgID"]);
+  const id = [text(metadata["accountID"]), org].filter(Boolean).join("__") || row.id;
+  const server = (text(metadata["server"]) ?? OPENCODE_CONSOLE).replace(/^https:\/\/console\.opencode\.ai(?=\/|$)/, OPENCODE_CONSOLE);
+  const origin = URL.parse(server)?.origin;
+  const publicConsole = origin === OPENCODE_ORIGIN;
+  // Console account and workspace IDs are local to their issuer. Keep non-public server names out of reports.
+  const accountId = id && !publicConsole ? `${createHash("sha256").update(origin ?? server).digest("hex")}:${id}` : id;
+  return {
+    token, expiresAt: number(entry["expires"]), opencodeOrg: publicConsole ? org : null,
+    account: accountId ? { id: accountId, label: text(metadata["email"]) ?? row.label } : null,
+  };
+}
+
 /**
  * OpenCode 2 keeps provider credentials itself, in the `credential` table of the store
- * `server/opencode.ts` reads: the live one is the active row whose value is `{"type":"key","key":…}`.
- * `auth.json` is the file OpenCode 1 wrote and 2 leaves standing, holding the key the service has
- * since replaced, so reading it alone reports a signed-in CLI as expired. The Go key is read first,
- * then the Zen key: the Go endpoint takes any console key, and answers 403 for one without a Go
- * subscription. A row is chosen as OpenCode chooses it: the active one, else the newest (rows it
- * imported from `auth.json` carry no flag). The store is OpenCode 2's when it has `session_v2`, as
+ * `server/opencode.ts` reads: a key is `{"type":"key","key":…}`, a console sign-in an OAuth value
+ * (opencodeOauth). `auth.json` is the file OpenCode 1 wrote and 2 leaves standing, holding the key
+ * the service has since replaced, so reading it alone reports a signed-in CLI as expired. The Go key
+ * is read first, then the Zen key: the Go endpoint takes any console key, and answers 403 for one
+ * without a Go subscription. A row is chosen as OpenCode chooses it: the active one, else the newest
+ * (rows it imported from `auth.json` carry no flag). An active key takes precedence over OAuth, but
+ * an imported key does not hide an active sign-in. OpenCode keeps the rows of earlier OAuth sign-ins,
+ * so only an active OAuth row counts. The store is OpenCode 2's when it has `session_v2`, as
  * `server/opencode.ts` tells them apart: 1.x stores have an empty `credential` table too. Null when
- * the file is not OpenCode 2's store (absent, OpenCode 1's, unreadable); `key` is null when the
- * store holds no key of its own (signed out, or an OAuth sign-in) or, once it is known to be
- * OpenCode 2's, cannot be read: the file it left standing holds a key it no longer uses either way.
+ * the file is not OpenCode 2's store (absent, OpenCode 1's, unreadable). A known store suppresses
+ * the old auth.json even when the store has no sign-in or its credentials cannot be read.
  * A value past MAX_READ_BYTES is not read, as for the files.
  */
-function opencodeStore(path: string | null): { key: string | null } | null {
+function opencodeStore(path: string | null): { key: string | null; oauth: SignIn | null } | null {
   if (path === null) return null;
   let db: Database | undefined;
   let known = false;
@@ -786,18 +905,21 @@ function opencodeStore(path: string | null): { key: string | null } | null {
     const tables = db.query("select count(*) as n from sqlite_master where type = 'table' and name in ('session_v2', 'credential')").get() as { n: number };
     if (tables.n < 2) return null;
     known = true;
-    const selected = db.query("select case when length(value) <= ? then value end as value from credential where integration_id = ? order by active desc, time_created desc, id desc limit 1");
+    const selected = db.query("select id, label, active, case when length(value) <= ? then value end as value from credential where integration_id = ? order by active desc, time_created desc, id desc limit 1");
+    let key: { token: string; unflagged: boolean } | null = null;
+    let oauth: SignIn | null = null;
     for (const provider of ["opencode-go", "opencode"]) {
-      const row = selected.get(MAX_READ_BYTES, provider) as { value?: unknown } | null;
+      const row = selected.get(MAX_READ_BYTES, provider) as { id?: unknown; label?: unknown; active?: unknown; value?: unknown } | null;
       const entry = record(parseJson(text(row?.value ?? null)));
-      const key = entry["type"] === "key" ? text(entry["key"]) : null;
-      if (key) return { key };
+      const token = entry["type"] === "key" ? text(entry["key"]) : null;
+      if (token) key ??= { token, unflagged: row?.active === null };
+      if (entry["type"] === "oauth" && row?.active === 1) oauth ??= opencodeOauth(entry, { id: text(row.id), label: text(row.label) });
     }
-    return { key: null };
+    return { key: key?.token ?? null, oauth: !key || key.unflagged ? oauth : null };
   } catch {
     // no file or not a database: not a store this reader knows; OpenCode 2's store that will not
     // answer now (busy past the timeout, damaged) still holds no key its old auth.json can stand in for
-    return known ? { key: null } : null;
+    return known ? { key: null, oauth: null } : null;
   } finally {
     db?.close();
   }
@@ -822,26 +944,40 @@ const opencode: UsageProvider = {
   async signIns(ctx) {
     // xdg-basedir, as OpenCode resolves it: XDG_DATA_HOME, else ~/.local/share, on macOS too
     const dir = join(ctx.env["XDG_DATA_HOME"] || join(ctx.home, ".local", "share"), "opencode");
-    // the key OpenCode 2 signs its own requests with, ahead of the file it no longer writes; the
-    // place stays `dir` either way, so one account keeps one identity whichever store answered
     const store = opencodeStore(opencodeDatabasePath(ctx.env, ctx.home));
-    if (store?.key) return [{ token: store.key, expiresAt: null, source: dir }];
-    // OpenCode 2 imports auth.json once, when it takes over a 1.x store, and never reads it again:
-    // a store without a key is a sign-out the file it left standing must not undo
+    const oauth = store?.oauth;
+    const found: Found[] = [];
+    if (oauth) found.push({ ...oauth, source: `${dir}#oauth` });
+    if (store?.key) {
+      found.push({ token: store.key, expiresAt: null, source: dir });
+      return found;
+    }
+    // OpenCode 2 imports auth.json once. The old file must not undo a sign-out in its current store.
     const file = store ? null : opencodeSignIn(readText(join(dir, "auth.json")));
     if (file) return [{ ...file, source: dir }];
-    // the variable OpenCode itself reads for both providers (models.dev)
+    // An expired sign-in is still listed, but cannot supply limits in place of the environment key.
     const token = text(ctx.env["OPENCODE_API_KEY"]);
-    return token ? [{ token, expiresAt: null, source: "env" }] : [];
+    if (token && (!oauth?.opencodeOrg || (oauth.expiresAt !== null && oauth.expiresAt <= ctx.now()))) {
+      found.push({ token, expiresAt: null, source: "env" });
+    }
+    return found;
   },
   async read(ctx, signIn) {
+    // a key names no account, so one without Go is not listed; an OAuth sign-in is an account,
+    // signed in whether or not it has Go, or a workspace to ask about
+    const signedIn: Reading | null = signIn.opencodeOrg === undefined ? null : { plan: null, windows: [] };
+    if (signIn.opencodeOrg === null) return signedIn;
     let body: Json;
     try {
-      body = await requestJson(ctx, "https://opencode.ai/zen/go/v1/usage", {
-        headers: { authorization: `Bearer ${signIn.token}`, accept: "application/json", "user-agent": USER_AGENT },
+      body = await requestJson(ctx, `${OPENCODE_ORIGIN}/zen/go/v1/usage`, {
+        ...(signIn.opencodeOrg ? { redirect: "manual" } as const : {}),
+        headers: {
+          authorization: `Bearer ${signIn.token}`, accept: "application/json", "user-agent": USER_AGENT,
+          ...(signIn.opencodeOrg ? { "x-opencode-org-id": signIn.opencodeOrg } : {}),
+        },
       });
     } catch (error) {
-      if (error instanceof UsageHttpError && error.status === 403) return null;
+      if (error instanceof UsageHttpError && error.status === 403) return signedIn;
       throw error;
     }
     const usage = record(body["usage"]);
@@ -865,12 +1001,111 @@ const opencode: UsageProvider = {
   },
 };
 
-export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor, copilot, grok, antigravity, opencode];
+// ---- Devin CLI: credentials.toml under <XDG data>/devin or <Roaming AppData>/devin ----
+
+/** Where the seat-management endpoint lives when credentials.toml names no `api_server_url`. */
+const DEVIN_API_SERVER = "https://server.codeium.com";
+/** the client version reported in the request's metadata, the one OpenUsage converged on */
+const DEVIN_CLIENT_VERSION = "1.108.2";
+const DEVIN_DAY_SECONDS = 24 * 3600;
+const DEVIN_WEEK_SECONDS = 7 * 24 * 3600;
+
+/**
+ * `devin auth login` writes credentials.toml with a Windsurf-family API key
+ * (`devin-session-token$…`) and the seat-management endpoint it belongs to. The sign-in names no
+ * account: the GetUserStatus answer does (its email and user id).
+ */
+function devinSignIn(source: string | null): SignIn | null {
+  let parsed: unknown;
+  try { parsed = source === null ? null : Bun.TOML.parse(source); } catch { parsed = null; }
+  const credentials = record(parsed);
+  const token = text(credentials["windsurf_api_key"]);
+  if (!token) return null;
+  if (!Object.hasOwn(credentials, "api_server_url")) return { token, expiresAt: null };
+  const base = text(credentials["api_server_url"]);
+  // URL parsing alone treats https:///tenant as a host, not a missing authority.
+  if (base === null || !/^https:\/\/[^/\\?#\s]/i.test(base)) return null;
+  const url = URL.parse(base);
+  if (url === null || url.protocol !== "https:" || url.hostname === "") return null;
+  return { token, expiresAt: null, devinServer: url.origin + url.pathname.replace(/\/+$/, "") };
+}
+
+/**
+ * One quota window from the seat-management answer. Devin reports the share each window has LEFT,
+ * which the meter inverts into used. Proto3 JSON omits zero-valued fields, so a window whose reset
+ * is present but whose share is absent has nothing left; a share present but unreadable is a schema
+ * change, and the window is left out rather than reported at a made-up number.
+ */
+function devinWindow(planStatus: Json, remainingKey: string, resetKey: string, seconds: number, kind: UsageWindow["kind"]): UsageWindow | null {
+  const resetsAt = isoTime(planStatus[resetKey]);
+  const remaining = number(planStatus[remainingKey]);
+  if (remaining === null && (Object.hasOwn(planStatus, remainingKey) || resetsAt === null)) return null;
+  return { kind, scope: null, used_percent: percent(100 - (remaining ?? 0)), resets_at: resetsAt, starts_at: startOf(resetsAt, seconds) };
+}
+
+/**
+ * The account a GetUserStatus answer names: the user id keys the row (it survives an email change),
+ * the email labels it.
+ */
+function devinAccount(user: Json): Account | null {
+  const email = text(user["email"]);
+  const id = text(user["userId"]) ?? email;
+  return id === null ? null : { id, label: email ?? text(user["name"]) };
+}
+
+const devin: UsageProvider = {
+  id: "devin",
+  async signIns(ctx) {
+    const data = ctx.platform === "win32"
+      ? ctx.env["APPDATA"] || join(ctx.home, "AppData", "Roaming")
+      : ctx.env["XDG_DATA_HOME"] || join(ctx.home, ".local", "share");
+    const dir = join(data, "devin");
+    const signIn = devinSignIn(readText(join(dir, "credentials.toml")));
+    return signIn === null ? [] : [{ ...signIn, source: dir }];
+  },
+  async read(ctx, signIn) {
+    // the Connect-protocol call Devin's own tooling makes for account status: the API key travels
+    // inside the request's metadata envelope, not an Authorization header
+    const body = await requestJson(ctx, `${signIn.devinServer ?? DEVIN_API_SERVER}/exa.seat_management_pb.SeatManagementService/GetUserStatus`, {
+      method: "POST",
+      redirect: "error",
+      headers: { "content-type": "application/json", "connect-protocol-version": "1", accept: "application/json", "user-agent": USER_AGENT },
+      body: JSON.stringify({ metadata: {
+        apiKey: signIn.token, ideName: "devin", ideVersion: DEVIN_CLIENT_VERSION,
+        extensionName: "devin", extensionVersion: DEVIN_CLIENT_VERSION, locale: "en",
+      } }),
+    });
+    const user = body["userStatus"];
+    if (!isJsonObject(user)) throw new UsageFailed("bad_response", "Devin answered without a user status object");
+    const planStatus = record(user["planStatus"]);
+    const planInfo = record(planStatus["planInfo"]);
+    const daily = devinWindow(planStatus, "dailyQuotaRemainingPercent", "dailyQuotaResetAtUnix", DEVIN_DAY_SECONDS, "day");
+    const weekly = devinWindow(planStatus, "weeklyQuotaRemainingPercent", "weeklyQuotaResetAtUnix", DEVIN_WEEK_SECONDS, "week");
+    // A plan that hides its daily window still meters it: with no weekly window the daily share is
+    // shown as the weekly one — without its reset, which would read as the week's own.
+    const hideDaily = planInfo["hideDailyQuota"] === true;
+    const visibleWeekly = planInfo["hideWeeklyQuota"] === true ? null
+      : weekly ?? (hideDaily && daily !== null ? { ...daily, kind: "week" as const, resets_at: null, starts_at: null } : null);
+    const windows = [hideDaily ? null : daily, visibleWeekly].filter((window): window is UsageWindow => window !== null);
+    // the extra-usage wallet is a dollar balance with no window: a balance in USD major units,
+    // negative when the account owes (proto3 drops an absent field, so only a present one is shown)
+    const micros = number(planStatus["overageBalanceMicros"]);
+    return {
+      plan: text(planInfo["planName"]), windows,
+      credits: micros === null ? null : { kind: "balance", balance: micros / 1_000_000, unlimited: false, currency: "USD" },
+      account: devinAccount(user),
+    };
+  },
+};
+
+export const USAGE_PROVIDERS: readonly UsageProvider[] = [claude, codex, cursor, copilot, grok, antigravity, opencode, devin, kimiUsage];
 
 /** Keychain services whose read hung (an access prompt nobody answered): not asked again. */
 const promptedServices = new Set<string>();
 
 async function readKeychain(service: string, account?: string): Promise<KeychainRead> {
+  // the macOS keychain only: no provider reads a keychain anywhere else
+  if (process.platform !== "darwin") return { status: "missing" };
   if (promptedServices.has(service)) return { status: "locked" };
   const child = Bun.spawn(["security", "find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"], {
     stdin: "ignore", stdout: "pipe", stderr: "ignore",
@@ -988,14 +1223,26 @@ export async function runCommand(argv: string[], timeoutMs = COMMAND_TIMEOUT_MS)
   }
 }
 
+const antigravityDetection = AGENT_CATALOG.find((entry) => entry.id === "agy")?.detect;
+
 export function systemUsageContext(): UsageContext {
+  const detector = new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) });
+  const platform = catalogPlatform(process.platform);
+  const agyDirs = platform === null ? [] : antigravityDetection?.install_dirs?.[platform] ?? [];
   return {
     home: homedir(),
     env: process.env,
     platform: process.platform,
     fetch: (url, init) => fetch(url, init),
     keychain: readKeychain,
-    run: runCommand,
+    async run(argv, timeoutMs = COMMAND_TIMEOUT_MS, signal) {
+      if (argv[0] !== "agy") return runCommand(argv, timeoutMs);
+      const executable = await detector.executable("agy", agyDirs, platform);
+      if (executable === null || !isAbsolute(executable) || signal?.aborted) return null;
+      const path = detector.commandPath(executable).split(delimiter).filter(isAbsolute).join(delimiter);
+      const { stdout, exitCode, timedOut } = await captureAgentCommand(executable, argv.slice(1), { timeoutMs, path, signal, stdoutBytes: MAX_READ_BYTES + 1 });
+      return !timedOut && exitCode === 0 && Buffer.byteLength(stdout) <= MAX_READ_BYTES ? stdout.trim() : null;
+    },
     has: (command) => Bun.which(command) !== null,
     now: Date.now,
   };
@@ -1006,6 +1253,8 @@ interface Entry {
   readAt: number;
   nextAt: number;
   holder: string;
+  /** when the endpoint was last asked for this account: beside a status line that stands in, once per STALE_MS (#4908) */
+  askedAt: number | null;
   gone?: true;
 }
 
@@ -1023,6 +1272,7 @@ export class UsageService {
    */
   invalidate(provider: UsageProviderId): void {
     this.searches.delete(provider);
+    this.providers.find((each) => each.id === provider)?.forget?.(this.ctx);
     // the hidden list as it is now: hiding an account starts no report, so the last report's may not name it yet
     const skipped = this.skipped();
     for (const [source, entry] of this.entries) {
@@ -1091,7 +1341,10 @@ export class UsageService {
 
   private async collect(refresh: boolean): Promise<UsageReport> {
     const now = this.ctx.now();
-    const missing = new Map(this.providers.flatMap((provider) => { const command = provider.missingCommand?.(this.ctx) ?? null; return command === null ? [] : [[provider.id, command] as const]; }));
+    // The configured mode must win over a fresh or hidden OAuth reading, not only over discovery.
+    const apiKey = this.providers.some((provider) => provider.id === "antigravity") && await antigravityUsesApiKey(this.ctx);
+    if (apiKey) this.invalidate("antigravity");
+    const providers = apiKey ? this.providers.filter((provider) => provider.id !== "antigravity") : this.providers;
     const skipped = this.skipped();
     // an account shown again is looked up and read anew now, its provider's last search no longer standing for it;
     // the provider's other accounts keep their readings, so one still hidden is not read for it
@@ -1106,9 +1359,9 @@ export class UsageService {
       if (!skipped.has(key)) this.dropped.delete(key);
     }
     this.lastSkipped = skipped;
-    const usages = await Promise.all(this.providers.map((provider) => {
+    const usages = await Promise.all(providers.map((provider) => {
       const listed = (this.searches.get(provider.id)?.sources ?? []).flatMap((source) => this.entries.get(source)?.usage ?? []);
-      return listed.length > 0 && listed.every((usage) => skipped.has(usage.key)) ? listed : this.collectProvider(provider, now, refresh, missing.has(provider.id));
+      return listed.length > 0 && listed.every((usage) => skipped.has(usage.key)) ? listed : this.collectProvider(provider, now, refresh);
     }));
     const byKey = new Map<string, ProviderUsage>();
     for (const usage of usages.flat()) {
@@ -1116,7 +1369,7 @@ export class UsageService {
       if (!held || (held.problem !== null && usage.problem === null)) byKey.set(usage.key, usage);
     }
     // No sign-in is read for a record, so a hidden account's is read as well
-    for (const record of this.providers.flatMap((provider) => recordedUsages(provider.id, provider.recorded ?? [], this.ctx, (source) => this.recordOf(source, now)))) {
+    for (const record of providers.flatMap((provider) => recordedUsages(provider.id, provider.recorded ?? [], this.ctx, (source) => this.recordOf(source, now)))) {
       const own = byKey.get(record.key);
       if (!own) byKey.set(record.key, record);
       else if (!ownStands(own, record, now)) byKey.set(record.key, standingIn(own, record));
@@ -1127,9 +1380,8 @@ export class UsageService {
       if (group.length < 2) continue;
       group.sort((a, b) => a.key.localeCompare(b.key)).forEach((usage, i) => byKey.set(usage.key, { ...usage, account: `#${i + 1}` }));
     }
-    const missingCommands = [...missing].filter(([id]) => !usages.flat().some((usage) => usage.id === id)).map(([provider, command]) => ({ provider, command }));
     const additional = await this.additional(refresh, skipped);
-    return { server_time: new Date(this.ctx.now()).toISOString(), providers: [...byKey.values(), ...additional], ...(missingCommands.length > 0 ? { missing_commands: missingCommands } : {}) };
+    return { server_time: new Date(this.ctx.now()).toISOString(), providers: [...byKey.values(), ...additional] };
   }
 
   private recordOf(source: RecordedSource, now: number): RecordedReading[] {
@@ -1140,11 +1392,11 @@ export class UsageService {
     return readings;
   }
 
-  private async collectProvider(provider: UsageProvider, now: number, refresh: boolean, incomplete: boolean): Promise<ProviderUsage[]> {
+  private async collectProvider(provider: UsageProvider, now: number, refresh: boolean): Promise<ProviderUsage[]> {
     const search = this.searches.get(provider.id);
     const forced = refresh && search !== undefined && now - search.readAt >= MIN_REFRESH_MS;
     const usages = (sources: readonly string[]) => sources.map((source) => this.entries.get(source)?.usage ?? null).filter((usage): usage is ProviderUsage => usage !== null);
-    if (search && now < search.nextAt && !forced && !incomplete) return usages(search.sources);
+    if (search && now < search.nextAt && !forced) return usages(search.sources);
 
     let found: Found[];
     let searched = true;
@@ -1182,36 +1434,37 @@ export class UsageService {
     const read = await Promise.all(found.map(async (signIn): Promise<[string, Entry]> => {
       const source = `${provider.id}|${signIn.source}`;
       const kept = keptFor(signIn);
-      if (kept) return [source, { usage: kept.usage, readAt: kept.readAt, nextAt: kept.nextAt, holder: kept.holder }];
+      if (kept) return [source, { usage: kept.usage, readAt: kept.readAt, nextAt: kept.nextAt, holder: kept.holder, askedAt: kept.askedAt }];
       const entry = this.entries.get(source);
-      // a hidden or removed account keeps its last reading: its credentials are not used (#3333)
+      // Reuse a reading only for the same holder, including during its Retry-After.
+      // Hidden or removed accounts keep their last reading without using their credentials (#3333).
       const key = entry?.usage?.key;
       const hidden = key !== undefined && this.lastSkipped.has(key);
-      // only while the place still holds that account: another one there is read anew, without the hidden one's row
-      const held = hidden && entry?.holder === holderOf(signIn);
-      const current = entry !== undefined && (held || (!hidden && now < entry.nextAt && !(forced && entry.usage?.problem !== "rate_limited")));
-      if (current) return [source, { usage: entry.usage, readAt: entry.readAt, nextAt: entry.nextAt, holder: entry.holder }];
+      const current = entry !== undefined && entry.holder === holderOf(signIn) &&
+        // a forced refresh reads a rate-limited one again too: its backoff keeps the endpoint unasked, and a status-line
+        // reading that came meanwhile can stand in
+        (hidden || (now < entry.nextAt && !forced));
+      if (current) return [source, { usage: entry.usage, readAt: entry.readAt, nextAt: entry.nextAt, holder: entry.holder, askedAt: entry.askedAt }];
       if (hidden && entry?.usage) this.dropped.set(entry.usage.key, { provider: provider.id, holder: entry.holder, account: entry.usage.account });
       // a hidden account with no reading kept (evicted, or never read by this server) is listed unread, never read
       const as = hiddenAs(signIn);
       if (as !== undefined) {
-        return [source, { usage: { id: provider.id, key: as.key, account: as.account, plan: "locked" in signIn ? null : signIn.plan ?? null, windows: [], problem: null, checked_at: null }, readAt: now, nextAt: now, holder: holderOf(signIn) }];
+        return [source, { usage: { id: provider.id, key: as.key, account: as.account, plan: "locked" in signIn ? null : signIn.plan ?? null, windows: [], problem: null, checked_at: null }, readAt: now, nextAt: now, holder: holderOf(signIn), askedAt: null }];
       }
-      return [source, await this.read(provider, signIn, hidden ? null : entry?.usage ?? null, now)];
+      return [source, await this.read(provider, signIn, hidden ? null : entry?.usage ?? null, hidden ? null : entry?.askedAt ?? null, now)];
     }));
     // only a search that completed drops the places it did not find, a hidden one kept past invalidate (no search) included;
     // a hidden account it did not name (gone, or a lookup that failed) keeps one reading for one such search, so it is not
     // read when found again soon after; one still not named by the search after that is dropped, so gone accounts do not
-    // pile up (#3391), and is read again only as a first sighting is. A search that could not look everywhere (a missing
-    // command: `incomplete`) ages none, so a hidden account it could not reach stays unread until one can
+    // pile up (#3391), and is read again only as a first sighting is
     if (searched) {
       const named = new Set(read.flatMap(([, entry]) => entry.usage ? [entry.usage.key] : []));
       for (const [source, entry] of this.entries) {
         if (!source.startsWith(`${provider.id}|`) || read.some(([found]) => found === source)) continue;
         const key = entry.usage?.key;
-        if (key !== undefined && this.lastSkipped.has(key) && !named.has(key) && (incomplete || entry.gone !== true)) {
+        if (key !== undefined && this.lastSkipped.has(key) && !named.has(key) && entry.gone !== true) {
           named.add(key);
-          if (!incomplete) entry.gone = true;
+          entry.gone = true;
           continue;
         }
         if (key !== undefined && this.lastSkipped.has(key) && !named.has(key)) this.dropped.set(key, { provider: provider.id, holder: entry.holder, account: entry.usage?.account ?? null });
@@ -1222,12 +1475,11 @@ export class UsageService {
     for (const [source, entry] of read) this.entries.set(source, entry);
     const sources = read.map(([source]) => source);
     const timed = read.filter(([, entry]) => !(entry.usage && this.lastSkipped.has(entry.usage.key)));
-    this.searches.set(provider.id, { readAt: now, nextAt: incomplete ? now : Math.min(now + FRESH_MS, ...timed.map(([, entry]) => entry.nextAt)), sources });
+    this.searches.set(provider.id, { readAt: now, nextAt: Math.min(now + FRESH_MS, ...timed.map(([, entry]) => entry.nextAt)), sources });
     return usages(sources);
   }
 
-  private async read(provider: UsageProvider, found: Found, previous: ProviderUsage | null, now: number): Promise<Entry> {
-    const settle = (usage: ProviderUsage | null, wait: number): Entry => ({ usage, readAt: now, nextAt: now + wait, holder: holderOf(found) });
+  private async read(provider: UsageProvider, found: Found, previous: ProviderUsage | null, previousAskedAt: number | null, now: number): Promise<Entry> {
     // an account is known by its id; one the sign-in does not name, by where it was found (hashed:
     // the key reaches the browser, the credential's path must not)
     const identity = (account: Account | null | undefined) => {
@@ -1237,27 +1489,49 @@ export class UsageService {
     // the last numbers stay, named by what went wrong since - unless the place now holds another
     // account's sign-in: those numbers and that name were someone else's
     const kept = previous !== null && (!found.account || previous.key === identity(null).key) ? previous : null;
-    const keep = (problem: UsageProblem, plan: string | null, wait: number) => settle({
+    let askedAt = kept ? previousAskedAt : null;
+    const settle = (usage: ProviderUsage | null, wait: number): Entry => ({ usage, readAt: now, nextAt: now + wait, holder: holderOf(found), askedAt });
+    const keep = (problem: UsageProblem, plan: string | null, wait: number, more: Pick<ProviderUsage, "failure" | "statusline_offer"> = {}) => settle({
       id: provider.id, ...(kept ? { key: kept.key, account: kept.account } : identity(null)),
-      plan: kept?.plan ?? plan, windows: kept?.windows ?? [], ...extras(kept ?? {}), problem, checked_at: kept?.checked_at ?? null,
+      plan: kept?.plan ?? plan, windows: kept?.windows ?? [], ...extras(kept ?? {}), problem, ...more, checked_at: kept?.checked_at ?? null,
     }, wait);
     if ("locked" in found) return keep("locked", null, FRESH_MS);
     const signIn: SignIn = found;
     const local = provider.readLocal?.(this.ctx, signIn) ?? null;
-    const fromLocal = (reading: Reading): Entry => {
-      const resets = reading.windows.flatMap((window) => window.resets_at === null ? [] : [Date.parse(window.resets_at)]);
+    const fromLocal = (reading: Reading, endpoint: { windows: readonly UsageWindow[]; resets?: UsageResets | null; credits?: UsageCredits | null } | null = kept): Entry => {
+      // what the status line is not handed (a model's own week, extra usage) is as the endpoint last gave it
+      const named = (window: UsageWindow) => reading.windows.some((own) => own.kind === window.kind && own.scope === window.scope);
+      const others = (endpoint?.windows ?? []).filter((window) => !named(window) && (window.resets_at === null || Date.parse(window.resets_at) > now));
+      const resets = [...reading.windows, ...others].flatMap((window) => window.resets_at === null ? [] : [Date.parse(window.resets_at)]);
+      // read again by the time the reading is too old to count (STALE_MS) or a window it shows starts over
+      const until = [...resets, (reading.checkedAt ?? now) + STALE_MS].map((at) => at - now);
       return settle({ id: provider.id, ...identity(reading.account), plan: reading.plan ?? signIn.plan ?? null,
-        windows: reading.windows, problem: null, checked_at: new Date(reading.checkedAt ?? now).toISOString() }, Math.min(FRESH_MS, ...resets.map((reset) => reset - now)));
+        windows: [...reading.windows, ...others], ...extras(endpoint ?? {}), problem: null, checked_at: new Date(reading.checkedAt ?? now).toISOString() }, Math.min(FRESH_MS, ...until));
     };
-    if (local && now - (local.checkedAt ?? now) < FRESH_MS) return fromLocal(local);
-    const fallback = local !== null && !(kept?.checked_at && Date.parse(kept.checked_at) > (local.checkedAt ?? now)) ? local : null;
+    // the numbers Claude's own status line drew, while they still describe every window, win; the endpoint is asked beside
+    // them only once per STALE_MS, for what the line is not handed (a model's own week, extra usage: #4908)
+    const current = local?.current ? local : null;
+    if (current && askedAt !== null && now - askedAt < STALE_MS) return fromLocal(current);
+    // Claude's endpoint could not give the limits but its status line can stand in: offered only where it can be turned
+    // on (never on Windows, never once it is on), and only for the sign-in in the config directory the switch changes:
+    // another one's status line is not wrapped
+    const offer = (): Pick<ProviderUsage, "statusline_offer"> => {
+      if (provider.id !== "claude") return {};
+      const statusline = this.statusline();
+      return statusline.supported && !statusline.installed && this.switchesConfigOf(found.source) ? { statusline_offer: true } : {};
+    };
+    const fallback = current ?? (local !== null && !(kept?.checked_at && Date.parse(kept.checked_at) > (local.checkedAt ?? now)) ? local : null);
     if (signIn.expiresAt !== null && signIn.expiresAt <= now) return fallback ? fromLocal(fallback) : keep("expired", signIn.plan ?? null, RETRY_MS);
     const backoff = found.account ? `${provider.id}:${found.account.id}` : `${provider.id}#${createHash("sha256").update(signIn.token).digest("hex")}`;
     const until = this.backoffs.get(backoff);
-    if (until !== undefined && now < until) return fallback ? fromLocal(fallback) : keep("rate_limited", signIn.plan ?? null, until - now);
+    // looked at again within FRESH_MS though the backoff runs longer: a status-line reading may come meanwhile, and the
+    // backoff still keeps the endpoint unasked
+    if (until !== undefined && now < until) return fallback ? fromLocal(fallback) : keep("rate_limited", signIn.plan ?? null, Math.min(until - now, FRESH_MS), offer());
     this.backoffs.delete(backoff);
+    askedAt = now;
     try {
       const reading = await provider.read(this.ctx, signIn);
+      if (current) return fromLocal(current, reading ?? kept);
       if (reading === null) return settle(null, FRESH_MS);
       return settle({
         id: provider.id, ...identity(reading.account), plan: reading.plan ?? signIn.plan ?? null, windows: reading.windows, ...extras(reading), problem: null, checked_at: new Date(now).toISOString(),
@@ -1267,20 +1541,14 @@ export class UsageService {
       if (error instanceof UsageHttpError && error.status === 429) this.backoffs.set(backoff, now + wait);
       if (fallback) return fromLocal(fallback);
       if (error instanceof UsageHttpError && (error.status === 401 || error.status === 403)) {
-        const expired = keep("expired", signIn.plan ?? null, RETRY_MS);
         // a 403 for a token that has not expired is a refusal, not an expiry: the status line can stand in
-        const refused = provider.id === "claude" && error.status === 403 && (signIn.expiresAt === null || signIn.expiresAt > now);
-        const statusline = this.statusline();
-        // offered only where it can be turned on (never on Windows, never once it is on), and only for the
-        // sign-in in the config directory the switch changes: another one's status line is not wrapped
-        if (refused && expired.usage && statusline.supported && !statusline.installed && this.switchesConfigOf(found.source)) {
-          expired.usage = { ...expired.usage, statusline_offer: true };
-        }
-        return expired;
+        const refused = error.status === 403 && (signIn.expiresAt === null || signIn.expiresAt > now);
+        return keep("expired", signIn.plan ?? null, RETRY_MS, refused ? offer() : {});
       }
-      if (error instanceof UsageHttpError && error.status === 429) return keep("rate_limited", signIn.plan ?? null, wait);
-      console.warn(`usage: ${provider.id} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-      return keep("failed", signIn.plan ?? null, RETRY_MS);
+      if (error instanceof UsageHttpError && error.status === 429) return keep("rate_limited", signIn.plan ?? null, Math.min(wait, FRESH_MS), offer());
+      const failure = failureOf(error);
+      console.warn(`usage: ${provider.id} could not be read${failure ? ` (${failure})` : ""}: ${error instanceof Error ? error.message : String(error)}`);
+      return keep("failed", signIn.plan ?? null, RETRY_MS, { ...(failure ? { failure } : {}), ...offer() });
     }
   }
 }
@@ -1294,7 +1562,8 @@ function ownStands(own: ProviderUsage, recorded: RecordedUsage, now: number): bo
 function standingIn(own: ProviderUsage, record: RecordedUsage): ProviderUsage {
   return {
     id: own.id, key: own.key, account: own.account ?? record.account, plan: own.plan, windows: record.windows, problem: own.problem,
-    checked_at: record.checked_at, recorded: { ...record.recorded, signed_in: true }, ...(own.statusline_offer ? { statusline_offer: true as const } : {}),
+    checked_at: record.checked_at, recorded: { ...record.recorded, signed_in: true }, ...(own.failure ? { failure: own.failure } : {}),
+    ...(own.statusline_offer ? { statusline_offer: true as const } : {}),
   };
 }
 
@@ -1424,7 +1693,14 @@ export async function homeSignIn(ctx: UsageContext, provider: "claude" | "codex"
 
 export async function handleUsageRequest(request: Request, url: URL, service: Pick<UsageService, "report">): Promise<Response> {
   if (request.method !== "GET") return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET /api/usage" } }, 405, { allow: "GET" });
-  return jsonResponse(await service.report(url.searchParams.get("refresh") === "1"), 200, { "cache-control": "no-store" });
+  const known = knownUsageProviders(url.searchParams);
+  const { providers, removed, ...report } = await service.report(url.searchParams.get("refresh") === "1");
+  const visibleRemoved = removed?.filter(({ id }) => known.has(id));
+  return jsonResponse({
+    ...report,
+    providers: providers.filter(({ id }) => known.has(id)),
+    ...(visibleRemoved?.length ? { removed: visibleRemoved } : {}),
+  } satisfies UsageReport, 200, { "cache-control": "no-store" });
 }
 
 /**

@@ -1,7 +1,8 @@
 import type { Machine } from "../../shared/machines.ts";
-import type { ConversationTurn } from "../../shared/protocol.ts";
+import type { ConversationResponse, ConversationTurn } from "../../shared/protocol.ts";
 import { composerMessage } from "./compose.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
+import type { timingPaint } from "./deviceTimings.ts";
 
 export interface WaitingBaseline {
   keys: ReadonlySet<string>;
@@ -17,6 +18,7 @@ export interface WaitingSend {
   text: string;
   at: number;
   after: WaitingBaseline | null;
+  readonly timing?: ReturnType<typeof timingPaint>;
   unanswered?: true;
   seen?: ReadonlySet<string>;
   /** the herdr (its lifetime) an unanswered send was kept under: a herdr that replaced it gives the pane id to another pane */
@@ -40,6 +42,21 @@ export const WAITING_HINT_MS = 5_000;
  * Spaces inside a line stay: "change a b" and "change ab" are two messages.
  */
 const said = (text: string): string => text.replace(/\r\n?/gu, "\n").split("\n").map((line) => line.trimEnd()).join("\n").trim();
+
+/**
+ * Pi records a tab as four spaces (server/pi-delivery.ts piRecordText). The other agents keep it, so
+ * only a Pi transcript is read this way: elsewhere "a\tb" and "a    b" stay two messages.
+ */
+const piSaid = (text: string): string => said(text.replace(/\t/gu, "    "));
+
+/**
+ * Agy drops private-use characters (the icons of a Nerd Font prompt pasted from a terminal) from the
+ * message it records; the other agents keep them. So only an Agy transcript is read without them.
+ */
+const PRIVATE_USE = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu;
+const agySaid = (text: string): string => said(text.replace(PRIVATE_USE, ""));
+/** Every agent's reading at once: Pi's tabs and Agy's dropped icons. */
+const widestSaid = (text: string): string => piSaid(text.replace(PRIVATE_USE, ""));
 
 const becomesTurn = (text: string): boolean => !/^\s*[/!]/u.test(text);
 
@@ -75,14 +92,14 @@ function newerThanSend(send: WaitingSend, at: number, key: string, answeredAt: n
   return after.latest === null || at + coarse + (after.takenAt - after.latest) > send.at;
 }
 
-const turnSaid = (parts: Turn["parts"]): string => said(parts.filter((part) => part.kind === "text").map((part) => part.text).join(" "));
+const turnSaid = (parts: Turn["parts"], words: (text: string) => string): string => words(parts.filter((part) => part.kind === "text").map((part) => part.text).join(" "));
 
-const keySaid = (key: string): string => turnSaid((JSON.parse(key.slice(0, key.lastIndexOf(":"))) as [Turn["ts"], Turn["parts"]])[1]);
+const keySaid = (key: string): string => turnSaid((JSON.parse(key.slice(0, key.lastIndexOf(":"))) as [Turn["ts"], Turn["parts"]])[1], widestSaid);
 
-function turnMatches(send: WaitingSend, turn: Turn, key: string, answeredAt: number, last: boolean): boolean {
+function turnMatches(send: WaitingSend, turn: Turn, key: string, answeredAt: number, last: boolean, words: (text: string) => string): boolean {
   const at = turnTime(turn);
   if (turn.role !== "user" || !Number.isFinite(at) || !newerThanSend(send, at, key, answeredAt, last)) return false;
-  return turnSaid(turn.parts) === said(send.text);
+  return turnSaid(turn.parts, words) === words(send.text);
 }
 
 interface WaitingPane {
@@ -151,13 +168,13 @@ export function stampedBaseline(after: WaitingBaseline | null, sendingAt: string
   return { keys: after.keys, latest: null, takenAt: after.takenAt, pcFloor: stamped };
 }
 
-export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null): void {
+export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null, timing?: WaitingSend["timing"]): void {
   restore();
   const typed = composerMessage(text);
   if (typed.trim() === "" || !becomesTurn(typed)) return;
   const pane = waiting.get(key) ?? { sends: empty, claimed: new Set<string>() };
   const id = ++nextId;
-  pane.sends = [...pane.sends, { id, pane: key, text: typed, at, after, seen: new Set(shown.get(key)?.keys ?? []) }];
+  pane.sends = [...pane.sends, { id, pane: key, text: typed, at, after, timing, seen: new Set(shown.get(key)?.keys ?? []) }];
   waiting.set(key, pane);
   announce();
 }
@@ -223,7 +240,8 @@ function storage(): Storage | null {
   try { return typeof sessionStorage === "undefined" ? null : sessionStorage; } catch { return null; }
 }
 function keptSend(key: string, send: WaitingSend, claimed: Iterable<string>) {
-  const words = said(send.text);
+  // the widest reading, whatever the agent: after a reload it keeps more turns barred from the send, never fewer
+  const words = widestSaid(send.text);
   const own = (turn: string) => keySaid(turn) === words;
   const after = send.after === null ? null : { ...send.after, keys: [...send.after.keys].filter(own) };
   return { key, text: send.text, at: send.at, herdr: send.herdr, after, claimed: [...claimed].filter(own) };
@@ -281,7 +299,7 @@ export function currentWaitingSends(key: string): readonly WaitingSend[] {
   return waiting.get(key)?.sends ?? empty;
 }
 
-export function settleWaitingSends(key: string, turns: readonly Turn[], now = Date.now(), loaded = turns.length > 0): void {
+export function settleWaitingSends(key: string, turns: readonly Turn[], now = Date.now(), loaded = turns.length > 0, source?: ConversationResponse["source"]) {
   const candidates = userTurns(turns);
   if (loaded) {
     const times = turns.map(turnTime).filter(Number.isFinite);
@@ -298,17 +316,21 @@ export function settleWaitingSends(key: string, turns: readonly Turn[], now = Da
   if (!pane || pane.sends.length === 0) return;
   if (loaded) queueMicrotask(() => markUnanswered(key));
   const settled = new Set<WaitingSend>();
+  let timed: Map<WaitingSend, Turn> | undefined;
   const order = [...pane.sends.filter((send) => send.unanswered !== true), ...pane.sends.filter((send) => send.unanswered === true)];
+  const words = source === "pi-transcript" ? piSaid : source === "agy-transcript" ? agySaid : said;
   for (const send of order) {
-    const match = candidates.find((candidate) => !pane.claimed.has(candidate.key) && turnMatches(send, candidate.turn, candidate.key, candidate.answeredAt, candidate.last));
+    const match = candidates.find((candidate) => !pane.claimed.has(candidate.key) && turnMatches(send, candidate.turn, candidate.key, candidate.answeredAt, candidate.last, words));
     if (!match) continue;
     pane.claimed.add(match.key);
     settled.add(send);
+    if (send.timing !== undefined && send.unanswered !== true) (timed ??= new Map()).set(send, match.turn);
   }
   if (settled.size === 0) return;
   pane.sends = pane.sends.filter((send) => !settled.has(send));
   stored();
   announce();
+  return timed;
 }
 
 export function forgetWaitingSends(key: string): void {

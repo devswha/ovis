@@ -4,11 +4,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { appContext } from "./app-context.ts";
 import { buildDemoApp, buildDevelopmentDemoApp } from "./demo-build.ts";
 import { DEMO_FILE_PREVIEW_SCRIPT } from "./demo-file-preview.ts";
 import { openSettingsFolds, openSettingsPage, themeSide } from "./settings-page.ts";
 import { SETTINGS, closeSettings, dialogOf, historyHolds, openPalette, openSettings } from "./settings-pages-harness.ts";
 import { DEFAULT_SETTINGS, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from "../src/lib/settings.ts";
+import { checkChromeTmpdir } from "./chrome-path.ts";
 
 // All files and HTTP traffic stay in these disposable, loopback-only apps; no herdr session is opened.
 const app = mkdtempSync(join(tmpdir(), "herdr-settings-demo-"));
@@ -41,7 +43,7 @@ interface HeldVoice { voiceAsked: () => number; releaseVoice: () => void; groupO
  * followed into view when the held answer comes.
  */
 async function heldGroupLanding(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 390, height: 480 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 390, height: 480 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en" });
   try {
     await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
     const page = await context.newPage();
@@ -87,7 +89,7 @@ async function heldGroupLanding(browser: import("playwright-core").Browser, url:
 }
 
 async function focusAndLandings(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 1440, height: 900 }, locale: "en" });
   try {
     await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
     const page = await context.newPage();
@@ -152,9 +154,11 @@ async function focusAndLandings(browser: import("playwright-core").Browser, url:
 
 async function dialogSearch(browser: import("playwright-core").Browser, url: string): Promise<void> {
   for (const width of [1440, 390] as const) {
-    const context = await browser.newContext(width === 390 ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: "en" } : { viewport: { width, height: 900 }, locale: "en" });
+    const context = await appContext(browser, width === 390 ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: "en" } : { viewport: { width, height: 900 }, locale: "en" });
     try {
       await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
+      // the phone is an iPhone, so lib/viewport.ts arms a field for its focus as Safari needs
+      if (width === 390) await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { configurable: true, get: () => "iPhone" }));
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -167,7 +171,7 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       const shown = () => results.evaluate((region) => [...region.querySelectorAll<HTMLElement>(".settings-search-page")].filter((section) => section.checkVisibility())
         .map((section) => [section.getAttribute("aria-label"), [...section.querySelectorAll<HTMLElement>("[data-setting]")].filter((row) => row.checkVisibility()).map((row) => row.querySelector(".settings-label")?.textContent ?? "")] as const));
 
-      for (const words of ["test notification", "push alerts arrive"]) {
+      for (const words of ["test notification", "push alerts arrive", "send test"]) {
         await search.fill(words);
         const alerts = await shown();
         assert.deepEqual(alerts.map(([name]) => name), ["Alerts"], `${width}px: "${words}" finds a setting on Alerts`);
@@ -187,20 +191,28 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       const typedSize = results.getByRole("group", { name: "Terminal font size", exact: true }).getByRole("textbox", { name: "Terminal font size", exact: true });
       assert.equal(await typedSize.inputValue(), "14");
       assert.equal(await results.getByRole("group", { name: "Terminal font size", exact: true }).locator('[aria-live="polite"]').textContent(), "14px", `${width}px: a stepped size is announced`);
-      // a finger's field is read at --fs-input or larger, so iOS does not zoom into it
-      if (width === 390) assert.ok(await typedSize.evaluate((input) => {
-        const probe = document.createElement("span");
-        probe.style.fontSize = "var(--fs-input)";
-        document.body.append(probe);
-        const least = Number.parseFloat(getComputedStyle(probe).fontSize);
-        probe.remove();
-        return Number.parseFloat(getComputedStyle(input).fontSize) >= least;
-      }), `${width}px: the typed size is read at --fs-input or larger`);
+      // a finger's typed size rests at the interface stepper's size and a tap arms it to --fs-input or larger, so iOS does
+      // not zoom into it
+      if (width === 390) {
+        const size = (node: typeof typedSize) => node.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+        const least = await page.evaluate(() => {
+          const probe = document.createElement("span");
+          probe.style.fontSize = "var(--fs-input)";
+          document.body.append(probe);
+          const px = Number.parseFloat(getComputedStyle(probe).fontSize);
+          probe.remove();
+          return px;
+        });
+        const uiSize = await size(results.getByRole("group", { name: "Interface font size", exact: true }).locator("output"));
+        assert.equal(await size(typedSize), uiSize, `${width}px: the typed size rests at the interface stepper's size`);
+        await typedSize.tap();
+        assert.ok(await size(typedSize) >= least, `${width}px: a tap arms the typed size to --fs-input or larger`);
+      }
       await typedSize.fill("30");
       await typedSize.press("Enter");
       assert.equal(await typedSize.inputValue(), "14", `${width}px: a size out of range is refused`);
       const rangeLine = results.locator(`[id="${await typedSize.getAttribute("aria-describedby")}"]`);
-      assert.equal(await rangeLine.textContent(), "Enter 10–22px", `${width}px: the field is described by its range`);
+      assert.equal(await rangeLine.textContent(), "Enter 9–22px", `${width}px: the field is described by its range`);
       assert.equal(await rangeLine.isVisible(), true, `${width}px: a refused size shows the range`);
       await typedSize.focus();
       await typedSize.selectText();
@@ -223,7 +235,8 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
       await page.waitForFunction(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").terminalFontSize === 14);
 
       await search.fill("quick replies");
-      assert.deepEqual(await shown(), [["Chat", ["Show above the message box"]]], `${width}px: the Quick replies group's setting is found by the group's name`);
+      // the Lean key bar carries a Quick replies key, so its layout row is found too
+      assert.deepEqual(await shown(), [["Chat", ["Show above the message box"]], ["Terminal", ["Key bar layout"]]], `${width}px: the Quick replies group's setting is found by the group's name`);
       await search.fill("openai api key");
       await results.locator('input[aria-label="OpenAI API key"]').waitFor();
 
@@ -295,9 +308,9 @@ async function dialogSearch(browser: import("playwright-core").Browser, url: str
 
 async function foldedGroups(browser: import("playwright-core").Browser, url: string): Promise<void> {
   for (const width of [1440, 390] as const) {
-    const context = await browser.newContext(width === 390 ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: "en" } : { viewport: { width, height: 900 }, locale: "en" });
+    const context = await appContext(browser, width === 390 ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: "en" } : { viewport: { width, height: 900 }, locale: "en" });
     try {
-      await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify({ ...SETTINGS, sidebarPeek: true }));
+      await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify({ ...SETTINGS, sidebarPeek: true, sidebarBackgroundWorkspaces: true }));
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -309,21 +322,30 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
       const panel = dialog.getByRole("tabpanel", { name: "Appearance", exact: true });
       const more = panel.locator("details.settings-fold[data-fold='more']");
       assert.equal(await more.evaluate((fold) => (fold as HTMLDetailsElement).open), false, `${width}px: More settings starts folded`);
-      assert.equal(await panel.getByRole("switch", { name: "Show the sidebar on hover", exact: true }).isVisible(), false, `${width}px: its rows are out of the first view`);
-      assert.equal(await more.locator(".settings-fold-changed").textContent(), "1 changed", `${width}px: the line counts what this device changed inside`);
+      assert.equal(await panel.getByRole("switch", { name: "Background workspaces apart", exact: true }).isVisible(), false, `${width}px: its rows are out of the first view`);
+      // the hover peek a phone has no pointer for is neither listed nor counted there
+      assert.equal(await more.locator(".settings-fold-changed").textContent(), width === 390 ? "1 changed" : "2 changed", `${width}px: the line counts what this device changed inside`);
       await more.locator("> summary").click();
-      await panel.getByRole("switch", { name: "Show the sidebar on hover", exact: true }).waitFor();
+      await panel.getByRole("switch", { name: "Background workspaces apart", exact: true }).waitFor();
+      assert.equal(await panel.getByRole("switch", { name: "Show the sidebar on hover", exact: true }).count(), width === 390 ? 0 : 1, `${width}px: the hover peek is offered only with a pointer`);
+      // Memory waits behind its Experimental switch, and a phone has no keyboard for Shortcuts
+      assert.equal(await dialog.getByRole("tab", { name: "Memory", exact: true }).count(), 0, `${width}px: no Memory page`);
+      assert.equal(await dialog.getByRole("tab", { name: "Shortcuts", exact: true }).count(), width === 390 ? 0 : 1, `${width}px: Shortcuts only beside a keyboard`);
 
       await closeSettings(page);
       await openSettings(page);
-      await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("sidebar on hover");
-      await dialog.getByRole("region", { name: "Search results", exact: true }).getByRole("switch", { name: "Show the sidebar on hover", exact: true }).waitFor();
+      await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("background workspaces");
+      await dialog.getByRole("region", { name: "Search results", exact: true }).getByRole("switch", { name: "Background workspaces apart", exact: true }).waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("sandbox");
-      await dialog.getByRole("region", { name: "Search results", exact: true }).getByLabel("Sandbox and approvals", { exact: true }).waitFor();
+      // Codex's sandbox and approvals is its row on Permissions, named by the agent
+      await dialog.getByRole("region", { name: "Search results", exact: true }).locator("#settings-codex-launch-mode").waitFor();
       await dialog.getByRole("searchbox", { name: "Search settings", exact: true }).fill("effort");
       const found = dialog.getByRole("region", { name: "Search results", exact: true });
-      await found.locator("[data-section='agent-codex']").waitFor();
-      assert.deepEqual(await found.locator("[data-section='agent-claude'] > h3, [data-section='agent-codex'] > h3").allTextContents(), ["Claude Code", "Codex"], `${width}px: a found agent's rows sit under its name`);
+      await found.locator("[data-section='agent-models'] #settings-codex-launch-model").waitFor();
+      // Models lists, after Claude Code and Codex, every catalog agent whose launch takes a model; "effort" finds those
+      // with an effort select (agentLaunchMode.ts CAPABILITIES), in the catalog's order
+      assert.deepEqual(await found.locator("[data-section='agent-models'] .settings-row .settings-label").allTextContents(),
+        ["Claude Code", "Codex", "GitHub Copilot", "Antigravity", "Command Code", "Hermes"], `${width}px: a found agent's model and effort sit on its own row, under its name`);
       await closeSettings(page);
 
       await page.goto(`${url}?settings=chat&section=chat-more`);
@@ -345,37 +367,42 @@ async function foldedGroups(browser: import("playwright-core").Browser, url: str
 
 async function runtimeInUse(browser: import("playwright-core").Browser, url: string): Promise<void> {
   for (const width of [390, 1280]) {
-    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
+    const context = await appContext(browser, { viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
     try {
       await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
       const page = await context.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(`${url}?settings=about`);
-      const panel = dialogOf(page).getByRole("tabpanel", { name: "About", exact: true });
-      const row = panel.locator(".settings-row").filter({ hasText: "In use" });
-      await row.getByText("herdr 0.9.0", { exact: true }).waitFor();
-      assert.equal(await row.getByRole("group", { name: "In use" }).count(), 0, `${width}px: one runtime installed, no switch`);
-      await page.goto(`${url}?demo_runtime=both&settings=about`);
-      const choice = row.getByRole("group", { name: "In use" });
-      await choice.getByRole("button", { name: "herdr-core 0.1.17", exact: true }).waitFor();
-      assert.equal(await choice.getByRole("button", { name: "herdr 0.9.0", exact: true }).getAttribute("aria-pressed"), "true", `${width}px: the runtime served is the one pressed`);
-      await choice.getByRole("button", { name: "herdr-core 0.1.17", exact: true }).click();
+      // this PC's runtimes are Runtime's: one row each, herdr-core (the default) first, the one served saying In use
+      await page.goto(`${url}?settings=runtime`);
+      const panel = dialogOf(page).getByRole("tabpanel", { name: "Runtime", exact: true });
+      const rowOf = (name: string) => panel.locator(".settings-row").filter({ has: page.locator(".settings-label").getByText(name, { exact: true }) });
+      const core = rowOf("herdr-core"), tui = rowOf("herdr TUI");
+      await tui.locator(".settings-fact").filter({ hasText: /^In use · 0\.9\.0$/ }).waitFor();
+      assert.equal((await core.locator(".settings-fact").innerText()).trim(), "Default", `${width}px: herdr-core is the default, not installed here`);
+      assert.equal(await panel.getByRole("button", { name: "Use this", exact: true }).count(), 0, `${width}px: one runtime installed, no switch`);
+      await page.goto(`${url}?demo_runtime=both&settings=runtime`);
+      const use = core.getByRole("button", { name: "Use this", exact: true });
+      await use.waitFor();
+      assert.equal((await core.locator(".settings-fact").innerText()).trim(), "Default · 0.1.17", `${width}px: herdr-core installed, its version beside Use this`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: the runtime served is the one in use`);
+      assert.equal(await tui.getByRole("button", { name: "Use this", exact: true }).count(), 0, `${width}px: the runtime in use offers no switch to itself`);
+      await use.click();
       const confirm = page.getByRole("alertdialog", { name: "Show the Herdr app's terminals?" });
       await confirm.waitFor();
       await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       await confirm.waitFor({ state: "detached" });
-      assert.equal(await choice.getByRole("button", { name: "herdr 0.9.0", exact: true }).getAttribute("aria-pressed"), "true", `${width}px: cancelled, nothing switched`);
+      assert.equal((await tui.locator(".settings-fact").innerText()).trim(), "In use · 0.9.0", `${width}px: cancelled, nothing switched`);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  console.log("PASS About names the runtime in use, and offers the switch only with two installed, asking first");
+  console.log("PASS Runtime lists herdr-core and herdr TUI, names the one in use, and offers Use this only with two installed, asking first");
 }
 
 async function installedNotes(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 1280, height: 800 }, locale: "en" });
   try {
     await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify(SETTINGS));
     await context.addInitScript((revision) => {
@@ -410,7 +437,7 @@ async function installedNotes(browser: import("playwright-core").Browser, url: s
 }
 
 async function alertChipsReset(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 1280, height: 800 }, locale: "en" });
   try {
     await context.addInitScript((settings) => {
       localStorage.setItem("ovis:settings", settings);
@@ -442,7 +469,7 @@ async function alertChipsReset(browser: import("playwright-core").Browser, url: 
 async function accountPcList(browser: import("playwright-core").Browser, url: string): Promise<void> {
   const service = "https://account.ovis.sh";
   for (const [width, theme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]] as const) {
-    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
+    const context = await appContext(browser, { viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
     const removed: string[] = [];
     try {
       await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify({ ...SETTINGS, theme }));
@@ -482,7 +509,7 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         };
       }), service);
       await openSettings(page);
-      await openSettingsPage(page, "Devices and PCs");
+      await openSettingsPage(page, "PCs & devices");
       const list = page.locator("[data-section='devices'] .my-pcs");
       const accountRows = list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ });
       await accountRows.nth(1).waitFor();
@@ -495,13 +522,10 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
       assert.equal(await page.locator("[data-section='account'] .relay-shell-pcs").count(), 0, "the Account group does not list the PCs a second time");
       // no row claims to open its PC: this page cannot tell whether the browser is paired with it at app.ovis.sh.
       assert.equal(await list.getByRole("link", { name: "Open in browser" }).count(), 0, `no account PC row has an Open of its own (${width}px, ${theme})`);
-      const open = list.locator(".account-pcs-open");
-      assert.deepEqual(await open.getByRole("link").evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute("href"), link.getAttribute("target")])),
-        [["Open app.ovis.sh", "https://app.ovis.sh/", "_blank"]], `one link under the account's PCs goes to the hosted app (${width}px, ${theme})`);
-      assert.equal(await open.locator(".settings-description").textContent(), "To open a PC of your account in a browser, sign in to this account at app.ovis.sh.");
-      // Remove only on the PC the account has not heard from for two days: one in use would be listed again
-      assert.deepEqual(await accountRows.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))), ["Remove office-mac from the list"], `only the PC not heard from is offered for removal (${width}px, ${theme})`);
-      const fit = await list.locator(".devices-row").filter({ hasText: /home-server|office-mac|app\.ovis\.sh/ }).evaluateAll((rows) => rows.map((row) => {
+      assert.equal(await list.getByRole("link").count(), 0, `no sentence or link to the hosted app under the account's PCs (${width}px, ${theme})`);
+      // the rows only list: an offline PC is removed in Manage account, behind a confirm (below)
+      assert.equal(await accountRows.getByRole("button").count(), 0, `no account PC row has a button of its own (${width}px, ${theme})`);
+      const fit = await list.locator(".devices-row").filter({ hasText: /home-server|office-mac/ }).evaluateAll((rows) => rows.map((row) => {
         const box = row.getBoundingClientRect();
         const inside = [...row.querySelectorAll(".devices-name, .devices-actions > *, .settings-description, .btn")].every((part) => {
           const one = part.getBoundingClientRect();
@@ -509,35 +533,43 @@ async function accountPcList(browser: import("playwright-core").Browser, url: st
         });
         return { inside, overflow: row.scrollWidth - row.clientWidth, inView: box.right <= document.documentElement.clientWidth + 0.5 };
       }));
-      assert.deepEqual(fit, Array.from({ length: 3 }, () => ({ inside: true, overflow: 0, inView: true })), `the account's PC rows and the line under them fit the list (${width}px, ${theme})`);
+      assert.deepEqual(fit, Array.from({ length: 2 }, () => ({ inside: true, overflow: 0, inView: true })), `the account's PC rows fit the list (${width}px, ${theme})`);
       const accountTop = (await page.locator("[data-section='account']").boundingBox())!.y;
       assert.ok(accountTop < (await page.locator("[data-section='devices']").boundingBox())!.y, `the Account group sits above the device list (${width}px, ${theme})`);
       if (process.env.UI_EVIDENCE_DIR) {
         await list.scrollIntoViewIfNeeded();
         await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `account-pcs-${width}-${theme}.png`), animations: "disabled" });
       }
-      await accountRows.getByRole("button", { name: "Remove office-mac from the list", exact: true }).click();
-      const confirm = page.getByRole("alertdialog", { name: "Remove office-mac from the list?" });
-      await confirm.getByText("It revokes nothing: devices paired with office-mac keep their access", { exact: false }).waitFor();
-      await confirm.getByText("If office-mac is used again, it comes back on the list when a device of your account opens it.", { exact: false }).waitFor();
+      // Manage account offers Remove only on the PC the account has not heard from: one in use would list itself again
+      await page.locator("[data-section='account'] [data-action='manage-account']").click();
+      const sheetPcs = page.locator("[data-testid='manage-account'] [data-testid='account-pcs']");
+      await sheetPcs.locator("li").filter({ hasText: "home-server" }).waitFor();
+      assert.deepEqual(await sheetPcs.locator("[data-action='remove-pc']").evaluateAll((buttons) => buttons.map((button) => button.closest("li")?.getAttribute("data-pc-id"))), ["b".repeat(32)], `Manage account offers Remove only on the PC not heard from (${width}px, ${theme})`);
+      const removeOffice = sheetPcs.locator("li").filter({ hasText: "office-mac" }).getByRole("button", { name: "Remove", exact: true });
+      await removeOffice.click();
+      const confirm = page.getByRole("alertdialog", { name: "Remove office-mac from your account?" });
+      await confirm.getByText("Once office-mac is online again it leaves your account too", { exact: false }).waitFor();
+      const asked = await confirm.innerText();
+      assert.ok(asked.includes("add it on office-mac"), `the removal's confirm says where the PC is added again (${width}px, ${theme})`);
+      assert.ok(!asked.includes("revokes nothing"), `the removal's confirm no longer says it revokes nothing on the PC (${width}px, ${theme})`);
       if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `account-pc-remove-${width}-${theme}.png`), animations: "disabled" });
       await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       await confirm.waitFor({ state: "detached" });
       assert.deepEqual(removed, [], `a cancelled removal removes nothing (${width}px, ${theme})`);
-      await accountRows.getByRole("button", { name: "Remove office-mac from the list", exact: true }).click();
-      await confirm.getByRole("button", { name: "Remove from list", exact: true }).click();
+      await removeOffice.click();
+      await confirm.getByRole("button", { name: "Remove", exact: true }).click();
       await confirm.waitFor({ state: "detached" });
+      await sheetPcs.locator("li").filter({ hasText: "office-mac" }).waitFor({ state: "detached" });
+      await sheetPcs.locator("li").filter({ hasText: "home-server" }).waitFor();
       await list.locator(".devices-row").filter({ hasText: "office-mac" }).waitFor({ state: "detached" });
-      await list.locator(".devices-row").filter({ hasText: "home-server" }).waitFor();
       assert.deepEqual(removed, ["b".repeat(32)], `the removal is the directory's, once (${width}px, ${theme})`);
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-section")), "devices", `the focus goes to the list's group once the removed row is gone (${width}px, ${theme})`);
-      assert.equal(await list.getByRole("button", { name: /from the list$/ }).count(), 0, `the PC in use has no Remove (${width}px, ${theme})`);
+      assert.equal(await sheetPcs.locator("[data-action='remove-pc']").count(), 0, `the PC in use has no Remove (${width}px, ${theme})`);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
     }
   }
-  console.log("PASS the account's PCs are styled rows of My devices at 390 and 1280px, light and dark: one link to the hosted app, Remove only on a PC not heard from, behind a confirm");
+  console.log("PASS the account's PCs are styled rows of My devices at 390 and 1280px, light and dark: no button on a row; Manage account removes only a PC not heard from, behind a confirm");
 }
 
 /**
@@ -552,7 +584,7 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
     for (const offered of [["github", "google"], ["github"]] as const) {
       for (const signedIn of [false, true]) {
         if (signedIn && offered.length === 1) continue;
-        const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
+        const context = await appContext(browser, { viewport: { width, height: width === 390 ? 844 : 800 }, isMobile: width === 390, hasTouch: width === 390, locale: "en" });
         try {
           await context.addInitScript((settings) => localStorage.setItem("ovis:settings", settings), JSON.stringify({ ...SETTINGS, theme: "light" }));
           await context.route((address) => address.href.startsWith(url) && (address.pathname.endsWith("/") || address.pathname.endsWith("/index.html")), async (route) => {
@@ -591,16 +623,22 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
             }), service);
           }
           await openSettings(page);
-          await openSettingsPage(page, "Devices and PCs");
-          const account = page.locator("[data-section='account']");
-          assert.equal(await account.evaluate((group) => group.closest("details") === null), true, "the Account group is not folded away");
-          await openSettingsFolds(page);
+          await openSettingsPage(page, "PCs & devices");
+          let account = page.locator("[data-section='account']");
           const shot = async (name: string) => {
             if (!process.env.UI_EVIDENCE_DIR) return;
             await account.scrollIntoViewIfNeeded();
             await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `${name}-${width}.png`), animations: "disabled" });
           };
           if (!signedIn) {
+            // signed out, the page draws no account card: Add a connection's relay tab is where this page signs in
+            const add = page.locator("[data-section='devices']").getByRole("button", { name: "Add a connection", exact: true });
+            await add.waitFor();
+            assert.equal(await account.count(), 0, `signed out, PCs & devices has no account card (${width}px)`);
+            await add.click();
+            const sheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
+            await sheet.locator('.connect-tabs [data-tab="relay"]').click();
+            account = sheet.getByTestId("connect-signin");
             const buttons = account.locator(".account-provider");
             if (offered.length === 2) {
               await buttons.nth(1).waitFor();
@@ -608,16 +646,41 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
               assert.equal(await account.locator("[data-provider='google'] svg path").count(), 4, "Google's G keeps its four colours");
               await shot("account-google-signin");
             } else {
-              await account.locator("[data-offer='service'] .account-provider").first().waitFor();
+              await account.locator(".account-provider").first().waitFor();
               assert.deepEqual(await buttons.allTextContents(), ["Continue with GitHub"], `no Google button while the service offers none (${width}px)`);
             }
           } else {
-            const methods = account.locator(".account-method");
+            assert.equal(await account.evaluate((group) => group.closest("details") === null), true, "the Account group is not folded away");
+            // the account is one line: who is signed in, Manage account and Sign out; the rest waits in Manage account's sheet
+            const head = account.locator(".account-head");
+            await head.getByText("Signed in with Google", { exact: true }).waitFor();
+            assert.deepEqual(await head.getByRole("button").allInnerTexts(), ["Manage account", "Sign out"], `the account's line holds Manage account and Sign out (${width}px)`);
+            assert.equal(await account.locator(".account-method").count(), 0, `the ways to sign in are not on the page (${width}px)`);
+            assert.equal(await account.getByText("Delete account", { exact: true }).count(), 0, `Delete account is not on the page (${width}px)`);
+            assert.ok(!(await account.innerText()).includes("acct_"), `the line names no account id (${width}px)`);
+            await shot("account-google-line");
+            await head.getByRole("button", { name: "Manage account", exact: true }).click();
+            const sheet = page.getByTestId("manage-account");
+            const methods = sheet.locator(".account-method");
             await methods.nth(1).waitFor();
-            assert.equal(await account.getByText("Signed in with Google").count(), 1, "the account row names Google");
             assert.deepEqual(await methods.evaluateAll((rows) => rows.map((row) => [row.getAttribute("data-provider"), row.querySelector("button") !== null])), [["github", true], ["google", false]],
               "every way to sign in can be removed but the one this page signed in with");
-            await shot("account-google-methods");
+            const deleteAt = sheet.locator(".account-delete");
+            assert.equal(await deleteAt.locator("summary").textContent(), "Delete account", `Delete account sits at the foot of Manage account (${width}px)`);
+            assert.ok(await deleteAt.evaluate((node) => [...node.closest("[data-testid='manage-account']")!.querySelectorAll(".account-methods")].every((part) => part.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)),
+              `Delete account comes after the ways to sign in (${width}px)`);
+            if (process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `account-google-methods-${width}.png`), animations: "disabled" });
+            await page.keyboard.press("Escape");
+            await sheet.waitFor({ state: "detached" });
+            if (width === 1280) {
+              // a search finds settings rows only: the account's own rows answer it
+              const search = dialogOf(page).getByRole("searchbox", { name: "Search settings", exact: true });
+              const found = (label: string) => page.getByRole("region", { name: "Search results", exact: true }).locator("[data-section='account'] .settings-row .settings-label", { hasText: label });
+              await search.fill("Delete account");
+              await found("Delete account").waitFor();
+              await search.fill("Sign out");
+              await found("Signed in with Google").waitFor();
+            }
           }
           assert.deepEqual(errors, []);
         } finally {
@@ -630,7 +693,7 @@ async function accountGoogle(browser: import("playwright-core").Browser, url: st
 }
 
 async function rowResets(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 1440, height: 900 }, locale: "en" });
   try {
     await context.addInitScript((settings) => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", settings); }, JSON.stringify(SETTINGS));
     const page = await context.newPage();
@@ -640,7 +703,7 @@ async function rowResets(browser: import("playwright-core").Browser, url: string
     const reset = (row: string) => page.getByRole("button", { name: `Restore defaults: ${row}`, exact: true });
     await page.goto(`${url}?settings=appearance`);
     await page.locator(".conn-live").waitFor({ state: "attached" });
-    await page.locator(".theme-cards").waitFor();
+    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
     const mode = page.getByRole("group", { name: "Theme", exact: true });
     await mode.getByRole("button", { name: "Light", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Light theme", exact: true }).waitFor();
@@ -667,7 +730,7 @@ async function rowResets(browser: import("playwright-core").Browser, url: string
     await custom.waitFor({ state: "detached" });
     assert.equal(await uiFont.inputValue(), "default", "the select shows Default once the font is put back");
     await page.goto(`${url}?settings=appearance`);
-    await page.locator(".theme-cards").waitFor();
+    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
     assert.equal(await page.getByLabel("Interface font", { exact: true }).inputValue(), "default", "the font put back stays put back after a reload");
 
     const dark = themeSide(page, "dark");
@@ -706,10 +769,12 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
   const appearance = async (page: Page, query = ""): Promise<void> => {
     await page.goto(`${url}?settings=appearance${query}`);
     await page.locator(".conn-live").waitFor({ state: "attached" });
-    await page.locator(".theme-cards").waitFor();
+    await page.locator(".theme-cards:has([data-theme-card])").waitFor();
   };
 
-  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en" });
+  // Settings is a page of its own beside a phone's width, its rows the content width at 1440: at 900 the page's column
+  // is as narrow as the dialog's was, where a row's sentence can lie on another row's control
+  const desktop = await appContext(browser, { viewport: { width: 900, height: 900 }, locale: "en" });
   try {
     await desktop.addInitScript((settings) => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", settings); }, JSON.stringify(SETTINGS));
     const page = await desktop.newPage();
@@ -981,7 +1046,7 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
     await desktop.close();
   }
 
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en" });
+  const phone = await appContext(browser, { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: "en" });
   try {
     await phone.addInitScript((settings) => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", settings); }, JSON.stringify(SETTINGS));
     const page = await phone.newPage();
@@ -1037,7 +1102,7 @@ async function rowSentences(browser: import("playwright-core").Browser, url: str
 }
 
 async function mergedRows(browser: import("playwright-core").Browser, url: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en" });
+  const context = await appContext(browser, { viewport: { width: 1440, height: 900 }, locale: "en" });
   try {
     await context.addInitScript((settings) => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", settings); }, JSON.stringify({ ...SETTINGS, voiceInput: "on", voiceEngine: "auto" }));
     const page = await context.newPage();
@@ -1099,6 +1164,7 @@ try {
   const url = `http://127.0.0.1:${server.port}/herdr-web-ui/demo/app/`;
   const devUrl = `http://127.0.0.1:${server.port}/herdr-web-ui/demo/dev/`;
   try {
+    checkChromeTmpdir();
     const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
     try {
       await dialogSearch(browser, url);

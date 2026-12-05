@@ -11,10 +11,8 @@
  * own, which carries the stream (raw terminal bytes, or one JSON-RPC notification per line).
  */
 
-import { homedir } from "node:os";
-import { liveSessionsRefused, sameSocket } from "../herdr/client.ts";
-import { coreSocket } from "./discovery.ts";
 import type { HcMethod, HcMethods } from "./hc-api.generated.ts";
+import { logoutWarning } from "../../shared/logout-warning.ts";
 
 export type HcStreamMethod = "terminal.attach" | "events.subscribe";
 
@@ -52,13 +50,26 @@ export class HcError extends Error {
   }
 }
 
+/** An error answer from the core, rather than a local failure to receive the answer. */
+export class HcReplyError extends HcError {}
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+const EMPTY_BYTES = new Uint8Array(0);
+
 export function encodeFrame(channel: number, kind: number, payload: Uint8Array | string): Uint8Array {
-  const body = typeof payload === "string" ? new TextEncoder().encode(payload) : payload;
-  const frame = new Uint8Array(HEADER_BYTES + body.length);
-  const view = new DataView(frame.buffer);
-  view.setUint32(0, channel, true);
+  const body = typeof payload === "string" ? ENCODER.encode(payload) : payload;
+  const len = body.length;
+  const frame = new Uint8Array(HEADER_BYTES + len);
+  frame[0] = channel & 0xff;
+  frame[1] = (channel >>> 8) & 0xff;
+  frame[2] = (channel >>> 16) & 0xff;
+  frame[3] = (channel >>> 24) & 0xff;
   frame[4] = kind;
-  view.setUint32(5, body.length, true);
+  frame[5] = len & 0xff;
+  frame[6] = (len >>> 8) & 0xff;
+  frame[7] = (len >>> 16) & 0xff;
+  frame[8] = (len >>> 24) & 0xff;
   frame.set(body, HEADER_BYTES);
   return frame;
 }
@@ -70,33 +81,112 @@ export interface Frame { channel: number; kind: number; payload: Uint8Array }
  * hc's ceiling cannot be a frame of this protocol: `onInvalid` hears it once and the reader stops.
  */
 export function makeFrameReader(onFrame: (frame: Frame) => void, onInvalid: (reason: string) => void): (chunk: Uint8Array) => void {
-  let pending = new Uint8Array(0);
+  let pending: Uint8Array = EMPTY_BYTES;
+  let pendingOffset = 0;
+  let pendingEnd = 0;
   let failed = false;
-  return (chunk) => {
-    if (failed) return;
+  let feeding = false;
+  const queued: Uint8Array[] = [];
+  const processChunk = (chunk: Uint8Array): void => {
+    if (failed || chunk.length === 0) return;
     let buffer: Uint8Array;
-    if (pending.length === 0) buffer = chunk;
-    else {
-      buffer = new Uint8Array(pending.length + chunk.length);
-      buffer.set(pending);
-      buffer.set(chunk, pending.length);
+    let offset: number;
+    let end: number;
+    const held = pendingEnd - pendingOffset;
+    if (held === 0) {
+      buffer = chunk;
+      offset = 0;
+      end = chunk.length;
+    } else {
+      const needed = held + chunk.length;
+      if (pending.length - pendingEnd >= chunk.length) {
+        pending.set(chunk, pendingEnd);
+        pendingEnd += chunk.length;
+      } else if (pending.length >= needed) {
+        pending.copyWithin(0, pendingOffset, pendingEnd);
+        pending.set(chunk, held);
+        pendingOffset = 0;
+        pendingEnd = needed;
+      } else {
+        let cap = Math.max(4096, pending.length * 2);
+        while (cap < needed) cap *= 2;
+        const grown = new Uint8Array(cap);
+        grown.set(pending.subarray(pendingOffset, pendingEnd), 0);
+        grown.set(chunk, held);
+        pending = grown;
+        pendingOffset = 0;
+        pendingEnd = needed;
+      }
+      buffer = pending;
+      offset = pendingOffset;
+      end = pendingEnd;
     }
-    let offset = 0;
-    while (buffer.length - offset >= HEADER_BYTES) {
-      const view = new DataView(buffer.buffer, buffer.byteOffset + offset, HEADER_BYTES);
-      const length = view.getUint32(5, true);
+    const frames: Frame[] = [];
+    while (end - offset >= HEADER_BYTES) {
+      const length = (buffer[offset + 5]! | (buffer[offset + 6]! << 8) | (buffer[offset + 7]! << 16) | (buffer[offset + 8]! << 24)) >>> 0;
       if (length > MAX_PAYLOAD_BYTES) {
         failed = true;
+        pending = EMPTY_BYTES;
+        pendingOffset = 0;
+        pendingEnd = 0;
+        for (const frame of frames) onFrame(frame);
         onInvalid(`a ${length}-byte frame is over hc's ${MAX_PAYLOAD_BYTES}-byte limit`);
         return;
       }
-      if (buffer.length - offset < HEADER_BYTES + length) break;
-      const payload = buffer.slice(offset + HEADER_BYTES, offset + HEADER_BYTES + length);
-      onFrame({ channel: view.getUint32(0, true), kind: buffer[offset + 4]!, payload });
+      if (end - offset < HEADER_BYTES + length) break;
+      const channel = (buffer[offset]! | (buffer[offset + 1]! << 8) | (buffer[offset + 2]! << 16) | (buffer[offset + 3]! << 24)) >>> 0;
+      // Always copy into a standalone Uint8Array (Node Buffer.slice returns a shared view).
+      const payload = new Uint8Array(buffer.subarray(offset + HEADER_BYTES, offset + HEADER_BYTES + length));
+      frames.push({ channel, kind: buffer[offset + 4]!, payload });
       offset += HEADER_BYTES + length;
     }
-    // the stdout pipe may reuse its buffer: keep a copy of the partial tail
-    pending = buffer.slice(offset);
+    // Commit consumed parser state before invoking callbacks so reentrant reads see exact tail bytes.
+    const remaining = end - offset;
+    if (remaining === 0) {
+      pendingOffset = 0;
+      pendingEnd = 0;
+      if (pending.length > 65536) pending = EMPTY_BYTES;
+    } else if (buffer === pending) {
+      if (pending.length > 65536 && remaining <= 4096) {
+        const shrunk = new Uint8Array(4096);
+        shrunk.set(buffer.subarray(offset, end), 0);
+        pending = shrunk;
+        pendingOffset = 0;
+        pendingEnd = remaining;
+      } else {
+        pendingOffset = offset;
+        pendingEnd = end;
+      }
+    } else {
+      // the stdout pipe may reuse its buffer: keep a copy of the partial tail
+      if (pending.length < remaining || (pending.length > 65536 && remaining <= 4096)) {
+        let cap = 4096;
+        while (cap < remaining) cap *= 2;
+        pending = new Uint8Array(cap);
+      }
+      pending.set(buffer.subarray(offset, end), 0);
+      pendingOffset = 0;
+      pendingEnd = remaining;
+    }
+    for (const frame of frames) {
+      if (failed) return;
+      onFrame(frame);
+    }
+  };
+  return (chunk) => {
+    if (failed || chunk.length === 0) return;
+    if (feeding) {
+      queued.push(new Uint8Array(chunk));
+      return;
+    }
+    feeding = true;
+    try {
+      processChunk(chunk);
+      while (!failed && queued.length > 0) processChunk(queued.shift()!);
+    } finally {
+      feeding = false;
+      if (failed) queued.length = 0;
+    }
   };
 }
 
@@ -125,8 +215,9 @@ export interface Channel {
   /** what the viewer's own terminal looks like (hc's `Display`: `fg`, `bg`, `cursor` as `#rrggbb`, `cell` in pixels) */
   facts: (display: Record<string, unknown>) => void;
   /**
-   * Detaches; settles once hc answered with its own CLOSE (what was written before has gone in), the
-   * line ended, or `DEFAULT_TIMEOUT_MS` passed with no answer, which says nothing of hc's side.
+   * Detaches; settles once hc answered with its own CLOSE (what was written before has gone in) or the
+   * line ended. A CLOSE hc leaves unanswered past the connection's timeout ends the line (`timeout`):
+   * hc lets go of every viewer on a connection that went, so no next attach overlaps this one.
    */
   close: () => Promise<void>;
 }
@@ -134,7 +225,8 @@ export interface Channel {
 interface PendingCall {
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  /** armed once the transport is ready (HcTransport.ready) */
+  timer: ReturnType<typeof setTimeout> | undefined;
   channel?: ChannelHandlers;
 }
 
@@ -149,50 +241,11 @@ export interface HcTransport {
   write: (bytes: Uint8Array) => void;
   exited: Promise<unknown>;
   kill: () => void;
-}
-
-/** Whether hc in `env` would reach the user's default core: the one this process's environment, or its owner's home, names when no HC_SOCKET or HC_SESSION does. */
-function userCore(env: Record<string, string | undefined>): boolean {
-  const unnamed = { ...process.env, HC_SOCKET: undefined, HC_SESSION: undefined };
-  const defaults = [coreSocket({ env: unnamed }).path, coreSocket({ env: unnamed, home: homedir() }).path].map(sameSocket);
-  return defaults.includes(sameSocket(coreSocket({ env }).path));
-}
-
-/**
- * This server's own variables (its port and address, OVIS_* settings and tokens, the plugin launch's):
- * a core that `hc connect` starts keeps its environment for every pane, where a dev server would take
- * Ovis's PORT. So is the herdr pane Ovis was started from (HERDR_ENV, its pane, tab, workspace and
- * socket): an agent in a core's pane would take that pane's reports (#3260). The rest is the user's
- * (LANG, SHELL, SSH_AUTH_SOCK, Windows' own) and stays.
- */
-export const SERVER_ENV = /^(?:PORT|HOST|OVIS_.*|HERDR_WEB_.*|HERDR_PLUGIN_.*|HERDR_(?:ENV|PANE_ID|TAB_ID|WORKSPACE_ID|SOCKET_PATH|AGENT|BIN_PATH))$/i;
-
-/** `hc connect` as a child process (in `env`, else this process's, either without SERVER_ENV); a program that cannot be started is an HcError (`closed`). */
-export function spawnHcConnect(bin: string, env?: Record<string, string | undefined>): HcTransport {
-  if (bin === "/dev/null/herdr-core-moved") throw new HcError("closed", "herdr-core moved (an update?), and Ovis is looking for it again: try again in a moment");
-  // a process that asked for an isolated herdr never reaches the user's default core, however it is named
-  if (liveSessionsRefused(process.env) && userCore(env ?? process.env)) {
-    throw new HcError("live_core_refused", "HERDR_TEST_SESSION is set, but hc would reach the user's own herdr-core: give it HC_SOCKET or an HC_SESSION of its own, or set OVIS_ALLOW_LIVE_HERDR=1");
-  }
-  let child: Bun.Subprocess<"pipe", "pipe", "ignore">;
-  try {
-    const hcEnv = Object.fromEntries(Object.entries(env ?? process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !SERVER_ENV.test(entry[0])));
-    child = Bun.spawn([bin, "connect"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: hcEnv });
-  } catch (error) {
-    throw new HcError("closed", `hc could not be started (${bin}): ${error instanceof Error ? error.message : String(error)}`);
-  }
-  return {
-    readable: child.stdout,
-    write: (bytes) => {
-      try {
-        child.stdin.write(bytes);
-        Promise.resolve(child.stdin.flush()).catch(() => {});
-      } catch {
-      }
-    },
-    exited: child.exited,
-    kill: () => child.kill(),
-  };
+  /**
+   * Settles once the line can take its hello: one that first starts its core (hc-connect.ts on Windows) bounds that
+   * start itself, and the hello's and each call's time run from then. None: at once.
+   */
+  ready?: Promise<unknown>;
 }
 
 interface Line {
@@ -208,26 +261,47 @@ interface Line {
 }
 
 /** What the core answered hello with: what it can do is read from `methods` and `features`, never from `version`. */
-export interface HelloInfo { version: string; core: { id: string; name: string }; methods: string[]; features: string[] }
+export interface HelloInfo { version: string; core: { id: string; name: string }; methods: string[]; features: string[]; logoutWarning?: import("../../shared/protocol.ts").LogoutWarning }
+
+/** What an HcConnection may be told beyond its transport; without them it keeps its defaults. */
+export interface HcConnectionOptions {
+  /** how long hello, each call and each CLOSE wait for hc (default 10 s); a call's own `timeoutMs` still wins */
+  timeoutMs?: number;
+  /**
+   * told once per line, first, when the line ends: the kind it ended for (`closed`, `timeout`,
+   * `bad_frame`, `bad_hello`), before its waiting calls are failed and its channels hear `connection_lost`
+   */
+  onEnd?: (kind: string, message: string) => void;
+}
 
 export class HcConnection {
   private line: Line | null = null;
   private nextId = 1;
   private readonly spawn: () => HcTransport;
+  private readonly timeoutMs: number;
+  private readonly helloTimeoutMs: number;
+  private readonly onEnd: ((kind: string, message: string) => void) | undefined;
 
-  constructor(spawn: () => HcTransport) {
+  constructor(spawn: () => HcTransport, options: HcConnectionOptions = {}) {
     this.spawn = spawn;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.helloTimeoutMs = options.timeoutMs ?? HELLO_TIMEOUT_MS;
+    this.onEnd = options.onEnd;
   }
 
   async hello(): Promise<HelloInfo> {
     return this.current().hello;
   }
 
-  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = DEFAULT_TIMEOUT_MS): Promise<HcMethods[M]["result"]> {
-    return this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs);
+  /**
+   * `cancel`, once aborted, asks hc to drop the call (`$/cancelRequest`), whose answer is still awaited: hc's own
+   * `cancelled`, or the result of what it had begun (a send it was already typing). Aborted before it was sent, it is never sent.
+   */
+  call<M extends HcMethod>(method: M, params: HcMethods[M]["params"], timeoutMs = this.timeoutMs, cancel?: AbortSignal): Promise<HcMethods[M]["result"]> {
+    return this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, undefined, undefined, cancel);
   }
 
-  async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<{ result: HcMethods[M]["result"]; channel: Channel }> {
+  async open<M extends HcStreamMethod>(method: M, params: HcMethods[M]["params"], handlers: ChannelHandlers, timeoutMs = this.timeoutMs): Promise<{ result: HcMethods[M]["result"]; channel: Channel }> {
     const line = this.current();
     const result = await this.request<HcMethods[M]["result"]>(method, { ...params }, timeoutMs, handlers, line);
     // framed mode always answers with a channel (only plain mode's subscribe has none)
@@ -273,13 +347,7 @@ export class HcConnection {
             return promise;
           }
           const { promise, resolve } = Promise.withResolvers<void>();
-          // a CLOSE hc never answers still lets the caller go: the channel is forgotten, as if answered
-          const timer = setTimeout(() => {
-            if (line.channels.get(id) !== open) return;
-            line.channels.delete(id);
-            line.abandoned.add(id);
-            open.closing?.();
-          }, DEFAULT_TIMEOUT_MS);
+          const timer = setTimeout(() => this.end(line, "timeout", "hc did not answer a CLOSE"), this.timeoutMs);
           open.closing = () => { clearTimeout(timer); resolve(); };
           line.transport.write(encodeFrame(id, FRAME_CLOSE, new Uint8Array(0)));
           return promise;
@@ -294,13 +362,14 @@ export class HcConnection {
     if (line) this.end(line, "closed", "the hc connection was closed");
   }
 
-  private async request<T>(method: string, params: Record<string, unknown>, timeoutMs: number, channel?: ChannelHandlers, given?: Line): Promise<T> {
+  private async request<T>(method: string, params: Record<string, unknown>, timeoutMs: number, channel?: ChannelHandlers, given?: Line, cancel?: AbortSignal): Promise<T> {
     const line = given ?? this.current();
     const id = this.nextId++;
     let sentAt = Number.POSITIVE_INFINITY;
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     let waitingHello = true;
-    const timer = setTimeout(() => {
+    const pending: PendingCall = { resolve: resolve as (result: unknown) => void, reject, timer: undefined, ...(channel ? { channel } : {}) };
+    const expire = () => {
       if (waitingHello) {
         this.end(line, "timeout", `hc hello timed out after ${timeoutMs}ms`);
         return;
@@ -309,16 +378,35 @@ export class HcConnection {
       reject(new HcError("timeout", `hc ${method} timed out after ${timeoutMs}ms`));
       // a slow answer (a send waiting for quiet) is no fault of the line; a line that said nothing since is wedged
       if (line.heardAt < sentAt) this.end(line, "timeout", "hc stopped answering");
-    }, timeoutMs);
-    line.pending.set(id, { resolve: resolve as (result: unknown) => void, reject, timer, ...(channel ? { channel } : {}) });
+    };
+    line.pending.set(id, pending);
+    const arm = () => { if (line.pending.get(id) === pending) pending.timer = setTimeout(expire, timeoutMs); };
+    if (line.transport.ready) void line.transport.ready.then(arm, () => {});
+    else arm();
+    const cancelAtHc = () => {
+      if (!line.dead && line.pending.has(id) && sentAt !== Number.POSITIVE_INFINITY) {
+        line.transport.write(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id } })));
+      }
+    };
+    if (cancel) {
+      cancel.addEventListener("abort", cancelAtHc, { once: true });
+      const done = () => cancel.removeEventListener("abort", cancelAtHc);
+      void promise.then(done, done);
+    }
     void line.hello.then(() => {
       waitingHello = false;
       if (line.dead || !line.pending.has(id)) return;
+      if (cancel?.aborted) {
+        line.pending.delete(id);
+        clearTimeout(pending.timer);
+        reject(new HcError("cancelled", `hc ${method} was cancelled before it was sent`));
+        return;
+      }
       sentAt = performance.now();
       line.transport.write(encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id, method, params })));
     }).catch((error: unknown) => {
       line.pending.delete(id);
-      clearTimeout(timer);
+      clearTimeout(pending.timer);
       reject(error);
     });
     return promise;
@@ -336,8 +424,15 @@ export class HcConnection {
       helloFailed(new HcError(kind, message));
       this.end(line, kind, message);
     };
-    const helloTimer = setTimeout(() => fail("timeout", `hc connect did not answer hello within ${HELLO_TIMEOUT_MS}ms`), HELLO_TIMEOUT_MS);
-    void hello.then(() => clearTimeout(helloTimer), () => clearTimeout(helloTimer));
+    let helloTimer: ReturnType<typeof setTimeout> | undefined;
+    let helloSettled = false;
+    const armHello = () => {
+      if (!line.dead && !helloSettled) helloTimer = setTimeout(() => fail("timeout", `hc connect did not answer hello within ${this.helloTimeoutMs}ms`), this.helloTimeoutMs);
+    };
+    if (transport.ready) void transport.ready.then(armHello, () => {});
+    else armHello();
+    const settled = () => { helloSettled = true; clearTimeout(helloTimer); };
+    void hello.then(settled, settled);
     const readFrame = makeFrameReader((frame) => this.onFrame(line, frame), (reason) => this.end(line, "bad_frame", `hc sent an invalid frame (${reason})`));
     void (async () => {
       const reader = transport.readable.getReader();
@@ -361,12 +456,14 @@ export class HcConnection {
           helloDone(info);
           if (end + 1 < value.length) readFrame(value.subarray(end + 1));
         }
-      } catch {
+      } catch (error) {
+        // a transport that could not start says why (hc-connect.ts on Windows starts the core first)
+        if (error instanceof HcError) { fail(error.kind, error.message); return; }
       }
       fail("closed", "hc connect ended");
     })();
     void transport.exited.then(() => fail("closed", "hc connect ended"), () => {});
-    transport.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: HC_GENERATION, framed: true } })}\n`));
+    transport.write(ENCODER.encode(`${JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: HC_GENERATION, framed: true } })}\n`));
     return line;
   }
 
@@ -402,7 +499,7 @@ export class HcConnection {
   private onMessage(line: Line, payload: Uint8Array): void {
     let message: unknown;
     try {
-      message = JSON.parse(new TextDecoder().decode(payload));
+      message = JSON.parse(DECODER.decode(payload));
     } catch {
       this.end(line, "bad_frame", "hc sent a message that is not JSON");
       return;
@@ -425,7 +522,7 @@ export class HcConnection {
       const error = message.error;
       const data = "data" in error && typeof error.data === "object" && error.data !== null ? error.data : null;
       const kind = data && "kind" in data && typeof data.kind === "string" ? data.kind : "error";
-      call.reject(new HcError(kind, "message" in error && typeof error.message === "string" ? error.message : "hc refused the call"));
+      call.reject(new HcReplyError(kind, "message" in error && typeof error.message === "string" ? error.message : "hc refused the call"));
       return;
     }
     const result = "result" in message ? message.result : null;
@@ -442,21 +539,26 @@ export class HcConnection {
   private end(line: Line, kind: string, message: string): void {
     if (line.dead) return;
     line.dead = true;
-    if (this.line === line) this.line = null;
-    for (const call of line.pending.values()) {
-      clearTimeout(call.timer);
-      call.reject(new HcError(kind, message));
+    // told first; what it throws still reaches the caller, but only once the line is cleaned up (a dead line is never ended again)
+    try {
+      this.onEnd?.(kind, message);
+    } finally {
+      if (this.line === line) this.line = null;
+      for (const call of line.pending.values()) {
+        clearTimeout(call.timer);
+        call.reject(new HcError(kind, message));
+      }
+      line.pending.clear();
+      line.early.clear();
+      line.abandoned.clear();
+      const channels = [...line.channels.values()];
+      line.channels.clear();
+      for (const open of channels) {
+        open.closing?.();
+        open.handlers.onClose({ reason: "connection_lost" });
+      }
+      try { line.transport.kill(); } catch { }
     }
-    line.pending.clear();
-    line.early.clear();
-    line.abandoned.clear();
-    const channels = [...line.channels.values()];
-    line.channels.clear();
-    for (const open of channels) {
-      open.closing?.();
-      open.handlers.onClose({ reason: "connection_lost" });
-    }
-    try { line.transport.kill(); } catch { }
   }
 }
 
@@ -477,7 +579,7 @@ function parseReason(payload: Uint8Array): Record<string, unknown> | null {
 }
 
 export function parseHello(text: string): HelloInfo | string {
-  let message: { result?: { generation?: unknown; framed?: unknown; version?: unknown; core?: { id?: unknown; name?: unknown }; methods?: unknown; features?: unknown }; error?: { message?: unknown } };
+  let message: { result?: { generation?: unknown; framed?: unknown; version?: unknown; core?: { id?: unknown; name?: unknown }; methods?: unknown; features?: unknown; keeps_running_after_logout?: unknown; logout_linger_user?: unknown }; error?: { message?: unknown } };
   try {
     message = JSON.parse(text);
   } catch {
@@ -489,5 +591,6 @@ export function parseHello(text: string): HelloInfo | string {
   if (result.framed !== true) return "hc did not switch the connection to framed mode";
   if (typeof result.version !== "string" || typeof result.core?.id !== "string" || typeof result.core.name !== "string") return "hc's hello is missing its version or core";
   const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : []);
-  return { version: result.version, core: { id: result.core.id, name: result.core.name }, methods: strings(result.methods), features: strings(result.features) };
+  const warning = logoutWarning(result);
+  return { version: result.version, core: { id: result.core.id, name: result.core.name }, methods: strings(result.methods), features: strings(result.features), ...(warning ? { logoutWarning: warning } : {}) };
 }

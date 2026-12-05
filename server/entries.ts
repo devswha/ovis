@@ -10,11 +10,15 @@ export const ENTRIES = {
   serve: "server/index.ts",
   managed: "server/managed.ts",
   supervisor: "server/supervisor.ts",
+  "launch-plan": "server/launch-plan.ts",
   remote: "server/remote-entry.ts",
   machine: "server/herdr-core/machine-entry.ts",
   plugin: "scripts/plugin.ts",
   askpass: "server/ssh-askpass.ts",
   "windows-launch": "server/windows-launch.ts",
+  "browser-cdp": "server/browser-cdp.ts",
+  "agent-mcp": "server/agent-tools/mcp.ts",
+  "approval-hook": "server/approvals/relay.ts",
 } as const;
 
 export type EntryName = keyof typeof ENTRIES;
@@ -40,4 +44,10 @@ export const BUN_ENV: Record<string, string> = COMPILED ? { BUN_BE_BUN: "1" } : 
 
 export function entryCommand(name: EntryName, root = ROOT, compiled = COMPILED): [string, string] {
   return [process.execPath, compiled ? name : join(root, ENTRIES[name])];
+}
+
+/** A relay started in a project must not load that project's .env or preloads. */
+export function projectSafeCommand(name: EntryName, root = ROOT, compiled = COMPILED): string[] {
+  const [bun, entry] = entryCommand(name, root, compiled);
+  return compiled ? [bun, entry] : [bun, `--config=${join(root, "bunfig.toml")}`, "--no-env-file", entry];
 }

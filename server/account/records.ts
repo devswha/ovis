@@ -3,19 +3,22 @@
  * "Records"). The device list stays the only authority: a record changes it only when its signer is
  * a drive member of this PC's account, and never lets a removed key back in.
  */
-import { accountDeviceId, AccountRecordError, ACCOUNT_RECORDS_MAX, parseAccountRecord, verifyAccountRecord, type AccountRecord, type LinkRecord } from "../../shared/account-records.ts";
-import type { DeviceStore, LinkArrival } from "../devices.ts";
+import { AccountRecordError, ACCOUNT_RECORDS_MAX, parseAccountRecord, verifyAccountRecord, type AccountRecord, type LinkRecord } from "../../shared/account-records.ts";
+import { ReplacementNeedsAppError, type DeviceStore, type LinkArrival } from "../devices.ts";
 import type { PairedDevice } from "../../shared/protocol.ts";
 import type { Vouch } from "./mailbox.ts";
 
-export type RecordRefusal = "record_invalid" | "signature_invalid" | "account_mismatch" | "signer_not_member" | "tombstoned" | "link_not_owner" | "account_unavailable" | "enrolling" | "removal_pending";
+
+export type RecordRefusal = "record_invalid" | "signature_invalid" | "account_mismatch" | "signer_not_member" | "tombstoned" | "link_not_owner" | "account_unavailable" | "enrolling" | "removal_pending" | "closed" | "older_device";
 
 /** What holds an `add` back on this PC (mailbox.ts `gates`, docs/account.md "Enrolling a PC"). */
 export interface AddGates {
+  /** A flag-on mailbox keeps signed adds pending until its whole snapshot commits. */
+  readonly deferAdd?: (record: AccountRecord) => boolean;
   /** the PC waits for the member that linked it first to hand it the account's devices */
   enrolling(): boolean;
-  /** a waiting remove or a held key names `key`, or what waits cannot be trusted to be complete */
-  held(key: string): boolean;
+  /** T36: a self-leave is not held by a queued remove for its own key. */
+  held(key: string, includeWaiting?: boolean): boolean;
   /** a remove waiting here names `key` (an add it signed waits until that settles) */
   removing?(key: string): boolean;
 }
@@ -32,125 +35,42 @@ async function read(value: unknown): Promise<AccountRecord | { refused: RecordRe
 }
 
 /** One `add` or `remove`, after its signature held. A `link` never applies here: only its own row's session sends it. */
-function apply(store: DeviceStore, record: AccountRecord, serverId: string | null, now: number, gates?: AddGates): RecordOutcome {
+function applyRemove(store: DeviceStore, record: AccountRecord, now: number): RecordOutcome {
   const refused = (code: RecordRefusal): RecordOutcome => ({ id: record.id, outcome: "refused", code });
   if (record.kind === "link") return refused("link_not_owner");
+  if (record.kind !== "remove") return refused("record_invalid");
   if (store.accountError !== null) return refused("account_unavailable");
-  const account = store.account();
-  if (account !== null && account !== record.account) return refused("account_mismatch");
-  // a member of any role may sign the remove of its own key: that is how a device leaves (docs/account.md)
-  const leaving = record.kind === "remove" && record.signer === record.key;
-  const signer = store.accountSigner(record.signer, record.account, leaving);
+  const leaving = record.signer === record.key;
+  const previous = leaving ? store.beforeMoveSigner(record.key, record.account) : null;
+  if (store.account() !== record.account && previous === null) return refused("account_mismatch");
+  const signer = previous ?? store.accountSigner(record.signer, record.account, leaving);
   if (!signer) return refused("signer_not_member");
-  if (record.kind === "remove") return { id: record.id, outcome: store.removeAccountKey(record.key, record.account, { id: record.id, issuedAt: record.issued_at, by: { device_id: signer.id, label: signer.label }, signed: record }, now) ? "applied" : "unchanged" };
-  // the signature covers the signer only: a key off the curve would leave a devices.json no store can read
-  if (!store.acceptsRelayKey(record.key)) return refused("record_invalid");
-  if (store.isTombstoned(record.key)) return refused("tombstoned");
-  if (store.hasKey(record.key)) {
-    store.keepAccountAdd(record, signer.id);
-    return { id: record.id, outcome: "unchanged" };
-  }
-  if (gates?.enrolling()) return refused("enrolling");
-  // a key this PC holds back, or a signer it holds back (a remove for it waits here): the add waits for that to settle
-  if (gates?.held(record.key) || gates?.removing?.(record.signer)) return refused("removal_pending");
-  if (serverId === null) return refused("account_unavailable");
-  const id = accountDeviceId(serverId, record.key);
-  if (store.has(id)) return refused("record_invalid");
-  store.addAccountDevice({ id, key: record.key, label: record.label, role: record.role, account: record.account, addedBy: signer.id, record }, now);
-  return { id: record.id, outcome: "applied" };
+  if (store.opensAll() && !store.removeAuthority(record.signer, record.key, record.account)) return refused("older_device");
+  const removed = store.removeAccountKey(record.key, record.account, { id: record.id, issuedAt: record.issued_at,
+    by: { device_id: signer.id, label: signer.label }, signed: record }, now);
+  return { id: record.id, outcome: removed ? "applied" : "unchanged" };
 }
 
-/**
- * A remove refused only because its signer is not a member here yet, handed to `wait` before the next
- * record applies, so an add for the same key later in the batch already meets it (AddGates.held).
- * One `wait` could not keep is undecided (`account_unavailable`): its sender tries again.
- */
-function waited(outcome: RecordOutcome, record: AccountRecord, value: unknown, wait: ((record: unknown) => boolean) | undefined, undecided: Set<string>): RecordOutcome {
-  if (wait === undefined || record.kind !== "remove" || outcome.outcome !== "refused" || outcome.code !== "signer_not_member") return outcome;
-  if (wait(value)) return outcome;
-  // not kept anywhere: the rest of the batch still treats its key as removed
-  undecided.add(record.key);
-  return { id: outcome.id, outcome: "refused", code: "account_unavailable" };
-}
-
-/** `gates` with the keys of this batch's removes that could not be kept: an add for one is held back too. */
-function withUndecided(gates: AddGates | undefined, undecided: ReadonlySet<string>): AddGates {
-  return { enrolling: () => gates?.enrolling() ?? false, held: (key) => undecided.has(key) || (gates?.held(key) ?? false), removing: (key) => undecided.has(key) || (gates?.removing?.(key) ?? false) };
-}
-
-export async function applyAccountRecords(store: DeviceStore, values: readonly unknown[], serverId: string | null, now = Date.now(), gates?: AddGates, wait?: (record: unknown) => boolean): Promise<RecordOutcome[]> {
+/** Old apps can still deliver signed removals. Only a snapshot, never a signed add, admits a key. */
+export async function applyAccountRecords(store: DeviceStore, values: readonly unknown[], _serverId: string | null, now = Date.now(), _gates?: AddGates, wait?: (record: unknown) => boolean): Promise<RecordOutcome[]> {
   if (values.length > ACCOUNT_RECORDS_MAX) throw new RangeError(`At most ${ACCOUNT_RECORDS_MAX} records at once`);
-  const outcomes: RecordOutcome[] = [];
-  const undecided = new Set<string>();
-  const batchGates = withUndecided(gates, undecided);
+  const results: RecordOutcome[] = [];
   for (const value of values) {
     const record = await read(value);
-    outcomes.push("refused" in record ? { id: record.id, outcome: "refused", code: record.refused } : waited(apply(store, record, serverId, now, batchGates), record, value, wait, undecided));
+    if ("refused" in record) { results.push({ id: record.id, outcome: "refused", code: record.refused }); continue; }
+    const outcome = applyRemove(store, record, now);
+    results.push(outcome.outcome === "refused" && outcome.code === "signer_not_member" && wait && !wait(record)
+      ? { id: record.id, outcome: "refused", code: "account_unavailable" } : outcome);
   }
-  return outcomes;
+  return results;
 }
 
-/**
- * An enrollment (POST /api/account/enroll, docs/account.md "Enrolling a PC"), in the server's order
- * whatever the client's: every `remove` first, in the order signed, then the `add`s in rounds, so an
- * add whose signer another add of the batch lets in applies in the next round. After each round
- * `settle` retries what waits here, so a remove whose signer just became a member applies before the
- * next round's adds. `wait` keeps a remove refused only for its signer; false when it could not.
- */
-export async function applyEnrollment(store: DeviceStore, values: readonly unknown[], serverId: string | null, options: {
-  gates: AddGates; wait: (record: unknown) => boolean; settle: () => Promise<unknown>; now?: number;
-}): Promise<RecordOutcome[]> {
-  const now = options.now ?? Date.now();
-  const undecided = new Set<string>();
-  const gates = withUndecided(options.gates, undecided);
-  const outcomes: (RecordOutcome | undefined)[] = values.map(() => undefined);
-  const records = await Promise.all(values.map(read));
-  const removes: number[] = [];
-  let adds: number[] = [];
-  records.forEach((record, index) => {
-    if ("refused" in record) outcomes[index] = { id: record.id, outcome: "refused", code: record.refused };
-    else if (record.kind === "remove") removes.push(index);
-    else adds.push(index);
-  });
-  const record = (index: number): AccountRecord => {
-    const value = records[index];
-    if (value === undefined || "refused" in value) throw new Error("Only a record that verified is applied");
-    return value;
-  };
-  const signed = (index: number) => record(index).issued_at;
-  for (const index of removes.sort((a, b) => signed(a) < signed(b) ? -1 : signed(a) > signed(b) ? 1 : 0)) {
-    outcomes[index] = waited(apply(store, record(index), serverId, now, gates), record(index), values[index], options.wait, undecided);
-  }
-  for (let progress = true; progress && adds.length;) {
-    progress = false;
-    const next: number[] = [];
-    for (const index of adds) {
-      const outcome = apply(store, record(index), serverId, now, gates);
-      outcomes[index] = outcome;
-      if (outcome.outcome === "refused" && outcome.code === "signer_not_member") next.push(index);
-      else if (outcome.outcome === "applied") progress = true;
-    }
-    adds = next;
-    if (progress) await options.settle();
-  }
-  return outcomes.map((outcome) => {
-    if (outcome === undefined) throw new Error("Every record of an enrollment has an outcome");
-    return outcome;
-  });
-}
-
-export type LinkRefusal = RecordRefusal | "key_in_use" | "link_required" | "unverified_device" | "pairing_ended";
+export type LinkRefusal = RecordRefusal | "key_in_use" | "link_required" | "unverified_device" | "pairing_ended" | "replacement_needs_app";
 
 /** What a link is held to on this PC besides its devices (server/account/routes.ts). */
 export interface LinkRules {
   /** what holds a key back here (mailbox.ts `gates`) */
   gates?: AddGates;
-  /**
-   * For a row that waits to link: called once its link has passed every check, in the turn that writes its row and
-   * before that write. It puts on disk what must be there first (the enrollment barrier), and returns what takes
-   * that back, should the row not be written.
-   */
-  barrier?: () => () => void;
   /**
    * the account this PC's signed-in owner named for it, read when the link is judged; null for none. A row that
    * waits to link is taken into that account alone, so with none named it is taken into none
@@ -183,6 +103,7 @@ const SET_UP_FOR_ANOTHER_ACCOUNT_WAITING = "This PC was set up for another Ovis 
 const CODE_FOR_ANOTHER_ACCOUNT = "This PC's pairing code was made for another Ovis account than the one this device is signed in to. Sign in to that account on this device, then pair again.";
 
 /** What a device that waited to link reads when no account was named for this PC: the way on is on the PC too. */
+const ADD_AT_PC = "This PC left its Ovis account. Add it again on the PC itself: sign in there and add it to your account, or run `ovis add` there.";
 const SET_UP_FOR_NO_ACCOUNT = "This PC is not set up for an Ovis account yet. Sign in on the PC and add it to your account, or run `ovis add` there; then scan its QR code again.";
 
 /** What a device reads when its account's service has no word from that account about this device. */
@@ -211,6 +132,13 @@ function look(store: DeviceStore, link: LinkRecord, deviceId: string, arrival: L
   if (arrival.provisional && !waits) return { refused: "link_required" };
   const account = store.account();
   if (account !== null && account !== link.account) return { refused: "account_mismatch" };
+  // A PC its account stopped listing joins one again only by an add made at the PC: its own press, a code it issued
+  // itself, or digits its own screen approved since. A device it kept paired, or a code such a device asked for,
+  // brings it into none
+  if (account === null && store.addAtPcRequired() && !(arrival.pinned !== null && store.issuedAtPc(arrival.pinned)) && !store.approvedAtPcSinceClear(deviceId)) {
+    if (waits) store.turnAway(deviceId, "account_mismatch", link.account);
+    return { refused: "account_mismatch", message: ADD_AT_PC };
+  }
   // A device that already drives this PC is held to the code made for a PC in no account that lived when its link
   // came, and to none that came since: if that is no longer the code alive (it ended, another replaced it, the PC
   // joined an account meanwhile), nothing changes for it
@@ -292,17 +220,14 @@ export async function applyLink(store: DeviceStore, value: unknown, session: { d
   if (store.isTombstoned(link.key) && !(waits && link.key === link.old_key && !store.removedByAccount(link.key))) return { refused: "tombstoned" };
   // a row moving to a key this PC holds back would let that key in without anyone approving it here
   if (link.key !== link.old_key && rules.gates?.held(link.key)) return { refused: "removal_pending" };
-  if (store.keyHeldByOther(link.key, deviceId)) return { refused: "key_in_use" };
-  const takeBack = waits ? rules.barrier?.() : undefined;
+  // a row that waits with the key of a pairing this PC already has is that device, pairing again: its link renews it
+  const renews = waits && link.key === link.old_key && store.pairingsRenewedBy(link.key) !== null;
+  if (store.keyHeldByOther(link.key, deviceId) && !renews) return { refused: "key_in_use" };
   let device: PairedDevice | null = null;
   try { device = store.linkAccountKey(deviceId, link.old_key, link.key, link.account, sessionId, vouched); }
-  finally {
-    // the row was not written: what went to disk for it goes too. Whatever kept the row from being written is the
-    // failure to report, so a barrier that could not be taken back either is said beside it
-    if (device === null) {
-      try { takeBack?.(); }
-      catch (left) { console.error(`[account] the enrollment barrier of a link that was not written could not be taken back: ${left instanceof Error ? left.message : String(left)}`); }
-    }
+  catch (error) {
+    if (error instanceof ReplacementNeedsAppError) return { refused: "replacement_needs_app" };
+    throw error;
   }
   return device ? { device } : { refused: "link_not_owner" };
 }

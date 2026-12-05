@@ -1,8 +1,7 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 import type { AgentStatus, SessionSnapshot } from "../shared/protocol.ts";
-import { herdrSocketPath } from "./herdr/client.ts";
-import { isNamedPipe, pipeIdentity } from "./herdr-core/pipe.ts";
+import { finishHerdrIdentity } from "./finishes.ts";
 import { writeStateDocument } from "./state-document.ts";
 
 /**
@@ -40,6 +39,8 @@ export class CompletionTracker {
   private readonly worked = new Map<string, string | null>();
   private readonly finished = new Map<string, string | null>();
   private readonly failedRest = new Set<string>();
+  /** how many of each pane's failed rests ended in work, a question or a finish: a failure after one is another rest */
+  private readonly failedRestEnds = new Map<string, number>();
   private readonly reported = new Map<string, AgentStatus>();
   private readonly pending = new Map<number, Map<string, AgentStatus | null>>();
   private order = 0;
@@ -49,7 +50,7 @@ export class CompletionTracker {
    * `reportedOnly` (herdr-core): a status is the program's own report (OSC 7501) or one its own session files give (OmO, GJC,
    * a resting Claude), never a guess from the screen.
    */
-  constructor(private readonly file: string | null = null, private readonly herdr: () => string | null = herdrSocketId, private readonly reportedOnly: () => boolean = () => false) {
+  constructor(private readonly file: string | null = null, private readonly herdr: () => string | null = () => finishHerdrIdentity(), private readonly reportedOnly: () => boolean = () => false) {
     if (file === null) return;
     try {
       const state = JSON.parse(readFileSync(file, "utf8")) as { herdr?: unknown; finished?: unknown; finishedAgents?: unknown };
@@ -76,6 +77,16 @@ export class CompletionTracker {
     this.record(paneId, reported, ++this.order);
     this.save();
     return reported;
+  }
+
+  /** Whether the pane rests on a turn that ended in a failure: until it works, asks, answers or goes. */
+  failed(paneId: string): boolean {
+    return this.failedRest.has(paneId);
+  }
+
+  /** Which failed rest the pane is in (another number once one ended in work, a question or a finish), or `undefined`. */
+  failure(paneId: string): number | undefined {
+    return this.failedRest.has(paneId) ? this.failedRestEnds.get(paneId) ?? 0 : undefined;
   }
 
   seen(paneId: string): boolean {
@@ -222,6 +233,10 @@ export class CompletionTracker {
     }
   }
 
+  private endFailedRest(paneId: string): void {
+    if (this.failedRest.delete(paneId)) this.failedRestEnds.set(paneId, (this.failedRestEnds.get(paneId) ?? 0) + 1);
+  }
+
   private settle(paneId: string, status: AgentStatus, agent: string | null): AgentStatus {
     if (this.finished.has(paneId)) {
       const finishedAgent = this.finished.get(paneId);
@@ -233,10 +248,10 @@ export class CompletionTracker {
         if (status === "blocked" && this.reportedOnly()) this.worked.delete(paneId);
         else this.worked.set(paneId, agent);
         this.finished.delete(paneId);
-        this.failedRest.delete(paneId);
+        this.endFailedRest(paneId);
         return status;
       case "done":
-        this.failedRest.delete(paneId);
+        this.endFailedRest(paneId);
         this.worked.delete(paneId);
         this.finished.delete(paneId);
         return status;
@@ -261,21 +276,5 @@ export class CompletionTracker {
         }
         return this.finished.has(paneId) && agent !== null ? "done" : status;
     }
-  }
-}
-
-/**
- * The herdr server this one talks to, as its socket file: a herdr started anew has another.
- * herdr-core's adapter on Windows is a named pipe with no file to stat (a stat opens a connection
- * to it): pipeIdentity stands, as in finishes.ts.
- */
-function herdrSocketId(): string | null {
-  const path = herdrSocketPath();
-  if (isNamedPipe(path)) return pipeIdentity(path);
-  try {
-    const stat = statSync(path);
-    return `${stat.dev}:${stat.ino}`;
-  } catch {
-    return null;
   }
 }

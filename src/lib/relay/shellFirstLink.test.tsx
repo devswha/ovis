@@ -11,6 +11,8 @@ import { translate, type Vars } from "../i18n.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
 import type { RelayDevice, ShellDeviceStore, SavedDevice } from "./device.ts";
 import { ADMISSION_WAIT_MS, LINK_RETRY_MAX_MS } from "./accountController.ts";
+import { readSeenPcs } from "../account/seenPcs.ts";
+import { keepTypedCode } from "./shellState.ts";
 import { ACCOUNT_STEPS_WAIT_MS, mountRelayShell } from "./shell.tsx";
 import { createShellTestPage } from "./shell.test.tsx";
 import { RelayTransport, type RelayTransportOptions } from "./transport.ts";
@@ -57,7 +59,7 @@ describe("the admission before a first link", () => {
     readonly member?: boolean;
     /** the PC's own page opens the saved pairing: no offer, no code, no confirm */
     readonly reopen?: boolean;
-    /** the offer carries no code: a join of a PC the account lists, by comparing digits */
+    /** the offer carries no code: a local pairing by comparing digits */
     readonly codeless?: boolean;
     /** the PC is in the account already, with this device's new row not linked yet */
     readonly pcIn?: boolean;
@@ -101,6 +103,10 @@ describe("the admission before a first link", () => {
     readonly holdMarkedRead?: boolean;
     /** the first link waits until the test releases it */
     readonly holdFirstLink?: boolean;
+    /** the code was typed on this device and compared there (codeMatch), not scanned */
+    readonly typedCode?: boolean;
+    /** another tab signs in to another account the moment the PC admits the pairing */
+    readonly switchAtPair?: boolean;
   }
 
   async function pairing(options: Options = {}) {
@@ -209,6 +215,7 @@ describe("the admission before a first link", () => {
     const current = (): RelayShellProps => { if (!props) throw new TypeError("Shell not rendered"); return props; };
     const listedPc = { server_id: offer.server_id, label: "Desk", added_at: "2026-11-01T00:00:00Z", last_seen_at: null };
     if (options.typedConfirmed) sessionStorage.setItem("ovis-confirmed-pc", offer.server_id);
+    if (options.typedCode) keepTypedCode(offer);
     // the tab's memory of the reloads it made for a newer PC (skew.ts reloadOnce)
     if (options.pcVersion !== undefined) (window as unknown as { sessionStorage: Storage }).sessionStorage = sessionStorage;
     await mountRelayShell({
@@ -253,13 +260,18 @@ describe("the admission before a first link", () => {
       createRoot: () => ({ render, unmount() {} }), renderApp: () => { apps++; changed(); return { render() {}, unmount() {} }; },
       reload: async () => { reloads++; changed(); },
       pendingPush: { get: async () => undefined, clear: async () => {} }, navigate() {}, checkPc: async () => ({ kind: "offline", reason: "relay" }),
-      // a pairing (the offer carries the code) saves a new row's record for this device in place of any, as PAIR does;
+      // a pairing (by code or a local comparison with no saved row) saves the new row's record, as PAIR does;
       // a sign-in with what is saved is refused once the PC ended the row
       open: async (opening, transportOptions: RelayTransportOptions = {}) => {
         opens++;
         // as a transport does, an attempt that ended opens nothing
         transportOptions.signal?.throwIfAborted();
-        if (opening.code !== undefined) { events.push("pair"); devices.set(offer.server_id, { ...older, device_id: NEWER_ID }); }
+        if (options.codeless && !devices.has(offer.server_id) && transportOptions.compare) {
+          await transportOptions.compare("123456");
+          events.push("pair");
+          devices.set(offer.server_id, { ...older, device_id: NEWER_ID });
+        }
+        if (opening.code !== undefined) { events.push("pair"); devices.set(offer.server_id, { ...older, device_id: NEWER_ID }); if (options.switchAtPair) await accountStore.set("session", sessionOf("acct-other")); }
         else if (ended !== undefined && devices.get(offer.server_id)?.device_id === ended) throw new MuxProtocolError("auth_failed", "the PC ended this row");
         else devices.set(offer.server_id, devices.get(offer.server_id) ?? older);
         if (transportOptions.onFatal) fatal.push(transportOptions.onFatal);
@@ -283,7 +295,7 @@ describe("the admission before a first link", () => {
     /** every session the attempt opened is closed: it is over, and nothing more of it reaches the PC */
     const over = (): Promise<void> => until(() => opened.length > 0 && opened.every((transport) => transport.closed));
     const enrollment = async (): Promise<string | undefined> => ((await store.get(offer.server_id)) as SavedDevice | undefined)?.account_enrollment?.state;
-    return { current, drawn: () => drawn, press, switchAccount, armed, over, enrollment, directoryReads: () => directoryReads, reloads: () => reloads,
+    return { current, drawn: () => drawn, press, switchAccount, armed, over, enrollment, directoryReads: () => directoryReads, reloads: () => reloads, devices, serverId: offer.server_id,
       markedReadHeld: markedReadHeld.promise, releaseMarkedRead: () => markedReadRelease.resolve(), linkHeld: linkHeld.promise, releaseLink: () => linkRelease.resolve(), readHeld: readHeld.promise, releaseRead: () => readRelease.resolve(), secondPostHeld: secondPostHeld.promise, releaseSecondPost: () => secondPostRelease.resolve(), events, pcEvents, posted, quiet, sent, failure, endRow, admissionGate, store, offer, apps: () => apps, opens: () => opens, postSignal: () => postSignal };
   }
 
@@ -306,6 +318,41 @@ describe("the admission before a first link", () => {
       expect(run.quiet).toEqual([true]);
     });
   }
+
+  // The device's own record of its PCs (account/seenPcs.ts): a QR code of that PC scanned for the account is `added`; a
+  // code typed here is a pairing at the PC (`paired`), never more; and the act goes to the account it was confirmed for
+  describe("what the pairing writes in the device's record of its PCs", () => {
+    const endpointOf = (offer: { readonly server_public_key: string }): string => Buffer.from(Uint8Array.from(atob(offer.server_public_key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))).toString("hex");
+    it("a QR code of that PC, scanned for the account: added", async () => {
+      const run = await pairing({ mark: true, listed: true });
+      run.admissionGate.resolve();
+      await until(() => run.apps() === 1 && run.sent.length === 1);
+      await until(() => readSeenPcs("acct-test").pcs[endpointOf(run.offer)] !== undefined);
+      expect(readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how).toBe("added");
+    });
+
+    it("a scanned code that carries no account mark pairs with the PC alone: paired, never added", async () => {
+      const run = await pairing({ listed: true });
+      await until(() => run.apps() === 1 && run.sent.length === 1);
+      await until(() => readSeenPcs("acct-test").pcs[endpointOf(run.offer)] !== undefined);
+      expect(readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how).toBe("paired");
+    });
+
+    it("a code typed on this device and compared here: paired, never added", async () => {
+      const run = await pairing({ mark: true, listed: true, typedConfirmed: true, typedCode: true });
+      run.admissionGate.resolve();
+      await until(() => run.apps() === 1 && run.sent.length === 1);
+      await until(() => readSeenPcs("acct-test").pcs[endpointOf(run.offer)] !== undefined);
+      expect(readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how).toBe("paired");
+    });
+
+    it("goes to the account the pairing was confirmed for, though another tab signed in as someone else since", async () => {
+      const run = await pairing({ mark: true, listed: true, switchAtPair: true });
+      run.admissionGate.resolve();
+      await until(() => readSeenPcs("acct-test").pcs[endpointOf(run.offer)] !== undefined);
+      expect([readSeenPcs("acct-test").pcs[endpointOf(run.offer)]?.how, readSeenPcs("acct-other").pcs]).toEqual(["added", {}]);
+    });
+  });
 
   it("with the mark, ends the post itself when the person cancels while it waits, and pairs nothing", async () => {
     const run = await pairing({ mark: true, listed: true });
@@ -348,12 +395,15 @@ describe("the admission before a first link", () => {
     });
   }
 
-  it("without a code, a join by comparing digits posts an ordinary admission as before, never a quiet one", async () => {
+  it("without a code, compares digits on the PC and links without asking other devices to approve", async () => {
     const run = await pairing({ codeless: true, listed: true });
-    await until(() => run.posted.length === 1);
-    run.admissionGate.resolve();
-    expect(run.quiet).toEqual([false]);
-    expect(run.events.filter((event) => event.startsWith("list"))).toEqual([]);
+    await until(() => run.current().state.kind === "compare");
+    expect(run.current().state).toMatchObject({ kind: "compare", digits: "123456", confirmed: false });
+    expect(run.pcEvents()).toEqual([]);
+    run.current().onMatch();
+    await until(() => run.apps() === 1 && run.sent.length === 1);
+    expect(run.posted).toEqual([]);
+    expect(run.pcEvents()).toEqual(["pair", "link"]);
   });
 
   it("with the mark, stops when the stored sign-in changed since the press: nothing is posted under the other", async () => {
@@ -525,6 +575,16 @@ describe("the admission before a first link", () => {
     run.admissionGate.resolve();
     await until(() => run.apps() === 1);
     expect((await run.store.get(run.offer.server_id))?.device_id).toBe(OLDER_ID);
+  });
+
+  it("keeps the older record of a saved pairing that paired again from a marked code when the PC ends the new row after a refusal with no words of its own, and opens the PC with it", async () => {
+    const run = await pairing({ mark: true, saved: true, listed: true, links: [() => Response.json({ error: { code: "key_in_use" } }, { status: 409 })] });
+    run.admissionGate.resolve();
+    await until(() => run.sent.length === 1);
+    run.endRow();
+    await until(() => run.apps() === 1);
+    expect((await run.store.get(run.offer.server_id))?.device_id).toBe(OLDER_ID);
+    expect(run.failure()).toBeNull();
   });
 
   // the mark comes with the QR code, which nothing signs: it only chooses the confirm. The person's press of Add and pair

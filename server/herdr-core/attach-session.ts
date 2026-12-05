@@ -18,12 +18,71 @@ export const CLEAR_HISTORY = "\x1b[?1049l\x1b[3J\x1b[H\x1b[2J";
  * tail of in-place updates cannot draw it again (hc has no repaint), and the tail's lines land once.
  */
 export const CLEAR_JOINER_HISTORY = "\x1b[?1049l\x1b[3J";
+/**
+ * What hc sends right after the screen in a first paint: the win32-input-mode state (herdr-core viewers.rs
+ * `first_paint`, since hc 0.1.11; its README lists it in the first paint). hc queues the whole paint before any
+ * live byte and the screen's own bytes never carry it, so its first `h` or `l` ends the history replay.
+ */
+export const PAINT_END = "\x1b[?9001";
+const PAINT_ENDED = /\x1b\[\?9001[hl]/;
 /** One unmodified cursor or Home/End key, in either cursor mode's form. */
 export const CURSOR_KEY = /^\x1b[[O]([ABCDHF])$/;
 /** The key a CURSOR_KEY names, as hc's `terminal.keys` names it. */
 export const CURSOR_KEY_NAMES: Record<string, string> = { A: "up", B: "down", C: "right", D: "left", H: "home", F: "end" };
 
 type Display = { fg?: string; bg?: string; cursor?: string; cell?: [number, number] };
+
+/** Where terminal output stands: between sequences, or inside an escape, a CSI, or an OSC/DCS/APC/PM/SOS string. */
+type SequenceState = "ground" | "escape" | "csi" | "string" | "string-escape";
+
+/** Where `text` leaves output that stood at `state`: CAN and SUB cancel a sequence, BEL or ST ends a string. */
+function sequenceAfter(state: SequenceState, text: string): SequenceState {
+  const len = text.length;
+  for (let at = 0; at < len; at++) {
+    if (state === "ground") {
+      // In ground state, CAN/SUB keep state at "ground"; only ESC (0x1b) can transition out.
+      const esc = text.indexOf("\x1b", at);
+      if (esc === -1) return "ground";
+      state = "escape";
+      at = esc;
+      continue;
+    }
+    const code = text.charCodeAt(at);
+    if (code === 0x18 || code === 0x1a) {
+      state = "ground";
+      continue;
+    }
+    switch (state) {
+      case "escape":
+        if (code === 0x5b) state = "csi";
+        else if (code === 0x5d || code === 0x50 || code === 0x5f || code === 0x5e || code === 0x58) state = "string";
+        // an intermediate (0x20-0x2f) or another ESC keeps it an escape
+        else if (code !== 0x1b && (code < 0x20 || code > 0x2f)) state = "ground";
+        break;
+      case "csi":
+        if (code === 0x1b) state = "escape";
+        else if (code >= 0x40 && code <= 0x7e) state = "ground";
+        break;
+      case "string":
+        if (code === 0x07) state = "ground";
+        else if (code === 0x1b) state = "string-escape";
+        break;
+      case "string-escape":
+        // ESC \ is ST; any other byte follows an ESC that ended the string, so it is read as an escape's
+        if (code === 0x5c) state = "ground";
+        else {
+          state = "escape";
+          at--;
+        }
+        break;
+    }
+  }
+  return state;
+}
+
+const OSC_REPLY = /\x1b\](1[012]);([^\x07\x1b]*)(?:\x07|\x1b\\)/y;
+const CELL_REPLY = /\x1b\[6;(\d+);(\d+)t/y;
+const DA1_REPLY = /\x1b\[\?[\d;]*c/y;
 
 function rgb(body: string): string | undefined {
   const parts = /^rgb:([0-9a-f]+)\/([0-9a-f]+)\/([0-9a-f]+)$/i.exec(body);
@@ -33,40 +92,55 @@ function rgb(body: string): string | undefined {
 
 /** Ported from `hc attach`'s take_replies. */
 export function takeReplies(input: string, display: Display): { rest: string; focus: boolean[] } {
-  let rest = "";
+  let at = input.indexOf("\x1b");
+  if (at === -1) return { rest: input, focus: [] };
   const focus: boolean[] = [];
-  let at = 0;
-  while (at < input.length) {
-    const tail = input.slice(at);
-    const osc = /^\x1b\](1[012]);([^\x07\x1b]*)(?:\x07|\x1b\\)/.exec(tail);
-    if (osc) {
-      const color = rgb(osc[2]!);
-      if (osc[1] === "10") display.fg = color;
-      else if (osc[1] === "11") display.bg = color;
-      else display.cursor = color;
-      at += osc[0].length;
-      continue;
+  let parts: string[] | null = null;
+  let plainFrom = 0;
+  while (at !== -1 && at < input.length) {
+    let matchedLen = 0;
+    const nextCode = input.charCodeAt(at + 1);
+    if (nextCode === 0x5d) { // ']'
+      OSC_REPLY.lastIndex = at;
+      const osc = OSC_REPLY.exec(input);
+      if (osc) {
+        const color = rgb(osc[2]!);
+        if (osc[1] === "10") display.fg = color;
+        else if (osc[1] === "11") display.bg = color;
+        else display.cursor = color;
+        matchedLen = osc[0].length;
+      }
+    } else if (nextCode === 0x5b) { // '['
+      const third = input.charCodeAt(at + 2);
+      if (third === 0x49 || third === 0x4f) { // 'I' or 'O'
+        focus.push(third === 0x49);
+        matchedLen = 3;
+      } else if (third === 0x36) { // '6'
+        CELL_REPLY.lastIndex = at;
+        const cell = CELL_REPLY.exec(input);
+        if (cell) {
+          display.cell = [Number(cell[2]), Number(cell[1])];
+          matchedLen = cell[0].length;
+        }
+      } else if (third === 0x3f) { // '?'
+        DA1_REPLY.lastIndex = at;
+        const da1 = DA1_REPLY.exec(input);
+        if (da1) matchedLen = da1[0].length;
+      }
     }
-    const cell = /^\x1b\[6;(\d+);(\d+)t/.exec(tail);
-    if (cell) {
-      display.cell = [Number(cell[2]), Number(cell[1])];
-      at += cell[0].length;
-      continue;
+    if (matchedLen > 0) {
+      if (parts === null) parts = [];
+      if (at > plainFrom) parts.push(input.slice(plainFrom, at));
+      at += matchedLen;
+      plainFrom = at;
+      at = input.indexOf("\x1b", at);
+    } else {
+      at = input.indexOf("\x1b", at + 1);
     }
-    const da1 = /^\x1b\[\?[\d;]*c/.exec(tail);
-    if (da1) {
-      at += da1[0].length;
-      continue;
-    }
-    if (tail.startsWith("\x1b[I") || tail.startsWith("\x1b[O")) {
-      focus.push(tail[2] === "I");
-      at += 3;
-      continue;
-    }
-    rest += input[at];
-    at++;
   }
-  return { rest, focus };
+  if (parts === null) return { rest: input, focus };
+  if (plainFrom < input.length) parts.push(input.slice(plainFrom));
+  return { rest: parts.join(""), focus };
 }
 
 export interface CoreAttachOptions {
@@ -74,7 +148,9 @@ export interface CoreAttachOptions {
   terminal: string;
   cols: number;
   rows: number;
-  onData: (data: string) => void;
+  onData: (data: string, source?: "display-query") => void;
+  /** hc's first paint is all in onData now (its PAINT_END came): what follows is the program's live output */
+  onPaintEnd: () => void;
   onExit: (code: number | null) => void;
 }
 
@@ -114,16 +190,25 @@ export class CoreAttachSession {
   /** where hc's stream stands in a sequence that may change the cursor mode, carried from frame to frame */
   private modeParse: "ground" | "escape" | "csi" | "private" | "bang" = "ground";
   private modeParams = "";
+  /** where hc's stream stands, so a display query never lands inside a sequence a frame boundary cut */
+  private sequence: SequenceState = "ground";
+  /** an ask that came while hc's stream stood inside a sequence (whether it turns focus reports on), made once it ends */
+  private askWaiting: boolean | null = null;
 
   constructor(options: CoreAttachOptions) {
     this.cols = options.cols;
     this.rows = options.rows;
-    this.ask = (focusOn = false) => options.onData((focusOn ? FOCUS_ON : "") + ASK_DISPLAY);
+    this.ask = (focusOn = false) => {
+      if (this.sequence !== "ground") this.askWaiting = (this.askWaiting ?? false) || focusOn;
+      else options.onData((focusOn ? FOCUS_ON : "") + ASK_DISPLAY, "display-query");
+    };
     const { promise, resolve } = Promise.withResolvers<void>();
     this.exited = promise;
     const decoder = new TextDecoder();
     let ended = false;
     let first = true;
+    /** the stream's last bytes while the first paint lasts, as a PAINT_END split across hc's frames needs them */
+    let paintTail: string | null = "";
     this.end = (code) => {
       if (ended) return;
       ended = true;
@@ -140,12 +225,22 @@ export class CoreAttachSession {
         this.settle();
         let text = decoder.decode(payload, { stream: true });
         this.trackCursorMode(text);
+        this.sequence = sequenceAfter(this.sequence, text);
+        const painted = paintTail !== null && PAINT_ENDED.test(paintTail + text);
+        if (paintTail !== null) paintTail = painted ? null : (paintTail + text).slice(-PAINT_END.length);
         if (text && first) {
           first = false;
           text = CLEAR_HISTORY + text;
         }
-        // a program turning focus reports off would leave hc without this viewer's focus
-        if (text) options.onData(text.includes(FOCUS_OFF) ? text + FOCUS_ON : text);
+        // a program turning focus reports off would leave hc without this viewer's focus;
+        // insert right after FOCUS_OFF so a trailing incomplete escape sequence at a 16 KiB chunk boundary stays intact
+        if (text) options.onData(text.includes(FOCUS_OFF) ? text.replaceAll(FOCUS_OFF, FOCUS_OFF + FOCUS_ON) : text);
+        if (painted) options.onPaintEnd();
+        if (this.askWaiting !== null && this.sequence === "ground") {
+          const focusOn = this.askWaiting;
+          this.askWaiting = null;
+          this.ask(focusOn);
+        }
       },
       onClose: (reason) => this.end(typeof reason?.["exit_code"] === "number" ? reason["exit_code"] : null),
     }).then(({ channel }) => {
@@ -216,16 +311,18 @@ export class CoreAttachSession {
             if (char === "p") this.applicationCursor = false;
             this.modeParse = "ground";
             break;
-          case "private":
-            if (/[\d;:]/.test(char)) {
+          case "private": {
+            const code = char.charCodeAt(0);
+            if ((code >= 0x30 && code <= 0x39) || code === 0x3b || code === 0x3a) {
               if (this.modeParams.length < 256) this.modeParams += char;
               break;
             }
-            if ((char === "h" || char === "l") && this.modeParams.split(";").some((param) => /^\d+$/.test(param) && Number(param) === 1)) {
+            if ((char === "h" || char === "l") && hasParamOne(this.modeParams)) {
               this.applicationCursor = char === "h";
             }
             this.modeParse = "ground";
             break;
+          }
         }
       }
       at = this.modeParse === "ground" ? text.indexOf("\x1b", at + 1) : at + 1;
@@ -267,8 +364,8 @@ export class CoreAttachSession {
   }
 
   /**
-   * Detaches; `exited` settles when `Channel.close` does. When hc answered, a next attach cannot
-   * overlap this one; when the close gave up after 10 s with no answer, it may.
+   * Detaches; `exited` settles when `Channel.close` does: hc answered, or its line ended, so a next
+   * attach cannot overlap this one.
    */
   kill(): void {
     if (this.closed) return;
@@ -293,4 +390,27 @@ export class CoreAttachSession {
     this.channel.credit(this.owed);
     this.owed = 0;
   }
+}
+
+/** True when a CSI private parameter list contains a top-level numeric parameter equal to 1 (e.g. "1", "01", "25;1"). */
+function hasParamOne(params: string): boolean {
+  let start = 0;
+  const len = params.length;
+  while (start < len) {
+    let end = params.indexOf(";", start);
+    if (end === -1) end = len;
+    if (end > start) {
+      let digitsOnly = true;
+      let val = 0;
+      for (let i = start; i < end; i++) {
+        const c = params.charCodeAt(i);
+        if (c < 0x30 || c > 0x39) { digitsOnly = false; break; }
+        val = val * 10 + (c - 0x30);
+        if (val > 1) { digitsOnly = false; break; }
+      }
+      if (digitsOnly && val === 1) return true;
+    }
+    start = end + 1;
+  }
+  return false;
 }

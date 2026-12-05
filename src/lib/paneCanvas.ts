@@ -6,6 +6,16 @@ export const SOLO_PANE_QUERY = "(max-width: 768px)";
 export const CRAMPED_QUERY = "(max-width: 768px) and (max-height: 700px)";
 export const tabRowHidden = (cramped: boolean, tabCount: number, inHeader: boolean): boolean => inHeader || (cramped && tabCount === 1);
 
+// Close pane closes a one-pane tab as Close tab does; Clear pane name is Rename pane saved empty. Rename pane stays:
+// the pane's label (the sidebar's, the alerts') is not the tab's.
+const TWINS: Readonly<Record<string, string>> = { close: "close-tab", "clear-name": "rename" };
+
+/** In a tab of one pane, the items another usable item of the menu already does: only that other one stays. */
+export function withoutTabTwins<T extends { id: string }>(paneItems: readonly T[], menuItems: readonly { id: string; disabled?: boolean }[], onePane: boolean): T[] {
+  if (!onePane) return [...paneItems];
+  return paneItems.filter((item) => !menuItems.some((other) => other.id === TWINS[item.id] && !other.disabled));
+}
+
 /**
  * The pane a tab shows alone, or null when every pane is drawn: herdr's zoomed pane, else on a
  * narrow screen the selected pane (herdr's focused one, then the first, while the selection is
@@ -21,6 +31,16 @@ export function soloPane(layout: PaneLayoutSnapshot | null, paneIds: readonly st
 /** macOS Control-click opens a context menu even though its pointer button is the left one. */
 export function paneContextPress(event: { button: number; ctrlKey: boolean }, apple: boolean): boolean {
   return event.button === 2 || (apple && event.button === 0 && event.ctrlKey);
+}
+
+/** The field a pane's typing goes to: its secret or find field when open, else its composer (chat) or terminal input. */
+export function paneInput(frame: Pick<Element, "querySelector"> | null): HTMLElement | null {
+  if (!frame) return null;
+  return frame.querySelector<HTMLElement>(".secret-input input")
+    ?? frame.querySelector<HTMLElement>(".find-bar input")
+    ?? (frame.querySelector(".terminal-stack.is-chat:not(.is-peek)")
+      ? frame.querySelector<HTMLElement>(".composer-text")
+      : frame.querySelector<HTMLElement>(".terminal-input textarea") ?? frame.querySelector<HTMLElement>(".xterm-helper-textarea"));
 }
 
 /**

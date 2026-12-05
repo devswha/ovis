@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
-import type { Terminal } from "@xterm/xterm";
+import type { GhosttyTerminal } from "../lib/ghostty/terminal.ts";
 import type { PaneFindResponse, PaneScrollInfo } from "../../shared/protocol.ts";
 import { useMachineApi } from "../lib/machineContext.tsx";
 import type { ViewportIntentGate } from "../lib/viewportIntent.ts";
@@ -8,18 +8,21 @@ import { ApiError } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { PAGE_OVERLAP_ROWS, pageScrollDistance } from "../lib/pageScroll.ts";
 import { SCROLL_POLL_BUSY_MS, SCROLL_POLL_SETTLE_MS, scrollPollDelay, validScroll, visibleFindRects, type FindCellRect } from "../lib/terminalViewport.ts";
-import { VIEW_MOVED_EVENT } from "../lib/ghostty/viewMoved.ts";
+import { GHOSTTY_VIEW_EVENT, VIEW_MOVED_EVENT, ghosttyRowsAbove } from "../lib/ghostty/viewMoved.ts";
+import { viewRows } from "../lib/terminalScreen.ts";
 import "./TerminalViewportTools.css";
 
 export interface TerminalSearchState { query: string; result: PaneFindResponse }
 interface Box { left: number; top: number; width: number; height: number; cols: number; rows: number; anchorX: number; anchorY: number }
 interface Props {
   viewportIntent: ViewportIntentGate;
-  terminal: Terminal | null;
+  terminal: GhosttyTerminal | null;
   paneId: string;
   pageScroll?: { current: ((direction: -1 | 1) => void) | null };
-  lineScroll?: { current: ((lines: number) => void) | null };
+  lineScroll?: { current: ((lines: number, source?: "touch") => void) | null };
   onApplicationPage?: (direction: -1 | 1) => void;
+  /** A wheel over a screen herdr keeps no history for; true when the program took it. */
+  onApplicationWheel?: (lines: number) => boolean;
   enabled: boolean;
   interactive: boolean;
   search: TerminalSearchState | null;
@@ -30,7 +33,7 @@ interface Props {
 const HELD_PAGE_MS = 1000;
 const HELD_PAGE_RETURN_MS = 3 * HELD_PAGE_MS;
 
-export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageScroll, lineScroll, onApplicationPage, enabled, interactive, search, onError }: Props) {
+export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageScroll, lineScroll, onApplicationPage, onApplicationWheel, enabled, interactive, search, onError }: Props) {
   const t = useT();
   const api = useMachineApi();
   const layer = useRef<HTMLDivElement>(null);
@@ -45,6 +48,8 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
   const errorRef = useRef(onError); errorRef.current = onError;
   const refreshRef = useRef<() => void>(() => {});
   const writeRef = useRef<(offset: number) => void>(() => {});
+  /** drops a swipe no read has applied yet, when something later supersedes it */
+  const dropTouchRef = useRef<() => void>(() => {});
   // Old bridges ignore unknown request fields and would scroll on an automatic search.
   // Only a new explicit result advertises the no-jump range response contract.
   const query = interactive && search && Array.isArray(search.result.matches) && search.result.scroll !== undefined ? search.query : "";
@@ -60,6 +65,8 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     let dirty = false;
     let urgent = false;
     let idle = 0;
+    // the last read was answered with no scroll position (herdr-core keeps none): output alone then reads at the follow pace
+    let noScroll = false;
     let version = 0;
     let outputVersion = 0;
     // the output the current metrics were read after: a program leaving its alternate screen hands the
@@ -68,15 +75,20 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     let metricsOutput = -1;
     let metricsAt = 0;
     let outputAt = -Infinity, burstFrom = -Infinity;
+    // the latest output that did not come right after a wheel we handed the program (its repaint): a program leaving
+    // its screen. Wheel lines on zero-history metrics read before it wait for a read, as a page does.
+    let programWheelAt = -Infinity, foreignOutput = -1;
     let gestureUntil = 0;
     let heldPage: { steps: number; at: number; strict: boolean } | null = null;
-    let heldLines: { lines: number; at: number } | null = null;
+    let heldLines: { lines: number; touchLines: number; at: number } | null = null;
     let data: PaneFindResponse | null = null;
     let lastKey = "";
     const showing = () => document.visibilityState !== "hidden" && !!terminal.element?.getClientRects().length
       && getComputedStyle(terminal.element).visibility !== "hidden";
     const clearHits = () => { data = null; lastKey = ""; setHits((old) => old.length ? [] : old); };
     const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen") ?? null;
+    // the rows drawn: libghostty's while it holds the screen
+    const rows = () => viewRows(terminal);
     const mount = terminal.element?.parentElement;
     const paintBox = () => {
       if (!alive || !showing()) return;
@@ -100,9 +112,11 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       if (!showing()) return;
       const matches = data?.matches ?? [];
       const nativeScroll = data?.scroll;
+      // the rows drawn, read once a paint (each read of libghostty's is a row read from wasm)
+      const buffer = rows();
       const rectangles = active && data && validScroll(nativeScroll) ? visibleFindRects(matches, nativeScroll, active.query, terminal.cols, terminal.rows,
         (row, col) => {
-          const cell = terminal.buffer.active.getLine(terminal.buffer.active.viewportY + row)?.getCell(col);
+          const cell = buffer.getLine(buffer.viewportY + row)?.getCell(col);
           return cell ? { chars: cell.getChars(), width: cell.getWidth() } : undefined;
         }, active.result.match) : [];
       const key = JSON.stringify(rectangles);
@@ -136,6 +150,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         const metrics = found?.scroll ?? await api.fetchPaneScroll(paneId);
         if (!alive || revision !== version || cols !== terminal.cols || rows !== terminal.rows) return;
         readMetrics = metrics;
+        noScroll = metrics === null;
         setScroll((old) => validScroll(metrics) ? old && old.offset_from_bottom === metrics.offset_from_bottom && old.max_offset_from_bottom === metrics.max_offset_from_bottom && old.viewport_rows === metrics.viewport_rows ? old : metrics : null);
         if (validScroll(metrics)) {
           const last = scrollRef.current;
@@ -154,13 +169,16 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         }
         if (heldLines && validScroll(metrics) && (output === outputVersion || heldLines.at <= startedAt)) {
           const held = heldLines; heldLines = null;
-          if (startedAt - held.at < HELD_PAGE_MS) scrollLines(held.lines, true);
+          if (startedAt - held.at < HELD_PAGE_MS) scrollLines(held.lines, "read");
+          // A lagging read can still finish a swipe through history, but not send stale input to a program.
+          else if (held.touchLines !== 0 && metrics.max_offset_from_bottom > 0) scrollLines(held.touchLines, "read");
         }
       } catch {
+        noScroll = false;
         if (alive && revision === version) { clearHits(); if (!query) setScroll(null); idle = 0; }
       } finally {
         pending = false;
-        if (alive) schedule(scrollPollDelay(dirty || !!heldPage || !!heldLines, idle++, readMetrics, following()));
+        if (alive) schedule(scrollPollDelay(dirty || !!heldPage || !!heldLines, idle++, readMetrics, following(), noScroll));
       }
     };
     const following = () => {
@@ -204,7 +222,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       const metrics = scrollRef.current;
       if (!interactive || !alive || viewportIntent.isSearching() || !validScroll(metrics) || !showing()) return;
       desired = Math.max(0, Math.min(metrics.max_offset_from_bottom, Math.round(offset)));
-      // herdr paints the moved view as output: libghostty's layer tells it apart from new lines (ghostty/overlay.ts)
+      // herdr paints the moved view as output: the renderer tells it apart from new lines
       terminal.element?.dispatchEvent(new Event(VIEW_MOVED_EVENT, { bubbles: true }));
       previewRef.current = desired;
       void flush();
@@ -229,10 +247,26 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       else { dirty = true; idle = 0; schedule(0); }
     };
     if (pageScroll) pageScroll.current = scrollPage;
-    const scrollLines = (lines: number, fresh = false) => {
+    const scrollLines = (lines: number, source?: "touch" | "read") => {
       if (!interactive || !alive || viewportIntent.isSearching() || !showing()) return;
       const metrics = scrollRef.current;
+      const fresh = source === "read";
       const stale = !fresh && metricsOutput !== outputVersion && Date.now() - metricsAt > SCROLL_POLL_BUSY_MS;
+      const holdLines = () => {
+        const now = Date.now();
+        const live = heldLines && now - heldLines.at < HELD_PAGE_MS ? heldLines : null;
+        // an expired hold keeps its swipe, which a late read still applies; only its other lines lapse
+        const touchLines = (heldLines?.touchLines ?? 0) + (source === "touch" ? lines : 0);
+        heldLines = { lines: (live?.lines ?? heldLines?.touchLines ?? 0) + lines, touchLines, at: now };
+        dirty = true; idle = 0; schedule(0);
+      };
+      // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can.
+      // Output since the read that was not its repaint waits for a read first: the program may have left that screen,
+      // and the shell behind it has history.
+      if (lines !== 0 && validScroll(metrics) && metrics.max_offset_from_bottom === 0 && onApplicationWheel) {
+        if (!fresh && foreignOutput > metricsOutput) { holdLines(); return; }
+        if (onApplicationWheel(lines)) { programWheelAt = Date.now(); return; }
+      }
       if (validScroll(metrics) && !stale) {
         // lines held on stale metrics go out with a line these metrics are fresh enough for: the read that would release
         // them waits while the wheel's own writes run back to back, past the hold. The hold stays, empty, so the poll and
@@ -246,13 +280,10 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         if (heldLines && !heldPage && !writing && heldLines.lines * lines >= 0 && Date.now() - heldLines.at < HELD_PAGE_MS
           && from + heldLines.lines <= top && from + heldLines.lines + lines <= top) {
           held = heldLines.lines;
-          heldLines = { lines: 0, at: heldLines.at };
+          heldLines = { lines: 0, touchLines: 0, at: heldLines.at };
         }
         writeRef.current((held ? Math.max(0, from + held) : from) + lines);
-      } else {
-        heldLines = { lines: (heldLines && Date.now() - heldLines.at < HELD_PAGE_MS ? heldLines.lines : 0) + lines, at: Date.now() };
-        dirty = true; idle = 0; schedule(0);
-      }
+      } else holdLines();
     };
     if (lineScroll) lineScroll.current = scrollLines;
     const unregisterCancellation = viewportIntent.registerScrollCancellation(() => {
@@ -264,26 +295,38 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     const parsed = terminal.onWriteParsed(() => {
       outputVersion++; clearHits(); dirty = true; idle = 0;
       const now = Date.now();
+      if (now - programWheelAt > SCROLL_POLL_BUSY_MS) foreignOutput = outputVersion;
       if (now - outputAt > SCROLL_POLL_SETTLE_MS) burstFrom = now;
       outputAt = now;
-      schedule(scrollPollDelay(true, 0, scrollRef.current, following()));
+      schedule(scrollPollDelay(true, 0, scrollRef.current, following(), noScroll));
     });
-    // xterm's own scrollback is 0 on a herdr server, so its view sits below history only on a herdr-core one
+    // libghostty's scrollback is 0 on a herdr server, so its view sits above the screen only on a herdr-core one
     const readLocal = () => {
-      const buffer = terminal.buffer.active;
-      setLocalBack(buffer.viewportY < buffer.baseY);
+      // the view is libghostty's (terminal.ts): the rows it sits above the bottom, or its buffer's own position when
+      // no view is registered
+      const rowsAbove = ghosttyRowsAbove(terminal);
+      setLocalBack(rowsAbove === null ? terminal.buffer.active.viewportY < terminal.buffer.active.baseY : rowsAbove > 0);
     };
     const scrolled = terminal.onScroll(readLocal);
+    terminal.element?.addEventListener(GHOSTTY_VIEW_EVENT, readLocal);
     const rendered = terminal.onRender(() => { readLocal(); paintHits(); });
     // a wheel or swipe that xterm sends to herdr as mouse reports comes back only as output, from a view
     // that left the bottom: read at the busy cadence, not the follow pace
     const gesture = () => { gestureUntil = Date.now() + SCROLL_POLL_SETTLE_MS; wake(); };
     terminal.element?.addEventListener("wheel", gesture, { passive: true, capture: true });
     terminal.element?.addEventListener("touchmove", gesture, { passive: true, capture: true });
-    const resized = terminal.onResize(() => { version++; clearHits(); setScroll(null); wake(); paint(); });
+    const resized = terminal.onResize(() => { version++; noScroll = false; clearHits(); setScroll(null); wake(); paint(); });
+    const dropTouch = () => {
+      if (!heldLines?.touchLines) return;
+      const lines = heldLines.lines - heldLines.touchLines;
+      heldLines = lines === 0 ? null : { lines, touchLines: 0, at: heldLines.at };
+    };
+    dropTouchRef.current = dropTouch;
     const visibility = () => {
-      if (document.visibilityState === "hidden") { if (timer !== null) clearTimeout(timer); timer = null; clearHits(); }
-      else wake();
+      if (document.visibilityState === "hidden") {
+        if (timer !== null) clearTimeout(timer);
+        timer = null; clearHits(); dropTouch();
+      } else wake();
     };
     const observer = new ResizeObserver(() => { paint(); wake(); });
     if (layer.current?.parentElement) observer.observe(layer.current.parentElement);
@@ -298,14 +341,15 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       previewRef.current = null;
       unregisterCancellation();
       if (timer !== null) clearTimeout(timer);
+      terminal.element?.removeEventListener(GHOSTTY_VIEW_EVENT, readLocal);
       parsed.dispose(); scrolled.dispose(); rendered.dispose(); resized.dispose(); observer.disconnect();
       mount?.removeEventListener("scroll", paint);
       terminal.element?.removeEventListener("wheel", gesture, { capture: true });
       terminal.element?.removeEventListener("touchmove", gesture, { capture: true });
       document.removeEventListener("visibilitychange", visibility);
-      refreshRef.current = () => {}; writeRef.current = () => {};
+      refreshRef.current = () => {}; writeRef.current = () => {}; dropTouchRef.current = () => {};
     };
-  }, [terminal, paneId, enabled, interactive, query, api, t, viewportIntent, pageScroll, lineScroll, onApplicationPage]);
+  }, [terminal, paneId, enabled, interactive, query, api, t, viewportIntent, pageScroll, lineScroll, onApplicationPage, onApplicationWheel]);
 
   useEffect(() => { refreshRef.current(); }, [search?.result]);
   return <div ref={layer} className="terminal-viewport-tools" aria-hidden={!enabled || undefined}>
@@ -314,6 +358,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     {enabled && interactive && box && (localBack || (validScroll(scroll) && scroll.offset_from_bottom > 0)) && <button type="button" className="btn terminal-jump-bottom"
       aria-label={t("Jump to bottom")} title={t("Jump to bottom")} style={{ left: box.anchorX, top: box.anchorY }}
       onPointerDown={(event) => event.preventDefault()} onClick={() => {
+        dropTouchRef.current();
         // the browser's own history scrolls here; herdr's viewport (shared with its other clients) only when it is scrolled
         if (localBack) terminal?.scrollToBottom();
         if (validScroll(scroll) && scroll.offset_from_bottom > 0) writeRef.current(0);

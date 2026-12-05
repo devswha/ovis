@@ -1,6 +1,8 @@
 import { shouldSyncViewportOnResume } from "./viewportResume.ts";
 import { keyboardTypingField, keyboardViewportReference } from "./keyboard.ts";
 import { keyboardControl } from "./keyboardControl.ts";
+import { iosDeviceCornerRadius } from "./deviceCorner.ts";
+import { safeAreaInsets } from "./safeArea.ts";
 
 /*
  * Sizes the shell to the VISUAL viewport. When the soft keyboard opens, iOS
@@ -148,7 +150,7 @@ const applyKeyboard = (held: boolean): void => {
   pinPage();
 };
 // iOS Safari zooms the page into a field whose text is under 16px when it gets the focus. Fields draw at
-// the interface size (styles.css .input/.select), like the labels beside them; on iOS the press that
+// the interface size (styles.css .input/.select, a settings stepper's number), like the labels beside them; on iOS the press that
 // precedes the focus arms a text field to --fs-input, and the field keeps it while it has the focus. A
 // press on a field's label arms the field the label focuses. A field focused by a handler (a press on
 // Find in diff or Rename tab focuses a field it did not touch) is armed as it takes the focus.
@@ -163,8 +165,8 @@ const applyKeyboard = (held: boolean): void => {
 if (ios) {
   const field = (target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof Element)) return null;
-    const control = target.closest<HTMLElement>(".input, .select") ?? target.closest("label")?.control;
-    return control instanceof HTMLElement && control.matches(".input, .select")
+    const control = target.closest<HTMLElement>(".input, .select, .settings-stepper-value") ?? target.closest("label")?.control;
+    return control instanceof HTMLElement && control.matches(".input, .select, .settings-stepper-value")
       && control.matches("input, textarea, select") && !control.matches(":disabled") ? control : null;
   };
   let pressed: HTMLElement | null = null;
@@ -224,6 +226,44 @@ if (drawsWindowControls) {
   viewport?.addEventListener("resize", syncWindowControls);
   window.addEventListener("resize", syncWindowControls);
   syncWindowControls();
+}
+// Rounded-screen iPhones draw the chat composer directly inside the display's bottom corners
+// when the page extends to the physical bottom edge (portrait, bottom safe area present). Publish
+// the device's display corner radius in CSS pixels so Composer.css computes a concentric card
+// radius (lib/deviceCorner.ts).
+const iphone = ios && !ipad;
+const syncDeviceCorner = (): void => {
+  const safe = safeAreaInsets();
+  const pageScale = viewport && Math.abs(viewport.width - window.innerWidth) < 2 ? viewport.scale : 1;
+  const radius = iosDeviceCornerRadius({
+    iphone,
+    screenWidth: window.screen.width,
+    screenHeight: window.screen.height,
+    dpr: window.devicePixelRatio || 1,
+    safeAreaBottom: safe.bottom,
+    safeAreaLeft: safe.left,
+    safeAreaRight: safe.right,
+    portrait: window.innerWidth < window.innerHeight,
+    pageScale,
+  });
+  if (radius !== null) {
+    root.style.setProperty("--device-corner-radius", `${radius}px`);
+    root.setAttribute("data-device-corner", "");
+  } else {
+    root.style.removeProperty("--device-corner-radius");
+    root.removeAttribute("data-device-corner");
+  }
+};
+if (iphone) {
+  viewport?.addEventListener("resize", syncDeviceCorner);
+  window.addEventListener("resize", syncDeviceCorner);
+  window.addEventListener("orientationchange", syncDeviceCorner);
+  window.addEventListener("load", syncDeviceCorner);
+  window.addEventListener("pageshow", syncDeviceCorner);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncDeviceCorner();
+  });
+  syncDeviceCorner();
 }
 viewport?.addEventListener("resize", syncKeyboard);
 viewport?.addEventListener("scroll", syncKeyboard);

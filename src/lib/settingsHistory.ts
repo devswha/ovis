@@ -4,7 +4,8 @@
  * instead of the page.
  */
 
-import { SHEET_HISTORY_KEY, SHEET_UNDER_KEY, sheetStep } from "./historyKeys.ts";
+import { SHEET_HISTORY_KEY, SHEET_UNDER_KEY, sheetStep, silentSheetLandings } from "./historyKeys.ts";
+import { pageAddress, pageSearch } from "./pageQuery.ts";
 
 const KEY = "ovis:settings";
 const BASE_KEY = "ovis:settings-base";
@@ -65,6 +66,7 @@ let pending: { from: unknown; depth: number; level: SettingsLevel | null; expire
 let observed: unknown = typeof window === "undefined" ? undefined : window.history.state;
 let writing = false;
 let loadedOnSettings = false;
+let deferredForSheet = false;
 let opening: unknown;
 let openedOver: unknown;
 const buried = new Set<unknown>();
@@ -77,9 +79,9 @@ function sameEntry(a: unknown, b: unknown): boolean {
 
 function releasePending(): void { pending = null; rewinding = 0; clearTimeout(landing); }
 
-function writeState(method: "pushState" | "replaceState", state: unknown): void {
+function writeState(method: "pushState" | "replaceState", state: unknown, url?: string): void {
   writing = true;
-  try { window.history[method](state, ""); }
+  try { window.history[method](state, "", url); }
   finally { writing = false; observed = window.history.state; }
 }
 
@@ -106,6 +108,13 @@ function reconcile(): void {
   if (rewinding > 0) return;
   const current = settingsEntry(state);
   const have = current?.depth ?? 0;
+  // The confirmation owns the entry above the Settings page. Keep the requested
+  // layout, but rebuild its levels only after the confirmation leaves that entry.
+  if (have > 0 && wanted.length > 0 && typeof fieldOf(state, SHEET_HISTORY_KEY) === "string") {
+    deferredForSheet = true;
+    return;
+  }
+  deferredForSheet = false;
   if (have === 0 && held.length > 0 && fieldOf(state, BASE_KEY) !== opening) buried.add(opening);
   if (have > 0) { opening = fieldOf(state, BASE_KEY); openedOver = fieldOf(state, ANCHOR_KEY); }
   // what the history holds up to here: a Back landed under what was recorded; the step shown is
@@ -119,11 +128,24 @@ function reconcile(): void {
   while (differs < have && differs < wanted.length && same(held[differs]!, wanted[differs]!)) differs++;
   if (differs < have - 1) { rewind(have - differs - 1); return; }
   let base = state !== null && typeof state === "object" ? state : {};
+  let linkedUrl: string | undefined;
   if (have === 0 && wanted.length > 0) {
     const { [LOST_KEY]: _lost, [ANCHOR_KEY]: _anchor, ...unanchored } = base as Record<string, unknown>;
     opening = Math.random().toString(36).slice(2);
     openedOver = undefined;
-    writeState("replaceState", { ...unanchored, [BASE_KEY]: opening });
+    // A deep link belongs to the entries that show Settings, not the entry closing it returns to.
+    // The address bar can still show the link's own address here: it rewrites it only once it has the workspaces.
+    const location = globalThis.location;
+    const query = new URLSearchParams(location && pageSearch(location));
+    let baseUrl: string | undefined;
+    if (location && query.has("settings")) {
+      linkedUrl = location.href;
+      query.delete("settings");
+      query.delete("section");
+      const search = query.toString();
+      baseUrl = pageAddress(location.pathname, search ? `?${search}` : "", location.hash);
+    }
+    writeState("replaceState", { ...unanchored, [BASE_KEY]: opening }, baseUrl);
     base = window.history.state as object;
   }
   if (have > 0 && differs === have - 1) {
@@ -132,7 +154,7 @@ function reconcile(): void {
   }
   for (let depth = have + 1; depth <= wanted.length; depth++) {
     const takesOver = depth === 1 && fieldOf(window.history.state, SHEET_HISTORY_KEY) !== undefined;
-    writeState("pushState", { ...base, [KEY]: { ...wanted[depth - 1], depth } });
+    writeState("pushState", { ...base, [KEY]: { ...wanted[depth - 1], depth } }, linkedUrl);
     if (takesOver) {
       const { [SHEET_HISTORY_KEY]: _sheet, ...unmarked } = base as Record<string, unknown>;
       const anchor = unmarked[SHEET_UNDER_KEY];
@@ -168,6 +190,15 @@ export function onSettingsHistory(listener: Listener): () => void {
 }
 
 if (typeof window !== "undefined") {
+  const deferredHere = (state: unknown): boolean => {
+    const top = wanted.at(-1);
+    const current: unknown = window.history.state;
+    return deferredForSheet && top !== undefined && same(settingsEntry(state), top)
+      && fieldOf(state, BASE_KEY) === opening && fieldOf(current, SHEET_HISTORY_KEY) === undefined && sameEntry(state, current);
+  };
+  silentSheetLandings.add(() => {
+    if (deferredHere(window.history.state)) reconcile();
+  });
   for (const method of ["pushState", "replaceState"] as const) {
     const history = window.history;
     const write = history[method].bind(history);
@@ -209,8 +240,9 @@ if (typeof window !== "undefined") {
     const ontoUnder = anchor === undefined || fieldOf(event.state, SHEET_UNDER_KEY) === anchor;
     steppedOff = !skipped && entry === null && left !== null && !forwardAbove && (own || ontoBase || (baseLost && ontoUnder));
     if (pending !== null && (matches || event.state !== pending.from)) releasePending();
-    for (const listener of [...listeners]) listener(entry, own);
-    if (own) reconcile();
+    const rebuild = entry !== null && deferredHere(event.state);
+    for (const listener of [...listeners]) listener(entry, own || rebuild);
+    if (own || rebuild) reconcile();
   });
   // a reload keeps the history and not the dialog: step out of the entries it left
   const left = settingsEntry(window.history.state);

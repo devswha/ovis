@@ -1,7 +1,4 @@
 import { expect, it, jest } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../shared/terminal-flow.ts";
 import { DeviceStore } from "../devices.ts";
 import type { MachineRelay } from "../machine-relay.ts";
@@ -15,6 +12,7 @@ import type { AgentInfo, HerdrPane, SessionSnapshot } from "../../shared/protoco
 import { expandMachineEvent, type WireMachineEvent } from "../../shared/compact-agents.ts";
 import type { MachineEvent } from "../../shared/machines.ts";
 import { backlog, type Client, connectionData, connectionOf, createConnections, send, setMachineEvents } from "./connections.ts";
+import { withTempDir } from "../../shared/fs-test-helpers.ts";
 
 function harness({ deviceId, readOnly = false, relay, revokedAlready = false, store, machineEvents, open = false }: { deviceId?: string; readOnly?: boolean; relay?: MachineRelay; revokedAlready?: boolean; store?: DeviceStore; open?: boolean; machineEvents?: MachineEventDocument } = {}) {
   const log: string[] = [];
@@ -67,6 +65,38 @@ function watching() {
   return { started, frames, client, next, ...connections };
 }
 const GRID = { cols: 80, rows: 24 };
+
+it("offers blocking hook cards only to a connected driver watching that pane's Chat", () => {
+  const h = harness();
+  h.client.data.attached.set("p", { keepSize: false });
+  h.client.data.conversationWatches.add("p");
+  h.client.data.promptWatches.add("p");
+  expect(h.chatConnected("p")).toBe(false);
+  h.client.data.conversationInterests.add("p");
+  expect(h.chatConnected("p")).toBe(false); // older client: its watch survives a temporary Terminal view
+  h.client.data.attached.set("p", { keepSize: false, visibleCards: true });
+  expect(h.chatConnected("p")).toBe(true);
+  expect(h.chatConnected("other")).toBe(false);
+  h.client.data.conversationInterests.delete("p");
+  expect(h.chatConnected("p")).toBe(false);
+  h.client.data.conversationInterests.add("p");
+  h.setRole(h.client, "observe");
+  expect(h.chatConnected("p")).toBe(false);
+  h.setRole(h.client, "interact");
+  h.end(h.client, "closed");
+  expect(h.chatConnected("p")).toBe(false);
+});
+
+it("a refusal fired between the upgrade and opening prevents admission", () => {
+  const opened = harness();
+  let refused = false;
+  opened.client.data.untilLock = (close) => {
+    if (refused) close();
+    return () => {};
+  };
+  refused = true;
+  expect(opened.admit(opened.client)).toBe(false);
+});
 
 it("holds no more than 64 observe processes for one connection, and ends the view of a pane past them at once", async () => {
   const w = watching();
@@ -304,7 +334,7 @@ it("ends the machine-event subscription, never the terminal connection, rather t
   const preferences = (bytes: number) => ({ revision: 1, settings: { note: "x".repeat(bytes) } }) as unknown as SharedPreferences;
   let initial = 200;
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: () => () => {} },
+    manager: { subscribe: () => () => {}, list: () => [] },
     preferences: { get: () => preferences(initial), subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   };
   const subscribe = (queued: number) => {
@@ -352,7 +382,7 @@ it("sends a roster that crosses 64 KiB over seven compact subscriptions while le
   const event: MachineEvent = { type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot }] };
   expect(Buffer.byteLength(JSON.stringify({ type: "machine-event", event }))).toBeGreaterThan(OUTPUT_LOW_BYTES);
   const listeners = new Set<(event: MachineEvent) => void>();
-  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => {
+  const machineEvents: MachineEventDocument = { manager: { list: () => [], subscribe: (listener) => {
     listeners.add(listener); listener(event); return () => { listeners.delete(listener); };
   } } };
   for (let index = 0; index < 7; index++) {
@@ -384,7 +414,7 @@ it("sends no client a PC's own agent_refs, so none restores a row or a value thi
     agent_refs: [{ pane_id: "pA", agent: "codex", agent_status: "done", tokens: { quota: "SECRET" } }] } as SessionSnapshot;
   const event: MachineEvent = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot }] };
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: (listener) => { listener(event); return () => {}; } },
+    manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] },
     herdrSidebar: { get: () => ({ rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} }), subscribe: () => () => {} },
   };
   for (const compact of [true, false]) {
@@ -404,7 +434,7 @@ it("sends no client a PC's own agent_refs, so none restores a row or a value thi
 it("sends a PC's snapshot without agents to a compact client as it came, rather than nothing", () => {
   const { agents: _agents, ...partial }: SessionSnapshot = { version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], panes: [], agents: [] };
   const event = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot: partial }] } as unknown as MachineEvent;
-  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { listener(event); return () => {}; } } };
+  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] } };
   const { client } = harness({ machineEvents });
   const sent: string[] = [];
   Object.assign(client, { send: (raw: string) => { sent.push(raw); return raw.length; } });
@@ -414,7 +444,7 @@ it("sends a PC's snapshot without agents to a compact client as it came, rather 
 
 it("ends the machine-event subscription, never the terminal connection, when the socket refuses a machine event", () => {
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: () => () => {} },
+    manager: { subscribe: () => () => {}, list: () => [] },
     preferences: { get: () => ({ revision: 1, settings: {} }) as unknown as SharedPreferences, subscribe: () => () => {} },
   };
   const { client, log } = harness({ machineEvents });
@@ -444,86 +474,77 @@ it("does not admit a device that was revoked before its socket opened", () => {
   expect(log.at(-1)).toBe("closed 1008 Device access revoked");
 });
 
-it("revoking every device ends local and relayed device connections alike, and admits none after", () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-connections-revoke-all-"));
-  try {
-    const store = new DeviceStore(root);
-    const phone = store.pair(store.startPairing().code, "Phone", "drive")!;
-    store.match(phone.token);
-    const tablet = store.pair(store.startPairing().code, "Tablet", "drive")!;
-    store.match(tablet.token);
-    const relayed: string[] = [];
-    const relay = { close: () => relayed.push("relay closed") } as unknown as MachineRelay;
-    const local = harness({ deviceId: phone.device.id, store });
-    const remote = harness({ deviceId: tablet.device.id, relay, store });
-    expect(local.admit(local.client)).toBe(true);
-    expect(remote.admit(remote.client)).toBe(true);
-    expect(store.revokeAll().sort()).toEqual([phone.device.id, tablet.device.id].sort());
-    expect(local.log).toEqual(["detach claimed", "drop claims", "closed 1008 Device access revoked"]);
-    expect(remote.log).toEqual(["detach claimed", "drop claims", "closed 1008 Device access revoked"]);
-    expect(relayed).toEqual(["relay closed"]);
-    expect(local.mayType(local.client)).toBe(false);
-    expect(() => remote.authorizeSocket(remote.client)).toThrow("this device's access was revoked");
-    remote.end(remote.client, "closed");
-    expect(relayed).toEqual(["relay closed", "relay closed"]);
-    const late = harness({ deviceId: phone.device.id, store });
-    expect(late.admit(late.client)).toBe(false);
-    expect(late.log.at(-1)).toBe("closed 1008 Device access revoked");
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+it("revoking every device ends local and relayed device connections alike, and admits none after", () => withTempDir("herdr-connections-revoke-all-", (root) => {
+  const store = new DeviceStore(root);
+  const phone = store.pair(store.startPairing().code, "Phone", "drive")!;
+  store.match(phone.token);
+  const tablet = store.pair(store.startPairing().code, "Tablet", "drive")!;
+  store.match(tablet.token);
+  const relayed: string[] = [];
+  const relay = { close: () => relayed.push("relay closed") } as unknown as MachineRelay;
+  const local = harness({ deviceId: phone.device.id, store });
+  const remote = harness({ deviceId: tablet.device.id, relay, store });
+  expect(local.admit(local.client)).toBe(true);
+  expect(remote.admit(remote.client)).toBe(true);
+  expect(store.revokeAll().sort()).toEqual([phone.device.id, tablet.device.id].sort());
+  expect(local.log).toEqual(["detach claimed", "drop claims", "closed 1008 Device access revoked"]);
+  expect(remote.log).toEqual(["detach claimed", "drop claims", "closed 1008 Device access revoked"]);
+  expect(relayed).toEqual(["relay closed"]);
+  expect(local.mayType(local.client)).toBe(false);
+  expect(() => remote.authorizeSocket(remote.client)).toThrow("this device's access was revoked");
+  remote.end(remote.client, "closed");
+  expect(relayed).toEqual(["relay closed", "relay closed"]);
+  const late = harness({ deviceId: phone.device.id, store });
+  expect(late.admit(late.client)).toBe(false);
+  expect(late.log.at(-1)).toBe("closed 1008 Device access revoked");
+}));
 
-it("ends a connection the open LAN let in once the gate closes, and admits none after", async () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-connections-gate-"));
-  try {
-    const store = new DeviceStore(root);
-    const relayed: string[] = [];
-    const relay = { close: () => relayed.push("relay closed") } as unknown as MachineRelay;
-    const stranger = harness({ open: true, store });
-    const proxied = harness({ open: true, relay, store });
-    // let in another way (this PC itself, a token, a Tailscale login): not the gate's to end
-    const local = harness({ store });
-    const gone = harness({ open: true, store });
-    for (const each of [stranger, proxied, local, gone]) expect(each.admit(each.client)).toBe(true);
-    gone.end(gone.client, "closed");
-    gone.log.length = 0;
-    expect(stranger.mayType(stranger.client)).toBe(true);
-    const phone = store.pair(store.startPairing().code, "Phone", "drive")!;
-    expect([store.gated, stranger.log]).toEqual([false, []]);
-    store.match(phone.token);
-    expect([store.gated, stranger.log]).toEqual([true, []]);
-    await Promise.resolve();
-    expect(stranger.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
-    expect(proxied.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
-    expect(relayed).toEqual(["relay closed"]);
-    expect([stranger.clients.has(stranger.client), stranger.present.has(stranger.client), stranger.mayType(stranger.client)]).toEqual([false, false, false]);
-    expect(() => stranger.authorizeSocket(stranger.client)).toThrow("pair this device");
-    expect([local.log, local.mayType(local.client), gone.log]).toEqual([[], true, []]);
-    const tablet = store.pair(store.startPairing().code, "Tablet", "drive")!;
-    store.match(tablet.token);
-    store.revokeAll();
-    await Promise.resolve();
-    expect(stranger.log).toHaveLength(3);
-    // an upgrade the open LAN passed just before the gate closed is not admitted
-    const late = harness({ open: true, store });
-    expect(late.admit(late.client)).toBe(false);
-    expect(late.log.at(-1)).toBe("closed 1008 Pairing required");
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+it("ends a connection the open LAN let in once the gate closes, and admits none after", async () => withTempDir("herdr-connections-gate-", async (root) => {
+  const store = new DeviceStore(root);
+  const relayed: string[] = [];
+  const relay = { close: () => relayed.push("relay closed") } as unknown as MachineRelay;
+  const stranger = harness({ open: true, store });
+  const proxied = harness({ open: true, relay, store });
+  // let in another way (this PC itself, a token, a Tailscale login): not the gate's to end
+  const local = harness({ store });
+  const gone = harness({ open: true, store });
+  for (const each of [stranger, proxied, local, gone]) expect(each.admit(each.client)).toBe(true);
+  gone.end(gone.client, "closed");
+  gone.log.length = 0;
+  expect(stranger.mayType(stranger.client)).toBe(true);
+  const phone = store.pair(store.startPairing().code, "Phone", "drive")!;
+  expect([store.gated, stranger.log]).toEqual([false, []]);
+  store.match(phone.token);
+  expect([store.gated, stranger.log]).toEqual([true, []]);
+  await Promise.resolve();
+  expect(stranger.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
+  expect(proxied.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
+  expect(relayed).toEqual(["relay closed"]);
+  expect([stranger.clients.has(stranger.client), stranger.present.has(stranger.client), stranger.mayType(stranger.client)]).toEqual([false, false, false]);
+  expect(() => stranger.authorizeSocket(stranger.client)).toThrow("pair this device");
+  expect([local.log, local.mayType(local.client), gone.log]).toEqual([[], true, []]);
+  const tablet = store.pair(store.startPairing().code, "Tablet", "drive")!;
+  store.match(tablet.token);
+  store.revokeAll();
+  await Promise.resolve();
+  expect(stranger.log).toHaveLength(3);
+  // an upgrade the open LAN passed just before the gate closed is not admitted
+  const late = harness({ open: true, store });
+  expect(late.admit(late.client)).toBe(false);
+  expect(late.log.at(-1)).toBe("closed 1008 Pairing required");
+}));
 
-it("ends an open connection when the relay is turned on, which closes the gate with no device paired", async () => {
-  const root = mkdtempSync(join(tmpdir(), "herdr-connections-gate-relay-"));
-  try {
-    const store = new DeviceStore(root);
-    const stranger = harness({ open: true, store });
-    expect(stranger.admit(stranger.client)).toBe(true);
-    store.closeGate();
-    await Promise.resolve();
-    expect(stranger.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
-    store.closeGate();
-    await Promise.resolve();
-    expect(stranger.log).toHaveLength(3);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
+it("ends an open connection when the relay is turned on, which closes the gate with no device paired", async () => withTempDir("herdr-connections-gate-relay-", async (root) => {
+  const store = new DeviceStore(root);
+  const stranger = harness({ open: true, store });
+  expect(stranger.admit(stranger.client)).toBe(true);
+  store.closeGate();
+  await Promise.resolve();
+  expect(stranger.log).toEqual(["detach claimed", "drop claims", "closed 1008 Pairing required"]);
+  store.closeGate();
+  await Promise.resolve();
+  expect(stranger.log).toHaveLength(3);
+}));
 
 it("closes only the relay of a relayed connection", () => {
   const relayed: string[] = [];

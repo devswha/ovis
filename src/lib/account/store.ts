@@ -28,6 +28,21 @@ export interface AccountSession {
   readonly expires_at: number;
   /** which sign-in this is, kept by every refresh: random for one made by this build (sessionOf), a digest of the saved refresh token for one saved before sign-ins had an id (service.ts, session) */
   readonly sign_in_id?: string;
+  /** The local sign-out generation a newly issued session may be installed under. */
+  readonly sign_in_generation?: string;
+  /** when this sign-in was made, in ms by this device's clock (sessionOf), kept by every refresh; absent from one saved before it was kept */
+  readonly signed_in_at?: number;
+}
+
+/** The sign-in a redirect link belongs to, without any credentials. */
+export interface LinkSignIn {
+  readonly account: string;
+  readonly sign_in_id: string;
+}
+
+export interface ResumeAdd {
+  readonly account: string;
+  readonly provider: AccountProvider;
 }
 
 /** A sign-in sent to the provider's pages: what its return must match (OAuth `state`) and prove (PKCE verifier). */
@@ -38,8 +53,19 @@ export interface PendingSignIn {
   readonly verifier: string;
   readonly redirect_uri: string;
   readonly started_at: number;
+  readonly generation?: string;
+  readonly link?: LinkSignIn;
+  /** The Add which asked for a new sign-in; only a return for this account may continue it. */
+  readonly resume_add?: ResumeAdd;
   /** the marked pairing this sign-in was started for (relay/shell.tsx): it goes with the sign-in, whatever its end */
   readonly pairing?: PendingPairing;
+  /**
+   * the PC whose own page started this sign-in (its relay ID; relay/shell.tsx): a browser's sign-in comes back on the
+   * front page alone, which goes on to that page once this very sign-in succeeded
+   */
+  readonly pc?: string;
+  /** the account whose sign-out of every device asked for this sign-in again: its return signs them out, for that account only */
+  readonly sign_out_everywhere?: string;
 }
 
 /** A scanned offer waiting on a sign-in; `at`: when the code was scanned, which bounds how long it is tried. */
@@ -51,6 +77,7 @@ export interface PendingPairing {
 interface Records {
   key: AccountKey;
   session: AccountSession;
+  generation: string;
   /** by `state`, so a return consumes only its own sign-in and two tabs can each have one */
   pending: Readonly<Record<string, PendingSignIn>>;
   /** by record id: an `add` this device signed that some PCs' mailboxes have not taken yet (account/join.ts) */
@@ -74,6 +101,28 @@ interface Records {
   leaving: Readonly<Record<string, string>>;
   /** by link id: the PC a link of this device's account key may be on its way to, read by a leave's snapshot */
   linking: Readonly<Record<string, string>>;
+  /** the key this sign-in registered with the account service (account/signInKey.ts) and its place in the account's order */
+  signin_key: SignInKey;
+  /** what this phone put as the doorbell of its sign-in (account/doorbell.ts), which its sign-out takes away (service.ts) */
+  doorbell: Doorbell;
+}
+
+/** A sign-in's doorbell subscription as this device put it (PUT /v1/push), recorded before the PUT goes. */
+export interface Doorbell {
+  readonly sign_in_id: string;
+  readonly endpoint: string;
+  readonly p256dh: string;
+  readonly auth: string;
+  /** the service answered the PUT: unconfirmed, it may have landed (a sign-out removes it) and the next sync puts it again */
+  readonly confirmed: boolean;
+}
+
+export interface SignInKey {
+  readonly account: string;
+  readonly sign_in_id: string;
+  readonly key: AccountKey;
+  /** its place in the account's order; null while the service has not confirmed the registration */
+  readonly no: number | null;
 }
 
 export interface PlannedEnroll {
@@ -95,21 +144,21 @@ type Many<N extends Exclude<Name, "key">> = { [K in N]?: Records[K] };
 /** Each read and write is one transaction; `key` is made at most once, between tabs too. */
 export interface AccountStore {
   key(): Promise<AccountKey>;
-  get<N extends Exclude<Name, "key">>(name: N): Promise<Records[N] | undefined>;
+  get<N extends Name>(name: N): Promise<Records[N] | undefined>;
   set<N extends Exclude<Name, "key">>(name: N, value: Records[N] | undefined): Promise<void>;
   /** Reads and writes `name` in one transaction; `change` runs synchronously inside it. */
   update<N extends Exclude<Name, "key">>(name: N, change: (current: Records[N] | undefined) => Records[N] | undefined): Promise<void>;
   updateMany<N extends Exclude<Name, "key">>(names: readonly N[], change: (current: Many<N>) => Many<N>): Promise<void>;
   /**
    * Forgets the key, the sign-in and every record but `leaving`, in one transaction: a new key is made
-   * on next use, which no PC knows. A sign-in `keep` accepts stays (one made after a leave began). With `only`,
-   * nothing is cleared unless it accepts the sign-in stored then (read in the same transaction); the records
+   * on next use, which no PC knows. A sign-in `keep` accepts stays with its generation. With `only`,
+   * nothing is cleared unless it accepts the sign-in and the key stored then (read in the same transaction); the records
    * `spare` names stay as `leaving` does.
    */
-  clear(keep?: (session: AccountSession) => boolean, options?: { readonly only?: (session: AccountSession | undefined) => boolean; readonly spare?: readonly Exclude<Name, "key" | "session">[] }): Promise<void>;
+  clear(keep?: (session: AccountSession) => boolean, options?: { readonly only?: (session: AccountSession | undefined, key: AccountKey | undefined) => boolean; readonly spare?: readonly Exclude<Name, "key" | "session">[] }): Promise<void>;
 }
 
-async function newKey(): Promise<AccountKey> {
+export async function newKey(): Promise<AccountKey> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
   return { private_key: pair.privateKey, public_spki: await exportAccountKey(pair.publicKey) };
 }
@@ -138,11 +187,15 @@ export function memoryAccountStore(): AccountStore {
     },
     async clear(keep, options) {
       const session = records.get("session") as AccountSession | undefined;
-      if (options?.only !== undefined && !options.only(session)) return;
+      if (options?.only !== undefined && !options.only(session, records.get("key") as AccountKey | undefined)) return;
       const kept = (["leaving", ...options?.spare ?? []] as const).map((name) => [name, records.get(name)] as const);
+      const generation = records.get("generation");
       records.clear();
       for (const [name, value] of kept) if (value !== undefined) records.set(name, value);
-      if (session !== undefined && keep?.(session) === true) records.set("session", session);
+      if (session !== undefined && keep?.(session) === true) {
+        records.set("session", session);
+        if (generation !== undefined) records.set("generation", generation);
+      }
     },
   };
 }
@@ -188,6 +241,16 @@ async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore
   } finally { db.close(); }
 }
 
+/**
+ * Fired on this page's window once a write that may change the stored sign-in is done (a sign-in, a refresh, a sign-out,
+ * one ended by the service): what reads the sign-in reads it again. Another tab's write is read again on focus.
+ */
+export const ACCOUNT_SESSION_EVENT = "ovis:account-session";
+
+function sessionWritten<T>(written: Promise<T>): Promise<T> {
+  return written.finally(() => { globalThis.window?.dispatchEvent?.(new Event(ACCOUNT_SESSION_EVENT)); });
+}
+
 export const indexedAccountStore: AccountStore = {
   async key() {
     // made outside the transaction, which would commit while WebCrypto works; another tab's key, saved first, wins
@@ -205,25 +268,32 @@ export const indexedAccountStore: AccountStore = {
     });
   },
   set(name, value) {
-    return transact("readwrite", (store) => {
+    const written = transact("readwrite", (store) => {
       if (value === undefined) store.delete(name);
       else store.put(value, name);
       return () => undefined;
     });
+    return name === "session" ? sessionWritten(written) : written;
   },
   update(name, change) {
-    return transact("readwrite", (store) => {
+    let changed = false;
+    const written = transact("readwrite", (store) => {
       const request = store.get(name);
       request.onsuccess = () => {
         const next = change(request.result as never);
+        // a change that keeps what it was given writes nothing: every read of the sign-in goes through here (service.ts, session)
+        if (next === request.result) return;
+        changed = true;
         if (next === undefined) store.delete(name);
         else store.put(next, name);
       };
       return () => undefined;
     });
+    return name === "session" ? written.finally(() => { if (changed) globalThis.window?.dispatchEvent?.(new Event(ACCOUNT_SESSION_EVENT)); }) : written;
   },
   updateMany(names, change) {
-    return transact("readwrite", (store) => {
+    let sessionChanged = false;
+    const written = transact("readwrite", (store) => {
       const current: Record<string, unknown> = {};
       let left = names.length;
       for (const name of names) {
@@ -233,6 +303,8 @@ export const indexedAccountStore: AccountStore = {
           if (--left > 0) return;
           const next = change(current as never) as Record<string, unknown>;
           for (const each of names) {
+            if (next[each] === current[each]) continue;
+            if (each === "session") sessionChanged = true;
             if (next[each] === undefined) store.delete(each);
             else store.put(next[each], each);
           }
@@ -240,19 +312,27 @@ export const indexedAccountStore: AccountStore = {
       }
       return () => undefined;
     });
+    return written.then(() => {
+      if (sessionChanged) globalThis.window?.dispatchEvent?.(new Event(ACCOUNT_SESSION_EVENT));
+    });
   },
   clear(keep, options) {
-    return transact("readwrite", (store) => {
+    return sessionWritten(transact("readwrite", (store) => {
       const kept = (["leaving", ...options?.spare ?? []] as const).map((name) => [name, store.get(name)] as const);
+      const key: IDBRequest<AccountKey | undefined> = store.get("key");
+      const generation: IDBRequest<string | undefined> = store.get("generation");
       const session: IDBRequest<AccountSession | undefined> = store.get("session");
       // requests run in order: every read is done when the last answers
       session.onsuccess = () => {
-        if (options?.only !== undefined && !options.only(session.result)) return;
+        if (options?.only !== undefined && !options.only(session.result, key.result)) return;
         store.clear();
         for (const [name, read] of kept) if (read.result !== undefined) store.put(read.result, name);
-        if (session.result !== undefined && keep?.(session.result) === true) store.put(session.result, "session");
+        if (session.result !== undefined && keep?.(session.result) === true) {
+          store.put(session.result, "session");
+          if (generation.result !== undefined) store.put(generation.result, "generation");
+        }
       };
       return () => undefined;
-    });
+    }));
   },
 };

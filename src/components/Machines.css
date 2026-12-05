@@ -18,7 +18,12 @@
   display: flex;
   align-items: center;
   padding: 0 var(--side-gutter);
+  /* a held press opens the PC's menu: no text selection or system callout under the finger */
+  -webkit-touch-callout: none;
+  user-select: none;
 }
+
+.machine-header.is-menu-open > .machine-title { background: var(--side-hover); }
 
 .machine-title {
   display: flex;
@@ -41,6 +46,8 @@
 
 button.machine-title { cursor: pointer; }
 button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -1); }
+
+.machine-offline-toggle:hover { background: var(--side-hover); }
 
 .machine-name {
   min-width: 0;
@@ -110,6 +117,9 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
 }
 
 .machine-dot.is-connected { background: var(--status-done); }
+
+/* a PC that is off fades its name, mark and dot to half, as an away PC's agent rows do (AgentSidebar.css) */
+.machine-group.is-offline > .machine-header .machine-title { opacity: 0.5; }
 .machine-dot.is-error { background: var(--status-blocked); }
 
 .machine-dot.is-connecting,
@@ -118,7 +128,21 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
   animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
 }
 
-.machine-new { width: var(--side-box); }
+/* the PC this device reaches through the relay, its carrier lost: the dot is the button that says why */
+.machine-lost { width: var(--side-action); }
+
+/*
+ * A pointer shows a PC's + at the row's end only while the row is hovered or focused (Tab still reaches it): at rest it
+ * takes no room, so the agent count ends the row as before, and the row makes room for it when it shows. A touch
+ * screen always shows it, on the same line.
+ */
+@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+  .machine-header:has(> .machine-new) { position: relative; }
+  .machine-header > .machine-new { position: absolute; inset-block: 0; right: var(--side-gutter); opacity: 0; }
+  .machine-header:has(> .machine-new):is(:hover, :focus-within) { padding-right: calc(var(--side-gutter) + var(--side-action)); }
+  .machine-header:is(:hover, :focus-within) > .machine-new { opacity: 1; }
+}
+.machine-lost > .machine-dot { margin-left: 0; }
 
 .machine-new-row {
   display: flex;
@@ -157,57 +181,6 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
 
 @media (pointer: coarse) {
   .machine-new-row { min-height: var(--touch-target); }
-}
-
-.machine-manage {
-  width: 0;
-  overflow: hidden;
-  opacity: 0;
-}
-
-.machine-header:focus-within > .machine-manage,
-.machine-manage[aria-expanded="true"],
-.machine-group.is-offline .machine-manage {
-  width: var(--side-action);
-  overflow: visible;
-  opacity: 1;
-}
-
-@media (hover: hover) {
-  .machine-header:hover > .machine-manage {
-    width: var(--side-action);
-    overflow: visible;
-    opacity: 1;
-  }
-}
-
-@media (any-pointer: coarse) {
-  .machine-manage {
-    width: var(--side-action);
-    overflow: visible;
-    opacity: 1;
-  }
-}
-
-@media (pointer: coarse) {
-  .machine-new {
-    width: var(--touch-target);
-    height: var(--touch-target);
-    margin-right: calc((var(--side-box) - var(--touch-target)) / 2);
-  }
-}
-
-@media (max-width: 768px) and (pointer: coarse) {
-  .machine-group:not(.is-two-line) .machine-new { margin-right: calc((var(--space-6) - var(--touch-target)) / 2); }
-  .machine-group:not(.is-two-line) .machine-toggle { padding-inline-start: calc(var(--touch-target) - var(--space-6)); }
-}
-
-/* a + that is off (its PC away, a device that only watches) rests in view there wherever a finger may come, beside a
-   mouse too (SidebarSections.css hides a PC's actions at rest only where none can): it keeps more ink than the 0.55
-   of a row action (Sidebar.css), the least round step that holds its glyph at 3:1 on the drawer's surface in every
-   shipped theme */
-@media (max-width: 768px) and (any-pointer: coarse) {
-  .machine-header > .machine-new:disabled { opacity: 0.75; }
 }
 
 @media (max-width: 768px) {
@@ -262,6 +235,52 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
 
 .machine-state-next {
   color: var(--text);
+}
+
+.machine-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 0 var(--side-gutter) var(--space-2) var(--machine-indent);
+}
+
+/* a narrow sidebar puts Check again under the words rather than squeezing them */
+.machine-off-words {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.machine-off .machine-state {
+  padding: 0;
+}
+
+/* the time left reads as the status's last line, outside it only so it is not announced each second */
+.machine-off .machine-retry-in {
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+/* why it is off is the row's point, and a touch screen has no tooltip: shown whole */
+.machine-off .machine-state-detail {
+  display: block;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.machine-recheck {
+  flex: none;
+}
+
+.btn.machine-recheck[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .btn.machine-recheck[aria-disabled="true"]:hover {
+    background: var(--bg-elevated);
+  }
 }
 
 .machine-empty {
@@ -321,6 +340,18 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
 }
 
 .machine-advanced { padding-top: var(--space-3); }
+
+.machine-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--pointer-target);
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .machine-check { min-height: var(--touch-target); }
+}
 
 .machine-dialog summary {
   padding: var(--space-2) 0;
@@ -472,63 +503,23 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
   overflow-wrap: anywhere;
 }
 
+/* a choice that names its port and an update note wraps on a phone instead of running off the card */
+.machine-action-choice {
+  height: auto;
+  min-height: var(--control-h);
+  max-width: 100%;
+  padding-block: var(--space-1);
+  white-space: normal;
+  text-align: start;
+}
+
+.machine-action-more { align-self: stretch; }
+.machine-action-more summary { cursor: pointer; color: var(--text-dim); }
+.machine-action-more[open] summary { margin-bottom: var(--space-2); }
+
 .machine-action.is-updating {
   border-color: var(--border);
   width: calc(100% - var(--space-3) - var(--machine-indent));
-}
-
-.bridge-progress {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  width: 100%;
-}
-
-.bridge-progress-step {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--text-strong);
-}
-
-.bridge-progress-count,
-.bridge-progress-detail {
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-}
-
-.bridge-progress-detail { margin: 0; }
-
-.bridge-progress-bar {
-  position: relative;
-  height: 6px;
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--bg);
-}
-
-.bridge-progress-bar span {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background: var(--status-working);
-  transition: width 0.3s ease;
-}
-
-.bridge-progress-bar span.is-indeterminate {
-  width: 35%;
-  animation: bridge-progress-slide 1.4s ease-in-out infinite;
-}
-
-@keyframes bridge-progress-slide {
-  from { left: -35%; }
-  to { left: 100%; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bridge-progress-bar span { transition: none; }
-  .bridge-progress-bar span.is-indeterminate { left: 0; width: 100%; animation: none; opacity: 0.5; }
 }
 
 .machine-action.is-updating .machine-action-text strong { color: var(--status-working); }
@@ -579,3 +570,16 @@ p.machine-own-address {
   color: var(--text);
   font-weight: var(--fw-selected);
 }
+
+/* each PC after the first opens with a line, so its row reads as the head of the workspaces under it
+   and not as one more workspace (the row is the same height, icon and inset as theirs); the line takes no
+   space, so a folded PC still meets the next and an open one keeps its --space-2 gap (DESIGN.md, issue 2617) */
+.machine-group:not([hidden]) ~ .machine-group:not([hidden]),
+.machine-group:not([hidden]) ~ .machine-header {
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* a PC dragged over another's group: the line says where it lands, as a workspace row's does (Sidebar.css) */
+.machine-group[data-drop="before"] { box-shadow: inset 0 calc(2 * var(--hairline)) 0 var(--accent); }
+.machine-group[data-drop="after"] { box-shadow: inset 0 calc(-2 * var(--hairline)) 0 var(--accent); }
+.machine-group.is-dragging > .machine-header { opacity: 0.5; }

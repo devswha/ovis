@@ -3,7 +3,7 @@
 [← User guide](guide.md#through-the-ovis-relay) · [Trust model](#trust-model) · [Connecting](#how-a-connection-is-made) · [Ovis Mux v1](#ovis-mux-v1) · [Errors](#errors-and-close-codes) · [Versions](#versions) · [Operations](#operations) · [Code](#code)
 
 The Ovis relay lets a phone use Ovis on a PC from anywhere, with no Tailscale, port forwarding or
-account. It's off until it's turned on in **Settings → Phone & devices** on the PC. Then the PC and
+account. It's off until it's turned on in **Settings → PCs & devices** on the PC. Then the PC and
 the phone each open a connection out to the relay, which joins the two. Everything they say to each
 other is end-to-end encrypted: the relay passes it on, but it can't read it, change it or add to it.
 The phone runs the same Ovis app a browser on the PC does, loaded from `app.ovis.sh` instead of from
@@ -31,6 +31,9 @@ address, and when each frame passes and how big it is. From that it can tell whi
 when and for how long, and how much goes each way. The rhythm of the traffic shows too: a key typed
 in a terminal goes out at once as a small frame, so the timing of keystrokes is visible, and so is
 the size of what the PC sends back. Nothing is padded, and no cover traffic hides any of this.
+Terminal output of 256 bytes or more is zstd-compressed before it is encrypted, so its size is the
+compressed size; what that can and cannot reveal is in
+[Terminal output control](terminal-flow-control.md#compression).
 
 `relay.ovis.sh` writes no logs and uses the address only to rate-limit connections. It keeps only
 usage counters for capacity planning: per PC (under a hash of its relay ID), bytes each way, time
@@ -78,7 +81,7 @@ What keeps that in check:
   browser doesn't make that comparison for you.
 - The app's own pages run scripts from `app.ovis.sh` only. Their Content-Security-Policy is the one
   the PC's own server sends, with only the relay's `wss:` connections, the account service (`https://account.ovis.sh`) and
-  `blob:` media and frames added (`shellContentSecurityPolicy()` in [`server/static.ts`](../server/static.ts)). A rendered
+  `blob:` media and frames added (`shellContentSecurityPolicy()` in [`shared/web-policy.ts`](../shared/web-policy.ts)). A rendered
   HTML page from the PC runs apart from them, in a sandboxed render host with the PC's own policy
   for rendered pages ([Files](#files)).
 - The host sees requests for static files: the phone's address, and the PC's relay ID in the path
@@ -100,16 +103,18 @@ app it kept and fetches `app.ovis.sh`'s in the background for the next open
 included, therefore reaches a phone on the open after the one that fetched it. A copy kept more
 than a day ago is not opened first: the host is asked, the copy is used only when it doesn't
 answer. A PC newer than the app reloads the page once onto the host's copy at once (`reloadPage` in
-[`src/lib/relay/shell.tsx`](../src/lib/relay/shell.tsx)).
+[`src/lib/relay/updateFlow.ts`](../src/lib/relay/updateFlow.ts)).
 
 To take `app.ovis.sh` out of the picture, [host the app yourself](guide.md#running-your-own-relay).
 
 ### Who gets in
 
-**Pairing.** While the relay is online, **Settings → Devices and PCs → Connect** on the PC shows a QR code
+**Pairing.** While the relay is online (or while a direct carrier is listening on the LAN/Tailscale),
+**Settings → PCs & devices** on the PC shows a QR code
 holding a link of the form `https://app.ovis.sh/s/<server_id>/#offer=<data>`. The data names the PC
-(`server_id`), its public key, the relay's address, a pairing code and the PC's host name (at most 64
-characters), which the phone lists the PC under
+(`server_id`), its public key, the relay's address, a pairing code, the PC's host name (at most 64
+characters), which the phone lists the PC under, and optionally ranked `direct` carrier hints
+(Tailscale first, then private RFC 1918 LAN addresses; never `169.254.*` link-local addresses)
 ([`shared/relay-offer.ts`](../shared/relay-offer.ts)). It sits in the link's fragment, which
 browsers never send to a server, and the app takes it off the address bar before anything else runs
 ([`src/lib/relay/boot.ts`](../src/lib/relay/boot.ts)). Since a PC's `server_id` is worked out from
@@ -163,12 +168,14 @@ two screens instead, as in Bluetooth's numeric comparison:
    ([A PC with no screen](#a-pc-with-no-screen)), and reads the waiting requests once more before
    it sends an approval typed as three digits. Input that is not a terminal (a pipe, `ssh` without
    `-t`) answers nothing: the command says so and fails, and no request is declined, so each keeps
-   waiting for a run at a terminal. The PC's terminal is the PC itself.
+   waiting for a run at a terminal. The PC's terminal is the PC itself, so it also asks about each
+   account join a member could approve, and each first join, which only the PC may let in
+   ([How it works](account.md#how-it-works)): no digits are shown for either, all
+   six the new device shows are typed, and one wrong entry ends it.
+   On a machine several people log in to, set an access token: without one, any local OS account
+   counts as this PC's own window and could approve a join (it would still need the six digits the
+   asking device shows).
 
-The approval may also come from a phone already linked to the owner's account, connected through
-the relay: it is shown three sets of digits and must pick the new device's
-([Who may admit a device](account.md#who-may-admit-a-device)). Every device connected to the PC
-hears of each admission, and of the account device that approved it.
    Neither the phone nor the PC can finish alone.
 
 Why it holds: the phone is bound to `Np` before it sees `Nc`, and the PC chooses `Nc` before it sees
@@ -201,13 +208,13 @@ encrypted channel, so it sees only a few more frames and their sizes and timing.
 The phone's screen asks **Does {name} show this number?** with **The numbers match** and **Cancel**,
 then waits for the approval. On a PC's own page, the join shows the digits under **Approve it on {name}**, with
 **Cancel** alone, and waits for the approval. A PC that declines, or does not approve in time, leaves the phone at
-**{name} did not approve this phone**, with no key saved.
+**{name} did not approve this device**, with no key saved.
 
 **Pairing with a typed code.** For a device with no camera pointed at the PC, **Show a code to
 type** under the QR code shows ten characters, `XXXXX-XXXXX` (Crockford base32: no I, L, O or U;
-O, I and L typed are read as 0, 1 and 1), and **Pair with a code** on app.ovis.sh takes them
-(on its front page, or behind **Pair with a QR or code** on the sign-in screen when the account
-service runs). The code finds the PC and hands the device the same offer the QR code carries, then the
+O, I and L typed are read as 0, 1 and 1), and **Pair with a code** on app.ovis.sh (or the PC's own
+app, below) takes them (in a browser, in the **Ovis relay** tab of the signed-out front page, **Connect a PC**, or under
+**Add a PC → Scan a QR code**, the front page itself when no account service runs). The code finds the PC and hands the device the same offer the QR code carries, then the
 device pairs with the six-digit code in it as a scanned QR code does: nothing else admits it
 ([`shared/relay-pair-code.ts`](../shared/relay-pair-code.ts),
 [`server/relay/pair-code.ts`](../server/relay/pair-code.ts),
@@ -240,8 +247,11 @@ long as it; the PC checks that code is still the pending one before it sends the
 device that knew the code it ran out otherwise. Wrong typed codes do not count toward the 20 failed
 relay pairings that pause QR pairing. A code is a relay control like the QR code: made on the PC or
 a direct connection, never through the relay (`local_required`) or by a Portal visitor. The PC
-offers codes only on `relay.ovis.sh` (409 `code_unavailable` on a relay of its own), where the hosted
-app looks for them. The relay sees the nameplate, when the two meet and how big the frames are.
+offers codes on `relay.ovis.sh`, where app.ovis.sh looks for them, and on a relay of its own only when
+`OVIS_RELAY_APP_URL` names an app of its own too, built with the same `OVIS_RELAY_URL` so it looks
+there (`<meta name="ovis-relay">`); a relay of its own with app.ovis.sh or its regional copy answers
+409 `code_unavailable`, and a build that names one of Ovis's relays writes no meta. The relay sees
+the nameplate, when the two meet and how big the frames are.
 CPace asks for the password's mapping to run in constant time; this one is JavaScript (noble), which
 promises no such thing. The PC works out its first message before a device arrives and every try
 hashes a fresh `sid`, so the relay cannot time it against an arrival or measure one input twice.
@@ -268,18 +278,20 @@ may still start one under Devices, as before.
 and a direct connection to the PC. A Portal visitor may read the state but cannot change it:
 the default watch visitor gets 403 `read_only`; even a visitor with a saved drive role gets
 403 `owner_only`. The watch guard runs before the Portal owner guard
-([`server/dispatch.ts:223-243`](../server/dispatch.ts#L223-L243)).
+(`handleRequest` in [`server/dispatch.ts`](../server/dispatch.ts), its `watch-refusal` before its `owner-refusal`).
 Settings shows a disabled switch, an explanation of the direct-owner requirement, no offer and
 no reset. Open Ovis on the PC or at its direct address, using the owner's access token or a
 paired device with drive access instead.
 The hosted shell hides the group because mutations
 over the relay answer 403 `local_required`. While the relay is off an offer answers 409
-`relay_off`; while it is in error it answers 409 `relay_offline`, so wait for **Online** before pairing.
-An offer asked for with the header `x-ovis-no-account-only: 1` (the QR code of Add a connection's
-relay tab, which puts the PC in the account named for it) is made only while the PC is in no
+`relay_off`; while it is in error and no direct carrier is listening it answers 409 `relay_offline`
+(with a direct carrier bound, the offer still mints with `direct` hints so pairing works on the local
+network or Tailscale even when the relay is unreachable).
+An offer asked for with the header `x-ovis-no-account-only: 1` (the QR code of the Ovis relay tab
+of Add a connection, which puts the PC in the account named for it) is made only while the PC is in no
 account and an account is named for it: a PC in an account answers 409 `in_account`, one that no
 account was named for 409 `no_account_named`, and the code of such an offer ends when the PC joins
-an account ([account.md](account.md#who-may-admit-a-device)). That code pairs through the relay
+an account ([account.md](account.md#how-it-works)). That code pairs through the relay
 only: `POST /api/devices/pair` at the PC's own address answers it 401 `invalid_code`. A device that
 pairs with that code through the relay is no device of the PC until it has linked itself into an
 account: until then it reads its own account status and sends its link, and nothing else (403
@@ -290,7 +302,7 @@ An offer or a typed code (`POST /api/relay/code`) asked for with the header
 `x-ovis-expect-account: <account id>` is such a code made for that one account: a device that
 pairs with it is taken into that account alone, the answer repeats the account and names the
 code, and `POST /api/relay/offer/keep` reads by that name whether the code is still pending and how
-it ended ([account.md](account.md#a-code-made-for-an-account)).
+it ended ([account.md](account.md#adding-a-pc)).
 
 **A start that fails.** If a start fails before the PC's relay link exists, the switch stays
 off and the panel shows **The relay did not start: …** with the reason and **Try again**. Nothing
@@ -313,39 +325,180 @@ terminal, with the same two ways its Settings page offers and the same rules. Th
 `bun scripts/plugin.ts` takes its place:
 
 ```bash
-ovis add             # sign in to your account, then scan this PC's QR code with a device of the account
-ovis add --approve   # the same sign-in, then approve here the device that adds this PC
-ovis add --google    # either, at Google's own device page (--github: GitHub's)
-ovis link --code     # a code to type and the relay QR code, renewed until Ctrl+C
+ovis login              # sign in to your account, type yes at its name, then press Add for this PC on a device of it
+ovis login --account <id> # the same, checking the account against the id instead of asking (a script, an agent)
+ovis login --qr         # the same sign-in, then scan this PC's QR code with a device of the account
+ovis login --approve    # the same sign-in, then approve here the device that adds this PC
+ovis login --google     # either, at Google's own device page (--github: GitHub's)
+ovis login --no-browser # show the address and code only (the default over SSH or without a desktop)
+ovis join --invite-file ./ovis-invite.txt # with an invite line you already have (your invite file), no sign-in here
+ovis join -             # the same, with the invite on standard input
+ovis pair --relay       # a code to type and the relay QR code, renewed until Ctrl+C (was: ovis link --code)
 ```
 
 The installer runs `ovis add` as its last step when it is given `--add`
 (`curl -fsSL https://ovis.sh/install.sh | sh -s -- --add`), at a terminal you can answer at and
 while the app runs. What was typed in that terminal while the installer worked is discarded before
 the step starts, so it answers nothing the step asks; where the installer cannot discard it, it
-prints the command instead. On a PC where it has just installed herdr the app is not up yet: start
-herdr, then run `ovis add`, as its last lines say.
+prints the command instead. On a PC where herdr was not running (installed just now, or stopped),
+the installer first starts it, so the app is up for the add, and on a server sets up what starts it
+again at boot ([Quick start](guide.md#quick-start)). With the account named, nothing is asked, so one
+line adds a new server from a script or a coding agent, with no terminal
+([INSTALL.md](../INSTALL.md) says how an agent runs it and relays the sign-in code):
 
-`add`, `login` and `link` are one command under three names. Both ways turn the relay on first when
-it is off, and wait until it is online.
+```bash
+curl -fsSL https://ovis.sh/install.sh | sh -s -- --add --account <id>
+```
+
+It runs `ovis add --account <id>` and exits non-zero when the PC was not added. A release whose add
+does not take `--account` (before 0.5.10) is not started that way, since it would not check the
+account; the installer says to update first. Afterwards `ovis status --json` on the PC names the
+account it is in.
+
+The Ovis apps no longer make invites, so that is the way to add a PC. With an invite line you already
+have (`ovis join`, below), nothing is signed in to on the PC, and the installer runs `ovis join` with the
+line in its environment (`OVIS_INVITE`), never on a command line:
+
+```bash
+curl -fsSL https://ovis.sh/install.sh | sh -s -- --join-file ./ovis-invite.txt --account <id>
+```
+
+`OVIS_JOIN=<line>` does the same where arguments cannot be given; `--join <line>` too, but the line then
+shows in the process list while the installer runs. A line that is not one (`ovis-join:1:` and
+base64url) is refused before anything is installed, and so is `--join` with `--add`. `--account` is
+the account the invite must be for; without it the installer runs `ovis join` at a terminal, which
+asks, and where nobody can answer it refuses before installing anything, naming `--account <id>`. It exits non-zero unless the PC joined, with one line for what
+`ovis join` reported (a used or expired invite, a PC in another account, an account service that did
+not answer, …).
+
+`login`, `add` and `link` are one command under three names. On a desktop, `login` opens the sign-in
+page in the browser itself, as `codex login` does; the address and code stay on screen for another device. Every way turns the relay on first when
+it is off. `add` waits for it to come online once this PC is in the account; `--qr` and `--approve` wait
+for it before they show or ask anything.
 
 - **`add`** signs in the way a PC's own page does: it prints the Ovis sign-in page
   (`https://account.ovis.sh/link`), a code and a QR code of the page with the code filled in. On any
   device, open it, check the code, choose **Continue with GitHub** or **Continue with Google**, sign
   in, and confirm. An account service without that page, or `--github` / `--google`, uses the
-  provider's own device page and its code instead. Signing in adds nothing by itself. Then it lists
-  this PC in your account ([Adding a PC](account.md#adding-a-pc)) and, once the relay is online,
-  shows **one QR code** with a code to type and this PC's ID. A device signed in to the same
+  provider's own device page and its code instead. Signing in adds nothing by itself, but whoever
+  signs in with that code (or its QR code) names the account this PC may join, and a code can leak:
+  a scrollback, a shared screen or tmux, a recording, an agent's transcript. So before anything is
+  listed the command names the account that signed in by the start of its id, with the provider (the
+  service gives it no e-mail), and says where to compare that id; then what the account lists; then
+  the question:
+
+  ```
+  Ovis account acct_1a2b3c4d (signed in with GitHub).
+  Compare this ID with Settings → Manage account → Account ID in your
+  Ovis app, or with ovis status on a PC you already use.
+  That account lists:
+    - Desk (added 2026-10-02)
+    - Laptop (added 2026-11-20)
+  Is this your account? Type yes to add this PC to it:
+  ```
+
+  The id is what to compare. The names are the account's own word: someone who got the code first
+  can sign in with an account of their own whose PCs carry your PCs' names. Anything but yes (in any
+  case, full-width too) ends the run with nothing listed.
+  With `--account <id>` it checks the account against that id instead of asking, and ends with
+  nothing listed when it is another account. The id is all of the account's id or its start as `ovis
+  status` shows it on a PC already in the account (12 characters); **Manage account** in Settings
+  shows the same. Where the command is not run in a terminal (its input or its output is not one: a
+  pipe, a script, CI, a coding agent's shell), nobody can type yes, so it runs only with
+  `--account` and otherwise refuses before the sign-in, in one line that says to pass it or run in a
+  terminal. That is the way to script it: `ovis add --account <id>` prints plain lines with no cursor
+  control, the sign-in address and code first (and the QR code of the page), then **Added. Open (this PC) from My PCs.**, the
+  line that says where to type a phone's six digits (below) and exit code 0, or a line saying why not and a non-zero exit. Under the fleet preview it asks at a terminal
+  only, `--account` or not. Then it lists this PC in the account ([Adding a PC](account.md#adding-a-pc))
+  and waits: **Open Ovis on your phone or another PC and press Add for (this PC)**. Every device signed in
+  to that account with a sign-in of its own shows this PC's card, **Add this PC to your account?**,
+  with the name the PC gave itself, the system it runs (the command sends this PC's platform) and
+  roughly where it asked from, when it was listed and the minutes left. **Add** there is the
+  account's one-press admission of this PC (`POST /v1/pcs/{server_id}/admit`, [In one
+  press](account.md#adding-a-pc)): the account service takes it from a sign-in made in that app
+  within the last 10 minutes, or an older one that the phone app or app.ovis.sh proves by itself with
+  the key that sign-in registered (any other sign-in older than that gets **Sign in again**, and the
+  add goes on after it), within the account's daily cap of such adds, and tells the account's other
+  devices. The command asks this PC every 6 seconds (every 15
+  after the account service did not answer it) to take that admission (`POST /api/account/one-press`
+  with the account that signed in): the PC asks the account service itself, with its relay key's
+  proof, so only an admission by that account, made for this PC's listing, binds it. Then the PC
+  names that account for its relay pass again, which asks for the pass the account now gives it,
+  and the command says **Added.** once the relay is online (when it is not within 30 seconds, it
+  says so: the PC is in the account all the same). Past the sign-in, nothing it shows lets anyone
+  in, and the approve-here window that listing the PC opens is closed at once (`POST
+  /api/relay/link/close`): no digits come through it. The wait lasts as long as the card offers
+  **Add**: 10 minutes from when this PC was listed, so less for a listing an earlier run left, and
+  none for one listed more than 10 minutes ago, for which the card offers **No** or **Remove from my
+  account** only (the command says so). The account service counts its own 10 minutes from the
+  sign-in that listed the PC, a little before the listing, so an **Add** in the wait's last seconds may
+  be refused (`listing_expired`). A PC the account lists as its own already (an **Add** pressed for an earlier run) shows
+  no card: the command takes that admission while it lasts, and after its 10 minutes says to run
+  `add --approve` instead. When the run ends without the add (the 10 minutes, Ctrl+C, a SIGTERM, the terminal
+  closing, a refusal at the PC), it first reads which account this PC is in (it may have taken the
+  admission as the run was stopped, or during the relay's wait): in the account that signed in, it
+  says so, with **If that is not your account, run `ovis logout` now**; in another, it reports both.
+  In none, it tries to take this PC off the account's list, which its sign-in may do
+  only for a listing it made and nobody admitted, so the listing can stay; it says where the PC is: off the list and in no account; no
+  longer listed, since a device chose **No**; still listed, as a device pressed **Add** just then
+  (run `add` again within the 10 minutes to finish) or an earlier run listed it; or not known. As the
+  10 minutes end and the listing is still there, it asks this PC once more first. A PC that joined
+  another account meanwhile is reported with both ids and **Revoke all**, as below. An Ovis that
+  takes no one-press add from this terminal (its Step 2 is off, or it is older, or it does not count
+  this terminal as the PC itself: `403 owner_only`, as for a forwarded port) answers the command's
+  first ask, made with no account, otherwise than `400 invalid_account`: `add` then says which and
+  goes the `--qr` way.
+
+  **Then the phone opens the PC.** The sign-in ends as the PC is added; what follows reads this PC
+  only. Adding the PC read the account's list of devices, so the phone that pressed **Add** usually
+  opens it at once with the account's key, with nothing to type. If the phone shows six digits instead,
+  only this PC may let it in: it does when this PC does not list that phone from the account yet, and a PC added
+  this way has no other device of the account to approve it, so its request is a first join
+  ([How it works](account.md#how-it-works)). At a terminal the command goes on
+  after **Added.** for that case:
+
+  ```
+  Added. Open Desk from My PCs on your phone. If the phone shows six digits, type them here (Enter to finish without):
+  Pixel asks to open this PC (from Ovis account acct_1a2b3c4, asked at 10:02). Type the six digits Pixel shows (one wrong entry ends this request), or press Enter to finish without: 482913
+  Pixel is let in; it opens this PC in a moment.
+  ```
+
+  1. Open the PC from **My PCs** on the phone. If it shows six digits, go on here.
+  2. The terminal names the request it reads from this PC (`GET /api/relay/joins`, as `ovis approve`
+     does): the phone's name, the account its admission came from and when it asked. It never shows
+     the digits.
+  3. Type the six digits the phone shows. They go to this PC (`POST /api/relay/join`), which compares
+     them: right, the phone is let in; wrong, that request ends and the command says so (**That is not
+     the number Pixel shows, so it was not let in**). The phone may ask again, and its new request
+     shows in the terminal the same way.
+
+  A line answers only the request it was typed under, once that was on the screen a second and a half;
+  what was typed before a question showed is discarded as it shows, as for `--approve` below, and
+  anything but six digits or Enter answers nothing and is asked again. The command waits up to 10
+  minutes; Enter by itself, Ctrl+C or the input ending (Ctrl+D) end it sooner, as does a device of the
+  account that got in another way meanwhile (**Pixel can open this PC now: it got in through your
+  account**): a row of `GET /api/devices` that was not there as the wait began, or a row of the
+  account's list that signs in during it (its `last_seen_at`, the day it last signed in, or its live
+  `connection` changes). That row may be another device than the phone in hand, so each end says how
+  to let a device in later: **If your phone asks for six digits when you open (this PC), run `ovis
+  approve` on this PC and type them.** Where nobody can type (no terminal, with `--account`), or the
+  relay did not come online in time, the command prints that line right after **Added.** and ends. The
+  PC stays added however this part ends, and the exit code is 0.
+- **`add --qr`** (also `--print`) signs in and lists this PC the same way and, once the relay is
+  online, shows **one QR code** with a code to type and this PC's ID. Ovis's own account service gives a
+  PC listed by such a sign-in no relay pass until a device of the account pressed **Add** for it, so
+  there the relay does not come online and `--qr` stops after its 30 seconds unless that was done; plain
+  `add` is the way there. A device signed in to the same
   account that scans it (or types the code at app.ovis.sh, **Pair with a code**) is paired, puts
   this PC in the account and brings in the account's other devices: there is no **Add** to press,
   no digits to compare and nothing to answer in the terminal. The code is made for that account
-  (`x-ovis-expect-account` on both calls, [A code made for an account](account.md#a-code-made-for-an-account)):
+  (`x-ovis-expect-account` on both calls, [Adding a PC](account.md#adding-a-pc)):
   a device signed in to another account, or to none, pairs with it but gets nothing of this PC.
   Its link into another account is refused and it goes at once, one that does not link goes after
   30 seconds, and the code stays usable for your own device while it has time and pairings left. The command takes the code only when this
   PC's answer repeats the account that signed in; an answer that names another account makes it
   fail, after it asked this PC to take the code back and said what came of that (see below). Whoever holds the code can still pair with this PC
-  ([Who may admit a device](account.md#who-may-admit-a-device)), so the command guards it:
+  ([How it works](account.md#how-it-works)), so the command guards it:
   - It is made only by running the command, after the sign-in, and drawn only on a terminal.
     Where the output is not one (a pipe, a file, a CI log) the command stops before the sign-in
     with **The QR code is a key to this PC**; `--print` writes it anyway, as plain lines that stay.
@@ -382,7 +535,7 @@ it is off, and wait until it is online.
     to be dead, and the next comes when it would have run out. When this PC runs an older Ovis, the
     command says so on the screen of each QR code it draws (once, before its first code, with
     `--print`), and once a device paired, through the relay or with the six digits at this PC's
-    own address, no code is shown again. Update Ovis on that PC in Settings → Updates before you
+    own address, no code is shown again. Update Ovis on that PC in Settings → About before you
     pair. The command
     asks for its QR code with `x-ovis-pairing`: the code to type it just made, else a fresh one.
     It shows only a QR code that this PC's answer names as that code; when another code was made
@@ -405,7 +558,7 @@ it is off, and wait until it is online.
     (`POST /api/account/relay-account`), and the command fails with **Run ovis add again**. When
     a device paired before this run holds this PC in that account, or a device could not be
     removed, the command says so, takes this PC off the list of the account that signed in and
-    names **Revoke all** in Settings → Devices and PCs. When this PC's devices or its account
+    names **Revoke all** in Settings → PCs & devices. When this PC's devices or its account
     cannot be read after the removal, or more devices keep pairing than the command looks again
     for (four times), it says that one **may still be paired** and where to revoke it, also when
     this PC is out of that account again. It never names the other account for the relay pass.
@@ -433,7 +586,7 @@ it is off, and wait until it is online.
     and fails only when the device could not be removed. As a run ends, this PC's devices are read
     up to three times. When they cannot be read, or more keep pairing than the command looks again
     for, it removes the devices it knew of and says that one **may still be paired**, and where to
-    revoke it (Settings → Devices and PCs on this PC). Only a line typed at least a second and
+    revoke it (Settings → PCs & devices on this PC). Only a line typed at least a second and
     a half after the question showed answers it. And the first line that comes after a question
     left the screen unanswered (other devices to ask about, this PC joined an account meanwhile,
     or the device became a member) answers nothing, whenever it comes and whatever it says: what
@@ -452,14 +605,20 @@ it is off, and wait until it is online.
   did not take the account's id ends the run; neither ends the code pending on this PC. A server that restarted lost the code, and the next comes when that one would have
   run out. However it ends, the sign-in ends with it: nothing of it is kept on
   the PC. On a PC already in an account it says so, with the start of that account's id, and
-  signs in to nothing; when that account's other devices are still being brought in, it waits for
+  signs in to nothing (with `--account` naming another account it fails instead, and says to run
+  `ovis logout` first: a script never reads another account as done); when that account's other devices are still being brought in, it waits for
   them, up to 30 minutes, and fails if they are not in by then. With
   `OVIS_ACCOUNT_SERVICE_URL=off` it points to `--code` instead.
-- **`add --approve`** signs in and lists the PC the same way, shows no code, and waits. On a device
+- **`add --approve`** signs in and lists the PC the same way, shows no code, and waits. Like `--qr`, it
+  waits for the relay first, which Ovis's own account service lets come online for such a listing only
+  once a device of the account pressed **Add** on its card. On a device
   already signed in to this account (the Ovis app or app.ovis.sh), choose **Add** on this PC; the
-  terminal shows the request with its six digits
-  (**… wants to join your account. Approve it only if its screen shows 123 456. Type 456 to
-  approve, or press Enter to decline**). Only the request's own digits approve it: all six, with
+  terminal shows the request with its six digits, which that device asks you to type there
+  (**… wants to add this PC to your account. Type 123 456 on that device, or check that it shows
+  the same number, then type 456 here to approve, or press Enter to decline**). A request that
+  did not come from that add screen is asked as before (**… wants to join your account. Approve
+  it only if its screen shows 123 456. Type 456 to approve, or press Enter to decline**). Only
+  the request's own digits approve it: all six, with
   or without the space, or the last three, so a line begun for another request, or typed ahead of
   any, cannot approve this one. Full-width digits, as an input method types them, are the same
   digits. When the last three are also those of another request (one asked about earlier in the
@@ -518,7 +677,7 @@ it is off, and wait until it is online.
   once the PC is in the account that signed in and the adding device has brought in the account's
   other devices (**Added. Bringing in your account's other devices…** while it does), and names
   the account by the start of its id. A PC that ended in another account is reported with both ids
-  and what to do (**Revoke all** in Settings → Devices and PCs), is taken off the list of the
+  and what to do (**Revoke all** in Settings → PCs & devices), is taken off the list of the
   account that signed in, and the command fails. After 30 minutes of waiting it stops by itself;
   run it again to keep waiting. The server keeps a window ten minutes from when it was last asked
   for, so the command stops asking, and stops listing the PC anew, ten minutes before its end: a run
@@ -526,12 +685,12 @@ it is off, and wait until it is online.
   server that goes away in those last ten minutes ends it unless the PC is in the account by then. A run
   that ends sooner (the PC was added, Ctrl+C) leaves the window to run out by itself, within ten
   minutes.
-- **`link --code`** prints what **Connect a device** shows: the code to type at app.ovis.sh
-  (**Pair with a code**), the relay pairing link as a QR code drawn in the terminal, and this PC's
-  ID for the other device to compare. Both renew when they run out. When the relay mints no typed
-  code (a relay that is not Ovis's own, or one that refuses it), it says why and shows a QR code
-  of its own alone. Its QR code carries its own code to type, else a fresh code (`x-ovis-pairing`,
-  [A code made for an account](account.md#a-code-made-for-an-account)). Ctrl+C, SIGTERM, SIGHUP
+- **`link --code`** prints what **Connect a device** shows: the code to type in the PC's app
+  (app.ovis.sh unless `OVIS_RELAY_APP_URL` names another, **Pair with a code**), the relay pairing
+  link as a QR code drawn in the terminal, and this PC's ID for the other device to compare. Both
+  renew when they run out. When the relay mints no typed code (a relay of its own beside Ovis's app
+  or its regional copy, or one that refuses it), it says why and shows a QR code of its own alone. Its QR code carries its own code to type, else a fresh code (`x-ovis-pairing`,
+  [Adding a PC](account.md#adding-a-pc)). Ctrl+C, SIGTERM, SIGHUP
   (the terminal closing), or any error, takes back what it made (`POST /api/devices/pair/cancel`
   with `{ "code", "id" }`, the six-digit code it showed and its id, or the id of a code to type whose
   QR code never came, which ends that code and the typed code bound to it; a pairing started
@@ -539,10 +698,93 @@ it is off, and wait until it is online.
   machine profile makes no such code (409 `machine_profile`): it takes devices through its Ovis
   account, so `link --code` says so, points to `add`, and has nothing to take back.
 
-**Which copy runs.** An in-app update (**Settings → Updates**) installs a new release beside the
+- **`join`** adds this PC to an account with an **invite** you already have: a join line
+  (`ovis-join:1:`, [PC invites](account.md#pc-invites)), which works once, for 15 minutes. The Ovis
+  apps no longer make invites; without one, add the PC with `login` (`add`). It names the account
+  service, the account, and carries the invite's private key. Nothing is signed in to on the PC. Give
+  it the invite in a file (`--invite-file <path>`: a regular file, read up to 4 KiB; a FIFO or a device
+  is refused at once),
+  on standard input (`ovis join -`) or in `OVIS_INVITE`; `ovis join <invite>` works too, but a line
+  on the command line shows in the process list to every user of the PC and lands in the shell's
+  history, so a script or an agent writes it to a file only it can read. The command trims the line
+  and reads it in its one form before anything else, and refuses any other line with nothing sent.
+  It acts only on a line for the account service this PC uses (`OVIS_ACCOUNT_SERVICE_URL`, so a
+  staging PC takes staging lines); a line that names a signed list (as Ovis 0.5.10 to 0.5.13 made for
+  an account with one) is refused, with nothing sent. The line never leaves the
+  command: it is not printed, logged, written or sent, not even to the Ovis on this PC, and the PC
+  proves it holds it by a signature (below).
+
+  Whoever handed over the invite chose the account, so before anything is sent the command shows
+  that account's id, says where to compare it, and asks you to type `yes`, as `add` does
+  (**This invite adds this PC to Ovis account …. Is this your account? Type yes to add this PC to
+  it**). Anything else ends the run with the invite unused. `--account <id>` checks the id instead of
+  asking: all of it, or its first 12 characters or more as Settings and `ovis status` show it, as
+  `add --account` takes it. Another account ends the run with nothing sent at all, and the refusal
+  does not name the invite's account (`ovis status --json` on a PC already in yours shows its full
+  id). Where nobody can type (no terminal, the invite came on standard input, or `--json`) it runs
+  only with `--account`. Under the fleet preview it asks at a terminal even with `--account`, and
+  refuses anywhere else, as `add` does. A PC in that account already says so and ends well without
+  using the invite; a PC in another account is refused, and the command names `ovis logout`.
+
+  Then it turns the relay on, and lists this PC in the account with its own key's proof (`POST
+  /api/account/pc-proof`, then `POST /v1/pc-invites/redeem` with the listing `add` would make: the
+  PC's name, relay key and relay, and its system). Beside them go the invite's public key and its
+  signature, by the line's private key, over the account, this PC's ID and relay key, and that
+  proof's challenge, made again for every try; the redeem goes to that service alone, never
+  through a redirect. An answer that does not come, or comes unreadable (a dropped connection, a
+  proxy's 5xx, a 200 it cannot read), may hide a listing the service made: the redeem is asked again
+  (the same PC and key get the same answer), and when it still says nothing the command takes the
+  PC off the list and says the invite may be spent. Then it names the account for its relay pass.
+  From there it is `add`: with a **plain** invite it says to press **Add** for the PC on a device
+  of the account, and waits for it as `add` waits, asking this PC every 6 seconds to take the
+  admission (`POST /api/account/one-press`), for as long as the service says the card offers Add
+  (`card_until`, counted on the service's clock: less on a rerun), and once more as that ends. An
+  **auto** invite needs no Add: the first ask takes it, and the command asks a few times before it
+  gives up. Either way the PC is then in the account, its relay comes online, and the command says
+  **Added.** and, at a terminal, goes on to the first device's six digits as `add` does.
+
+  A run that ends with this PC in no account (Ctrl+C, the card's time, an auto admission that is not
+  there, a refusal, an error of its own) takes this PC off that account's list by its own proof
+  (`POST /v1/pcs/{server_id}/leave`), and says so or says what to do when it could not. That removes
+  this PC's listing in that account whoever made it, an earlier `ovis add`'s included. It also puts
+  back what it changed here: the account it named for the relay pass (back to the one named before,
+  or none), the approve-here window that listing opened, and the relay, turned off again when it
+  was off before the run. Stopped, it takes the PC off the list first, within the ten seconds a
+  stopped run has, and still prints its JSON object. Run with the same invite again within its 15
+  minutes, the command picks up where a run that could not take the PC off the list stopped: the
+  account service answers the same PC and key with the same listing.
+
+  `--json` prints one JSON object on standard output at the end, whatever ends the run, and
+  everything else on standard error. With it the command asks nothing (`--account` is needed) and
+  never waits for a first device's digits.
+
+  ```
+  { "ok": true, "account": "<id>", "added": true, "online": true }
+  { "ok": true, "account": "<id>", "added": false, "online": null }    (in that account already)
+  { "ok": false, "error": "<name>", "message": "<one line>" }
+  ```
+
+  `online` says whether the relay came online within 30 seconds (the PC is added either way).
+  `rate_limited` and `pc_add_cap` carry `retry_after` (seconds, or null when the service named none);
+  an error after the PC may have been listed carries `listed`: whether the account still lists it
+  (null: not known). Each name has its exit code (`not_added` and `stopped` share 1): `ovis join --help` lists
+  them, and `JOIN_EXIT` in `scripts/plugin-join.ts` is the source.
+
+  `ovis status --json` prints where the PC stands, for an agent to read before or after:
+  `{ "version", "running", "server_id", "relay": { "on", "connected", "phase" } | null, "account",
+  "account_known", "waiting_for_add", "problem" }`. `account` is the id of the account the PC is in (null for
+  none), told only to the app's owner, as `ovis status` names it: `account_known` is false where the
+  command was not let in as the owner. `waiting_for_add` is true while a run of `add` or `join`
+  (or the PC's own window) asked for its admission in the last 30 seconds and found none yet (null
+  from an older Ovis). `problem` is null unless the PC answered that it cannot read
+  its own account state and lets only itself in: then it is what the PC could not read (a file, a
+  folder), and the other account fields are unknown. `server_id` comes from this PC's own window or CLI only (`GET /api/relay`
+  names it, and the account named for the relay pass, `relay_account`, to no other caller). Nothing in it is a token, a key or an e-mail address.
+
+**Which copy runs.** An in-app update (**Settings → About**) installs a new release beside the
 plugin checkout and does not replace the checkout. `link` follows the release that runs, as
 `phone-setup` does, from the first checkout that has it on. A checkout from before `link` prints
-the usage line without it: reinstall the plugin (`herdr plugin install devswha/ovis`), which
+the usage line without it: reinstall the plugin (`herdr plugin install ovis-sh/ovis`), which
 replaces the checkout, then run it again. A checkout from before `add` and `login` does the same
 for those two names, and its `link` still works. A server too old for it (no account routes) is named as
 such: `link` says to update it rather than failing on the first request.
@@ -557,7 +799,7 @@ and anyone who can forward a port to it. On a PC that others log in to, set `OVI
 
 ### Ending access
 
-- **Revoke**, under **Phone & devices** on the PC, closes that phone's relay connections at once:
+- **Revoke**, under **PCs & devices** on the PC, closes that phone's relay connections at once:
   its terminal sockets close with code 1008, its requests are cancelled and the session ends with
   `auth_revoked`. The phone deletes its key for that PC and says it was removed.
 - Turning the relay off closes every relay connection (terminal sockets with code 1001) and the PC's
@@ -596,7 +838,10 @@ it, and the identity reset is refused.
    socket only ends that phone's connection: the status stays online and gives no reason (`shared/relay-server-proof.ts`,
    [the relay's side](../relay/README.md#what-it-answers)). The PC then sends a keepalive every 10 seconds
    and counts the relay gone after 30 seconds without an answer. It reconnects after 1 second, then
-   1 second longer each time up to 30 seconds, each wait varied by up to 20%
+   1 second longer each time up to 30 seconds, each wait varied by up to 20%. A wall-clock vs
+   monotonic-clock wake detector ([`shared/relay-wake.ts`](../shared/relay-wake.ts)) watches for OS
+   sleep/wake jumps and drops half-open control/warm sockets to redial immediately without waiting
+   for the 30-second keepalive timeout or a pending backoff timer
    ([`server/relay/link.ts`](../server/relay/link.ts)). Control messages are limited to 4096
    characters before parsing, with no control-message rate limit: arrivals and departures drive them.
    The challenge is `{"type":"server_challenge","public_key":"<ephemeral X25519 hex>","nonce":"<32 random bytes hex>"}`;
@@ -626,6 +871,17 @@ it, and the identity reset is refused.
    time gives it the full 15-second answer deadline again; answered clients have no such deadline.
    Lost buffered frames after a relay eviction close the phone `1012` when its data socket
    attaches or the phone sends again.
+   When a connection that had been up for 10 seconds drops, the phone connects again at once, as a
+   direct connection does; otherwise, and after an attempt that failed, after 0.25 seconds, then
+   after a step twice as long after each failed attempt, up to 30 seconds; from the
+   2-second step on, each wait is drawn between half and one and a half times the step (so at most
+   45 seconds), so phones that one relay restart dropped do not come back in step. A retry armed
+   while the page is hidden waits at least 1 second, and showing the page connects at once. A
+   sleep/wake clock-jump detector ([`shared/relay-wake.ts`](../shared/relay-wake.ts)) also closes
+   half-open channels and cancels backoff on OS resume so reconnects start immediately without
+   waiting for a keepalive timeout. After an
+   attempt the relay held for a PC that is away, a page on screen asks again after 1 second; a hidden
+   one keeps its growing wait ([`src/lib/relay/transport.ts`](../src/lib/relay/transport.ts)).
 3. **Handshake.** The phone and the PC run the Noise NK handshake over those sockets, with the PC's
    public key from the QR code.
 4. **Admission.** Inside the encrypted channel they speak Ovis Mux v1. The phone sends `HELLO`; the
@@ -650,9 +906,10 @@ it, and the identity reset is refused.
    [`server/dispatch.ts`](../server/dispatch.ts)), with the paired device as the one asking, so every
    permission check applies as before.
 
-The phone gives up on a step after 10 seconds without an answer from the relay ("The relay could not
-be reached"), 15 seconds without one from the PC ("… is offline"), or 10 seconds for the PC to
-finish admitting it ("… did not finish connecting"). A connection that drops later comes back by
+The phone gives up on a step after 10 seconds without an answer from the relay ("Could not reach this
+machine", saying it could not reach the relay), 15 seconds without one from the PC ("Machine offline"; 25 seconds on
+a reconnect, `RECONNECT_PC_ANSWER_MS`), or 10 seconds for the PC to finish admitting it ("Could not reach this
+machine", saying the PC answered but did not finish connecting). A connection that drops later comes back by
 itself, after 1 second and then twice as long each time up to 30 seconds, and at once when the phone
 is back online or the app back in front. Nothing is sent again: a request that was under way fails,
 and text you typed waits as a draft, as after any disconnect.
@@ -681,9 +938,12 @@ oversized frame ends the session before anything in it is parsed.
 
 ### Frames
 
+For reviewers and other clients: `FrameType` and the payload types in
+[`shared/relay-mux.ts`](../shared/relay-mux.ts) are the source, and this table changes with them.
+
 | Type | Name | From | Carries |
 | --- | --- | --- | --- |
-| `0x01` | `HELLO` | phone | `protocol: "ovis-mux"`, the versions and features it offers (`relay-hints`, from 0.5.0, and `direct-carrier`, both answered in `AUTH_OK`) |
+| `0x01` | `HELLO` | phone | `protocol: "ovis-mux"`, the versions and the features it offers (the feature strings in `shared/relay-mux.ts`; `relay-hints` and `direct-carrier`, for one, are answered in `AUTH_OK`) |
 | `0x02` | `WELCOME` | PC | version 1, the limits, `nonce` (32 random bytes), `server_version`, `relay_protocol`, `min_supported_client`; `provisional` on the one sent before `HELLO` |
 | `0x03` | `AUTH` | phone | `scheme: "device-key"`, `device_id`, `signature` (64 bytes, P-256 `r` and `s`, base64url) |
 | `0x0A` | `PAIR` | phone | the six-digit `code`, a `label` of up to 64 characters, `public_key` (P-256 SPKI, base64url) |
@@ -691,7 +951,7 @@ oversized frame ends the session before anything in it is parsed.
 | `0x0C` | `PAIR_CHALLENGE` | PC | `nonce`: the PC's 32 random bytes |
 | `0x0D` | `PAIR_REVEAL` | phone | `nonce`: the 32 bytes the commitment was made with |
 | `0x0E` | `PAIR_CONFIRM` | phone | `confirmed: true`: the person said both screens show the same digits |
-| `0x04` | `AUTH_OK` | PC | `session_id`, `device_id`, `role` (`drive` or `watch`), and with `relay-hints` `relays`: up to two `wss:` origins, the one new connections should use first; with `direct-carrier` `direct`: up to four `ws://<private IPv4>:<port>` ([Direct on the same network](#direct-on-the-same-network)) |
+| `0x04` | `AUTH_OK` | PC | `session_id`, `device_id`, `role` (`drive` or `watch`), and with `relay-hints` `relays`: up to two `wss:` origins, the one new connections should use first; with `direct-carrier` `direct`: up to four `ws://<private IPv4>:<port>`, and the PC's Tailscale address too for a phone that also offered `direct-tailnet` ([Direct on the same network](#direct-on-the-same-network)) |
 | `0x05` | `SESSION_ERROR` | either | a `code` from [Errors](#errors-and-close-codes) and a short `message` |
 | `0x06` | `GOAWAY` | either | `shutdown` or `id_exhausted`, the last stream ID taken, how long to drain (up to 5 seconds) |
 | `0x07`, `0x08` | `PING`, `PONG` | either | a 64-bit number, echoed |
@@ -708,6 +968,9 @@ oversized frame ends the session before anything in it is parsed.
 | `0x23` | `WS_CLOSE` | either | close code, reason, and `abort` for a close that doesn't wait |
 | `0x30` | `CREDIT` | either | how many bytes of a stream have been read, which opens its window again |
 | `0x31` | `RESET` | either | ends one stream with a code from [Errors](#errors-and-close-codes) |
+| `0x40` | `KEY_CHALLENGE` | PC | with `key-proof-1`, after a `PAIR` with a code: `challenge`, 32 random bytes |
+| `0x41` | `KEY_PROVE` | phone | `signature` (64 bytes) over the challenge, by the key it pairs with |
+| `0x42` | `KEY_PENDING` | PC | nothing: the proof held, and the PC asks for the key on its own screen |
 
 ### Requests through the mux
 
@@ -725,10 +988,14 @@ oversized frame ends the session before anything in it is parsed.
   read, and an event stream such as the PC list's (`/api/machines/events`) is a response that stays
   open. A request gets the same time budget as on a direct connection: 60 seconds unless its route
   sets another, and none for the PC list's event stream.
-- **WebSockets.** A message may be up to 1 MiB (a larger one closes the socket with 1009), and text
+- **WebSockets.** A message may be up to 1 MiB from the phone, and up to 3 MiB from the PC to a phone that offered
+  `large-ws-messages` (`MAX_LARGE_WS_MESSAGE_BYTES`); a larger one closes the socket with 1009. Text
   has to be valid UTF-8 (or the socket closes with 1007). The terminal's own flow control works as
   on a direct connection: a terminal whose reader stops acknowledging output is closed with 4008, on
-  its own socket only ([terminal flow control](terminal-flow-control.md)).
+  its own socket only, except a herdr-core pane's only viewer, which is held for up to 60 seconds
+  and gets the screen painted again when it reads on ([terminal flow control](terminal-flow-control.md)).
+  A herdr-core terminal's output goes out in frames of up to 40 KiB gathered over 8 ms, not one frame
+  per chunk hc sends, so a burst is a few hundred sealed records and mux frames rather than thousands.
 
 ### Files
 
@@ -743,8 +1010,8 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   so a video can skip ahead. Nothing is cached. The worker adds a policy of its own to every file:
   it runs in a sandbox with no scripts, and a PDF, which the browser's viewer won't open in a
   sandbox, still gets the no-script policy. The app's address is shared by every PC it's paired
-  with, so a file from one PC can't reach the others or the app's keys. The worker answers GET requests for three read-only
-  routes only, `fs/file`, `fs/favicon` and `pane/conversation/image`, on this PC or on a remote PC
+  with, so a file from one PC can't reach the others or the app's keys. The worker answers GET requests for four read-only
+  routes only, `fs/file`, `fs/favicon`, `pane/conversation/image` and a browser call's `browser/results/<id>`, on this PC or on a remote PC
   behind it (`/api/machines/<id>/…`), from one list (`RELAY_RESOURCE_ROUTES` in
   [`shared/relay-mux.ts`](../shared/relay-mux.ts)). With no window of that PC connected, it answers
   503 ("Open this PC in Ovis to load its files."). It answers only this PC's own app window, as
@@ -770,7 +1037,7 @@ scope, `/s/<server_id>/~/api/…`, which that PC's service worker answers
   sandbox's opaque origin keeps it away from the app, its device keys and the relay connection.
   As on a direct connection, the PC puts the page's own pictures, scripts and media into it, up to
   8 MiB each and 32 MiB in all (for a page of up to 8 MiB); a larger video or sound gets no address
-  through the relay ([`server/file-routes.ts`](../server/file-routes.ts)), so it doesn't play.
+  through the relay (`EMBED_FILE_BYTES`, `EMBED_TOTAL_BYTES` and `EMBED_PAGE_BYTES` in [`server/file-view.ts`](../server/file-view.ts)), so it doesn't play.
 - **Links.** In the hosted app, **Open in a new tab**, and **Copy link** in an installed app's
   window, give an address that opens the file in the app's reader for that PC
   (`/s/<server_id>/#read=…`, in the fragment, so the host never sees the file), which connects through the relay by itself. **Open raw file** opens
@@ -811,6 +1078,9 @@ streams wait together. Other phones and the PC itself don't.
 
 ### Limits
 
+The values are `LIMITS_V1` and `MAX_LARGE_WS_MESSAGE_BYTES` in [`shared/relay-mux.ts`](../shared/relay-mux.ts) and
+the engine's limits in [`shared/relay-mux-engine.ts`](../shared/relay-mux-engine.ts); this table changes with them.
+
 | What | Limit | Past it |
 | --- | --- | --- |
 | Frame | 16,384 bytes | the session ends (`protocol_error`) |
@@ -819,7 +1089,7 @@ streams wait together. Other phones and the PC itself don't.
 | Frames | 4,096 a second, bursts of up to 8,192 | the session ends (`resource_exhausted`) |
 | Sending past a stream's window | none allowed | the session ends (`flow_control_error`) |
 | Request body | 64 MiB | `413` |
-| WebSocket message | 1 MiB | the socket closes with `1009` |
+| WebSocket message | 1 MiB; 3 MiB from the PC to a phone that offered `large-ws-messages` | the socket closes with `1009` |
 | Queued to send | 4 MiB, at most 3 MiB of it outside terminals | that stream is reset (`resource_exhausted`) |
 | Admission | `AUTH_OK` within 10 seconds | the session ends (`timeout`) |
 | Keepalive | the PC sends `PING` after 20 seconds without traffic and waits 60 seconds for `PONG` | the session ends (`timeout`) |
@@ -832,7 +1102,9 @@ The relay service has limits of its own (frame size, phones per PC, connections 
 
 ## Errors and close codes
 
-`SESSION_ERROR` ends the whole session:
+`SESSION_ERROR` ends the whole session. The codes are `SESSION_ERRORS` and the `RESET` codes `STREAM_ERRORS` in
+[`shared/relay-mux.ts`](../shared/relay-mux.ts); these lists change with them. The three Step 2 codes go only to an
+app whose `HELLO` offered `account-opens-all-1`: an older one hears `auth_failed`, or `internal_error` while it waits.
 
 | Code | When |
 | --- | --- |
@@ -842,11 +1114,16 @@ The relay service has limits of its own (frame size, phones per PC, connections 
 | `protocol_error` | a malformed frame, or one out of order, such as a request before `AUTH_OK` |
 | `auth_failed` | a wrong, spent or expired pairing code, an unknown device or a bad signature, a pairing while the PC takes none after too many failures, and every admission on a serve-only PC; for a comparison of digits, a commitment that does not hold, three phones already waiting, or the owner declining |
 | `auth_revoked` | the device was revoked |
-| `auth_changed` | the device's role changed while it was connected; its terminal sockets close with 1008 and the app reconnects by itself with the new role. Renaming a device ends no session |
+| `auth_changed` | the device's role changed while it was connected; its terminal sockets close with 1008 and the app reconnects by itself with the new role. Also when a link moved the device's row to another key (every session of the old key but the linking one ends), and when a revoke left the row in place. Renaming a device ends no session |
 | `flow_control_error` | data past a stream's window |
 | `resource_exhausted` | too many new streams or frames a second, or a queue over its limit |
 | `timeout` | admission or a keepalive took too long, or a comparison of digits was not finished in 90 seconds |
 | `internal_error` | something failed on the other side |
+| `held`, `catching_up` | the PC keeps this device waiting (older PCs); the app shows a neutral waiting line and retries |
+| `not_listed` | this device is not on the account's list this PC read (removed, or signed out) |
+| `admission` | this PC no longer admits this device |
+| `account_unreachable` | the PC could not ask the account service whether its account still lists it, so it lets no device of the account in; or, at a join of the account (`pair-intent-account`) whose client offered `account-listing-errors-1`, it could not learn within 8 seconds whether the account asked for this device, so it refuses the join (a join that did not offer it waits as before and hears `auth_failed`); only to a client that offered `account-listing-errors-1`, which a join of the account now offers too ([account.md](account.md#adding-a-pc)) |
+| `account_readd_required` | the PC left its account (the account stopped listing it, or its binding named no listing) and waits to be added again at the PC; only to a client that offered `account-listing-errors-1`, after it proved a key the PC knew for that account. The client keeps its key |
 
 `RESET` ends one stream and leaves the others: `cancelled`, `refused` (over a stream limit, or the
 session is closing), `bad_request`, `body_too_large`, `message_too_large`, `stream_protocol_error`,
@@ -862,7 +1139,7 @@ WebSocket close codes the app can see through the relay:
 | `1006` | the connection to the PC was lost; the app makes this code itself, as a browser does |
 | `1007` | a text message that isn't valid UTF-8 |
 | `1008` | the device was revoked ("Device access revoked") |
-| `1009` | a message over 1 MiB |
+| `1009` | a message over its limit (1 MiB, or 3 MiB from the PC with `large-ws-messages`) |
 | `4008` | a terminal's reader fell too far behind ([terminal flow control](terminal-flow-control.md)) |
 
 The relay closes the PC's own sockets with `4401` when its proof is missing, its key doesn't match
@@ -881,22 +1158,23 @@ check; on the PC's side a record that fails closes the connection with `1011` (i
 [`shared/vendor/paseo-e2ee/secure-channel.ts`](../shared/vendor/paseo-e2ee/secure-channel.ts)). The
 relay service's own close codes are in [relay/README.md](../relay/README.md#limits-and-close-codes).
 
-What the app on the phone shows when a connection doesn't come up
-([`src/lib/relay/shellState.ts`](../src/lib/relay/shellState.ts)):
+What the app on the phone shows when a connection doesn't come up, for the commonest cases
+([`src/lib/relay/shellState.ts`](../src/lib/relay/shellState.ts); every screen's title and words are in
+`src/components/relayFailureText.ts` and `src/components/RelayShellScreens.tsx`):
 
 | Screen | When |
 | --- | --- |
-| The relay could not be reached | no answer from the relay within 10 seconds, or the connection to it failed |
-| … is offline | the relay answered, but the PC didn't within 15 seconds: its Ovis is stopped or not connected to the relay |
-| … did not finish connecting | the PC answered, but admission didn't finish within 10 seconds |
+| Could not reach this machine | no answer from the relay within 10 seconds, or the connection to it failed (the words say the relay); or the PC answered but admission didn't finish within 10 seconds (the words say so) |
+| Machine offline | the relay answered, but the PC didn't within 15 seconds (25 on a reconnect): its Ovis is stopped or not connected to the relay |
 | That pairing code no longer works | the code was wrong, spent or expired |
-| … did not approve this phone | a pairing by comparing digits was declined on the PC, or not approved in time; no key is saved |
-| This phone was removed from … | the device was revoked; the phone has deleted its key |
+| … did not approve this device | a pairing by comparing digits was declined on the PC, or not approved in time; no key is saved |
+| This device was removed from … | the device was revoked; the phone has deleted its key |
 | … has a new identity | the PC's key isn't the one the phone paired with, or the saved key isn't the one the PC's `server_id` is worked out from |
 | This link is not …'s | the link's key isn't the one its `server_id` is worked out from: refused before any connection every time it's opened, Forget or not, with only **Back**; nothing is saved or removed |
 | This phone forgot … | **Forget this PC** on the new-identity screen removed the saved key; it pairs with nothing, so pairing again needs a new QR code from the PC itself. Forget never makes a forged link pairable: opened again, it is refused again |
 | Update needed | the PC speaks another relay protocol or mux version |
 | Update Ovis on … | the PC is older than the app supports ([Versions](#versions)) |
+| Update the app | the phone app's own copy of the client is older than the PC supports ([Versions](#versions)) |
 | This pairing link is damaged | the link's offer doesn't parse or names another PC than its path |
 
 ## Versions
@@ -909,16 +1187,23 @@ can be apart.
   talk, and the app stops at **Update needed**. The relay service has a wire version of its own in
   its address (`v=1`) and closes a socket that asks for another with 1008.
 - **Oldest PC.** The app connects to any PC from `MIN_SERVER_VERSION` in `shared/relay-mux.ts` on:
-  0.4.21, the first release with the relay. An older PC gets **Update Ovis on …**: with
+  0.4.21, just below 0.4.22, the first release with the relay, so every PC that has the relay passes. A PC below
+  the floor gets **Update Ovis on …**: with
   **Update now**, which asks the PC to install the latest release through the relay, when the PC's
   install updates itself, and with the installer and plugin steps otherwise. Raise it only in a PR
   that makes the app need a newer PC, with a changelog line, and mark code kept for older PCs
-  `// COMPAT(relay): added in <v>, remove after <v+2>`. A CI job that runs the app against the release
-  tagged `MIN_SERVER_VERSION` and against the latest release returns once a release holds
-  `server/relay/`; until then `bun scripts/relay-e2e-regression.ts --skew <tag>` runs that check
-  by hand.
+  `// COMPAT(relay): added in <v>, remove after <v+2>`. No CI job runs the app against the release tagged
+  `MIN_SERVER_VERSION`; `bun scripts/relay-e2e-regression.ts --skew <tag>` runs that check by hand.
 - **Newer PC.** A PC newer than the app means the app's cached copy is out of date: the app checks
-  for a newer version of itself and reloads, once.
+  for a newer version of itself and reloads, once. The phone app's own copy of the client
+  ([native-app.md](native-app.md#the-app-carries-its-client)) never reloads: it opens the PC as it is.
+- **Oldest client.** `WELCOME`'s `min_supported_client` is the oldest client the PC supports,
+  `MIN_SUPPORTED_CLIENT_VERSION` in [`server/relay/client-floor.ts`](../server/relay/client-floor.ts),
+  now 0.4.20, on the relay and the direct carrier alike. The phone app's own copy below it stops at
+  **Update the app**, with its store's page; a hosted page reloads as for a newer PC. What it may be
+  raised to: [The phone app's client](development.md#the-phone-apps-client).
+  `bun scripts/relay-client-skew-regression.ts [<tag>]` runs an older client against this server (the browser lane
+  runs it too).
 
 ## Relay pass
 
@@ -999,22 +1284,8 @@ run yourself need no account and no pass.
 
 Whenever `GET /api/relay` has an `error`, it also has an `error_code`, one of a fixed set, so an app
 can put the reason in its own words (`error` stays English for logs) and know whether to wait or
-ask the user to act (`RelayErrorCode` in [`shared/protocol.ts`](../shared/protocol.ts)):
-
-| `error_code` | What happened | Tries again by itself |
-|---|---|---|
-| `start_failed` | the relay did not start | no: start it again |
-| `identity_unreadable` | this PC's relay identity cannot be read (`blocked` says so too) | no |
-| `relay_unreachable` | the relay did not answer, or the connection dropped | yes |
-| `server_key_refused` | the relay refused this PC's key for good | no |
-| `pass_required` | an Ovis relay needs a [relay pass](#relay-pass) and no account names this PC: sign in on it and add it | when a pass comes |
-| `pass_not_listed` | the account this PC names does not list it: add it there | when a pass comes |
-| `pass_limit` | that account has as many PCs on the Ovis relay as it may: remove one | when a pass comes |
-| `pass_unavailable` | the account service has not given a pass yet | yes |
-| `pass_refused` | the relay refused the pass this PC holds (a key it does not trust, a PC it revoked) | asks for another now and then |
-| `pass_unsupported` | the relay needs a pass and this PC asks no account service for one (`OVIS_ACCOUNT_SERVICE_URL=off` or unusable, or a relay that is not Ovis's) | no: connect over the same Wi-Fi, Tailscale or another relay |
-
-It is null while nothing is wrong, and absent from a server older than this field.
+ask the user to act. The codes, each with what happened and whether the PC tries again by itself, are
+`RelayErrorCode` in [`shared/protocol.ts`](../shared/protocol.ts). It is null while nothing is wrong, and absent from a server older than this field.
 
 ## Operations
 
@@ -1023,7 +1294,7 @@ is always up.
 
 - **`relay.ovis.sh`** is a Cloudflare Worker with one Durable Object per PC. Only the Relay deploy
   workflow (`.github/workflows/relay-deploy.yml`), on GitHub-hosted runners, deploys it after a change
-  to `relay/` or `shared/relay-server-proof.ts` reaches main
+  to `relay/`, `shared/relay-server-proof.ts` or `shared/relay-pass.ts` reaches main
   and passes CI or when run by hand from main, and always with the maintainer's approval. A deploy
   drops every connection; PCs and phones reconnect by themselves, and nothing is sent again. Workers
   Logs are off and the relay stores only its usage counters
@@ -1033,15 +1304,20 @@ is always up.
   deployed by hand to `preview.ovis-app.pages.dev` to try before a release; it never changes `app.ovis.sh`.
 - To report abuse that goes through `relay.ovis.sh`, see [SECURITY.md](../SECURITY.md#the-ovis-relay).
 
-A relay you run with Bun limits connections by default: 120 a minute from one address, 600 a minute
-in all, 1024 sockets, 256 PCs, 256 typed-code pairing rooms (apart from the PCs', since anyone may
-open one), 4096 addresses tracked at once and 64 open sockets per address (waiting, connected or
-still upgrading). A new socket past the per-address cap gets `429` with
-`Retry-After: 60`; sockets already open keep their place. Raise the limits with
+A relay you run with Bun limits connections and outbound queues by default: 120 a minute from one
+address, 600 a minute in all, 1024 sockets, 256 PCs, 256 typed-code pairing rooms (apart from the
+PCs', since anyone may open one), 4096 addresses tracked at once, 64 open sockets per address
+(waiting, connected or still upgrading), 256 KiB per-socket outbound backpressure, 64 MiB total
+queued outbound bytes and 8 MiB queued outbound bytes per address. A new socket past the per-address
+cap gets `429` with `Retry-After: 60`; sockets already open keep their place, while a stalled peer
+past its outbound queue budget closes with `1013`. Tune the limits with
 `--per-address-per-minute`, `--global-per-minute`, `--max-sockets`, `--max-rooms`, `--max-pair-rooms`,
-`--max-addresses` and `--max-sockets-per-address`, or `RELAY_PER_ADDRESS_PER_MINUTE`,
-`RELAY_GLOBAL_PER_MINUTE`, `RELAY_MAX_SOCKETS`, `RELAY_MAX_ROOMS`, `RELAY_MAX_PAIR_ROOMS`, `RELAY_MAX_ADDRESSES` and
-`RELAY_MAX_SOCKETS_PER_ADDRESS`. Behind a TLS proxy on the same machine every
+`--max-addresses`, `--max-sockets-per-address`, `--max-backpressure-bytes`, `--max-queued-bytes` and
+`--max-queued-per-address-bytes` (or their `RELAY_*` environment variables). Self-hosted Bun relays
+also support optional per-PC monthly byte caps (`--max-bytes-per-pc`, `--meter-state`,
+`--control-burst-bytes`, `--control-rate-bytes-per-sec`), closing metered clients with `4430` at the
+cap while keeping PC control and `?channel=control` sockets alive within their free control bucket
+([relay/README.md](../relay/README.md#running-your-own)). Behind a TLS proxy on the same machine every
 connection comes from the proxy's address, so size the per-address limit for the whole deployment
 and limit addresses at the proxy instead.
 
@@ -1069,16 +1345,39 @@ them; the list is `REGIONAL_RELAYS` in [`shared/relay-regions.ts`](../shared/rel
   is the global link's. Signed-in sessions share one limit across both links (and the
   [direct carriers](#direct-on-the-same-network)): eight at once and four per device key.
 - **It tells phones paired before.** A phone that offers `relay-hints` is told in `AUTH_OK` the
-  relay new offers name, then `relay.ovis.sh`, and saves the first for that PC; the app uses it from
-  the next time it opens that PC. This comes inside the encrypted channel from the PC the phone authenticated,
+  relay new offers name, then `relay.ovis.sh`, and saves that list for the PC (and, when it did not
+  race, the first as the relay it opens first). This comes inside the encrypted channel from the PC the phone authenticated,
   so the relay cannot change it, and a phone only ever moves between Ovis's own relays: one saved
   with any other relay, and a named relay that is not Ovis's, are left as they are (`hintedRelay`
-  in [`shared/relay-regions.ts`](../shared/relay-regions.ts)). An older phone or PC offers or takes
+  and `hintedRelays` in [`shared/relay-regions.ts`](../shared/relay-regions.ts)). An older phone or PC offers or takes
   no hints, and nothing changes for it.
-- **The phone falls back.** A phone (or a PC that added this PC through the relay) whose saved relay
-  is one of the regional ones and that cannot get through it (the relay does not answer, or the PC
-  does not answer there) tries `relay.ovis.sh` at once, and keeps using the one that worked. A phone never falls back from any other relay, so a
-  self-hosted one is never traded for Ovis's.
+- **The client races.** A client (the app in a browser or in the desktop and phone apps, or a PC
+  that added this PC through the relay) that knows more than one of Ovis's relays for a PC (the ones
+  the PC named last, and only those once it named any; before that, a regional relay with
+  `relay.ovis.sh` beside it) opens a socket to each at once,
+  and sends each relay's own `{"type":"ping"}` as soon as that relay assigns its socket. It goes on
+  through the first relay whose `{"type":"pong"}` comes back, on that same socket, and closes every
+  other socket at once, before the Noise handshake begins: the PC is reached through one relay only,
+  and a pairing code goes to one relay only. Each closed socket made the PC open a data socket to
+  that relay (or take its warm one), which closes with it having carried nothing. The relay that won
+  is saved for the PC and raced first next time, and every reconnect races again (`raceRelays` and
+  `openRelayChannelWithFallback` in [`shared/relay-channel.ts`](../shared/relay-channel.ts)). So a
+  phone in Korea opens a PC that has `relay-ap.ovis.sh` there, and one far from Seoul stays on
+  `relay.ovis.sh`. A pairing races once it has the PC's offer; looking a typed code up still goes
+  to `relay.ovis.sh`, which then names the relay the PC prefers. With one relay to go to (a PC on
+  `relay.ovis.sh` alone, one that named no other, a self-hosted relay) nothing is raced and no ping
+  is sent.
+- **It races again while connected.** The app pings the PC's relays again when it is shown or the
+  network comes back (at most once a minute), and at once when the PC names a relay its connection
+  did not race (a PC saved before it named any). When another relay answers in at most half the
+  time of the relay it is on (which must answer too) and at least 20 ms sooner, it closes the
+  connection once no request is under way and nothing was typed for 3 s, and reconnects racing from
+  that relay, which gets 300 ms before the others are opened. A measurement sends nothing to the PC.
+- **The client falls back.** When the relay a client went through does not get through to the PC
+  (the relay does not answer, or the PC does not answer there), it tries the next relay it raced at
+  once (with none raced, `relay.ovis.sh` after a regional relay), and does not race back to the
+  first while that connection lasts. A race in which no relay answered is not tried again elsewhere.
+  A client never falls back from any other relay, so a self-hosted one is never traded for Ovis's.
 
 - **The app comes from nearby too.** Beside each regional relay a copy of the hosted app is served
   (`app-ap.ovis.sh` beside `relay-ap.ovis.sh`, `REGIONAL_APPS` in the same file). A browser that
@@ -1100,7 +1399,9 @@ encrypt end to end whichever relay passes the frames on, and each relay sees wha
 
 ## Direct on the same network
 
-While the relay is on, the PC also listens on its private IPv4 addresses (RFC 1918 and link-local,
+Off unless the PC's owner turns on **Direct connection** (below): until then a connection through the
+relay stays on the relay, and the PC listens on none of the addresses here. While the relay and the
+switch are both on, the PC also listens on its private IPv4 addresses (RFC 1918 and link-local,
 port 7319, or another one when that is taken): the one its default route leaves from first, then the
 others, leaving out container, VM and VPN adapters, at most four for the same channel without the relay
 ([`server/relay/direct.ts`](../server/relay/direct.ts)). It also listens on the PC's Tailscale IPv4
@@ -1110,8 +1411,12 @@ own adapter (`tailscale0`, Windows' `Tailscale`), or on a macOS `utun` only when
 shared address space) or another VPN's tunnel. It keeps one of the four
 places. A phone that can reach one of them opens
 it there instead of through `relay.ovis.sh`. A phone's app tries its direct carriers at once and opens
-the relay beside them when none is up within 300 ms; a PC added through the relay tries the same
-network, then Tailscale, within 1.5 s, then the relay (below). The iOS and Android apps open it through their OvisDirect
+the relay beside them when none is up within 100 ms (or immediately at 0 ms after the relay won the
+previous open for that PC, resetting on direct win, direct probe success, `online` or OS wake); a PC
+added through the relay tries the same network, then Tailscale, within 1.5 s, then the relay (below).
+While listening on private LAN interfaces, the PC also advertises `_ovis._tcp.local.` over LAN mDNS
+([`server/relay/mdns.ts`](../server/relay/mdns.ts)) so other Ovis PCs on the same network can
+rediscover its current address when DHCP changes it. The iOS and Android apps open it through their OvisDirect
 plugin ([native-app.md](native-app.md#direct-on-the-same-network)); a browser stays on the relay.
 
 - **Same channel, same trust.** The listener speaks to a phone what the relay does (`/v1/ws`, an
@@ -1120,8 +1425,11 @@ plugin ([native-app.md](native-app.md#direct-on-the-same-network)); a browser st
   with its device key, as over the relay; a host at that address that is not the PC cannot finish
   the handshake, so an address is only a hint where to try. There is no TLS: Noise already proves
   the PC and protects the records. Someone on the network sees the records' sizes and timing.
-- **Signing in only.** Nothing pairs there: a code or a comparison of digits sent on a direct
-  carrier is refused with `auth_failed`, and the code stays unspent. Pairing stays on the relay.
+- **Direct code pairing, no codeless SAS.** A direct carrier accepts both device-key sign-in and
+  six-digit code pairing (`PAIR`, with `key-proof-1`) using the `direct` hints carried in the QR
+  offer, so pairing on the same Wi-Fi or Tailscale works even if the relay is unreachable. Codeless
+  pairing by comparing digits (`pair-sas` / `PAIR_REQUEST`) stays relay-only and is refused on a
+  direct carrier (`unsupported_extension` / `auth_failed`).
 - **Told inside the channel.** A phone that offers `direct-carrier` in `HELLO` is told in
   `AUTH_OK` `direct`: up to four `ws://<private IPv4>:<port>` addresses, checked on both ends. It
   comes from the PC the phone authenticated, so the relay cannot add an address. An older phone or
@@ -1141,14 +1449,18 @@ plugin ([native-app.md](native-app.md#direct-on-the-same-network)); a browser st
   against one set of limits whichever way they came (relay links and direct carriers together):
   eight at once and four per device key, whose oldest gives way once the new one is used (its first stream): until
   then it may be one of the app's racing carriers, which makes nothing give way, and past three of those for one
-  device key the oldest of them does. With every place taken, a device already at its share still gets a racing
-  carrier in (used, it replaces its own oldest), at most three past the limit in all. Peers outside private IPv4 are refused before upgrade, and on the Tailscale address
+  device key the oldest of them does. With every place taken, a device already at its share still gets its racing
+  carriers in (used, one replaces its own oldest), three past every place for each such device at most, so another
+  device's unused carriers never keep it from replacing its own sessions. Peers outside private IPv4 are refused before upgrade, and on the Tailscale address
   every peer outside Tailscale's range (each listener takes only its own network's peers). Removing a device, stopping
   the relay, resetting its identity or turning direct connections off ends them.
 - **The app moves on its own.** An app with a socket for it (`RelayTransport` `directSocket`)
   tries the PC's direct carriers first, two at a time (the plugins open no more), its first LAN and its
   Tailscale one first, all within 1.5 s, whenever it connects or
-  reconnects. When none is up within 300 ms it opens the relay too and keeps whichever channel is
+  reconnects (including during initial code pairing when the QR offer carries `direct` hints). When
+  none is up within 100 ms it opens the relay too (or at 0 ms simultaneously if the relay won the
+  previous open for that PC, cleared once direct wins, a direct probe succeeds, the network comes back
+  `online` or the OS wakes) and keeps whichever channel is
   admitted first; the other attempt is ended, and a channel it still admits is closed without
   being reported as a lost carrier. The reconnect of a planned switch (below) does not open the
   relay early: the carrier the probe just proved gets its whole 1.5 s first. While the relay carries it, it probes them (a socket, `assigned` and
@@ -1166,9 +1478,11 @@ plugin ([native-app.md](native-app.md#direct-on-the-same-network)); a browser st
   Tailscale), then the relay, probing earlier routes after admission, every 5 minutes at most and
   when its own addresses change or it wakes. It opens the session on the proven carrier before it
   closes the relay one, so the PC never shows as lost.
-- **Said where it is.** While the relay is on, Settings → Devices and PCs → My devices shows "Same
-  Wi-Fi direct connection on" (who can sign in there, and that it is on Tailscale too when it is)
-  with its one switch, which turns both off. Each device paired with a relay key says there how it
+- **Said where it is.** While the relay is on, Settings → PCs & devices → More settings → Devices and
+  access shows **Direct connection** with its one switch, which governs the home network and the Tailscale
+  listener together, and one line: off, "Relay connections stay on the relay."; on, that the Ovis
+  app on a phone that reaches this PC on the same Wi-Fi or over Tailscale moves to a direct
+  connection, faster, and that this PC listens for it on those addresses. Each device paired with a relay key says there how it
   reaches the PC right now (**Same Wi-Fi, direct**, **Tailscale, direct**, the relay it uses, or
   **Offline** with when it was last seen and why), with the round trip of its session's keepalive:
   `GET /api/devices` adds `connection` to a device with a session up, and `?check=1` (**Check now**)
@@ -1177,18 +1491,29 @@ plugin ([native-app.md](native-app.md#direct-on-the-same-network)); a browser st
   listener to a client that got in (`direct_exposure`, a field of its own: a 0.4.x app takes any
   `lan_exposure` for an open server), and the app's banner says it in paired-only words. The open-server warning (`lanExposed`) is about the main listener
   only; starting the relay closes the pairing gate, so it never applies while this listener runs.
-- **On unless turned off.** `POST /api/relay/direct` with `{ "on": false }` turns it off (kept in
-  `relay/direct.json`; a file that cannot be read counts as off); `GET /api/relay` says whether it is on and where it listens. Addresses are
+- **Off unless turned on.** `POST /api/relay/direct` with `{ "on": true }` turns it on and
+  `{ "on": false }` off, kept in `relay/direct.json`, which only that switch writes: no file is no
+  choice and counts as off, as does a file that cannot be read. So a PC that only ever had the
+  earlier default (on) has it off after the update, and one whose owner turned it on keeps it on. `GET /api/relay` says whether it is on and where it listens. Addresses are
   read again every 30 s, and the listener follows them on the same port. On Windows the first
   bind of a network address shows Windows' own firewall prompt; declining it leaves the relay as
   the only way in.
+- **The firewall in the way.** While it listens, the PC reads its own firewall as a user who is not an
+  administrator may (`server/relay/firewall.ts`): firewalld's answer for the port in the zone of the home
+  network's adapter, ufw's switch and default policy (its rules are root's to read), macOS's application
+  firewall for the server's program, and on Windows the rules for the port and the program on the networks
+  the PC is on now (a block rule for the program wins over any allow, so the command removes it too). It
+  reads again for a new port and at most every two minutes. `GET /api/relay` then names it in `direct.firewall`: `state` `blocked` or `maybe`, the `port`,
+  and the one `command` that opens it, which the person runs on the PC (nothing here changes the
+  firewall). It is left out once a device on the home network has signed in directly on that port.
 
 ## Code
 
 | Path | What it does |
 | --- | --- |
 | [`relay/`](../relay/README.md) | the relay service: routing core, Cloudflare Worker, Bun server |
-| [`server/relay/`](../server/relay) | the PC's side: identity, link to the relay, sessions, WebSockets over the mux, the switch and its routes |
+| [`server/relay/`](../server/relay) | the PC's side: identity, link to the relay, direct carrier and LAN mDNS (`mdns.ts`), sessions, WebSockets over the mux, the switch and its routes |
+| [`shared/relay-wake.ts`](../shared/relay-wake.ts) | OS sleep/wake clock-jump detection for immediate PC and client redial |
 | [`shared/relay-e2ee.ts`](../shared/relay-e2ee.ts) | the encryption, from paseo's code vendored in `shared/vendor/paseo-e2ee/` (never edited; `bun scripts/vendor-paseo.ts <commit>` updates it) |
 | [`shared/relay-mux.ts`](../shared/relay-mux.ts), [`shared/relay-mux-engine.ts`](../shared/relay-mux-engine.ts) | Ovis Mux v1 |
 | [`shared/relay-offer.ts`](../shared/relay-offer.ts) | the pairing link |

@@ -578,7 +578,7 @@ describe("jobs that hold a write permission, an environment or a secret", () => 
     ["refuses a runs-on that YAML reads as a number", one({ "runs-on": 22.04, permissions: WRITE }), ["x.yml job: runs-on 22.04 with contents: write"]],
     ["reads a runner and permissions a YAML merge key supplies, and refuses them", { "x.yml": Bun.YAML.parse("on: push\npermissions: { contents: read }\nx-base: &base\n  runs-on: [self-hosted]\n  permissions: { contents: write }\njobs:\n  job:\n    <<: *base\n    steps: [{ run: 'true' }]\n") as AnyWorkflow }, ['x.yml job: runs-on ["self-hosted"] with contents: write']],
     ["refuses a call to another repository's workflow", one({ uses: "owner/repo/.github/workflows/deploy.yml@main", secrets: "inherit", permissions: WRITE }), ["x.yml job: calls owner/repo/.github/workflows/deploy.yml@main, which this test cannot read: only a workflow in ./.github/workflows/<name>.yml of this repository"]],
-    ["refuses a full-path call to a workflow of this repository", one({ uses: "devswha/ovis/.github/workflows/ci.yml@main", permissions: WRITE }), ["x.yml job: calls devswha/ovis/.github/workflows/ci.yml@main, which this test cannot read: only a workflow in ./.github/workflows/<name>.yml of this repository"]],
+    ["refuses a full-path call to a workflow of this repository", one({ uses: "ovis-sh/ovis/.github/workflows/ci.yml@main", permissions: WRITE }), ["x.yml job: calls ovis-sh/ovis/.github/workflows/ci.yml@main, which this test cannot read: only a workflow in ./.github/workflows/<name>.yml of this repository"]],
     ["refuses a call to a .yaml workflow", one({ uses: "./.github/workflows/callee.yaml", secrets: "inherit" }), ["x.yml job: calls ./.github/workflows/callee.yaml, which this test cannot read: only a workflow in ./.github/workflows/<name>.yml of this repository"]],
     ["refuses a call to a workflow that is not there", one({ uses: "./.github/workflows/missing.yml" }), ["x.yml job: calls ./.github/workflows/missing.yml, which this test cannot read: only a workflow in ./.github/workflows/<name>.yml of this repository"]],
   ];
@@ -786,7 +786,7 @@ describe("a whole-run run (a Pages run, or one whose privileged job takes an art
   });
 
   test("finds every whole-run run in the repository: Pages, and each run with a privileged job that takes an artifact", () => {
-    expect(wholeRunRoots(repository)).toEqual(["beta.yml", "desktop.yml", "pages.yml", "pty-sidecar-attach.yml", "pty-sidecar.yml", "release.yml", "remote-bundles.yml", "shell-preview.yml", "windows-app.yml"]);
+    expect(wholeRunRoots(repository)).toEqual(["beta.yml", "desktop-rollout.yml", "desktop.yml", "pages.yml", "pty-sidecar-attach.yml", "pty-sidecar.yml", "release.yml", "remote-bundles.yml", "shell-preview.yml", "windows-app.yml"]);
   });
 
   test("does not throw on a null environment", () => {
@@ -852,8 +852,11 @@ describe("a whole-run run (a Pages run, or one whose privileged job takes an art
 
   test("the remote bundles and the Rust PTY host take the pull-request Mac form, and their publishing jobs skip pull requests", () => {
     expect(repository["remote-bundles.yml"]!.jobs.bundle!["runs-on"]).toBe(MAC_PULL_REQUEST);
+    expect(repository["remote-bundles-platforms.yml"]!.jobs.bundle!["runs-on"]).toBe(MAC_PULL_REQUEST);
     expect(repository["pty-sidecar.yml"]!.jobs.build!["runs-on"]).toBe(MAC_PULL_REQUEST);
     expect(pullRequestProblems(repository, "remote-bundles.yml")).toEqual([]);
+    expect(pullRequestProblems(repository, "remote-bundles-platforms.yml")).toEqual([]);
+    expect(Object.keys(repository["remote-bundles-platforms.yml"]!.on as object)).toEqual(["pull_request"]);
     expect(pullRequestProblems(repository, "pty-sidecar.yml")).toEqual([]);
   });
 

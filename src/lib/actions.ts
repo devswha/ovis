@@ -3,7 +3,8 @@ import type { ZoomMode } from "./layoutMap.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { TelemetryAction, TelemetryActionSource, TelemetryViewSource } from "../../shared/telemetry.ts";
 
-export interface AddPcPreset { destination: string; name?: string }
+/** `machine_id`: the PC saved here at that address, which the add reaches again rather than saving a second one */
+export interface AddPcPreset { destination: string; name?: string; machine_id?: string }
 
 export type PaneView = "chat" | "terminal";
 
@@ -35,9 +36,9 @@ export interface AppActions {
   openFind: () => void;
   openSettings: () => void;
   openAddPc: (preset?: AddPcPreset) => void;
-  connectPc: (machine: Machine) => void;
+  /** a PC's setup (`update`: its bridge's update), or a paired PC selected */
+  connectPc: (machine: Machine, update?: boolean) => void;
   toggleSidebar: () => void;
-  inboxMode: { on: boolean; go: () => void } | null;
   openSidebarFilter: () => void;
   toggleTheme: () => void;
   /** Sign out of token/device authentication; null for automatic local/Tailscale access. */
@@ -67,4 +68,11 @@ export interface AppActions {
    * locked pane. null without a pane and on a watching device
    */
   closeTab: (() => void) | null;
+  /**
+   * A sidebar agent row's Rename tab and Close tab: they select the row's pane, then ask its tab row (or the pane's
+   * menu where the tab has no row) as the palette's Rename tab and Close tab do, with the same inline rename,
+   * confirmation and lock check. null where that cannot be asked: a watching device or during the setup guide
+   */
+  renameTabOf: ((target: { machineId: string; paneId: string }) => void) | null;
+  closeTabOf: ((target: { machineId: string; paneId: string }) => void) | null;
 }

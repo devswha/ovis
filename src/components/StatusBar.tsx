@@ -6,16 +6,19 @@
  */
 import type { ReactNode } from "react";
 import { CircleHelp, GitBranch, Monitor } from "lucide-react";
+import type { LogoutWarning } from "../../shared/protocol.ts";
 
 import "./StatusBar.css";
 
 import { useT } from "../lib/i18n.ts";
 import { DETACHED, usePaneBranch } from "../lib/paneBranch.ts";
+import { logoutWarningText, MachineLogoutMark } from "./MachineLogoutMark.tsx";
 
 export interface StatusBarProps {
   machineId: string;
   workspaceId: string;
   machine: string;
+  logoutWarning?: LogoutWarning;
   place: string;
   path: string | null;
   session: string | null;
@@ -23,18 +26,18 @@ export interface StatusBarProps {
   watching: boolean;
   waiting: number;
   onNextWaiting: (() => void) | null;
-  connection: "live" | "reconnecting" | "connected" | "lost";
+  connection: "live" | "reconnecting" | "failed" | "connected" | "lost";
   connectionWord: string;
 }
 
-export function StatusBar({ machineId, workspaceId, machine, place, path, session, pcLoad, watching, waiting, onNextWaiting, connection, connectionWord }: StatusBarProps) {
+export function StatusBar({ machineId, workspaceId, machine, logoutWarning, place, path, session, pcLoad, watching, waiting, onNextWaiting, connection, connectionWord }: StatusBarProps) {
   const t = useT();
   const branch = usePaneBranch(machineId, workspaceId);
   return (
     <footer className="status-bar">
       <span className="status-bar-item status-bar-place" title={path ?? undefined}>
         <Monitor aria-hidden="true" />
-        <span className="status-bar-text"><span className="machine-context-name">{machine}</span> › {place}</span>
+        <span className="status-bar-text"><span className="machine-context-name">{machine}</span><MachineLogoutMark text={logoutWarningText(logoutWarning, t)} /> › {place}</span>
       </span>
       {branch !== null && <span className="status-bar-item">
         <GitBranch aria-hidden="true" />
@@ -51,7 +54,7 @@ export function StatusBar({ machineId, workspaceId, machine, place, path, sessio
           <CircleHelp aria-hidden="true" />
           <span className="status-bar-text">{t("{count} waiting for you", { count: waiting })}</span>
         </button>}
-        <span className={`status-bar-item status-bar-conn${connection === "reconnecting" || connection === "lost" ? " is-lost" : ""}`} data-state={connection}>
+        <span className={`status-bar-item status-bar-conn${connection === "reconnecting" || connection === "failed" || connection === "lost" ? " is-lost" : ""}`} data-state={connection}>
           <span className="status-bar-dot" aria-hidden="true" />
           {connectionWord}
         </span>

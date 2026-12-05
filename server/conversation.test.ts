@@ -16,7 +16,7 @@ import { claudeImageType } from "./claude-transcript.ts";
 import { toolVerb } from "../src/lib/toolVerbs.ts";
 import { continuesHistory } from "../src/lib/chatRows.ts";
 import type { ConversationTurn } from "../shared/protocol.ts";
-import { agyCatalog, agyToolOutput, parseAgyTranscript } from "./agy.ts";
+import { agyCatalogRows, agyToolOutput, parseAgyTranscript } from "./agy.ts";
 import * as filePool from "./file-pool.ts";
 import { agyStoreFromLocks } from "./agy-store.ts";
 import * as agyStore from "./agy-store.ts";
@@ -259,11 +259,12 @@ describe("pane process roots", () => {
 
   for (const agent of ["claude", "codex", "omp", "gjc", "pi", "opencode", "devin", "grok", "hermes", "agy", "letta"]) {
     it(`reads ${agent}'s environment from its foreground executable`, async () => {
-      const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({
-        process_info: { foreground_processes: [
-          { pid: 101, argv: ["sh", "-c", agent], cwd: "/shell" },
-          { pid: 102, argv: [`C:\\tools\\${agent}.exe`], cwd: "/agent" },
-        ] },
+      const rpc = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+        pane_id: "process-fixture",
+        foreground_processes: [
+          { pid: 101, name: "sh", argv: ["sh", "-c", agent], cwd: "/shell" },
+          { pid: 102, name: agent, argv: [`C:\\tools\\${agent}.exe`], cwd: "/agent" },
+        ],
       });
       const identity = spyOn(omo, "omoProcessIdentity").mockReturnValue(null);
       const environ = spyOn(omo, "processEnviron").mockReturnValue(["AGENT_HOME=/fixture"]);
@@ -272,7 +273,7 @@ describe("pane process roots", () => {
           omo: null, environ: ["AGENT_HOME=/fixture"], pid: 102, cwd: "/agent",
         });
         expect(rpc).toHaveBeenCalledTimes(1);
-        expect(rpc).toHaveBeenCalledWith("pane.process_info", { pane_id: "process-fixture" });
+        expect(rpc).toHaveBeenCalledWith("process-fixture");
         expect(environ).toHaveBeenCalledWith(102);
       } finally {
         environ.mockRestore();
@@ -771,6 +772,74 @@ describe("parseClaudeTranscript", () => {
       { role: "user", ts: "2026-10-08T09:00:00.000Z", parts: [{ kind: "notice", text: "Usage limit reached · continuing automatically at 4am · esc to cancel", source: "informational" }] },
       { role: "user", ts: "2026-10-08T13:00:00.000Z", parts: [{ kind: "notice", text: "Usage limit reset · continuing automatically", source: "informational" }] },
     ]);
+  });
+
+  it("reads a stop as one quiet notice where it was, not as the person's words", () => {
+    // as Claude Code (2.1.295 to 2.1.330) records a stop: one text block in the person's seat. Esc at a tool call's
+    // prompt refuses the call and marks the stop "for tool use"; Esc while it answers marks the stop plainly.
+    const assistant = (block: object, stop: string | null, ts: string) => JSON.stringify({ type: "assistant", timestamp: ts, message: { role: "assistant", stop_reason: stop, content: [block] } });
+    const user = (content: unknown, ts: string) => JSON.stringify({ type: "user", timestamp: ts, message: { role: "user", content } });
+    const lines = [
+      user("run the tests", "2026-11-22T05:00:00.000Z"),
+      assistant({ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }, "tool_use", "2026-11-22T05:00:01.000Z"),
+      user([{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "The user doesn't want to proceed with this tool use. The tool use was rejected." }], "2026-11-22T05:00:09.000Z"),
+      user([{ type: "text", text: "[Request interrupted by user for tool use]" }], "2026-11-22T05:00:09.001Z"),
+      user("go on", "2026-11-22T05:01:00.000Z"),
+      assistant({ type: "text", text: "Running them" }, null, "2026-11-22T05:01:02.000Z"),
+      user([{ type: "text", text: "[Request interrupted by user]" }], "2026-11-22T05:01:03.000Z"),
+      user("just the server ones", "2026-11-22T05:02:00.000Z"),
+      assistant({ type: "text", text: "Done." }, "end_turn", "2026-11-22T05:02:05.000Z"),
+    ];
+    const turns = parseClaudeTranscript(lines.join("\n"));
+    expect(turns.map((turn) => [turn.role, turn.parts.map((part) => part.kind === "notice" ? `${part.source}: ${part.text}` : part.kind === "text" ? part.text : part.kind)])).toEqual([
+      ["user", ["run the tests"]],
+      ["assistant", ["tool"]],
+      ["user", ["stopped: Stopped"]],
+      ["user", ["go on"]],
+      ["assistant", ["Running them"]],
+      ["user", ["stopped: Stopped"]],
+      ["user", ["just the server ones"]],
+      ["assistant", ["Done."]],
+    ]);
+    expect([turns[2]!.ts, turns[5]!.ts]).toEqual(["2026-11-22T05:00:09.001Z", "2026-11-22T05:01:03.000Z"]);
+    // the paged reader agrees: a stop's mark opens no turn of its own
+    expect(turnStarts(Buffer.from(lines.join("\n") + "\n"), "claude-transcript")).toHaveLength(3);
+  });
+
+  it("keeps literal human prompts reading like a stop mark and settles dispatched Code Mode scripts on stop", () => {
+    const assistant = (block: object, stop: string | null, ts: string) => JSON.stringify({ type: "assistant", timestamp: ts, message: { role: "assistant", stop_reason: stop, content: [block] } });
+    const lines = [
+      // human string prompt (even without origin/permissionMode, e.g. older transcript)
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:00:00.000Z", message: { role: "user", content: "[Request interrupted by user]" } }),
+      // human array prompt with origin/permissionMode
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:00:01.000Z", origin: { kind: "human" }, permissionMode: "default", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } }),
+      // multi-block prompt containing the literal string alongside another text block
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:00:02.000Z", message: { role: "user", content: [{ type: "text", text: "Why did it say:" }, { type: "text", text: "[Request interrupted by user]" }] } }),
+      // human queued_command carrying the literal string
+      JSON.stringify({ type: "attachment", timestamp: "2026-11-22T06:00:03.000Z", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: "[Request interrupted by user]" } }),
+      // Bash approval feedback beside a successful tool_result (no origin/permissionMode)
+      assistant({ type: "tool_use", id: "b1", name: "Bash", input: { command: "echo hi" } }, "tool_use", "2026-11-22T06:00:10.000Z"),
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:00:11.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "b1", content: "hi" }, { type: "text", text: "[Request interrupted by user]" }] } }),
+      // dispatched Code Mode REPL interrupted by Esc before any later prompt
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:01:00.000Z", origin: { kind: "human" }, permissionMode: "default", message: { role: "user", content: "run script" } }),
+      assistant({ type: "tool_use", id: "r1", name: "REPL", input: { code: "sleep 10" } }, "tool_use", "2026-11-22T06:01:01.000Z"),
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:01:02.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r1", content: "(dispatched #1)" }] } }),
+      JSON.stringify({ type: "user", timestamp: "2026-11-22T06:01:03.000Z", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } }),
+    ];
+    const turns = parseClaudeTranscript(lines.join("\n"));
+    expect(turns.map((turn) => [turn.role, turn.parts.map((part) => part.kind === "notice" ? `${part.source}: ${part.text}` : part.kind === "text" ? part.text : part.kind === "tool" ? `${part.kind}:${part.state}:${part.output}` : part.kind)])).toEqual([
+      ["user", ["[Request interrupted by user]"]],
+      ["user", ["[Request interrupted by user]"]],
+      ["user", ["Why did it say:\n[Request interrupted by user]"]],
+      ["user", ["[Request interrupted by user]"]],
+      ["assistant", ["tool:ok:hi"]],
+      ["user", ["[Request interrupted by user]"]],
+      ["user", ["run script"]],
+      ["assistant", ["tool:ok:(dispatched #1)"]],
+      ["user", ["stopped: Stopped"]],
+    ]);
+    // All five real human user entries (3 literal prompts + approval feedback + "run script") open turns; the stop mark does not.
+    expect(turnStarts(Buffer.from(lines.join("\n") + "\n"), "claude-transcript")).toHaveLength(5);
   });
 
   it("keeps a notice joined from long lines within the notice's length", () => {
@@ -1802,6 +1871,18 @@ describe("gjc sessions", () => {
     ]);
   });
 
+  it("preserves literal [Answer to question ...] text when the shared parser has no OmO ask context", () => {
+    const user = (content: unknown) => JSON.stringify({ type: "message", timestamp: "2026-10-01T00:00:00.000Z", message: { role: "user", content } });
+    const literal = "[Answer to question sample]\nKeep this heading";
+    const headerOnly = "[Answer to question sample]\n";
+    const twoBlocks = [{ type: "text", text: "[Answer to question sample]" }, { type: "text", text: "Keep this heading" }];
+    expect(parseOmpTranscript([user(literal), user(headerOnly), user(twoBlocks)].join("\n")).map((turn) => turn.parts)).toEqual([
+      [{ kind: "text", text: literal }],
+      [{ kind: "text", text: headerOnly }],
+      [{ kind: "text", text: "[Answer to question sample]\nKeep this heading" }],
+    ]);
+  });
+
   it("keeps user-attributed IRC records and ordinary notices whose text quotes IRC", () => {
     const content = "[IRC `0-WindowsPaths` → you]\n\nA quoted example, not an internal delivery.";
     const text = [
@@ -2111,6 +2192,232 @@ describe("transcript pages", () => {
     for (const page of [transcriptPage("omo-transcript", path), transcriptPage("omo-transcript", cold)]) {
       expect(page.turns.map((turn) => turn.parts[0]?.kind)).toEqual(["text", "text", "text"]);
     }
+  });
+
+  it("preserves literal [Answer to question ...] lines across non-OmO sources and OmO sessions without a matching open ask", () => {
+    const root = temp();
+    const tree = (rows: Record<string, unknown>[]) => {
+      let parentId: string | null = null;
+      return [
+        JSON.stringify({ type: "session", version: 3, id: "s1", timestamp: "2026-10-01T00:00:00.000Z" }),
+        ...rows.map((row, index) => {
+          const id = `e${index + 1}`;
+          const line = JSON.stringify({ id, parentId, timestamp: "2026-10-01T00:00:00.000Z", ...row });
+          parentId = id;
+          return line;
+        }),
+      ].join("\n") + "\n";
+    };
+    const user = (content: unknown) => ({ type: "message", message: { role: "user", content } });
+    const ask = {
+      type: "message",
+      message: { role: "assistant", content: [{ type: "toolCall", id: "sample", name: "ask_user_question", arguments: { waitForAnswer: false } }], stopReason: "toolUse" },
+    };
+    const literal = "[Answer to question sample]\nKeep this heading";
+    const headerOnly = "[Answer to question sample]\n";
+    const twoBlocks = [{ type: "text", text: "[Answer to question sample]" }, { type: "text", text: "Keep this heading" }];
+    // non-OmO sources ignore even a tool call with the same name and id; OmO without a matching ask also preserves verbatim
+    const nonOmoLines = tree([user("first prompt"), ask, user(literal), user(twoBlocks), user(headerOnly)]);
+    const omoLines = tree([user("first prompt"), user(literal), user(twoBlocks), user(headerOnly)]);
+    for (const source of ["pi-transcript", "omp-transcript", "gjc-transcript", "cmd-transcript", "omo-transcript"] as const) {
+      const path = join(root, `${source}.jsonl`);
+      writeFileSync(path, source === "omo-transcript" ? omoLines : nonOmoLines);
+      const newest = transcriptPage(source, path, { prompts: 1 });
+      expect(newest.turns.map((turn) => turn.parts)).toEqual([[{ kind: "text", text: headerOnly }]]);
+      expect(newest.cursor).not.toBeNull();
+      const older = transcriptPage(source, path, { before: newest.cursor!, prompts: 2 });
+      expect(older.turns.map((turn) => turn.parts)).toEqual([
+        [{ kind: "text", text: literal }],
+        [{ kind: "text", text: "[Answer to question sample]\nKeep this heading" }],
+      ]);
+    }
+  });
+
+  it("strips matched OmO late answer frames and resolves OmO 5.1.81 user-word blocks across live, cold, and older pages", () => {
+    const root = temp();
+    const path = join(root, "omo-answers.jsonl");
+    const ask = (id: string, tool: "ask_user_question" | "request_user_input", waitForAnswer: boolean, ts: string) => JSON.stringify({
+      type: "message", timestamp: ts,
+      message: { role: "assistant", content: [{ type: "toolCall", id, name: tool, arguments: { waitForAnswer, questions: [{ id: "q", header: "Next step", question: "What next?" }] } }], stopReason: "toolUse" },
+    });
+    const pendingResult = (id: string, ts: string) => JSON.stringify({
+      type: "message", timestamp: ts,
+      message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: "Accepted" }], details: { accepted: true, status: "pending" } },
+    });
+    const doneResult = (id: string, ts: string) => JSON.stringify({
+      type: "message", timestamp: ts,
+      message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: "Done" }], details: { status: "answered" } },
+    });
+    const settlement = (id: string, ts: string) => JSON.stringify({ type: "custom", customType: "ask-user:settlement", timestamp: ts, data: { requestId: id, status: "answered" } });
+    const user = (content: unknown, ts: string) => JSON.stringify({ type: "message", timestamp: ts, message: { role: "user", content } });
+    const reply = (text: string, ts: string) => JSON.stringify({ type: "message", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } });
+
+    const typedAnswer = user([
+      {
+        type: "text",
+        text: "[Answer to question toolu_01]\nThe user responded: (see [The user's comment for question toolu_01] below)\nNext step: (see [The user's answer to Next step for question toolu_01] below)",
+      },
+      { type: "text", text: "[The user's comment for question toolu_01]" },
+      { type: "text", text: "Keep (see [The user's answer to Next step for question toolu_01] below) literal" },
+      { type: "text", text: "[The user's answer to Next step for question toolu_01]" },
+      { type: "text", text: "Compare on the device" },
+    ], "2026-10-05T00:02:00.000Z");
+    const expectedTyped = "The user responded: Keep (see [The user's answer to Next step for question toolu_01] below) literal\nNext step: Compare on the device";
+
+    const prefix = [
+      user("start", "2026-10-05T00:00:00.000Z"),
+      ask("toolu_01", "ask_user_question", false, "2026-10-05T00:00:01.000Z"),
+      pendingResult("toolu_01", "2026-10-05T00:00:02.000Z"),
+      ask("toolu_done", "ask_user_question", true, "2026-10-05T00:00:03.000Z"),
+      doneResult("toolu_done", "2026-10-05T00:00:04.000Z"),
+      ask("toolu_02", "request_user_input", false, "2026-10-05T00:00:05.000Z"),
+      pendingResult("toolu_02", "2026-10-05T00:00:06.000Z"),
+      ask("toolu_skill", "ask_user_question", false, "2026-10-05T00:00:07.000Z"),
+      pendingResult("toolu_skill", "2026-10-05T00:00:08.000Z"),
+      ask("toolu_empty", "ask_user_question", false, "2026-10-05T00:00:09.000Z"),
+      pendingResult("toolu_empty", "2026-10-05T00:00:10.000Z"),
+      reply("Working while you decide.", "2026-10-05T00:00:11.000Z"),
+      user("intervening prompt", "2026-10-05T00:01:00.000Z"),
+      reply("Still working.", "2026-10-05T00:01:05.000Z"),
+      settlement("toolu_01", "2026-10-05T00:01:59.000Z"),
+    ].join("\n") + "\n";
+
+    // live preview (unterminated tail line without trailing newline) resolves typed answer when ask was on an earlier page
+    writeFileSync(path, prefix);
+    expect(transcriptPage("omo-transcript", path, { prompts: 1 }).turns[0]?.parts).toEqual([{ kind: "text", text: "intervening prompt" }]);
+    appendFileSync(path, typedAnswer);
+    expect(transcriptPage("omo-transcript", path, { prompts: 1 }).turns.map((turn) => turn.parts)).toEqual([
+      [{ kind: "text", text: expectedTyped }],
+    ]);
+
+    // commit the typed answer plus edge cases: repeated quote of settled id, already-answered toolResult id,
+    // two-block non-frame prompt, simple string answer, skill-shaped answer body, and header-only prompt
+    const quotedSettled = "[Answer to question toolu_01]\nWhy did I answer that?";
+    const quotedDone = "[Answer to question toolu_done]\nLiteral quote";
+    const skillBody = '<skill name="review" location="/skills/review/SKILL.md">\nPRIVATE\n</skill>\n\nkeep raw';
+    appendFileSync(path, `\n${[
+      user(quotedSettled, "2026-10-05T00:02:10.000Z"),
+      user(quotedDone, "2026-10-05T00:02:15.000Z"),
+      user([{ type: "text", text: "[Answer to question toolu_02]" }, { type: "text", text: "ordinary second block" }], "2026-10-05T00:02:20.000Z"),
+      user("[Answer to question toolu_02]\nNext step: compare on the device", "2026-10-05T00:02:25.000Z"),
+      user(`[Answer to question toolu_skill]\n${skillBody}`, "2026-10-05T00:02:30.000Z"),
+      user("[Answer to question toolu_empty]\n", "2026-10-05T00:02:35.000Z"),
+      user("final prompt", "2026-10-05T00:02:40.000Z"),
+    ].join("\n")}\n`);
+
+    const cold = join(root, "omo-answers-cold.jsonl");
+    copyFileSync(path, cold);
+    for (const file of [path, cold]) {
+      const last = transcriptPage("omo-transcript", file, { prompts: 1 });
+      expect(last.turns.map((turn) => turn.parts)).toEqual([[{ kind: "text", text: "final prompt" }]]);
+      const older = transcriptPage("omo-transcript", file, { before: last.cursor!, prompts: 7 });
+      expect(older.turns.map((turn) => turn.parts)).toEqual([
+        [{ kind: "text", text: expectedTyped }],
+        [{ kind: "text", text: quotedSettled }],
+        [{ kind: "text", text: quotedDone }],
+        [{ kind: "text", text: "[Answer to question toolu_02]\nordinary second block" }],
+        [{ kind: "text", text: "Next step: compare on the device" }],
+        [{ kind: "text", text: skillBody }],
+        [{ kind: "text", text: "[Answer to question toolu_empty]\n" }],
+      ]);
+    }
+
+    // context_clear forgets asks opened before the clear
+    const cleared = join(root, "omo-cleared.jsonl");
+    const afterClear = "[Answer to question toolu_before]\nStill literal after clear";
+    writeFileSync(cleared, `${[
+      user("before", "2026-10-05T00:00:00.000Z"),
+      ask("toolu_before", "ask_user_question", false, "2026-10-05T00:00:01.000Z"),
+      JSON.stringify({ type: "custom", customType: "context_clear", timestamp: "2026-10-05T00:01:00.000Z" }),
+      user(afterClear, "2026-10-05T00:02:00.000Z"),
+    ].join("\n")}\n`);
+    expect(transcriptPage("omo-transcript", cleared).turns.map((turn) => turn.parts)).toEqual([
+      [{ kind: "text", text: afterClear }],
+    ]);
+  });
+
+  it("handles OmO held extension-user-message answers, interactive quotes, cancelled settlements, non-OmO labels, same-path source isolation, and selected-option collisions", () => {
+    const root = temp();
+    const ask = (id: string, ts: string) => JSON.stringify({
+      type: "message", timestamp: ts,
+      message: { role: "assistant", content: [{ type: "toolCall", id, name: "ask_user_question", arguments: { waitForAnswer: false } }], stopReason: "toolUse" },
+    });
+    const pendingResult = (id: string, ts: string) => JSON.stringify({
+      type: "message", timestamp: ts,
+      message: { role: "toolResult", toolCallId: id, content: [{ type: "text", text: "Accepted" }], details: { accepted: true, status: "pending" } },
+    });
+    const settlement = (id: string, status: string, ts: string) => JSON.stringify({ type: "custom", customType: "ask-user:settlement", timestamp: ts, data: { requestId: id, status } });
+    const user = (content: unknown, ts: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: "message", timestamp: ts, ...extra, message: { role: "user", content } });
+    const held = (content: unknown, ts: string) => JSON.stringify({ type: "custom_message", customType: "extension-user-message", display: true, timestamp: ts, content });
+
+    const path = join(root, "omo-edge.jsonl");
+    const interactiveQuote = "[Answer to question q_open]\nKeep this interactive quote";
+    const appendixPrompt = [
+      { type: "text", text: "[Answer to question q_open]\nSee (see [Appendix A] below)" },
+      { type: "text", text: "[Appendix A]" },
+      { type: "text", text: "Should not resolve" },
+    ];
+    const cancelledQuote = "[Answer to question q_cancel]\nKeep this literal note";
+    const collisionAnswer = [
+      {
+        type: "text",
+        text: "[Answer to question q_open]\nA: (see [The user's answer to B for question q_open] below)\nB: (see [The user's answer to B for question q_open] below)",
+      },
+      { type: "text", text: "[The user's answer to B for question q_open]" },
+      { type: "text", text: "typed" },
+    ];
+    const heldSelected = held("[Answer to question q_held_sel]\nNext: Option A", "2026-10-05T00:01:10.000Z");
+    const heldTyped = held([
+      { type: "text", text: "[Answer to question q_held_txt]\nNext: (see [The user's answer to Next for question q_held_txt] below)" },
+      { type: "text", text: "[The user's answer to Next for question q_held_txt]" },
+      { type: "text", text: "Typed during hold" },
+    ], "2026-10-05T00:01:20.000Z");
+
+    writeFileSync(path, `${[
+      user("start", "2026-10-05T00:00:00.000Z"),
+      ask("q_open", "2026-10-05T00:00:01.000Z"),
+      pendingResult("q_open", "2026-10-05T00:00:02.000Z"),
+      ask("q_cancel", "2026-10-05T00:00:03.000Z"),
+      pendingResult("q_cancel", "2026-10-05T00:00:04.000Z"),
+      settlement("q_cancel", "cancelled", "2026-10-05T00:00:05.000Z"),
+      ask("q_skip", "2026-10-05T00:00:06.000Z"),
+      pendingResult("q_skip", "2026-10-05T00:00:07.000Z"),
+      settlement("q_skip", "cancelled", "2026-10-05T00:00:08.000Z"),
+      ask("q_held_sel", "2026-10-05T00:00:09.000Z"),
+      pendingResult("q_held_sel", "2026-10-05T00:00:10.000Z"),
+      ask("q_held_txt", "2026-10-05T00:00:11.000Z"),
+      pendingResult("q_held_txt", "2026-10-05T00:00:12.000Z"),
+      // interactive prompt and non-OmO [Appendix A] prompt must stay intact and leave q_open unconsumed
+      user(interactiveQuote, "2026-10-05T00:01:00.000Z", { inputSource: "interactive" }),
+      user(appendixPrompt, "2026-10-05T00:01:02.000Z"),
+      // cancelled settlement with no answer leaves ordinary quotes intact, while real dismissal strips
+      user(cancelledQuote, "2026-10-05T00:01:04.000Z"),
+      user("[Answer to question q_skip]\nThe user dismissed the question.", "2026-10-05T00:01:06.000Z"),
+      // real answer for q_open still resolves, without overwriting question A's selected option
+      user(collisionAnswer, "2026-10-05T00:01:08.000Z"),
+      // held extension-user-message deliveries (selected + typed)
+      heldSelected,
+      heldTyped,
+    ].join("\n")}\n`);
+
+    // reading the exact same path as omp first must not starve OmO's ask index, and reading as OmO first must not leak into omp's page cache
+    const ompFirst = transcriptPage("omp-transcript", path, { prompts: 10 });
+    expect(ompFirst.turns.some((turn) => turn.parts[0]?.kind === "text" && turn.parts[0].text.startsWith("[Answer to question q_skip]\n"))).toBe(true);
+    const omoAfterOmp = transcriptPage("omo-transcript", path, { prompts: 10 });
+    expect(omoAfterOmp.turns.slice(2).map((turn) => turn.parts)).toEqual([
+      [{ kind: "text", text: interactiveQuote }],
+      [{ kind: "text", text: "[Answer to question q_open]\nSee (see [Appendix A] below)\n[Appendix A]\nShould not resolve" }],
+      [{ kind: "text", text: cancelledQuote }],
+      [{ kind: "text", text: "The user dismissed the question." }],
+      [{ kind: "text", text: "A: (see [The user's answer to B for question q_open] below)\nB: typed" }],
+      [{ kind: "text", text: "Next: Option A" }],
+      [{ kind: "text", text: "Next: Typed during hold" }],
+    ]);
+    forgetTranscriptState();
+    const omoFirst = transcriptPage("omo-transcript", path, { prompts: 10 });
+    const ompAfterOmo = transcriptPage("omp-transcript", path, { prompts: 10 });
+    expect(omoFirst.turns.slice(2)).toEqual(omoAfterOmp.turns.slice(2));
+    expect(ompAfterOmo.turns).toEqual(ompFirst.turns);
   });
 
   const endedTitles = (page: { turns: ConversationTurn[] }): unknown => {
@@ -3752,7 +4059,7 @@ describe("Agy native ledger through shared paging", () => {
   let root: string, path: string, db: Database;
   const row = (step_index: number, type: string, content = "", extra = {}) => JSON.stringify({ step_index, type, status: "DONE", created_at: "2026-01-01T00:00:00Z", content, ...extra }) + "\n";
   const add = (index: number, type: string, content = "", extra = {}) => {
-    db.query("INSERT OR REPLACE INTO steps VALUES (?)").run(index);
+    db.query("INSERT OR REPLACE INTO steps(idx) VALUES (?)").run(index);
     appendFileSync(path, row(index, type, content, extra));
   };
   const page = () => agyTranscriptPage(path);
@@ -3764,7 +4071,7 @@ describe("Agy native ledger through shared paging", () => {
     mkdirSync(join(root, "conversations"));
     db = new Database(join(root, "conversations", `${session}.db`));
     db.exec("PRAGMA synchronous = OFF");
-    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY)");
+    db.exec("CREATE TABLE steps(idx INTEGER PRIMARY KEY, status INTEGER NOT NULL DEFAULT 3)");
     writeFileSync(path, "");
     forgetTranscriptState();
   });
@@ -3800,13 +4107,75 @@ describe("Agy native ledger through shared paging", () => {
     forgetTranscriptState();
     expect((await page()).activity).toBe("idle");
   });
+  it("ends activity when the person denies a tool, as Agy 1.5.19 then ends the turn", async () => {
+    const denied = (what: string) => ({ status: "ERROR", error: `permission check failed for ${what}: user denied permission to run command:\n${what}\nDo not attempt to circumvent this denial.` });
+    add(0, "USER_INPUT", "remove the flag");
+    add(1, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "rm a1.flag" } }] });
+    expect((await page()).activity).toBe("working");
+    add(2, "GENERIC", "Encountered error in step execution: permission check failed", denied("rm a1.flag"));
+    expect((await page()).activity).toBe("idle");
+    forgetTranscriptState();
+    expect((await page()).activity).toBe("idle");
+    // a tool that failed by itself is no answer of the person's: Agy carries on with the turn
+    add(3, "USER_INPUT", "try a command");
+    add(4, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "false" } }] });
+    add(5, "GENERIC", "Encountered error in step execution", { status: "ERROR", error: "command exited with status 1" });
+    expect((await page()).activity).toBe("working");
+    add(6, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "rm a1.flag" } }] });
+    add(7, "GENERIC", "Encountered error in step execution: permission check failed", denied("rm a1.flag"));
+    expect((await page()).activity).toBe("idle");
+    add(8, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "view_file", args: { AbsolutePath: "/fiction.txt" } }] });
+    expect((await page()).activity).toBe("working");
+    // a denied file edit, as Agy 1.5.19 words it
+    add(9, "GENERIC", "Encountered error in step execution", { status: "ERROR", error: "permission check failed for write_file \"/fiction.txt\": user denied permission for write_file(/fiction.txt)" });
+    expect((await page()).activity).toBe("idle");
+  });
+  it("ends activity at the checkpoint a bare /compact writes, as Agy 1.5.19 answers it with nothing else", async () => {
+    const request = (text: string) => `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfictional\n</ADDITIONAL_METADATA>`;
+    add(0, "USER_INPUT", request("/compact"));
+    expect((await page()).activity).toBe("working");
+    add(1, "CHECKPOINT", "# Resuming from a compaction");
+    expect((await page()).activity).toBe("idle");
+    // with a message, Agy carries on after its checkpoint
+    add(2, "USER_INPUT", request("/compact then list the files"));
+    add(3, "CHECKPOINT", "# Resuming from a compaction");
+    expect((await page()).activity).toBe("working");
+  });
+  it("ends activity when the person stops a reply, which Agy 1.5.19 keeps only in its database", async () => {
+    add(0, "USER_INPUT", "write a long poem");
+    // the reply being written is a database step the ledger does not have yet
+    db.exec("INSERT INTO steps(idx, status) VALUES (1, 1)");
+    const working = await page();
+    expect(working.activity).toBe("working");
+    db.exec("UPDATE steps SET status = 6 WHERE idx = 1");
+    const stopped = await page();
+    expect(stopped.activity).toBe("idle");
+    // the ledger did not change, yet an open Chat revalidating with the old version must be told
+    expect(stopped.version).not.toBe(working.version);
+    forgetTranscriptState();
+    expect((await page()).activity).toBe("idle");
+    add(2, "USER_INPUT", "try again");
+    expect((await page()).activity).toBe("working");
+    // after a rewind, a stopped reply takes the number of a ledger line the rewind dropped
+    db.exec("DELETE FROM steps WHERE idx >= 2");
+    expect((await page()).activity).toBe("idle");
+    db.exec("INSERT INTO steps(idx, status) VALUES (2, 6)");
+    expect((await page()).activity).toBe("idle");
+    db.exec("DELETE FROM steps WHERE idx >= 2");
+    add(2, "USER_INPUT", "try again");
+    // a background command Agy cancelled has the same status, but a ledger line, and the turn goes on
+    add(3, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 99" } }] });
+    add(4, "GENERIC", "Tool is running as a background task", { status: "RUNNING" });
+    db.exec("UPDATE steps SET status = 6 WHERE idx = 4");
+    expect((await page()).activity).toBe("working");
+  });
   it("does not complete activity from a partial, unadmitted or unfinished planner answer", async () => {
     add(0, "USER_INPUT", "one");
     add(1, "PLANNER_RESPONSE", "", { thinking: "saved reasoning" });
     expect((await page()).activity).toBe("working");
     add(2, "PLANNER_RESPONSE", "unfinished", { status: "RUNNING" });
     expect((await page()).activity).toBe("working");
-    db.exec("INSERT INTO steps VALUES (3)");
+    db.exec("INSERT INTO steps(idx) VALUES (3)");
     const final = row(3, "PLANNER_RESPONSE", "complete");
     appendFileSync(path, final.slice(0, -2));
     expect((await page()).activity).toBe("working");
@@ -3814,7 +4183,7 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).activity).toBe("idle");
     appendFileSync(path, row(4, "USER_INPUT", "export ahead of DB"));
     expect((await page()).activity).toBe("idle");
-    db.exec("INSERT INTO steps VALUES (4)");
+    db.exec("INSERT INTO steps(idx) VALUES (4)");
     expect((await page()).activity).toBe("working");
     forgetTranscriptState();
     expect((await page()).activity).toBe("working");
@@ -3855,11 +4224,11 @@ describe("Agy native ledger through shared paging", () => {
   });
   it("replays repeated/backward indices and allows database-only rows", async () => {
     add(0, "USER_INPUT", "one"); add(1, "PLANNER_RESPONSE", "old");
-    db.query("INSERT INTO steps VALUES (?)").run(2);
+    db.query("INSERT INTO steps(idx) VALUES (?)").run(2);
     add(3, "USER_INPUT", "two"); add(4, "PLANNER_RESPONSE", "discard");
     const before = (await page());
     add(3, "USER_INPUT", "replacement");
-    expect((await page()).turns.map((t) => t.parts[0])).toEqual([{ kind: "text", text: "one" }, { kind: "text", text: "old" }, { kind: "text", text: "replacement" }]);
+    expect((await page()).turns.map((t) => t.parts[0])).toEqual([{ kind: "text", text: "one" }, { kind: "text", text: "old", phase: "final_answer" }, { kind: "text", text: "replacement" }]);
     const revision = (await page()).history_id;
     expect(revision).not.toBe(before.history_id);
     add(4, "PLANNER_RESPONSE", "new");
@@ -3872,7 +4241,7 @@ describe("Agy native ledger through shared paging", () => {
   });
   it("ignores an incomplete tail and does not settle a running row", async () => {
     add(0, "USER_INPUT", "one");
-    db.query("INSERT INTO steps VALUES (1)").run();
+    db.query("INSERT INTO steps(idx) VALUES (1)").run();
     const text = row(1, "PLANNER_RESPONSE", "complete");
     appendFileSync(path, text.slice(0, -3));
     expect((await page()).turns).toHaveLength(1);
@@ -3888,7 +4257,7 @@ describe("Agy native ledger through shared paging", () => {
     const initial = (await page());
     appendFileSync(path, row(1, "PLANNER_RESPONSE", "lagged"));
     expect((await page()).turns).toHaveLength(1);
-    db.exec("INSERT INTO steps VALUES (1)");
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
     const caughtUp = (await page());
     expect(caughtUp.history_id).toBe(initial.history_id);
     expect(caughtUp.turns).toHaveLength(2);
@@ -3903,7 +4272,7 @@ describe("Agy native ledger through shared paging", () => {
     const before = (await page());
     db.exec("DELETE FROM steps WHERE idx=1");
     const cut = (await page());
-    db.exec("INSERT INTO steps VALUES (1)");
+    db.exec("INSERT INTO steps(idx) VALUES (1)");
     expect((await page()).turns).toEqual(cut.turns);
     expect((await page()).history_id).toBe(cut.history_id);
     add(1, "GENERIC", "replacement");
@@ -3919,7 +4288,7 @@ describe("Agy native ledger through shared paging", () => {
     expect((await page()).turns).toHaveLength(1);
     add(2, "USER_INPUT", "later"); add(3, "PLANNER_RESPONSE", "answer");
     expect((await page()).turns.map(t => t.parts[0])).toEqual([
-      { kind: "text", text: "first" }, { kind: "text", text: "later" }, { kind: "text", text: "answer" },
+      { kind: "text", text: "first" }, { kind: "text", text: "later" }, { kind: "text", text: "answer", phase: "final_answer" },
     ]);
   });
   it("uses the same assistant boundaries in full and paged replay around a skipped user row", async () => {
@@ -3960,7 +4329,7 @@ describe("Agy native ledger through shared paging", () => {
       if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
       calls += 1;
       if (calls === call) during();
-      return [...agyCatalog(task.path)] as never;
+      return agyCatalogRows(task.path) as never;
     });
   };
   it("keeps output refs when the ledger's state is forgotten while its catalog is read", async () => {
@@ -3988,6 +4357,54 @@ describe("Agy native ledger through shared paging", () => {
     try { expect(await page().catch((error: unknown) => error)).toBeInstanceOf(ConversationUnavailable); }
     finally { spy.mockRestore(); }
   });
+  it("rejects a page that took a stop the ledger gained a line for while its catalog was read", async () => {
+    add(0, "USER_INPUT", "one");
+    add(1, "PLANNER_RESPONSE", "", { tool_calls: [{ name: "run_command", args: { CommandLine: "sleep 99" } }] });
+    // a background command Agy cancels: its RUNNING line lands after the scan, its status 6 before the catalog read
+    const spy = duringCatalog(1, () => {
+      db.query("INSERT INTO steps(idx, status) VALUES (2, 6)").run();
+      appendFileSync(path, row(2, "GENERIC", "Tool is running as a background task", { status: "RUNNING" }));
+    });
+    try { expect(await page().catch((error: unknown) => error)).toBeInstanceOf(ConversationUnavailable); }
+    finally { spy.mockRestore(); }
+    expect((await page()).activity).toBe("working");
+  });
+  it("reads a longer in-place Agy ledger rewrite after a WAL checkpoint", async () => {
+    db.exec("PRAGMA journal_mode=WAL");
+    add(0, "USER_INPUT", "old");
+    const initial = await page();
+    expect(initial.turns[0]?.parts[0]).toEqual({ kind: "text", text: "old" });
+    const inode = fs.statSync(path).ino;
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    writeFileSync(path, row(0, "USER_INPUT", "a longer replacement prompt"));
+    expect(fs.statSync(path).ino).toBe(inode);
+    const rewritten = await page();
+    expect(rewritten.history_id).not.toBe(initial.history_id);
+    expect(rewritten.turns[0]?.parts[0]).toEqual({ kind: "text", text: "a longer replacement prompt" });
+  });
+  it("reads a growing Agy ledger with a rewritten prefix and unchanged old tail", async () => {
+    db.exec("PRAGMA journal_mode=WAL");
+    add(0, "USER_INPUT", "old");
+    const hidden = "x".repeat(32);
+    const tail = row(2, "PLANNER_RESPONSE", "tail");
+    appendFileSync(path, row(1, "EPHEMERAL_MESSAGE", hidden));
+    add(2, "PLANNER_RESPONSE", "tail");
+    const initial = await page();
+    const inode = fs.statSync(path).ino;
+    const oldTail = fs.statSync(path).size - Buffer.byteLength(tail);
+    db.exec("INSERT INTO steps(idx) VALUES (3); PRAGMA wal_checkpoint(TRUNCATE)");
+    const prefix = row(0, "USER_INPUT", "new longer") + row(1, "EPHEMERAL_MESSAGE", hidden.slice(7));
+    expect(Buffer.byteLength(prefix)).toBe(oldTail);
+    writeFileSync(path, prefix + tail + row(3, "USER_INPUT", "next"));
+    expect(fs.statSync(path).ino).toBe(inode);
+    for (let read = 0; read < 2; read++) {
+      const rewritten = await page();
+      expect(rewritten.history_id).not.toBe(initial.history_id);
+      expect(rewritten.turns.map((turn) => turn.parts[0])).toEqual(
+        [{ kind: "text", text: "new longer" }, { kind: "text", text: "tail", phase: "final_answer" }, { kind: "text", text: "next" }],
+      );
+    }
+  });
   it("distinguishes unreadable database from verified empty history", async () => {
     add(0, "USER_INPUT", "one");
     (await page());
@@ -4013,21 +4430,35 @@ describe("Agy native ledger through shared paging", () => {
     const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
     const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
     try {
-      expect(await paneConversation(pane.pane_id)).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
-      db.query("INSERT INTO steps VALUES (0)").run();
-      expect(await paneConversation(pane.pane_id)).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
+      const greeting = await paneConversation(pane.pane_id);
+      expect(greeting).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
+      db.query("INSERT INTO steps(idx) VALUES (0)").run();
+      expect(await paneConversation(pane.pane_id, undefined, { history_id: greeting.history_id })).toMatchObject({ source: "agy-transcript", turns: [], history_id: `unwritten:${session}` });
       writeFileSync(path, row(0, "USER_INPUT", "first prompt"));
       const written = await paneConversation(pane.pane_id);
       expect(written.turns).toHaveLength(1);
       rmSync(path);
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
       forgetTranscriptState();
-      db.query("INSERT INTO steps VALUES (1)").run();
+      db.query("INSERT INTO steps(idx) VALUES (1)").run();
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
       forgetTranscriptState();
       db.exec("DELETE FROM steps");
-      db.query("INSERT INTO steps VALUES (500)").run();
+      db.query("INSERT INTO steps(idx) VALUES (500)").run();
       expect(await paneConversation(pane.pane_id).catch((error: unknown) => error)).toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
+    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
+  });
+  it("does not greet on a cold Agy read with only catalog step zero and no ledger", async () => {
+    rmSync(path);
+    db.query("INSERT INTO steps(idx) VALUES (0)").run();
+    const pane = { pane_id: "agy-cold", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+      panes: [pane], agents: [], layouts: [], tabs: [], workspaces: [], protocol: 1, version: "test",
+    });
+    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path, pid: 2, started: "test" });
+    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    try {
+      await expect(paneConversation(pane.pane_id)).rejects.toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
     } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
   });
   it("records nothing for a pane forgotten while its status row was read", async () => {
@@ -4099,6 +4530,26 @@ describe("Agy native ledger through shared paging", () => {
       expect(scrolled.metadata?.reasoning_effort ?? null).toBeNull();
     } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
   });
+  it("falls back to the agy transcript model when scroll info is absent (herdr-core) and lets the live status row override it", async () => {
+    const session = "00000000-0000-4000-8000-000000000002";
+    add(0, "USER_INPUT", "<USER_REQUEST>\nhey\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 4 Neon (Medium).\n</USER_SETTINGS_CHANGE>");
+    add(1, "PLANNER_RESPONSE", "Hi", { model: "gemini-4-neon-medium" });
+    const pane = { pane_id: "agy-model-fallback", cwd: root, agent: "agy", agent_status: "idle" } as HerdrPane;
+    let hasScroll = false;
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => ({ panes: [pane], agents: [] }) as unknown as SessionSnapshot);
+    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session, path, pid: 2, started: "test" });
+    const rpc = spyOn(herdr, "herdrRpc").mockImplementation(async (method: string) => (method === "pane.get"
+      ? { pane: hasScroll ? { ...pane, scroll: { offset_from_bottom: 0, max_offset_from_bottom: 10, viewport_rows: 40 } } : pane }
+      : { process_info: { foreground_processes: [] } }) as never);
+    const read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: " ? for shortcuts   Gemini 3.8 Flash · high\n" }) as never);
+    try {
+      const noScroll = await paneConversation(pane.pane_id);
+      expect(noScroll.metadata).toMatchObject({ model: "Gemini 4 Neon", reasoning_effort: "medium" });
+      hasScroll = true;
+      const live = await paneConversation(pane.pane_id);
+      expect(live.metadata).toMatchObject({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
+    } finally { snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); read.mockRestore(); }
+  });
   it("refuses a conversation whose pane was forgotten or rebound while its status row was read", async () => {
     const session = "00000000-0000-4000-8000-000000000001";
     add(0, "USER_INPUT", "one");
@@ -4163,7 +4614,7 @@ describe("Agy native ledger through shared paging", () => {
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
         if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) throw new Error("transient WAL copy race");
-        return [...agyCatalog(task.path)] as never;
+        return agyCatalogRows(task.path) as never;
       });
       const recovered = await paneConversation(pane.pane_id, undefined, { history_id: initial.history_id });
       expect(recovered.turns).toHaveLength(2);
@@ -4201,7 +4652,7 @@ describe("Agy native ledger through shared paging", () => {
       spy = spyOn(filePool, "fileTask").mockImplementation(async (task) => {
         if (task.op !== "agy-catalog") throw new Error(`unexpected ${task.op}`);
         if (++calls === 1) { renameSync(other, path); throw new Error("transient WAL copy race"); }
-        return [...agyCatalog(task.path)] as never;
+        return agyCatalogRows(task.path) as never;
       });
       utimesSync(join(root, "conversations", `${session}.db`), new Date(), new Date());
       writeFileSync(other, row(0, "USER_INPUT", "OTHER SESSION SECRET") + row(1, "PLANNER_RESPONSE", "OTHER SESSION SECRET"));
@@ -4214,6 +4665,27 @@ describe("Agy native ledger through shared paging", () => {
       expect(JSON.stringify(fresh)).not.toContain("THIRD SESSION SECRET");
       expect(fresh).toBeInstanceOf(ConversationReadPending);
     } finally { spy?.mockRestore(); snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
+  });
+  it.skipIf(!linksRefused).each(["different inode", "same inode"])("leaves an unpaged Agy read pending when a symlink to the %s replaces its ledger", async (target) => {
+    add(0, "USER_INPUT", "one");
+    const other = `${path}.other`;
+    writeFileSync(other, row(0, "USER_INPUT", "other"));
+    const pane = { pane_id: "agy-symlink-race", cwd: root, agent: "agy", agent_status: "working" } as HerdrPane;
+    const snapshot = spyOn(herdr, "sessionSnapshot").mockResolvedValue({
+      panes: [pane], agents: [], layouts: [], tabs: [], workspaces: [], protocol: 1, version: "test",
+    });
+    const store = spyOn(agyStore, "resolveAgyStore").mockResolvedValue({ root, session: "test", path, pid: 2, started: "test" });
+    const rpc = spyOn(herdr, "herdrRpc").mockResolvedValue({ process_info: { foreground_processes: [] } } as never);
+    const catalog = duringCatalog(1, () => {
+      if (target === "same inode") renameSync(path, other);
+      else rmSync(path);
+      symlinkSync(other, path);
+      throw new Error("transient WAL copy race");
+    });
+    try {
+      await expect(paneConversation(pane.pane_id)).rejects.toBeInstanceOf(ConversationReadPending);
+      await expect(paneConversation(pane.pane_id)).rejects.toMatchObject({ name: "ConversationUnavailable", message: "transcript_missing" });
+    } finally { catalog.mockRestore(); snapshot.mockRestore(); store.mockRestore(); rpc.mockRestore(); }
   });
   it.skipIf(process.platform === "win32")("greets an Agy started in the terminal on its unused start screen", async () => {
     const screen = [
@@ -4615,6 +5087,36 @@ it("finds the Claude below a Windows pane's shell and its session by the PID rec
   }
 });
 
+// Claude Code 2.1.336 writes to projects/<CLAUDE_CODE_PROJECT_DIR_NAME>/ when its own CLAUDE_CONFIG_DIR is set
+it.skipIf(process.platform !== "linux")("reads a Claude's own session from the project folder its environment names (regression: fails on main)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "claude-project-name-"));
+  const store = join(root, "store");
+  const cwd = join(root, "my-project");
+  const own = "7e2a3b4c-5d6e-4f70-8a91-b2c3d4e5f607";
+  const reported = "8f3b4c5d-6e7f-4a81-9b02-c3d4e5f60718";
+  const transcript = join(store, "projects", "my-project", `${own}.jsonl`);
+  mkdirSync(join(transcript, ".."), { recursive: true });
+  writeFileSync(transcript, `${JSON.stringify({ type: "user", sessionId: own, entrypoint: "cli", message: { role: "user", content: "hi" } })}\n`);
+  const child = Bun.spawn(["bash", "-c", "echo; read -r line"], { env: { PATH: process.env["PATH"] ?? "", CLAUDE_CONFIG_DIR: store, CLAUDE_CODE_PROJECT_DIR_NAME: "my-project" }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  await (child.stdout as ReadableStream<Uint8Array>).getReader().read();
+  const stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
+  mkdirSync(join(store, "sessions"), { recursive: true });
+  writeFileSync(join(store, "sessions", `${child.pid}.json`), JSON.stringify({ pid: child.pid, kind: "interactive", sessionId: own, procStart: stat.slice(stat.lastIndexOf(") ") + 2).split(" ")[19] }));
+  // herdr's report names a session with no transcript, as when a Claude started inside the pane took it (#3260)
+  const rpc = spyOn(herdr, "herdrRpc").mockImplementation((async (method: string) => method === "agent.get"
+    ? { agent: { agent_session: { agent: "claude", source: "herdr:claude", kind: "id", value: reported } } }
+    : { process_info: { shell_pid: 1, foreground_processes: [{ pid: child.pid, name: "claude", argv: ["claude"] }] } }) as unknown as typeof herdr.herdrRpc);
+  try {
+    const found = await claudePaneSession({ pane_id: "claude-named", cwd, foreground_cwd: cwd } as HerdrPane);
+    expect(found?.path).toBe(transcript);
+  } finally {
+    rpc.mockRestore();
+    child.kill("SIGKILL");
+    await child.exited;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 /**
  * Real stand-ins for Claude under one shell (#3009): `count` processes whose argv[0] is `claude`, each
  * printing its pid once it runs under that name, and waiting on the test's stdin. Linux only: Claude's
@@ -4623,7 +5125,7 @@ it("finds the Claude below a Windows pane's shell and its session by the PID rec
 async function claudeStandIns(count: number): Promise<{ leader: number; pids: number[]; start: (pid: number) => string; stop: () => void }> {
   // a background job's stdin would be /dev/null: each stand-in reads the test's pipe through fd 3
   const one = "(exec -a claude bash -c 'echo $$; read -r line' <&3)";
-  const job = Bun.spawn(["bash", "-c", `exec 3<&0; ${Array.from({ length: count }, () => `${one} &`).join(" ")} wait`], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const job = Bun.spawn(["bash", "-c", `exec 3<&0; ${Array.from({ length: count }, () => `${one} &`).join(" ")} wait`], { env: { PATH: process.env["PATH"] ?? "" }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const reader = job.stdout.getReader();
   let text = "";
   while (text.split("\n").length <= count) {
@@ -4723,6 +5225,26 @@ describe.skipIf(process.platform !== "linux")("a Claude a sandbox wrapper runs o
 // herdr-core names only the first process of the foreground job: a launcher in front of Claude hid it (#3009)
 describe.skipIf(process.platform !== "linux")("a Claude herdr-core does not name in front (#3009)", () => {
   const launcher = (leader: number) => ({ process_info: { pane_id: "t1", shell_pid: 1, foreground_processes: [{ pid: leader, name: "bun", argv: ["bun", "launch.ts"] }] } });
+
+  it("reads a pane's default Claude transcript even when the server has a different store (#4618)", async () => {
+    const job = await claudeStandIns(1);
+    const pid = job.pids[0]!;
+    const store = claudeHome(pid, job.start(pid));
+    const rpc = spyOn(herdr, "herdrRpc").mockImplementation((async (method: string) => method === "agent.get"
+      ? { agent: {} }
+      : { process_info: { foreground_processes: [{ pid, name: "claude", argv: ["claude"] }] } }) as unknown as typeof herdr.herdrRpc);
+    try {
+      process.env["CLAUDE_CONFIG_DIR"] = join(store.home, "server-store");
+      mkdirSync(process.env["CLAUDE_CONFIG_DIR"], { recursive: true });
+      const pane = { pane_id: "default-claude-store", cwd: store.cwd, foreground_cwd: store.cwd } as HerdrPane;
+      expect((await claudePaneSession(pane))?.path).toBe(store.transcript);
+    } finally {
+      delete process.env["CLAUDE_CONFIG_DIR"];
+      rpc.mockRestore();
+      job.stop();
+      store.restore();
+    }
+  });
 
   it("finds the one Claude a launcher runs, and its session by the PID record", async () => {
     const job = await claudeStandIns(1);

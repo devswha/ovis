@@ -13,6 +13,8 @@
  * combined with neither.
  */
 import { timingSafeEqual } from "node:crypto";
+import type { AccessRefusal } from "../shared/access.ts";
+import { WINDOW_SECRET_HEADER } from "../shared/machines.ts";
 
 import { isLoopbackAddress } from "./access.ts";
 import { PAGE_MEDIA_ROUTE } from "./file-view.ts";
@@ -90,6 +92,12 @@ function matches(candidate: string, token: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+/** The request carries the secret the desktop app started this server with (shared/machines.ts WINDOW_SECRET_ENV); never without one. */
+export function windowSecretMatches(request: Request, secret: string): boolean {
+  const presented = request.headers.get(WINDOW_SECRET_HEADER);
+  return secret !== "" && presented !== null && matches(presented, secret);
+}
+
 export function isAuthenticated(request: Request, token: string): boolean {
   if (token === "") return true;
   const cookie = tokenCookie(parseCookies(request.headers.get("cookie")));
@@ -126,8 +134,11 @@ export function requiresAuth(pathname: string): boolean {
   return pathname !== "/api/health" && pathname !== "/api/auth" && pathname !== "/api/devices/pair";
 }
 
-export function unauthorizedJson(reason: "other_user" | "pairing_required" | "token_required" = "token_required"): Response {
+/** `why`: with `strict`, what this PC cannot read, said to its own window alone (it may name a folder of this PC). */
+export function unauthorizedJson(reason: AccessRefusal = "token_required", why?: string | null): Response {
   if (reason === "other_user") return jsonResponse({ error: { code: "other_user", message: "this PC belongs to another Tailscale user" } }, 403);
+  if (reason === "locked") return jsonResponse({ error: { code: "locked", message: "This PC is locked: only devices approved on its own screen can open it" } }, 403);
+  if (reason === "strict") return jsonResponse({ error: { code: "strict", message: "This PC cannot read its safety log: open it on its own screen, or run ovis recover there", ...(why ? { reason: why } : {}) } }, 403);
   return jsonResponse({ error: { code: "unauthorized", message: reason === "pairing_required" ? "pair this device, or use the token" : "token required" } }, 401);
 }
 

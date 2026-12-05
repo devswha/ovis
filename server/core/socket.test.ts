@@ -7,16 +7,26 @@ import type { MachineManager } from "../machines.ts";
 import { type Client, connectionData } from "./connections.ts";
 import { createSocket } from "./socket.ts";
 
-function socket(stopped: boolean) {
+function socket(stopped: boolean, notices?: Parameters<typeof createSocket>[0]["notices"], accountEnabled = notices !== undefined) {
   const ended: string[] = [];
   const handler = createSocket({
     clients: new Set(), present: new Set(), stopped: () => stopped, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
-    end: (_client, reason) => { ended.push(reason); }, holdPending() {}, attachments: new Map(),
+    notices, accountEnabled, end: (_client, reason) => { ended.push(reason); }, holdPending() {}, attachments: new Map(),
     clientSnapshot: async () => ({}) as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
   });
   const client: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: () => 1, close: () => {} };
   return { handler, client, ended };
 }
+
+
+
+it("flag off: a socket ignores It's me as before, without answering", async () => {
+  const { handler, client } = socket(false, { replay: () => null, seen() {} }, false);
+  const sent = spyOn(client, "send");
+  client.data.deviceId = "member";
+  await handler.message(client, JSON.stringify({ type: "notice-answer", id: "admission", answer: "its_me" }));
+  expect(sent).not.toHaveBeenCalled();
+});
 
 it("tells a new connection its features before its snapshot, which waits on herdr, and even when that read fails", async () => {
   for (const outcome of ["read", "failed"] as const) {
@@ -64,6 +74,26 @@ it("names the folder OVIS_PASTE_DIR sends uploads to in the features frame, and 
     }
   } finally {
     if (previous === undefined) delete process.env["OVIS_PASTE_DIR"]; else process.env["OVIS_PASTE_DIR"] = previous;
+  }
+});
+
+it("lists account-opens-all/1 by default but not with OVIS_ACCOUNT_OPENS_ALL=0", async () => {
+  const previous = process.env["OVIS_ACCOUNT_OPENS_ALL"];
+  try {
+    for (const [flag, listed] of [[undefined, true], ["0", false], ["1", true]] as const) {
+      if (flag === undefined) delete process.env["OVIS_ACCOUNT_OPENS_ALL"]; else process.env["OVIS_ACCOUNT_OPENS_ALL"] = flag;
+      const handler = createSocket({
+        clients: new Set(), present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+        end() {}, holdPending() {}, attachments: new Map(),
+        clientSnapshot: async () => ({ workspaces: [], panes: [], agents: [], layouts: [] }) as unknown as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+      });
+      const frames: { type: string; features?: string[] }[] = [];
+      const client: Client = { data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { frames.push(JSON.parse(raw)); return raw.length; }, close: () => {} };
+      await handler.open!(client);
+      expect({ flag, listed: frames[0]!.features!.includes("account-opens-all/1") }).toEqual({ flag, listed });
+    }
+  } finally {
+    if (previous === undefined) delete process.env["OVIS_ACCOUNT_OPENS_ALL"]; else process.env["OVIS_ACCOUNT_OPENS_ALL"] = previous;
   }
 });
 
@@ -256,4 +286,55 @@ it("words an error frame's message by the server's view of failed herdr calls, k
     view: [{ code: "snapshot_failed", message: view().message }, { code: "command_failed", message: view().message }],
     none: [{ code: "snapshot_failed", message: "a fault of the bridge's own" }, { code: "command_failed", message: "a fault of the bridge's own" }],
   });
+});
+
+it("tells every connected device its features again once this PC's browser changed, from Chrome to download to one it runs", () => {
+  let browser: "server-browser" | "server-browser-download" | null = "server-browser-download";
+  const clients = new Set<Client>();
+  const handler = createSocket({
+    clients, present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+    end() {}, holdPending() {}, attachments: new Map(), serverBrowser: () => browser,
+    clientSnapshot: async () => ({}) as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+  });
+  const sent: { type: string; features?: string[] }[] = [];
+  clients.add({ data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { sent.push(JSON.parse(raw)); return 1; }, close: () => {} });
+  handler.featuresChanged();
+  browser = "server-browser";
+  handler.featuresChanged();
+  const browserFeatures = sent.filter((frame) => frame.type === "features").map((frame) => frame.features!.filter((feature) => feature.startsWith("server-browser")));
+  expect(browserFeatures).toEqual([["server-browser-download"], ["server-browser"]]);
+});
+
+it("says this PC's browser is turned off beside the browser it runs, and no more once it is turned on", () => {
+  let off = true;
+  const clients = new Set<Client>();
+  const handler = createSocket({
+    clients, present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+    end() {}, holdPending() {}, attachments: new Map(), serverBrowser: () => "server-browser", serverBrowserOff: () => off,
+    clientSnapshot: async () => ({}) as SessionSnapshot, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+  });
+  const sent: { type: string; features?: string[] }[] = [];
+  clients.add({ data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { sent.push(JSON.parse(raw)); return 1; }, close: () => {} });
+  handler.featuresChanged();
+  off = false;
+  handler.featuresChanged();
+  const browserFeatures = sent.filter((frame) => frame.type === "features").map((frame) => frame.features!.filter((feature) => feature.startsWith("server-browser")));
+  expect(browserFeatures).toEqual([["server-browser", "server-browser-off"], ["server-browser"]]);
+});
+
+it("lists this PC's browser in a new connection's snapshot as it is once read, not as it was when the connection opened", async () => {
+  let browser: "server-browser" | "server-browser-download" = "server-browser-download";
+  const read = Promise.withResolvers<SessionSnapshot>();
+  const handler = createSocket({
+    clients: new Set(), present: new Set(), stopped: () => false, admit: () => true, setRole() {}, watchable: () => true, terminalHistory: () => false, terminalModes: () => false, watchPane() {}, unwatchPane() {},
+    end() {}, holdPending() {}, attachments: new Map(), serverBrowser: () => browser,
+    clientSnapshot: () => read.promise, herdrLifetime: () => undefined, browserSnapshot: (snapshot) => snapshot, countVisit() {}, drainOutput() {}, frames: {} as never,
+  });
+  const sent: { type: string; features?: string[] }[] = [];
+  const opened = handler.open({ data: connectionData({ deviceId: undefined, readOnly: false }), readyState: WebSocket.OPEN, getBufferedAmount: () => 0, send: (raw: string) => { sent.push(JSON.parse(raw)); return 1; }, close: () => {} });
+  browser = "server-browser";
+  read.resolve({} as SessionSnapshot);
+  await opened;
+  const listed = sent.filter((frame) => frame.type === "features" || frame.type === "snapshot").map((frame) => [frame.type, frame.features!.filter((feature) => feature.startsWith("server-browser"))]);
+  expect(listed).toEqual([["features", ["server-browser-download"]], ["snapshot", ["server-browser"]]]);
 });

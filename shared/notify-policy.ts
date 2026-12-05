@@ -1,6 +1,8 @@
-import type { AgentStatus, PaneInfo } from "./herdr-api.generated.ts";
-import { paneStorageId } from "./machines.ts";
+import type { AgentStatus, PaneInfo, TabInfo } from "./herdr-api.generated.ts";
+import { MAX_LABEL_CHARS } from "./labels.ts";
+import { HC_OTHER_WORKSPACE_ID, paneStorageId } from "./machines.ts";
 import { shortPathTitle, stripPaneChrome } from "./pane-title.ts";
+import { customTabLabel } from "./tab-name.ts";
 
 export function shouldNotifyStatus(previous: AgentStatus | undefined, next: AgentStatus): boolean {
   if (previous === undefined) return false;
@@ -22,6 +24,27 @@ export function pushPaneTitle(pane: Parameters<typeof paneTitle>[0] & Pick<PaneI
   return pane.label?.trim() || shortPathTitle(stripPaneChrome(paneTitle(pane), pane.agent, true)) || pane.pane_id;
 }
 
+/**
+ * The name the window (tab) holding a pane was given, or null while herdr names it by its place in
+ * its workspace's row: an alert that names no window leaves two sessions of one project sending the same one.
+ * herdr-core's "Other terminals" hold one terminal per tab, named after it (or its address): no window of its own.
+ * A name longer than Ovis lets a tab have (herdr takes any) is cut there, to keep a push within its size.
+ */
+export function paneWindowName(pane: Pick<PaneInfo, "tab_id" | "workspace_id">, tabs: readonly Pick<TabInfo, "tab_id" | "workspace_id" | "label" | "number">[]): string | null {
+  if (pane.workspace_id === HC_OTHER_WORKSPACE_ID) return null;
+  const row = tabs.filter((tab) => tab.workspace_id === pane.workspace_id);
+  const place = row.findIndex((tab) => tab.tab_id === pane.tab_id);
+  const name = place === -1 ? null : customTabLabel(row[place]!, place + 1);
+  const chars = name === null ? [] : [...name];
+  return chars.length > MAX_LABEL_CHARS ? `${chars.slice(0, MAX_LABEL_CHARS - 1).join("")}…` : name;
+}
+
+/** A pane's name in an alert, with the window's own name when it has one: "distark_config · ovis". */
+export function withWindowName(name: string, window: string | null): string {
+  const own = name.trim();
+  return window === null || window === own ? own : `${own} · ${window}`;
+}
+
 const STATUS_BODY: Readonly<Record<string, string>> = {
   blocked: "waiting for your input",
   done: "work finished",
@@ -34,6 +57,40 @@ export function statusNotificationBody(status: AgentStatus): string {
 export const ENDED_NOTIFICATION_BODY = "terminal ended";
 export const PERMISSION_NOTIFICATION_BODY = "waiting for your permission";
 export const ERROR_NOTIFICATION_BODY = "stopped on an error";
+
+/** herdr-core's holder died and took every terminal's program with it (server/collector.ts onHolderLost): one alert for the PC */
+export const TERMINALS_LOST_NOTIFICATION_BODY = "all terminals stopped, likely out of memory";
+
+const isAlertLanguage = (value: unknown): value is AlertLanguage => value === "en" || value === "ko" || value === "ja" || value === "zh";
+
+/** An alert's words in the other languages, by the English ones: the states in the words the app's lists use for them. */
+const ALERT_BODIES: Readonly<Record<Exclude<AlertLanguage, "en">, Readonly<Record<string, string>>>> = {
+  ko: {
+    [STATUS_BODY["blocked"]!]: "응답 필요", [PERMISSION_NOTIFICATION_BODY]: "권한 요청", [STATUS_BODY["done"]!]: "작업 완료",
+    [ENDED_NOTIFICATION_BODY]: "터미널 종료됨", [ERROR_NOTIFICATION_BODY]: "오류로 멈춤", [TERMINALS_LOST_NOTIFICATION_BODY]: "모든 터미널이 멈춤 (메모리 부족 추정)",
+  },
+  ja: {
+    [STATUS_BODY["blocked"]!]: "応答待ち", [PERMISSION_NOTIFICATION_BODY]: "許可待ち", [STATUS_BODY["done"]!]: "作業が完了しました",
+    [ENDED_NOTIFICATION_BODY]: "ターミナルが終了しました", [ERROR_NOTIFICATION_BODY]: "エラーで停止しました", [TERMINALS_LOST_NOTIFICATION_BODY]: "すべてのターミナルが停止しました(メモリ不足の可能性)",
+  },
+  zh: {
+    [STATUS_BODY["blocked"]!]: "需回应", [PERMISSION_NOTIFICATION_BODY]: "等待授权", [STATUS_BODY["done"]!]: "工作已完成",
+    [ENDED_NOTIFICATION_BODY]: "终端已结束", [ERROR_NOTIFICATION_BODY]: "因出错而停止", [TERMINALS_LOST_NOTIFICATION_BODY]: "所有终端已停止(可能是内存不足)",
+  },
+};
+
+/**
+ * An alert's body in a device's language: the words above when the body is one of the alerts this file names, and the
+ * body as it is for anything else (a pairing notice, a test push, a body a newer server writes) and for English.
+ */
+export function alertBodyIn(body: string, language: AlertLanguage | undefined): string {
+  return language === undefined || language === "en" ? body : ALERT_BODIES[language][body] ?? body;
+}
+
+/** The tag of a PC's own alert (no pane): a later one of the same PC replaces it. */
+export function pcNotificationTag(machineId = "local"): string {
+  return machineId === "local" ? "herdr-pc-terminals-lost" : `herdr-remote-${encodeURIComponent(machineId)}-terminals-lost`;
+}
 
 export function paneNotificationTag(paneId: string, machineId = "local"): string {
   return machineId === "local" ? `herdr-pane-${paneId}` : `herdr-remote-${encodeURIComponent(machineId)}-${encodeURIComponent(paneId)}`;
@@ -50,12 +107,16 @@ export function paneNotificationTag(paneId: string, machineId = "local"): string
  * (one both its own server and every roster know it by), else by its name; absent is none.
  */
 export type DoneAlerts = "off" | "long" | "always";
+/** The languages an alert's words come in: the app's own (src/lib/i18n/language.ts). */
+export type AlertLanguage = "en" | "ko" | "ja" | "zh";
 export interface AlertPrefs {
   input: boolean;
   done: DoneAlerts;
   permission?: boolean;
   error?: boolean;
   pcs_off?: string[];
+  /** The language this device reads, for the words of an alert the server writes; absent is English, as before there was a choice. */
+  language?: AlertLanguage;
 }
 export const DEFAULT_ALERTS: AlertPrefs = { input: true, done: "long" };
 
@@ -79,6 +140,7 @@ export function parseAlerts(value: unknown): AlertPrefs {
     ...(typeof record["permission"] === "boolean" ? { permission: record["permission"] } : {}),
     ...(typeof record["error"] === "boolean" ? { error: record["error"] } : {}),
     ...(pcsOff.length > 0 ? { pcs_off: pcsOff } : {}),
+    ...(isAlertLanguage(record["language"]) ? { language: record["language"] } : {}),
   };
 }
 

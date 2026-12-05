@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AgentTaskStatus, readTaskLine, taskCount, type SessionTasks, type TaskCount } from "./agent-tasks.ts";
+import { AgentTaskStatus, agyTasks, readTaskLine, taskCount, type SessionTasks, type TaskCount } from "./agent-tasks.ts";
 import type { HerdrPane } from "../shared/protocol.ts";
 
 const T0 = Date.parse("2026-11-09T04:00:00Z");
@@ -16,7 +16,7 @@ const agy = {
   checked: (task: number, minute: number, status: string) => ({ step_index: 800 + task, source: "MODEL", type: "GENERIC", status: "DONE", created_at: iso(minute), content: `Created At: x\nTask: ${SID}/task-${task}\nStatus: ${status}\nLog: file:///x` }),
 };
 const grok = {
-  prompt: (minute: number, text = "deploy it") => ({ timestamp: (T0 + minute * 60_000) / 1000, method: "_x.ai/session/update", params: { update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } } }),
+  prompt: (minute: number, text = "deploy it", promptIndex?: number) => ({ timestamp: (T0 + minute * 60_000) / 1000, method: "_x.ai/session/update", params: { update: { sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { promptIndex } } } }),
   tasks: (minute: number, tasks: [string, string, number][]) => ({ timestamp: (T0 + minute * 60_000) / 1000, method: "_x.ai/session/update", params: { update: { sessionUpdate: "background_tasks", tasks: tasks.map(([task_id, status, started]) => ({ task_id, status, kind: "monitor", started_at: new Date(T0 + started * 60_000).toISOString() })) } } }),
 };
 
@@ -42,8 +42,64 @@ describe("agy background tasks", () => {
     expect(taskCount(state, null, T0 + 60 * 60_000)).toEqual(count(2, 2, T0, false));
     expect(taskCount(state, null, T0 + 94 * 60_000)).toEqual(count(1, 1, T0, false));
     readTaskLine("agy", state, JSON.stringify(agy.start(5, 2)));
-    expect(taskCount(state, null, T0 + 3 * 60_000).capped).toBe(true);
+    expect(taskCount(state, null, T0 + 3 * 60_000).capped).toBe(false);
     expect(taskCount(state, T0 + 10 * 60_000, T0 + 11 * 60_000)).toEqual(count(0, 0, T0));
+  });
+
+  it("tracks subagents from invoke_subagent through idle, send_message resume, and kill, and lists running and ended tasks", () => {
+    const sub1 = "11111111-1111-4111-8111-111111111111";
+    const sub2 = "22222222-2222-4222-8222-222222222222";
+    const state = read("agy", [
+      agy.prompt(0),
+      agy.start(3, 1, "bun test"),
+      { step_index: 4, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(1), tool_calls: [
+        { name: "invoke_subagent", args: { Role: "Codebase Researcher", TypeName: "research", Model: "flash_lite" } },
+        { name: "invoke_subagent", args: { Role: "Build Checker", TypeName: "self", Model: "inherit" } },
+      ] },
+      { step_index: 5, source: "MODEL", type: "GENERIC", status: "DONE", created_at: iso(2), content: `Created the following subagent:\n{\n  "conversationId":  "${sub1}"\n}\n` },
+      { step_index: 6, source: "MODEL", type: "GENERIC", status: "DONE", created_at: iso(3), content: `Created the following subagent:\n{\n  "conversationId":  "${sub2}"\n}\n` },
+    ]);
+    expect(taskCount(state, null, T0 + 4 * 60_000)).toEqual(count(3, 3, T0));
+    expect(agyTasks(state, null, T0 + 4 * 60_000)).toMatchObject([
+      { id: sub2, title: "Build Checker", category: "self", model: null, status: "running", detail_kind: null },
+      { id: sub1, title: "Codebase Researcher", category: "research", model: "flash_lite", status: "running", detail_kind: null },
+      { id: `${SID}/task-3`, title: "bun test", category: "command", model: null, status: "running", detail_kind: null },
+    ]);
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 7, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(5),
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${iso(5)} sender=system priority=MESSAGE_PRIORITY_HIGH content=Subagent ${sub1} has gone idle. This was the subagent's most recent response: OK\n</SYSTEM_MESSAGE>`,
+    }));
+    expect(taskCount(state, null, T0 + 6 * 60_000)).toEqual(count(2, 2, T0));
+    // Resuming a subagent with send_message marks it running again.
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 8, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(6),
+      tool_calls: [{ name: "send_message", args: { Recipient: sub1, Message: "check one more file" } }],
+    }));
+    expect(taskCount(state, null, T0 + 6 * 60_000)).toEqual(count(2, 2, T0));
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 9, type: "GENERIC", status: "DONE", created_at: iso(6), content: "Message sent",
+    }));
+    expect(taskCount(state, null, T0 + 7 * 60_000)).toEqual(count(3, 3, T0));
+    // Killing sub2 and failing task-3 moves both to ended states.
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 10, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: iso(7),
+      tool_calls: [{ name: "manage_subagents", args: { Action: "kill", ConversationIds: [sub2] } }],
+    }));
+    expect(taskCount(state, null, T0 + 7 * 60_000)).toEqual(count(3, 3, T0));
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 11, type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(7),
+      content: `[Message] sender=system content=Subagent ${sub2} was killed.`,
+    }));
+    readTaskLine("agy", state, JSON.stringify({
+      step_index: 12, source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", created_at: iso(8),
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${iso(8)} sender=${SID}/task-3 priority=MESSAGE_PRIORITY_HIGH content=Task id "${SID}/task-3" finished with result:\nCommand exited with code 1.\n</SYSTEM_MESSAGE>`,
+    }));
+    expect(taskCount(state, null, T0 + 9 * 60_000)).toEqual(count(1, 1, T0));
+    expect(agyTasks(state, null, T0 + 9 * 60_000).map((task) => [task.id, task.status])).toEqual([
+      [sub1, "running"],
+      [`${SID}/task-3`, "failed"],
+      [sub2, "cancelled"],
+    ]);
   });
 });
 
@@ -53,6 +109,26 @@ describe("grok background tasks", () => {
     expect(taskCount(state, null, T0 + 4 * 60_000)).toEqual(count(2, 1, T0 + 2 * 60_000));
     for (const entry of [grok.prompt(5, '<system-reminder> Monitor "watch" ended'), grok.tasks(5, [["old", "running", 1], ["watch", "completed", 3]])]) readTaskLine("grok", state, JSON.stringify(entry));
     expect(taskCount(state, null, T0 + 6 * 60_000)).toEqual(count(1, 0, T0 + 2 * 60_000));
+    readTaskLine("grok", state, JSON.stringify(grok.prompt(7, "show the results")));
+    expect(state.promptAt).toBe(T0 + 7 * 60_000);
+  });
+
+  it("keeps the previous user input time when an unindexed reminder is split", () => {
+    const state = read("grok", [
+      grok.prompt(0), grok.prompt(2, "<system-"), grok.prompt(3, "reminder>"),
+      grok.prompt(4, "Watch finished</system-"), grok.prompt(5, "reminder>"),
+    ]);
+    expect(state.promptAt).toBe(T0);
+    readTaskLine("grok", state, JSON.stringify(grok.prompt(6, "show the results")));
+    expect(state.promptAt).toBe(T0 + 6 * 60_000);
+  });
+
+  it("counts a literal partial opening tag once Grok starts answering it", () => {
+    const state = read("grok", [
+      grok.prompt(0, "watch CI", 0), grok.prompt(3, "<system-reminder", 1),
+      { params: { update: { sessionUpdate: "agent_message_chunk" } } },
+    ]);
+    expect(state.promptAt).toBe(T0 + 3 * 60_000);
   });
 });
 
@@ -66,6 +142,38 @@ describe("AgentTaskStatus", () => {
     status.track = (...args: Parameters<AgentTaskStatus["track"]>) => { const done = track(...args); begun.push(done); return done; };
     return async () => { await Promise.all(begun.splice(0)); };
   }
+
+  it("holds the turn across polls that read a split Grok reminder, until a real prompt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const path = join(root, "grok.jsonl");
+    const lines = (...entries: unknown[]) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    writeFileSync(path, lines(grok.prompt(0, "watch CI", 0), grok.tasks(1, [["watch", "running", 1]])));
+    const told: TaskCount[] = [];
+    const status = new AgentTaskStatus({ resolve: async () => ({ path, started: null, owner: null }), onChange: (_, c) => told.push(c), onReset: () => undefined, now: () => T0 + 8 * 60_000 });
+    await status.track(pane("grok"));
+    for (const entry of [grok.prompt(2, " \t", 1), grok.prompt(3, "<system-", 1), grok.prompt(4, "reminder>", 1), grok.prompt(5, "Watch finished</system-reminder>", 1)]) {
+      appendFileSync(path, lines(entry));
+      status.poll();
+    }
+    expect(told).toEqual([count(1, 1, T0)]);
+    appendFileSync(path, lines(grok.prompt(6, "show the results", 2)));
+    status.poll();
+    expect(told.at(-1)).toEqual(count(1, 0, T0 + 6 * 60_000));
+  });
+
+  it("counts a Grok job past the first megabyte on the first read, so its turn hold starts at once", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const path = join(root, "grok.jsonl");
+    const lines = (...entries: unknown[]) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+    const padding = Array.from({ length: 1200 }, () => ({ pad: "x".repeat(1000) }));
+    writeFileSync(path, lines(grok.prompt(0, "watch CI", 0), ...padding, grok.tasks(1, [["watch", "running", 1]])));
+    const told: TaskCount[] = [];
+    const status = new AgentTaskStatus({ resolve: async () => ({ path, started: null, owner: null }), onChange: (_, c) => told.push(c), onReset: () => undefined, now: () => T0 + 8 * 60_000 });
+    await status.track(pane("grok"));
+    expect(told).toEqual([count(1, 1, T0)]);
+  });
 
   it("reads a session's file on from where it stopped, starts again on another session, and lets a pane go", async () => {
     const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
@@ -122,6 +230,104 @@ describe("AgentTaskStatus", () => {
     now += 30_000;
     await status.track(pane("agy"));
     expect(resets).toEqual(["p1"]);
+  });
+
+  it("takes no agy lookup for a pane that runs grok by the time it finishes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const path = join(root, "a.jsonl");
+    writeFileSync(path, `${JSON.stringify(agy.prompt(0))}\n${JSON.stringify(agy.start(3, 1))}\n`);
+    const lookup = Promise.withResolvers<{ path: string; started: null; owner: null } | null>();
+    const asked: string[] = [];
+    const told: TaskCount[] = [];
+    const status = new AgentTaskStatus({ resolve: (looked) => { asked.push(looked.agent); return looked.agent === "agy" ? lookup.promise : Promise.resolve(null); }, onChange: (_, c) => told.push(c), onReset: () => undefined, now: () => T0 + 2 * 60_000 });
+    const tracking = status.track(pane("agy"));
+    await status.refresh([pane("grok")]);
+    lookup.resolve({ path, started: null, owner: null });
+    await tracking;
+    expect(asked).toEqual(["agy", "grok"]);
+    expect(told).toEqual([]);
+    expect(status.countOf("p1")).toBe(0);
+  });
+
+  it("keeps a grok lookup that a snapshot naming no session for the pane comes in during", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const path = join(root, "one.jsonl");
+    writeFileSync(path, `${JSON.stringify(grok.prompt(0))}\n${JSON.stringify(grok.tasks(1, [["watch", "running", 1]]))}\n`);
+    const session = { ...pane("grok"), agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value: "one" } } as HerdrPane;
+    const lookup = Promise.withResolvers<{ path: string; started: null; owner: null } | null>();
+    const asked: string[] = [];
+    const status = new AgentTaskStatus({ resolve: (looked) => { asked.push(looked.agent_session?.value ?? "none"); return looked.agent_session?.value === "one" ? lookup.promise : Promise.resolve(null); }, onChange: () => undefined, onReset: () => undefined, now: () => T0 + 2 * 60_000 });
+    const tracking = status.track(session);
+    await status.refresh([pane("grok")]);
+    lookup.resolve({ path, started: null, owner: null });
+    await tracking;
+    expect(asked).toEqual(["one"]);
+    expect(status.countOf("p1")).toBe(1);
+  });
+
+  it("takes the grok session the newest snapshot names back, after one named another during the lookup", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const path = join(root, "one.jsonl");
+    writeFileSync(path, `${JSON.stringify(grok.prompt(0))}\n${JSON.stringify(grok.tasks(1, [["watch", "running", 1]]))}\n`);
+    const session = (value: string): HerdrPane => ({ ...pane("grok"), agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value } } as HerdrPane);
+    const lookup = Promise.withResolvers<{ path: string; started: null; owner: null } | null>();
+    const asked: string[] = [];
+    const status = new AgentTaskStatus({ resolve: (looked) => { asked.push(looked.agent_session?.value ?? "none"); return looked.agent_session?.value === "one" ? lookup.promise : Promise.resolve(null); }, onChange: () => undefined, onReset: () => undefined, now: () => T0 + 2 * 60_000 });
+    const tracking = status.refresh([session("one")]);
+    await status.refresh([session("two")]);
+    await status.refresh([session("one")]);
+    lookup.resolve({ path, started: null, owner: null });
+    await tracking;
+    expect(asked).toEqual(["one"]);
+    expect(status.countOf("p1")).toBe(1);
+  });
+
+  it("keeps the grok session a pane holds when a snapshot names it again during a lookup of another", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const file = (name: string, tasks: [string, string, number][]) => {
+      const path = join(root, name);
+      writeFileSync(path, `${JSON.stringify(grok.prompt(0))}\n${JSON.stringify(grok.tasks(1, tasks))}\n`);
+      return { path, started: null, owner: null };
+    };
+    const one = file("one.jsonl", [["watch", "running", 1]]);
+    const two = file("two.jsonl", [["build", "running", 1], ["serve", "running", 1]]);
+    const session = (value: string): HerdrPane => ({ ...pane("grok"), agent_session: { agent: "grok", kind: "id", source: "herdr:grok", value } } as HerdrPane);
+    const lookupTwo = Promise.withResolvers<typeof two | null>();
+    const asked: string[] = [];
+    const status = new AgentTaskStatus({ resolve: (looked) => { asked.push(looked.agent_session?.value ?? "none"); return looked.agent_session?.value === "one" ? Promise.resolve(one) : lookupTwo.promise; }, onChange: () => undefined, onReset: () => undefined, now: () => T0 + 2 * 60_000 });
+    await status.track(session("one"));
+    expect(status.countOf("p1")).toBe(1);
+    const switching = status.refresh([session("two")]);
+    await status.refresh([session("one")]);
+    lookupTwo.resolve(two);
+    await switching;
+    expect(asked).toEqual(["one", "two"]);
+    expect(status.countOf("p1")).toBe(1);
+  });
+
+  it("keeps a held agy timer's own lookup from taking the place of the grok one a snapshot started", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-tasks-"));
+    roots.push(root);
+    const files = { agy: join(root, "agy.jsonl"), grok: join(root, "grok.jsonl") };
+    writeFileSync(files.agy, `${JSON.stringify(agy.prompt(0))}\n${JSON.stringify(agy.start(3, 1, "Timer: 2h, Prompt: x"))}\n`);
+    writeFileSync(files.grok, `${JSON.stringify(grok.prompt(0))}\n${JSON.stringify(grok.tasks(1, [["build", "running", 1], ["serve", "running", 1]]))}\n`);
+    const grokLookup = Promise.withResolvers<{ path: string; started: null; owner: null } | null>();
+    const asked: string[] = [];
+    let now = T0 + 2 * 60_000;
+    const status = new AgentTaskStatus({ resolve: (looked) => { asked.push(looked.agent); return looked.agent === "agy" ? Promise.resolve({ path: files.agy, started: null, owner: null }) : grokLookup.promise; }, onChange: () => undefined, onReset: () => undefined, now: () => now });
+    await status.track(pane("agy"));
+    expect(status.countOf("p1")).toBe(1);
+    now += 30_000;
+    const switching = status.refresh([pane("grok")]);
+    status.poll();
+    grokLookup.resolve({ path: files.grok, started: null, owner: null });
+    await switching;
+    expect(asked).toEqual(["agy", "grok"]);
+    expect(status.countOf("p1")).toBe(2);
   });
 
   it("drops a lookup that finishes after the pane was let go", async () => {
@@ -639,8 +845,14 @@ describe("agy timers", () => {
     const state = read("agy", [agy.prompt(0), agy.start(3, 1, "Timer: 9999h, Prompt: x")]);
     expect(taskCount(state, null, T0 + 2 * 60_000)).toEqual(count(1, 1, T0, true));
     readTaskLine("agy", state, JSON.stringify(agy.start(4, 1, "Timer: 24h, Prompt: x")));
-    expect(taskCount(state, null, T0 + 2 * 60_000)).toEqual(count(2, 2, T0, true));
+    expect(taskCount(state, null, T0 + 2 * 60_000)).toEqual(count(2, 2, T0, false));
     readTaskLine("agy", state, JSON.stringify(agy.notice(3, 2)));
     expect(taskCount(state, null, T0 + 3 * 60_000)).toEqual(count(1, 1, T0, false));
+  });
+
+  it("holds a timer until it is due with a command running beside it, and the command alone to the hold's limit", () => {
+    const state = read("agy", [agy.prompt(0), agy.start(3, 1, "Timer: 2h, Prompt: check the backup"), agy.start(4, 1)]);
+    expect(taskCount(state, null, T0 + 60 * 60_000)).toEqual(count(2, 2, T0, false));
+    expect(taskCount(state, null, T0 + 124 * 60_000)).toEqual(count(1, 1, T0, true));
   });
 });

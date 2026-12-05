@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { ApiError, fetchSession } from "./api.ts";
+import { ApiError, errorFrom, fetchSession } from "./api.ts";
 import { withChatReadDeadline } from "./chatReadDeadline.ts";
 import { setCurrentLanguage, translate } from "./i18n.ts";
 import { RemoteResponseInvalid, RemoteResponseTooLarge } from "../../server/remote-json.ts";
-import { machineErrorText, saysHerdrAway, userErrorMessage, userFailure } from "./userError.ts";
+import { failureReason, machineErrorText, saysHerdrAway, setupErrorLines, setupStepText, sshFailure, uploadFailure, userErrorMessage, userFailure } from "./userError.ts";
 
 const api = (status: number, detail = "herdr said no") => new ApiError("/api/x", status, detail, null);
 
@@ -11,7 +11,7 @@ describe("userErrorMessage", () => {
   afterEach(() => setCurrentLanguage("en"));
 
   it("tells a signed-out browser to pair again", () => {
-    for (const status of [401, 403]) expect(userErrorMessage(api(status))).toEqual({ message: "This browser is not signed in to this PC any more. Pair it again in Settings → Devices and PCs.", detail: "herdr said no" });
+    for (const status of [401, 403]) expect(userErrorMessage(api(status))).toEqual({ message: "This browser is not signed in to this PC any more. Pair it again in Settings → PCs & devices.", detail: "herdr said no" });
   });
 
   it("says a missing item is gone", () => {
@@ -136,7 +136,7 @@ describe("userFailure", () => {
   afterEach(() => setCurrentLanguage("en"));
 
   it("names the cause the status gives, with the advice beyond trying again folded beside it", () => {
-    expect(userFailure(api(401))).toEqual({ kind: "signed-out", cause: "Not signed in to this PC", advice: "Pair it again in Settings → Devices and PCs.", detail: "herdr said no" });
+    expect(userFailure(api(401))).toEqual({ kind: "signed-out", cause: "Not signed in to this PC", advice: "Pair it again in Settings → PCs & devices.", detail: "herdr said no" });
     expect(userFailure(api(404))).toEqual({ kind: "gone", cause: "It no longer exists on the PC", advice: "Refresh and try again.", detail: "herdr said no" });
     expect(userFailure(api(409))).toEqual({ kind: "changed", cause: "It changed on the PC", advice: "Check it and try again.", detail: "herdr said no" });
     expect(userFailure(new TypeError("Failed to fetch"))).toEqual({ kind: "unreachable", cause: "Can't reach the PC", advice: "Check your connection, then try again.", detail: "Failed to fetch" });
@@ -166,5 +166,125 @@ describe("userFailure", () => {
     setCurrentLanguage("ko");
     expect(userFailure(api(500, "disk full")).cause).toBe(translate("ko", "PC disk is full"));
     expect(userFailure(api(500, "disk full")).cause).not.toBe("PC disk is full");
+  });
+});
+
+describe("setupErrorLines", () => {
+  const keyed = (key: string, params?: Record<string, string | number>): string => params === undefined ? key : `${key} ${JSON.stringify(params)}`;
+
+  it("words an older Ovis from its code and versions, a stable target as a plain update", () => {
+    expect(setupErrorLines({ error: "This PC runs its own Ovis v0.5.1, older than this app.", error_code: { code: "own_ovis_older", version: "0.5.1", target: "0.5.10" } }, keyed)).toEqual([
+      `This PC runs its own Ovis {version}, older than this app. ${JSON.stringify({ version: "v0.5.1" })} Update it to {target} to reconnect. ${JSON.stringify({ target: "v0.5.10" })}`,
+    ]);
+  });
+
+  it("names a prerelease target a preview and adds that it is a test build, never a plain update", () => {
+    for (const target of ["0.5.10-beta.2", "0.5.10-preview.20"]) {
+      const lines = setupErrorLines({ error: "x", error_code: { code: "own_ovis_older", version: "0.5.1", target } }, keyed);
+      expect(lines).toEqual([
+        `This PC runs its own Ovis {version}, older than this app. ${JSON.stringify({ version: "v0.5.1" })} Update it to the preview version {target} to reconnect. ${JSON.stringify({ target: `v${target}` })}`,
+        "A preview version is a test build, not a stable release.",
+      ]);
+    }
+  });
+
+  it("leaves out a version the PC did not name", () => {
+    expect(setupErrorLines({ error: "x", error_code: { code: "own_ovis_older", version: null, target: null } }, keyed)).toEqual(["This PC runs its own Ovis, older than this app. Update it to reconnect."]);
+  });
+
+  it("shows an error with no code in the server's words, as machineErrorText reads them", () => {
+    expect(setupErrorLines({ error: "Start Ovis on that PC, or start a new herdr here", error_code: null }, keyed)).toEqual(["Start Ovis on that PC, or start a new herdr here"]);
+    expect(setupErrorLines({ error: null }, keyed)).toEqual([]);
+  });
+});
+
+describe("setupStepText", () => {
+  const keyed = (key: string, params?: Record<string, string | number>): string => params === undefined ? key : `${key} ${JSON.stringify(params)}`;
+
+  it("words a step from its code and parameters", () => {
+    expect(setupStepText({ step: "Checking the remote environment…", step_code: { code: "checking" } }, keyed)).toBe("Checking the remote environment…");
+    expect(setupStepText({ step: "x", step_code: { code: "install_bundle", platform: "linux-x64" } }, keyed)).toBe(`Installing verified {platform} bundle… ${JSON.stringify({ platform: "linux-x64" })}`);
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_ask", target: "0.5.10" } }, keyed)).toBe(`Asking this PC's own Ovis to update itself to {target}… ${JSON.stringify({ target: "v0.5.10" })}`);
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_ask", target: null } }, keyed)).toBe("Asking this PC's own Ovis to update itself…");
+  });
+
+  it("names a prerelease an own Ovis updates to a preview, as the failure card does", () => {
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_ask", target: "0.5.10-beta.2" } }, keyed)).toBe(`Asking this PC's own Ovis to update itself to the preview version {target}… ${JSON.stringify({ target: "v0.5.10-beta.2" })}`);
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_running", target: "0.5.10-beta.2", stage: "build" } }, keyed))
+      .toBe(`This PC's own Ovis is updating itself to the preview version {target}: {stage}… ${JSON.stringify({ target: "v0.5.10-beta.2", stage: "building" })}`);
+  });
+
+  it("words an own update's stage, and shows a stage it does not know as that Ovis said it", () => {
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_running", target: null, stage: "dependencies" } }, keyed)).toBe(`This PC's own Ovis is updating itself: {stage}… ${JSON.stringify({ stage: "installing dependencies" })}`);
+    expect(setupStepText({ step: "x", step_code: { code: "own_update_running", target: null, stage: "verifying" } }, keyed)).toBe(`This PC's own Ovis is updating itself: {stage}… ${JSON.stringify({ stage: "verifying" })}`);
+  });
+
+  it("shows a step with no code, from an older server or a PC's own notice, as it came", () => {
+    expect(setupStepText({ step: "Waiting for Windows sign-in on this PC.", step_code: null }, keyed)).toBe("Waiting for Windows sign-in on this PC.");
+    expect(setupStepText({ step: "Connected" }, keyed)).toBe("Connected");
+  });
+});
+
+describe("sshFailure", () => {
+  it("reads why ssh could not connect, and the host and port it tried, from its connect line", () => {
+    expect(sshFailure("ssh: connect to host old-desktop port 22: Connection refused")).toEqual({ reason: "refused", host: "old-desktop", port: "22" });
+    expect(sshFailure("ssh: connect to host 10.0.0.5 port 2222: Connection timed out")).toEqual({ reason: "timeout", host: "10.0.0.5", port: "2222" });
+    expect(sshFailure("ssh: connect to host nas.local port 22: Operation timed out")).toEqual({ reason: "timeout", host: "nas.local", port: "22" });
+    expect(sshFailure("ssh: connect to host 10.0.0.9 port 22: No route to host")).toEqual({ reason: "unreachable", host: "10.0.0.9", port: "22" });
+    expect(sshFailure("ssh: connect to host 10.0.0.9 port 22: Network is unreachable")).toEqual({ reason: "unreachable", host: "10.0.0.9", port: "22" });
+    // ssh's warnings come first on its stderr
+    expect(sshFailure("Warning: Permanently added 'lab' (ED25519) to the list of known hosts.\r\nssh: connect to host lab port 2200: Connection refused")).toEqual({ reason: "refused", host: "lab", port: "2200" });
+  });
+
+  it("names a host ssh could not look up, in Linux's and macOS's words, with no port", () => {
+    expect(sshFailure("ssh: Could not resolve hostname nas.lan: Name or service not known")).toEqual({ reason: "unknown-host", host: "nas.lan", port: null });
+    expect(sshFailure("ssh: Could not resolve hostname nas.lan: nodename nor servname provided, or not known")).toEqual({ reason: "unknown-host", host: "nas.lan", port: null });
+  });
+
+  it("reads a refused key or password as auth, naming no host where ssh named none", () => {
+    expect(sshFailure("devswha@lab.example: Permission denied (publickey,password).")).toEqual({ reason: "auth", host: null, port: null });
+    expect(sshFailure("Received disconnect from 10.0.0.9 port 22:2: Too many authentication failures")).toEqual({ reason: "auth", host: null, port: null });
+  });
+
+  it("knows no other failure, so the sidebar shows its words as written", () => {
+    for (const words of ["Host key verification failed.", "kex_exchange_identification: read: Connection reset by peer", "This PC is disconnected", ""]) expect(sshFailure(words)).toBeNull();
+  });
+});
+
+describe("uploadFailure", () => {
+  it("names the HTTP status of an answer that came with no words, which other screens leave out", async () => {
+    expect(uploadFailure(api(400, "")).detail).toBe("HTTP 400");
+    expect(uploadFailure(api(404, "")).detail).toBeNull();
+    expect(userFailure(api(400, "")).detail).toBeNull();
+    expect(uploadFailure(api(400, "file is empty"))).toEqual(userFailure(api(400, "file is empty")));
+    expect(uploadFailure(new Error(" ")).detail).toBeNull();
+
+    const emptyHttp11 = await errorFrom("/api/pane/image", new Response("", { status: 502, statusText: "Bad Gateway" }));
+    expect(uploadFailure(emptyHttp11).detail).toBe("HTTP 502");
+    expect(userFailure(emptyHttp11).detail).toBe("Bad Gateway");
+
+    const customReason = await errorFrom("/api/pane/image", new Response("", { status: 502, statusText: "Upstream TLS permission denied" }));
+    expect(uploadFailure(customReason)).toMatchObject({ kind: "refused", cause: null, detail: "HTTP 502" });
+  });
+});
+
+describe("failureReason", () => {
+  it("says the plain cause, or else the error's own words, so a failed upload's line never ends bare", () => {
+    expect(failureReason(userFailure(api(404)))).toBe("It no longer exists on the PC");
+    expect(failureReason(userFailure(api(400, "file is empty")))).toBe("file is empty");
+    expect(failureReason(uploadFailure(api(400, "")))).toBe("HTTP 400");
+    expect(failureReason(userFailure(new Error(" ")))).toBeNull();
+  });
+
+  it("caps multiline, Unicode line-break, and overly long diagnostics to a single line", () => {
+    const multiline = ["Upload failed", ...Array.from({ length: 60 }, (_, i) => `detail line ${i + 1}`)].join("\n");
+    expect(failureReason(uploadFailure(api(502, multiline)))).toBe("Upload failed");
+    expect(failureReason(uploadFailure(api(502, `Upload failed${"\u2028".repeat(60)}tail`)))).toBe("Upload failed");
+    expect(failureReason(uploadFailure(api(502, "\n  First diagnostic line  \nsecond line")))).toBe("First diagnostic line");
+    const longLine = "x".repeat(300);
+    const reason = failureReason(uploadFailure(api(502, longLine)));
+    expect(reason).not.toBeNull();
+    expect(reason!.length).toBeLessThanOrEqual(161);
+    expect(reason!.endsWith("…")).toBe(true);
   });
 });

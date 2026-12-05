@@ -7,7 +7,7 @@ import { FILE_LINK_COUNT, FILE_LINK_LIMIT, linkFilePaths } from "../components/F
 import { HighlightedCode } from "../components/HighlightedCode.tsx";
 import { OpenFileContext } from "./filePaths.ts";
 import { SettingsProvider } from "./settings.ts";
-import { FOLD_CODE_AFTER_LINES, FOLD_OUTPUT_CHARS, FOLDED_CODE_LINES, foldCode, foldToolOutput, inlineMarks, isTableSeparator, mathNestsTooDeep, parseInline, parseMarkdown, safeMarkdownHref, shownText, trimUrl, type InlineNode, type ListBlock, markdownFileTarget } from "../../shared/markdown.ts";
+import { FOLD_CODE_AFTER_LINES, FOLD_OUTPUT_CHARS, FOLDED_CODE_LINES, foldCode, foldToolOutput, healStreamingMarkdown, inlineMarks, isTableSeparator, mathNestsTooDeep, parseInline, parseMarkdown, safeMarkdownHref, shownText, trimUrl, type InlineNode, type ListBlock, type MarkdownBlock, markdownFileTarget } from "../../shared/markdown.ts";
 
 describe("parseMarkdown", () => {
   it("renders inline and display math while leaving fenced code untouched", async () => {
@@ -281,13 +281,53 @@ describe("inline markdown", () => {
     }
   });
 
+  it("reads a destination in <angle brackets> whole, spaces and parentheses included, as CommonMark does", () => {
+    const file = (path: string, label: string): InlineNode => ({ type: "file", path, children: [{ type: "text", value: label }] });
+    // as Codex writes a local file whose path holds a space
+    expect(parseInline("See [report.md](</home/u/My Project/report.md:3>).")).toEqual([
+      { type: "text", value: "See " }, file("/home/u/My Project/report.md:3", "report.md"), { type: "text", value: "." },
+    ]);
+    expect(parseInline("[보고서](</tmp/여행 자료/결과(v2).html>) 참고")).toEqual([file("/tmp/여행 자료/결과(v2).html", "보고서"), { type: "text", value: " 참고" }]);
+    // the spec's examples of the form, and `\<` `\>` inside it
+    expect(parseInline("[link](</my uri>)")).toEqual([file("/my uri", "link")]);
+    expect(parseInline("[a](<b)c>)")).toEqual([file("b)c", "a")]);
+    expect(parseInline("[link](<foo(and(bar)>)")).toEqual([file("foo(and(bar)", "link")]);
+    expect(parseInline("[a](<b\\>c>) [d](<e\\<f>)")).toEqual([file("b>c", "a"), { type: "text", value: " " }, file("e<f", "d")]);
+    for (const text of ["[link](<foo\nbar>)", "[link](<foo\\>)", "[a](<b)c", "[a](<b)c>", "[a](<b>c)", "[r](<a <b.md>)", "[r](<a.md)"]) {
+      expect(parseInline(text), text).toEqual([{ type: "text", value: text }]);
+    }
+    // any other backslash stays, as in a destination without brackets: a Windows path keeps its separators
+    expect(parseInline("[notes](<docs\\_build\\.cache\\my notes.md>)")).toEqual([file("docs\\_build\\.cache\\my notes.md", "notes")]);
+    // a Windows PC's absolute path, either separator, with its line: a file, not a scheme named `c`
+    expect(parseInline("[report.md](<C:\\My Project\\report.md:3>)")).toEqual([file("C:\\My Project\\report.md:3", "report.md")]);
+    expect(parseInline("[report.md](<C:/My Project/report.md:3>)")).toEqual([file("C:/My Project/report.md:3", "report.md")]);
+    expect(parseInline("[report.md](D:\\work\\report.md)")).toEqual([file("D:\\work\\report.md", "report.md")]);
+    expect(parseInline("[x](c:x)")).toEqual([{ type: "text", value: "x" }]);
+    // with a title, to a web address, as an image, and beside a destination without brackets
+    expect(parseInline('[w](<https://x.dev/a> "t") [y](c.md)')).toEqual([
+      { type: "link", href: "https://x.dev/a", title: "t", children: [{ type: "text", value: "w" }] }, { type: "text", value: " " }, file("c.md", "y"),
+    ]);
+    expect(parseInline("![i](<a b.png>)")).toMatchObject([{ type: "image", alt: "i", src: "a b.png" }]);
+    // a link inside one whose brackets close but whose title does not is still read, title and all
+    expect(parseInline('[a](<x [b](c "t") y> z)')).toEqual([{ type: "text", value: "[a](<x " }, file("c", "b"), { type: "text", value: " y> z)" }]);
+  });
+
+  it("checks an address in <angle brackets> as any other, and links no script or data", () => {
+    for (const target of ["javascript:alert(1)", "data:text/html,x", "vbscript:x"]) {
+      expect(parseInline(`[x](<${target}>)`)).toEqual([{ type: "text", value: "x" }]);
+      expect(parseInline(`[x](<${target}> "t")`)).toEqual([{ type: "text", value: "x" }]);
+      expect(parseInline(`![x](<${target}>)`)).toMatchObject([{ type: "image", fallback: [{ type: "text", value: "!" }, { type: "text", value: "x" }] }]);
+    }
+  });
+
   it("shows a link's title when the pointer rests on it", () => {
     const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
     Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
     try {
       const html = renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(Markdown, { children: '[docs](https://docs.dev "Read the docs") [plain](https://plain.dev)' }) }));
-      expect(html).toContain('<a href="https://docs.dev" target="_blank" rel="noopener noreferrer" title="Read the docs"><span>docs</span></a>');
-      expect(html).toContain('<a href="https://plain.dev" target="_blank" rel="noopener noreferrer"><span>plain</span></a>');
+      expect(html).toContain('<a href="https://docs.dev" target="_blank" rel="noopener noreferrer" class="markdown-ext-link is-web" title="Read the docs">');
+      expect(html).toContain('<a href="https://plain.dev" target="_blank" rel="noopener noreferrer" class="markdown-ext-link is-web">');
+      expect(html).not.toMatch(/href="https:\/\/plain\.dev"[^>]*title=/);
     } finally {
       if (languages) Object.defineProperty(navigator, "languages", languages);
       else Reflect.deleteProperty(navigator, "languages");
@@ -350,8 +390,8 @@ describe("autolinks", () => {
   const link = (href: string): InlineNode => ({ type: "link", href, children: [{ type: "text", value: href }] });
 
   it("links a bare http(s) URL and keeps the text around it", () => {
-    expect(parseInline("https://github.com/devswha/ovis/pull/36 이런거")).toEqual([
-      link("https://github.com/devswha/ovis/pull/36"),
+    expect(parseInline("https://github.com/ovis-sh/ovis/pull/36 이런거")).toEqual([
+      link("https://github.com/ovis-sh/ovis/pull/36"),
       { type: "text", value: " 이런거" },
     ]);
     expect(parseInline("see https://example.com/a에서 확인")).toEqual([
@@ -644,8 +684,24 @@ describe("text no one wrote by hand", () => {
       if (/^\d+:\[a\]\(b .*\)$/m.test(marks)) titled += 1;
     }
     expect(titled).toBeGreaterThan(40);
+    const withAngles = /\[[^\]\n]+\]\((?:<(?:[^<>\n\\]|\\[^\n])+>|[^\s)<][^\s)]*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)/gu;
+    let angled = 0;
+    const angles = everyLine(["[a](", "[a](<", "<", ">", "\\", " ", '"', ")", "b"], 5);
+    expect(angles.length).toBeGreaterThan(66_000);
+    for (const line of angles) {
+      const marks = found(inlineMarks(line));
+      expect(`${line}: ${marks}`).toBe(`${line}: ${found(line.matchAll(withAngles))}`);
+      if (/^\d+:\[a\]\(</m.test(marks)) angled += 1;
+    }
+    expect(angled).toBeGreaterThan(100);
     // it counts searches, not time: with titles it runs past bun's 5 s on a loaded host
   }, 20_000);
+
+  it("reads a line of angle destinations that never close in linear time", () => {
+    for (const part of ["[a](<", "[a](<b\\>", '[a](<b> "', "[a](<b> (", "[a](<\\"]) {
+      expect(linear((size) => part.repeat(size / part.length), 200_000, (line) => parseInline(line))).toHaveLength(1);
+    }
+  });
 
   it("reads a line of dollars that never closes in linear time", () => {
     for (const part of ["$a ", "$5 ", "$a\\$", " $a$b"]) linear((size) => part.repeat(size / part.length), 200_000, (line) => parseInline(line));
@@ -704,6 +760,11 @@ describe("text no one wrote by hand", () => {
       if (languages) Object.defineProperty(navigator, "languages", languages);
       else Reflect.deleteProperty(navigator, "languages");
     }
+  });
+  it("heals a streaming line of thousands of brackets or marks in linear time", () => {
+    linear((size) => "[".repeat(size) + "]".repeat(size), 100_000, healStreamingMarkdown);
+    linear((size) => "[a](".repeat(size), 100_000, healStreamingMarkdown);
+    linear((size) => "**a ~~b `c ".repeat(size), 20_000, healStreamingMarkdown);
   });
 });
 
@@ -801,6 +862,18 @@ describe("numbered lists as agents write them", () => {
     expect(fenced[1]).toEqual({ type: "code", language: "sh", value: "bun test" });
   });
 
+  it("reads a fence indented under a nested item as that item's code, not as text", () => {
+    const source = "   - Two ways:\n     - **A**: run this:\n       ```bash\n       echo one\n       echo two\n       ```\n       (then reply)\n     - **B**: other";
+    const blocks = parseMarkdown(source);
+    expect(blocks.map((block) => block.type)).toEqual(["list"]);
+    const nested = (blocks[0] as ListBlock).items[0]!.blocks?.[0] as ListBlock;
+    expect(nested.items).toHaveLength(2);
+    expect(nested.items[0]?.blocks?.[0]).toEqual({ type: "code", language: "bash", value: "echo one\necho two" });
+    const html = render(source);
+    expect(html).not.toContain("```");
+    expect(html.indexOf("<pre")).toBeGreaterThan(html.indexOf("<li"));
+  });
+
   it("shows a table indented under an item as a table in that item, not as the item's text", () => {
     const blocks = parseMarkdown("1. **Two ways**\n   - Example:\n\n     | Way | Box |\n     |---|---|\n     | a | `[0,1]` |\n     | b | `[2,3]` |\n\n   - after it\n\n2. second");
     expect(lists("1. **Two ways**\n   - Example:\n\n     | Way | Box |\n     |---|---|\n     | a | `[0,1]` |\n\n   - after it\n\n2. second")).toEqual([{ start: 1, items: 2 }]);
@@ -814,7 +887,7 @@ describe("numbered lists as agents write them", () => {
     const source = "1. first\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n1. second\n1. third";
     expect(lists(source)).toEqual([{ start: 1, items: 3 }]);
     const html = render(source);
-    expect(html).toContain('<ol class="markdown-list"><li><span>first</span><div class="markdown-table-wrap"><table>');
+    expect(html).toContain('<ol class="markdown-list"><li><span>first</span><div class="markdown-table-card"><div class="markdown-table-wrap"><table>');
     expect(html.match(/<ol/g)).toHaveLength(1);
   });
 
@@ -835,7 +908,7 @@ describe("numbered lists as agents write them", () => {
       { type: "paragraph", lines: [[{ value: "After the table." }], [{ value: "And more." }]] },
       { type: "paragraph", lines: [[{ value: "Another paragraph." }]] },
     ]);
-    expect(render(source)).toContain("</table></div><p>");
+    expect(render(source)).toMatch(/<\/table><\/div><div class="markdown-table-bar">.*<\/div><\/div><p>/);
   });
 
   it("ends the list at a quote after an item's table, as before tables nested", () => {
@@ -937,4 +1010,75 @@ describe("file paths in output", () => {
     const few = render(createElement(HighlightedCode, { code: "/tmp/a.png\n/tmp/b.png", language: null, open: opener }), opener);
     expect(few.match(/markdown-file/g)).toHaveLength(2);
   });
+});
+
+describe("a reply still streaming", () => {
+  const heal = (source: string): MarkdownBlock[] => parseMarkdown(healStreamingMarkdown(source));
+  /** Every word drawn as text, never as code: what a reader would see as raw marks. */
+  const plainWords = (blocks: MarkdownBlock[]): string[] => {
+    const words: string[] = [];
+    const inline = (nodes: InlineNode[]): void => {
+      for (const node of nodes) {
+        if (node.type === "text") words.push(node.value);
+        else if (node.type === "strong" || node.type === "em" || node.type === "del" || node.type === "link" || node.type === "file") inline(node.children);
+      }
+    };
+    for (const block of blocks) {
+      if (block.type === "paragraph") block.lines.forEach(inline);
+      else if (block.type === "heading") inline(block.content);
+      else if (block.type === "list") for (const item of block.items) inline(item.content);
+      else if (block.type === "blockquote") words.push(...plainWords(block.blocks));
+    }
+    return words;
+  };
+
+  it("closes a mark still waiting for its closer on the last line", () => {
+    expect(heal("hello **bold text still coming")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "hello " }, { type: "strong", children: [{ type: "text", value: "bold text still coming" }] }]] }]);
+    expect(heal("use `run tes")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "use " }, { type: "code", value: "run tes" }]] }]);
+    expect(heal("- ~~old")).toMatchObject([{ type: "list", items: [{ content: [{ type: "del", children: [{ type: "text", value: "old" }] }] }] }]);
+    expect(heal("**bold `code")).toEqual([{ type: "paragraph", lines: [[{ type: "strong", children: [{ type: "text", value: "bold " }, { type: "code", value: "code" }] }]] }]);
+  });
+
+  it("shows a link's words while its address arrives, and holds back an image until it is whole", () => {
+    expect(heal("see [the docs](https://example.com/pa")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "see the docs" }]] }]);
+    expect(heal("see ![a chart](charts/a.pn")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "see " }]] }]);
+  });
+
+  it("holds back a mark nothing follows yet", () => {
+    for (const tail of ["**", "*", "_", "~", "`"]) expect(healStreamingMarkdown(`hello ${tail}`)).toBe("hello ");
+    expect(healStreamingMarkdown("para\n``")).toBe("para\n");
+  });
+
+  it("leaves code, formulas and marks that open nothing as written", () => {
+    for (const source of ["```py\nx = **a", "> ```\n> x = **a", "$$\nx **y", "2 * 3", "snake_case_na", "array[i", "x [a] y", "\\*not", "see https://example.com/_drafts/*",
+      "the price is $a*b$ and then", "\\(a*b\\) and then", "**https://example.com** and more", "src/*.ts and more", "*.test.ts files", "a*b and c", "call arr[0](args with more", "done **bold** and `c` and [l](https://a.b)."]) {
+      expect(healStreamingMarkdown(source)).toBe(source);
+    }
+    expect(healStreamingMarkdown("```\ncode\n```\n**after")).toBe("```\ncode\n```\n**after**");
+    // a fence or formula as parseMarkdown reads it: a no-break space after `>`, `\r` line ends, a quote that ended, a formula's own closer
+    for (const source of [">\u00a0```js\n> // **bold", "Intro\r```js\rconst x = `1", "$$\na \\]\ny = **z", "Product: \\(a *", "See <https://example.com/a*"]) {
+      expect(healStreamingMarkdown(source)).toBe(source.replace(/\r/g, "\n"));
+    }
+    expect(healStreamingMarkdown("> ```js\n> a\n**result")).toBe("> ```js\n> a\n**result**");
+    expect(healStreamingMarkdown("$$\nx^2\n$$\n**result")).toBe("$$\nx^2\n$$\n**result**");
+  });
+
+  it("heals bold after a letter or onto a quote, and a link whose words would read as more than words as a link to nowhere", () => {
+    expect(healStreamingMarkdown("이것은**중요")).toBe("이것은**중요**");
+    expect(healStreamingMarkdown('**"quoted')).toBe('**"quoted**');
+    expect(healStreamingMarkdown("2**10 and")).toBe("2**10 and");
+    expect(heal("[# Heading](https://exa")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "# Heading" }]] }]);
+    expect(heal("[Site: <https://a.example>](https://b.example/")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "Site: <https://a.example>" }]] }]);
+    expect(heal("See ![diagram")).toEqual([{ type: "paragraph", lines: [[{ type: "text", value: "See " }]] }]);
+  });
+
+  it("never shows a mark as text at any point of a reply, and draws the whole reply as it is", () => {
+    const reply = "Run **bun test** first, then read [the guide](https://example.com/guide) and `src/app.ts`.\n\n- **Fast** path uses ~~old~~ new code\n- see _notes_ here";
+    for (let end = 1; end <= reply.length; end += 1) {
+      const shown = plainWords(heal(reply.slice(0, end))).join("");
+      for (const mark of ["**", "~", "`", "](", "_"]) expect({ end, shown, has: shown.includes(mark) }).toEqual({ end, shown, has: false });
+    }
+    expect(healStreamingMarkdown(reply)).toBe(reply);
+  });
+
 });

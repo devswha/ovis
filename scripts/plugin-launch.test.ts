@@ -48,7 +48,7 @@ describe("the herdr plugin's launcher", () => {
     const asked: string[] = [];
     const notFound = (async (url: string | URL | Request) => { asked.push(String(url)); return new Response(null, { status: 404 }); }) as typeof fetch;
     expect(await launch(["install"], notFound)).toMatchObject({ code: 7, sourced: [["install"]] });
-    expect(asked).toEqual([`https://github.com/devswha/ovis/releases/download/v${version}/ovis-server.json`]);
+    expect(asked).toEqual([`https://github.com/ovis-sh/ovis/releases/download/v${version}/ovis-server.json`]);
   });
 
   it("fails, and never builds from source, on a server error", async () => {
@@ -298,7 +298,7 @@ console.log(JSON.stringify({ install, stamp, status, calls, trees: sourceTrees()
   function checkout({ packages = true, client = true, stamp, git = false, key }: { packages?: boolean; client?: boolean; stamp?: string; git?: boolean; key?: string } = {}): string {
     const dir = join(scratch, "checkout");
     mkdirSync(join(dir, "scripts"), { recursive: true });
-    for (const file of ["plugin-launch.ts", "server-install.ts", "server-manifest.ts", "pty-sidecar.ts"]) copyFileSync(join(import.meta.dir, file), join(dir, "scripts", file));
+    for (const file of ["plugin-launch.ts", "server-install.ts", "install-keeper.ts", "server-release-files.ts", "server-manifest.ts", "release-assets.ts", "pty-sidecar.ts"]) copyFileSync(join(import.meta.dir, file), join(dir, "scripts", file));
     if (key !== undefined) {
       const manifest = join(dir, "scripts", "server-manifest.ts");
       writeFileSync(manifest, readFileSync(manifest, "utf8").replace(/export const RELEASE_PUBLIC_KEY = "[^"]*";/, `export const RELEASE_PUBLIC_KEY = ${JSON.stringify(key)};`));
@@ -508,7 +508,7 @@ console.log(JSON.stringify({ code, asked }));`;
   it("still asks the release where git ties the sources, and fails when it is out of reach", async () => {
     const asked: string[] = [];
     expect(await launch(["start"], offline(asked))).toMatchObject({ code: 1, sourced: [] });
-    expect(asked).toEqual([`https://github.com/devswha/ovis/releases/download/v${version}/ovis-server.json`]);
+    expect(asked).toEqual([`https://github.com/ovis-sh/ovis/releases/download/v${version}/ovis-server.json`]);
   });
 
   it("keeps running from source a checkout an older launcher built: a marker and no stamp", async () => {

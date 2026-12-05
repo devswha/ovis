@@ -1,8 +1,7 @@
 /**
  * My PCs: the account's directory, which this client does not trust, merged with the PCs this
- * client is paired with, which it does. A PC in the directory alone still needs this device
- * approved; its name there is only a label, and its key comes from comparing digits, never from
- * the directory (docs/account.md, rule 6).
+ * client is paired with, which it does. The directory cannot admit a device; the PC decides
+ * whether it accepts its registered sign-in key or requires pairing.
  */
 import type { RelayDevice } from "../relay/device.ts";
 import { enrollmentOf, type EnrollmentState } from "../relay/device.ts";
@@ -18,9 +17,22 @@ function joinRoute(pc: DirectoryPc): MyPc["join"] {
 }
 
 export const NEW_PC_MS = 10 * 60_000;
+export const ACCOUNT_PCS_CHANGED_EVENT = "ovis:account-pcs-changed";
+
+/** A one-press admission has its own lifetime, independent of the pairing-window freshness. */
+export function isNewAccountPc(pc: { readonly new_until?: string | null | undefined; readonly new_until_unreadable?: true }, now: number): boolean {
+  // a window that does not parse may still be open: every caller fails closed (security-triage condition 3)
+  if (pc.new_until_unreadable === true) return true;
+  return pc.new_until != null && !(Date.parse(pc.new_until) <= now);
+}
+
+export function invitationEndsAt(pc: Pick<MyPc, "invited_at" | "added_at">): number | null {
+  const invited = Date.parse(pc.invited_at ?? pc.added_at ?? "");
+  return Number.isFinite(invited) ? invited + NEW_PC_MS : null;
+}
 
 export function newPcs(pcs: readonly MyPc[], now: number): MyPc[] {
-  return pcs.filter((pc) => pc.state === "needs-approval" && pc.join !== undefined && pc.last_seen_at === null && pc.added_at !== null && now - Date.parse(pc.added_at) < NEW_PC_MS);
+  return pcs.filter((pc) => pc.state === "needs-approval" && pc.join !== undefined && pc.last_seen_at === null && (invitationEndsAt(pc) ?? -Infinity) > now && !isNewAccountPc(pc, now));
 }
 
 /** The PC pulls its mailbox every five minutes while it belongs to the account; three missed pulls and it is called off. */
@@ -34,9 +46,20 @@ export interface MyPc {
   readonly state: MyPcState;
   readonly last_seen_at: string | null;
   readonly added_at: string | null;
+  readonly invited_at?: string;
+  readonly new_until?: string | null;
+  /** the directory gave a new window that does not parse: it may still be inside it */
+  readonly new_until_unreadable?: true;
   readonly listed: boolean;
+  /**
+   * The PC took its place in the account: it completed its add (the directory's `completed_at`) or has pulled the
+   * account's mailbox (`last_seen_at`), which only a PC in the account does.
+   * A directory listing or an admission alone is neither (docs/account.md, "Adding a PC over SSH").
+   */
+  readonly joined?: true;
   /** this device holds an admitted key for it, so it can open; whatever its state says */
   readonly paired: boolean;
+  readonly accountOpen?: true;
   /**
    * this device signs in to it with the account key, so removing the device through the account
    * reaches it; a pairing from before the account is not covered until it is linked
@@ -53,7 +76,12 @@ export interface MyPc {
 
 const ORDER: Record<MyPcState, number> = { paired: 0, "needs-update": 1, "needs-approval": 2, offline: 3 };
 
-export function myPcs(directory: readonly DirectoryPc[], paired: readonly RelayDevice[], options: { now: number; outdated?: ReadonlySet<string>; accountKey?: string; account?: string }): MyPc[] {
+function joinedOf(pc: DirectoryPc | undefined): Pick<MyPc, "joined"> {
+  if (pc === undefined) return {};
+  return pc.completed_at != null || pc.last_seen_at !== null ? { joined: true } : {};
+}
+
+export function myPcs(directory: readonly DirectoryPc[], paired: readonly RelayDevice[], options: { now: number; outdated?: ReadonlySet<string>; accountKey?: string; account?: string; registered?: boolean }): MyPc[] {
   const listed = new Map(directory.map((pc) => [pc.server_id, pc]));
   const rows: MyPc[] = [];
   const stateOf = (serverId: string, isPaired: boolean, lastSeen: string | null): MyPcState => {
@@ -67,10 +95,11 @@ export function myPcs(directory: readonly DirectoryPc[], paired: readonly RelayD
     listed.delete(device.server_id);
     const lastSeen = entry?.last_seen_at ?? null;
     const enrollment = enrollmentOf(device, options.account);
-    rows.push({ server_id: device.server_id, name: device.name ?? device.server_id.slice(0, 8), state: stateOf(device.server_id, true, lastSeen), last_seen_at: lastSeen, added_at: entry?.added_at ?? null, listed: entry !== undefined, paired: true, linked: enrollment !== "pending" && enrollment !== "failed" && entry !== undefined && device.public_spki === options.accountKey && device.account !== undefined && device.account === (options.account ?? device.account), ...(enrollment ? { enrollment } : {}) });
+    rows.push({ server_id: device.server_id, name: device.name ?? device.server_id.slice(0, 8), state: stateOf(device.server_id, true, lastSeen), last_seen_at: lastSeen, added_at: entry?.added_at ?? null, ...(entry === undefined ? {} : { new_until: entry.new_until, ...(entry.new_until_unreadable ? { new_until_unreadable: true as const } : {}) }), listed: entry !== undefined, ...joinedOf(entry), paired: true, linked: enrollment !== "pending" && enrollment !== "failed" && entry !== undefined && device.public_spki === options.accountKey && device.account !== undefined && device.account === (options.account ?? device.account), ...(enrollment ? { enrollment } : {}) });
   }
   for (const pc of listed.values()) {
-    rows.push({ server_id: pc.server_id, name: pc.label, state: stateOf(pc.server_id, false, pc.last_seen_at), last_seen_at: pc.last_seen_at, added_at: pc.added_at, listed: true, paired: false, linked: false, ...(joinRoute(pc) ? { join: joinRoute(pc) } : {}) });
+    const join = joinRoute(pc);
+    rows.push({ server_id: pc.server_id, name: pc.label, state: stateOf(pc.server_id, false, pc.last_seen_at), last_seen_at: pc.last_seen_at, added_at: pc.added_at, ...(pc.invited_at === undefined ? {} : { invited_at: pc.invited_at }), new_until: pc.new_until, ...(pc.new_until_unreadable ? { new_until_unreadable: true as const } : {}), listed: true, ...joinedOf(pc), paired: false, linked: false, ...(join ? { join, ...(options.registered ? { accountOpen: true as const } : {}) } : {}) });
   }
   return rows.sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.name.localeCompare(b.name));
 }

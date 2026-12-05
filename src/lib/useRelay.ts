@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PairingCode, RelayStatus } from "../../shared/protocol.ts";
 import { ApiError, fetchRelay, requestRelay, requestRelayDirect } from "./api.ts";
+import { shellMode } from "./shellMode.ts";
 import { usePageVisible } from "./visibility.ts";
 
 /**
- * The hosted shell names itself in its `index.html`: a phone that reached this PC through the
- * relay cannot control that relay (the server refuses every mutation over a relayed session),
- * so the relay panel stays off it.
+ * The hosted shell names itself in its `index.html` (and the desktop app's window on a PC's page, shellMode.ts): a
+ * device that reached this PC through the relay cannot control that relay (the server refuses every mutation over a
+ * relayed session), so the relay panel stays off it.
  */
 export function inRelayShell(): boolean {
-  return typeof document !== "undefined" && document.querySelector('meta[name="ovis-shell"]')?.getAttribute("content") === "relay";
+  return shellMode() === "relay";
 }
 
 /**
@@ -56,6 +57,8 @@ function pollDelay(status: RelayStatus): number {
 
 export function useRelay() {
   const [status, setStatus] = useState<RelayStatus | null>(null);
+  /** the last read of the relay's state failed (not a missing route): no state may be on its way */
+  const [readFailed, setReadFailed] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
   const [pending, setPending] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -75,10 +78,12 @@ export function useRelay() {
         const next = await fetchRelay();
         if (stopped) return;
         setStatus((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+        setReadFailed(false);
         delay = pollDelay(next);
       } catch (error) {
         // the route is missing on an older server; a restart or a dropped answer must not erase the last state
         if (!stopped && error instanceof ApiError && error.status === 404) { setUnsupported(true); return; }
+        if (!stopped) setReadFailed(true);
       }
       if (!stopped) timer = setTimeout(() => void poll(), delay);
     }
@@ -99,7 +104,7 @@ export function useRelay() {
   }, []);
   /** Asks for the relay's state again now, without waiting for the poll's next round. */
   const reread = useCallback(() => setRefresh((value) => value + 1), []);
-  return { status, unsupported, pending, request, reread };
+  return { status, unsupported, readFailed, pending, request, reread };
 }
 
 export type RelayState = ReturnType<typeof useRelay>;

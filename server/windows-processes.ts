@@ -1,3 +1,7 @@
+import { dlopen, FFIType } from "bun:ffi";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+
 /**
  * What runs under a pane's shell on Windows. herdr's pane.process_info names only the shell
  * there, even while a program runs in it (live-verified, herdr 0.9.3: gjc.exe was a child of
@@ -67,10 +71,129 @@ export function parseProcessTable(json: string): ProcessRow[] {
 
 const TABLE_SCRIPT = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, ExecutablePath, CommandLine, @{n='Started';e={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress";
 
-export async function windowsProcessTable(timeoutMs = 10_000, command: string[] = ["powershell", "-NoProfile", "-NonInteractive", "-Command", TABLE_SCRIPT]): Promise<ProcessRow[]> {
+export async function tryWindowsProcessTable(timeoutMs = 10_000, command: string[] = ["powershell", "-NoProfile", "-NonInteractive", "-Command", TABLE_SCRIPT]): Promise<ProcessRow[] | null> {
   try {
     const probe = Bun.spawn(command, { windowsHide: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
     const [code, out] = await Promise.all([probe.exited, new Response(probe.stdout).text()]);
-    return code === 0 ? parseProcessTable(out) : [];
-  } catch { return []; }
+    if (code !== 0 || out.trim().length === 0) return null;
+    let value: unknown;
+    try { value = JSON.parse(out); } catch { return null; }
+    const entries = Array.isArray(value) ? value : [value];
+    const valid = entries.every((entry) => entry !== null && typeof entry === "object" && typeof (entry as Record<string, unknown>).ProcessId === "number" && typeof (entry as Record<string, unknown>).ParentProcessId === "number");
+    return valid ? parseProcessTable(out) : null;
+  } catch { return null; }
+}
+
+export async function windowsProcessTable(timeoutMs = 10_000, command: string[] = ["powershell", "-NoProfile", "-NonInteractive", "-Command", TABLE_SCRIPT]): Promise<ProcessRow[]> {
+  return await tryWindowsProcessTable(timeoutMs, command) ?? [];
+}
+
+/** 1601-01-01, where a Windows FILETIME counts from, in Unix ms. */
+const FILETIME_EPOCH_MS = 11_644_473_600_000n;
+
+/**
+ * `taskkill /t /f` on `pid`. Given `started` (the creation time in ms a process table read gave, which the caller
+ * verified), only through a handle to the process held until taskkill returns, whose own creation time must be that one:
+ * Windows never hands a number on while a handle to its process is open, so a process that exited after the table was
+ * read, its number since given to another, is never the one ended. A time that differs ends nothing and fails.
+ */
+export function terminateWindowsTree(pid: number, started?: number): { status: number | null; error: Error | undefined; stderr: string } {
+  let release = (): void => {};
+  if (started !== undefined) {
+    const kernel = dlopen(join(process.env["SystemRoot"] || process.env["windir"] || "C:\\Windows", "System32", "kernel32.dll"), {
+      OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+      GetProcessTimes: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    });
+    // PROCESS_QUERY_LIMITED_INFORMATION
+    const handle = kernel.symbols.OpenProcess(0x1000, 0, pid);
+    if (handle === null) {
+      kernel.close();
+      return { status: 1, error: undefined, stderr: `pid ${pid} could not be opened` };
+    }
+    release = () => { kernel.symbols.CloseHandle(handle); kernel.close(); };
+    const times = Buffer.alloc(32);
+    const read = kernel.symbols.GetProcessTimes(handle, times, times.subarray(8), times.subarray(16), times.subarray(24)) !== 0;
+    if (!read) {
+      release();
+      return { status: 1, error: undefined, stderr: `the creation time of pid ${pid} could not be read, so nothing was ended` };
+    }
+    if (Number(times.readBigUInt64LE(0) / 10_000n - FILETIME_EPOCH_MS) !== started) {
+      release();
+      return { status: 1, error: undefined, stderr: `pid ${pid} is no longer the process that was checked, so nothing was ended` };
+    }
+  }
+  try {
+    const result = spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, encoding: "utf8" });
+    return { status: result.status, error: result.error, stderr: result.stderr?.trim() ?? "" };
+  } finally { release(); }
+}
+
+const SHARED_TABLE_RECENT_MS = 5_000;
+let sharedReads = 0;
+let sharedRecentFloor = 0;
+let sharedRecent: { at: number; started: number; settled: boolean; rows: Promise<ProcessRow[] | null> } | null = null;
+let sharedFresh: { started: number; rows: Promise<ProcessRow[] | null> } | null = null;
+
+export function windowsTableWatermark(): number {
+  return sharedReads;
+}
+
+export function forgetWindowsProcessTable(): void {
+  sharedRecent = null;
+  sharedFresh = null;
+  sharedRecentFloor = 0;
+}
+
+export function recentWindowsProcessTable(
+  read: () => Promise<ProcessRow[] | null>,
+  now = Date.now(),
+  shared = true,
+): { rows: Promise<ProcessRow[] | null>; cached: boolean; started: number } {
+  if (shared && sharedRecent && now - sharedRecent.at < SHARED_TABLE_RECENT_MS) {
+    return { rows: sharedRecent.rows, cached: sharedRecent.settled, started: sharedRecent.started };
+  }
+  const entry = { at: now, started: ++sharedReads, settled: false, rows: Promise.resolve().then(read) };
+  if (shared) {
+    sharedRecent = entry;
+    void entry.rows.then((rows) => {
+      entry.settled = true;
+      if (rows === null || rows.length === 0) {
+        sharedRecentFloor = Math.max(sharedRecentFloor, entry.started);
+        if (sharedRecent === entry) sharedRecent = null;
+      }
+    }, () => {
+      sharedRecentFloor = Math.max(sharedRecentFloor, entry.started);
+      if (sharedRecent === entry) sharedRecent = null;
+    });
+  }
+  return { rows: entry.rows, cached: false, started: entry.started };
+}
+
+export function freshWindowsProcessTableEntry(
+  read: () => Promise<ProcessRow[] | null>,
+  after = -1,
+  shared = true,
+): { rows: Promise<ProcessRow[] | null>; started: number } {
+  if (shared && sharedFresh && sharedFresh.started > after) return sharedFresh;
+  const entry = { started: ++sharedReads, rows: Promise.resolve().then(read) };
+  if (shared) {
+    sharedFresh = entry;
+    const clear = () => { if (sharedFresh === entry) sharedFresh = null; };
+    void entry.rows.then((rows) => {
+      clear();
+      if (rows !== null && rows.length > 0) {
+        if (entry.started >= sharedRecentFloor && (!sharedRecent || entry.started >= sharedRecent.started)) {
+          sharedRecent = { at: Date.now(), started: entry.started, settled: true, rows: Promise.resolve(rows) };
+        }
+      } else {
+        sharedRecentFloor = Math.max(sharedRecentFloor, entry.started);
+        if (sharedRecent && entry.started >= sharedRecent.started) sharedRecent = null;
+      }
+    }, () => {
+      clear();
+      sharedRecentFloor = Math.max(sharedRecentFloor, entry.started);
+    });
+  }
+  return entry;
 }

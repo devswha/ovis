@@ -1,3 +1,5 @@
+import type { OutputZstd } from "./output-zstd.ts";
+
 // A fresh subscription id keeps delayed callbacks from acknowledging a later attach.
 export const OUTPUT_HIGH_BYTES = 256 * 1024;
 export const OUTPUT_LOW_BYTES = 64 * 1024;
@@ -13,19 +15,69 @@ export const OUTPUT_JOIN_MAX_MS = 15_000;
  * Draining 192 KiB from the high to the low watermark takes 6 s at the join rate above.
  */
 export const OUTPUT_PAUSE_MAX_MS = 10_000;
+/**
+ * The same bound for a client that is the pane's only viewer: holding the pty paused then slows
+ * no one but itself, and a slow phone parsing a burst of wide text (Korean, emoji) still ACKs
+ * well past 10 s. Such a client is not stopped when its ACKs stand still either (a link that froze
+ * for a few seconds, a phone that went to the background): it is held until they move again. It
+ * stays a fixed bound, so a client acknowledging a byte at a time, or never again, still ends.
+ */
+export const OUTPUT_PAUSE_ALONE_MAX_MS = 60_000;
+
+/**
+ * Measured crossover (UTF-16 units): below 128 the hand count beats serializing on escape-heavy and
+ * non-ASCII output (0.7-0.9x its time); from about 256 native is faster, 1.3-2.2x at 1-64 KB.
+ */
+const WIRE_BYTES_LOOP_BELOW = 128;
 
 /**
  * What a frame carrying `text` costs on the wire: JSON escapes every control byte, so an ESC
  * becomes six. Flow credit still counts payload bytes; this only sizes time budgets.
+ * Equals `Buffer.byteLength(JSON.stringify(text))`; short text is counted by hand, without allocating
+ * a serialized string.
  */
 export function wireBytes(text: string): number {
-  return Buffer.byteLength(JSON.stringify(text));
+  if (text.length >= WIRE_BYTES_LOOP_BELOW) return Buffer.byteLength(JSON.stringify(text));
+  let bytes = 2; // opening and closing quotes
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      if (code >= 0x20) {
+        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      } else if (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
+        bytes += 2;
+      } else {
+        bytes += 6; // \u00XX
+      }
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+          continue;
+        }
+      }
+      bytes += 6; // lone high surrogate -> \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6; // lone low surrogate -> \udXXX
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 export type OutputVerdict = "flow" | "pause" | "stop";
 
 export class OutputWindow {
   readonly id = crypto.randomUUID();
+  /** `zstd`: this stream's compression context, when its attach offered it */
+  constructor(readonly zstd?: OutputZstd) {}
+
   sent = 0;
   acknowledged = 0;
   blocked = false;
@@ -82,9 +134,13 @@ export class OutputWindow {
    * nothing to acknowledge can make no ACK progress, so another pane's backlog must not pause
    * or stop it (that pane's own window answers for it). The deadline is OUTPUT_STALL_MS plus
    * the time the oldest unacknowledged frame needs to cross a slow link: its ACK cannot come
-   * before then.
+   * before then. `alone`: no other client shares the pty, so a pause holds back no peer, and a
+   * stall is held rather than stopped, up to OUTPUT_PAUSE_ALONE_MAX_MS. The caller says alone only
+   * for a herdr-core attach: hc keeps the screen, drops what it queued past its own bound while the
+   * credit is held back, and paints the screen again, so nothing is lost to the held client's view.
    */
-  check(buffered: number, now = Date.now(), large = 0): OutputVerdict {
+  check(buffered: number, now = Date.now(), large = 0, alone = false): OutputVerdict {
+    const pauseMax = alone ? OUTPUT_PAUSE_ALONE_MAX_MS : OUTPUT_PAUSE_MAX_MS;
     if (buffered >= OUTPUT_HARD_BYTES) return "stop";
     if (!this.blocked && (buffered < OUTPUT_HIGH_BYTES || this.pending <= OUTPUT_LOW_BYTES)) {
       this.stalledSince = undefined;
@@ -99,11 +155,11 @@ export class OutputWindow {
     this.pausingSince ??= now;
     if (large > 0) {
       this.stalledSince = undefined;
-      return now - this.pausingSince >= OUTPUT_PAUSE_MAX_MS ? "stop" : "pause";
+      return now - this.pausingSince >= pauseMax ? "stop" : "pause";
     }
     const oldest = this.inFlight[this.head];
     const deadline = OUTPUT_STALL_MS + (oldest ? Math.min(OUTPUT_JOIN_MAX_MS - OUTPUT_STALL_MS, crossingMs(oldest.wire)) : 0);
-    return now - this.stalledSince >= deadline || now - this.pausingSince >= OUTPUT_PAUSE_MAX_MS ? "stop" : "pause";
+    return (!alone && now - this.stalledSince >= deadline) || now - this.pausingSince >= pauseMax ? "stop" : "pause";
   }
 }
 
@@ -126,7 +182,15 @@ const INCOMPLETE_CSI = /^\x1b(\[[\x30-\x3f]*[\x20-\x2f]*)?$/;
  * request is passed on the same way, once: without it the joiner sends Ctrl+Enter as Enter.
  */
 export class ReplayBuffer {
-  private tail = "";
+  /**
+   * The tail as UTF-8 at `bytes[start, end)`: an append encodes only its own output and a cut
+   * decodes only what falls out: re-encoding a whole string tail on every append was the server's
+   * largest CPU cost under busy agents. The output arrives from a streaming TextDecoder, so the
+   * round trip loses nothing.
+   */
+  private bytes = Buffer.alloc(0);
+  private start = 0;
+  private end = 0;
   /** order matters: 1016l after 1006h leaves xterm's mouse encoding at the default */
   private readonly modes = new Map<string, "h" | "l">();
   private modifyOtherKeys = 0;
@@ -139,32 +203,54 @@ export class ReplayBuffer {
   constructor(private readonly limit: number) {}
 
   append(data: string): void {
-    const bytes = Buffer.from(this.tail + data);
-    let start = Math.max(0, bytes.length - this.limit);
-    while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start++;
-    // never cut a control sequence in two: its switch would be lost to both halves
-    const escape = start > 0 ? bytes.lastIndexOf(0x1b, start - 1) : -1;
-    if (escape >= 0 && INCOMPLETE_CSI.test(bytes.subarray(escape, start).toString("latin1"))) start = escape;
-    if (start === 0) {
-      this.tail += data;
-      return;
+    const size = Buffer.byteLength(data);
+    if (this.end + size > this.bytes.length) {
+      // twice what is held: the next copy comes only after about as much output again
+      this.move(2 * (this.end - this.start + size));
     }
+    this.end += this.bytes.write(data, this.end);
+    const bytes = this.bytes;
+    let start = Math.max(this.start, this.end - this.limit);
+    while (start < this.end && (bytes[start]! & 0xc0) === 0x80) start++;
+    // never cut a control sequence in two: its switch would be lost to both halves
+    const escape = start > this.start ? bytes.subarray(this.start, start).lastIndexOf(0x1b) : -1;
+    if (escape >= 0 && INCOMPLETE_CSI.test(bytes.toString("latin1", this.start + escape, start))) start = this.start + escape;
+    if (start === this.start) return;
     this.truncated = true;
-    const cut = bytes.subarray(0, start).toString("utf8");
+    const cut = bytes.toString("utf8", this.start, start);
     for (const [, params, state] of cut.matchAll(PRIVATE_MODES)) {
       for (const mode of params!.split(";").filter(Boolean)) {
+        // Never restore ?2026h across a cut (it would pair with a retained ?2026l to settle a partial screen),
+        // and never record an unmatched ?2026l (herdr-core's attach reset) on a stream that never used ?2026h.
+        if (mode === "2026") {
+          if (state === "h") {
+            this.modes.delete(mode);
+            this.modes.set(mode, "l");
+          }
+          continue;
+        }
         this.modes.delete(mode);
         this.modes.set(mode, state as "h" | "l");
       }
     }
     for (const [, resource, level, final] of cut.matchAll(MODIFY_OTHER_KEYS)) this.modifyOtherKeys = resource && final === "m" ? Number(level || 0) : 0;
-    this.tail = bytes.subarray(start).toString("utf8");
+    this.start = start;
+    // a burst far past the limit grew the buffer for itself: keep only room for what is left
+    const kept = Math.max(this.limit, this.end - this.start);
+    if (this.bytes.length > 4 * kept) this.move(2 * kept);
+  }
+
+  private move(capacity: number): void {
+    const next = Buffer.allocUnsafe(capacity);
+    this.end = this.bytes.copy(next, 0, this.start, this.end);
+    this.start = 0;
+    this.bytes = next;
   }
 
   text(): string {
-    if (!this.tail) return "";
+    if (this.start === this.end) return "";
     const keys = this.modifyOtherKeys > 0 ? `\x1b[>4;${this.modifyOtherKeys}m` : "";
-    return [...this.modes].map(([mode, state]) => `\x1b[?${mode}${state}`).join("") + keys + this.tail;
+    return [...this.modes].map(([mode, state]) => `\x1b[?${mode}${state}`).join("") + keys + this.recent;
   }
 
   get alternateScreen(): boolean {
@@ -172,6 +258,6 @@ export class ReplayBuffer {
   }
 
   get recent(): string {
-    return this.tail;
+    return this.bytes.toString("utf8", this.start, this.end);
   }
 }

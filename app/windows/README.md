@@ -12,10 +12,10 @@ apart.
 
 | Button | What runs |
 | --- | --- |
-| **Install** | `irm https://ovis.sh/install.ps1 \| iex` in Windows PowerShell, with `OVIS_NO_OPEN=1` and an empty stdin. Then herdr's server is set to start at sign-in (below) and started. |
+| **Install** | `irm https://ovis.sh/install.ps1 \| iex` in Windows PowerShell, with `OVIS_NO_OPEN=1` and an empty stdin. Then herdr's server is set to start at sign-in (below) and started. Where herdr was not running, install.ps1 starts it itself and writes the same Run value, `Ovis`, running its own `%LOCALAPPDATA%\ovis\start-herdr.ps1`; the app then sets that value to its own copy, so there is one sign-in start, and finds herdr running. install.ps1 never replaces a value it did not write, the app's included. |
 | **Install Git** | Shown instead of Install while Git for Windows is missing (install.ps1 needs it): `winget install --id Git.Git`, which asks for administrator approval, or **Download Git** for https://git-scm.com/download/win. |
 | Status (on open) | `herdr plugin list --json` finds the plugin, `scripts/plugin.ts status` gives its address and the version that runs, and `GET /api/access` gives the phone address, drawn as a QR code (with the server's token when it asks for one, read from the plugin's `env`/`.env`; a token it cannot find is named, not taken for a missing Tailscale). |
-| **Update** | Shown instead of Start when the server is older than the app, under the old id, or of a version nothing reports. Under the old id: its `plugin.ts stop`, told herdr's state dir for the plugin (`HERDR_PLUGIN_STATE_DIR`, as herdr runs its actions: a release from before 0.4.13 run without it finds no server, even one that outlived herdr), then install.ps1, which stops it the same way and moves it to the new id with its settings and token. Otherwise: the plugin's `stop`, then `herdr plugin install devswha/ovis --ref <tag> --yes`, herdr's reinstall, which keeps the plugin's config and state; the tag is the newest release `git ls-remote` lists, never older than the app, so a server that updated itself past the app is not taken back. Then the server starts and herdr is set to start at sign-in, as for Install. A herdr older than the server needs is named instead, with `herdr update` to run. |
+| **Update** | Shown instead of Start when the server is older than the app, under the old id, or of a version nothing reports. Under the old id: its `plugin.ts stop`, told herdr's state dir for the plugin (`HERDR_PLUGIN_STATE_DIR`, as herdr runs its actions: a release from before 0.4.13 run without it finds no server, even one that outlived herdr), then install.ps1, which stops it the same way and moves it to the new id with its settings and token. Otherwise: the plugin's `stop`, then `herdr plugin install ovis-sh/ovis --ref <tag> --yes`, herdr's reinstall, which keeps the plugin's config and state; the tag is the newest release `git ls-remote` lists, never older than the app, so a server that updated itself past the app is not taken back. Then the server starts and herdr is set to start at sign-in, as for Install. A herdr older than the server needs is named instead, with `herdr update` to run. |
 | **Make the phone address** | `scripts/plugin.ts phone`, the installer's Tailscale step. |
 | **Restart** / **Start** | The plugin's `stop-windows` and `start-windows` actions, or `herdr server` when herdr is not running. |
 | **Remove** | The guide's Uninstall steps (`stop-windows`, `herdr plugin uninstall`, `tailscale serve … off`), then the sign-in start and the Start menu entry are removed. |
@@ -24,7 +24,7 @@ Releases up to 0.4.13 install the plugin as `devswha.herdr-web-ui`; the app find
 Update for the old one. A running server's version is only what it reports itself (`current_version` of
 `GET /api/updates`, with the token from the plugin's `env`/`.env` when it has one); a stopped one's is the `version:`
 line of `plugin.ts status` (the release its next start runs). herdr's list stays at the version first installed while
-Settings → Updates runs newer releases, so it is never taken for the version that runs: a stopped server known only by
+updates from Settings → About run newer releases, so it is never taken for the version that runs: a stopped server known only by
 it is offered Start, and a running one that does not say is offered Update with "cannot read its version". The update
 installs the newest release, so it never goes back. A running server that reports no version and runs without the
 update supervisor (`managed: false`, which is also how one the plugin just started answers until its supervisor
@@ -99,7 +99,7 @@ out the tag, runs `build.ps1` with the version `X.Y.Z`, and attaches `Ovis.exe` 
 to the release. A pull request that changes the app builds both and keeps them as the run's artifact.
 
 `https://ovis.sh/Ovis.exe` redirects to
-`https://github.com/devswha/ovis/releases/latest/download/Ovis.exe`. Release publishes without marking
+`https://github.com/ovis-sh/ovis/releases/latest/download/Ovis.exe`. Release publishes without marking
 the release latest; the Windows and Mac jobs each mark it latest once it has both `Ovis.exe` and
 `Ovis.dmg` (only when its tag is the newest `v*` tag), so neither download lands on a release without
 its file. [release-attach.sh](release-attach.sh) swaps the files in all or nothing, so a release's files always

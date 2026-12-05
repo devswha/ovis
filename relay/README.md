@@ -21,7 +21,7 @@ upgrade, and a request that is not an upgrade is `426`.
 | Socket | Query | Who |
 |---|---|---|
 | control | `role=server` | the PC, one per `server_id` |
-| client | `role=client` | a phone or browser; the relay picks its `connection_id` |
+| client | `role=client[&channel=metered\|control]` | a phone or browser; the relay picks its `connection_id` (`channel` defaults to `metered`) |
 | data | `role=server&connection_id=<id>` | the PC, one per client |
 | warm | `role=server&warm=<generation>` | the PC, at most one: a data socket opened before its client arrives |
 
@@ -103,10 +103,12 @@ signed-in account lists. Phones and browsers never need one, and the frames stay
 whatever the pass says. The setting is off unless the relay's operator turns it on; a relay you run
 yourself stays open.
 
-**Keep it off on Ovis's relays for now.** Nothing issues passes yet and no PC sends one: turning on
-`grace` would only add a notice, but `enforce` would refuse every PC. It stays `off` until the
-account service issues passes, and PCs fetch and renew them, and send them with their typed-code
-pairing hosts, in a release most PCs run.
+**Ovis's own relays run with passes off** (`wrangler.toml` sets no `RELAY_PASS_MODE`; its staging copy
+enforces). An Ovis PC asks the account service for a pass, keeps and renews it (`server/relay/pass.ts`, since
+0.5.1), and sends it on every PC socket (`server/relay/link.ts`) and, since 0.5.2, with its typed-code pairing hosts
+(`server/relay/pair-code.ts`). Only a PC in an account gets one (`no_account` otherwise), so
+`enforce` would refuse every PC outside an account and every PC on an older release; `grace` only adds a notice.
+Turning passes on for Ovis's relays is the maintainer's call.
 
 - **The pass.** `ovp1.<payload>.<signature>`, base64url. The payload is JSON with exactly `v` (1),
   `kid`, `aud` (`ovis-relay`), `sid` (the PC's `server_id`), `iat` and `exp` (seconds; 48 hours
@@ -201,6 +203,10 @@ pairing hosts, in a release most PCs run.
 
 ## Limits and close codes
 
+These two tables are for operators and clients; the values live in `relay/core.ts` (`CLOSE`, `MAX_CLIENTS`,
+`MAX_PENDING`, `MAX_PROVING`, the timeouts), `relay/pair-room.ts` and `relay/bun-limits.ts`, and `relay/bun.test.ts`
+and `relay/worker.test.ts` exercise them. Change a table with its constant.
+
 | Limit | Value | Past it |
 |---|---|---|
 | frame size | 64 KiB (Ovis frames stay under about 22 KiB) | that socket closes `1009` |
@@ -219,6 +225,9 @@ pairing hosts, in a release most PCs run.
 | rooms (Bun, including pending upgrades) | 256 | `503`, `Retry-After: 60` |
 | open sockets per address (Bun, waiting, connected or upgrading) | 64 | `429`, `Retry-After: 60`; open sockets are never closed for it |
 | address buckets (Bun) | 4096 | a new address gets `429` until an idle bucket expires |
+| outbound backpressure per socket (Bun) | 256 KiB | the stalled socket closes `1013` |
+| queued outbound bytes, all sockets / per address (Bun) | 64 MiB / 8 MiB | the stalled receiver closes `1013` |
+| monthly metered bytes per PC (Bun, optional, off by default) | `--max-bytes-per-pc` | metered clients close `4430`; PC control and `?channel=control` within its free bucket stay up |
 
 | Code | Meaning |
 |---|---|
@@ -226,10 +235,11 @@ pairing hosts, in a release most PCs run.
 | `1008` | to a control socket: a newer control socket for the same `server_id` replaced it. To a warm socket: a newer warm socket replaced it. Also an unknown wire version, or a second data socket for one client |
 | `1009` | a frame over 64 KiB |
 | `1012` | to a client: its data socket (the PC's side) went away, or the relay lost the frames it held (a Durable Object evicted mid-wait, noticed when the data socket attaches or the client sends again; each such close is counted in the room's `heldFramesLost`); reconnect |
-| `1013` | a limit above; try again later |
+| `1013` | a limit above (including Bun outbound backpressure/queued byte budgets); try again later |
 | `4401` | to a PC socket, or a pairing host that offers a key: proof missing, a key that does not derive the `server_id`, or a wrong or late answer |
 | `4402` | to a PC socket or a pairing host: no relay pass that holds while the relay asks for one (`relay pass required`, `relay pass expired`, `relay pass invalid`) |
 | `4403` | to a client the PC identified as a device new to it, while passes are enforced and the PC's pass allows no new sessions (account limits; `no new sessions for this server`). Its other clients stay |
+| `4430` | to a metered client on a Bun relay with `--max-bytes-per-pc` enabled: the PC reached its monthly byte cap (`relay monthly byte cap reached`); PC control and `?channel=control` within its free bucket stay open |
 
 A socket that closes itself has its close answered at once, with its own code when that is `1000`
 or `3000`-`4999` (`1000` otherwise, such as for `1001` or `1005`), and its partner is closed as above. On Cloudflare the
@@ -300,7 +310,7 @@ curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/an
 ## Deploy
 
 `relay.ovis.sh` is deployed from CI only, never from a laptop: the Relay deploy workflow
-(`.github/workflows/relay-deploy.yml`) runs on a push to main that touches `relay/` (or `shared/relay-server-proof.ts`, which the Worker imports) once CI passes,
+(`.github/workflows/relay-deploy.yml`) runs on a push to main that touches `relay/` (or `shared/relay-server-proof.ts` or `shared/relay-pass.ts`, which the Worker imports) once CI passes,
 and by hand from main. It runs `bun test ./relay`, then `bunx wrangler@4.156.0 deploy` in `relay/` with
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then asks `https://relay.ovis.sh/health` up to
 5 times, 5 s apart (20 s each), and fails only when none of the answers is a 2xx.
@@ -370,12 +380,14 @@ Cloudflare's approximate counters are per location. An address refusal does not 
 tokens. Idle address buckets expire after a minute; active buckets are never evicted to admit
 new addresses. Restarting the process clears the budgets.
 
-The address is the TCP peer, never an untrusted forwarding header. Behind a local TLS proxy,
-all users share that proxy's address bucket and its open-socket cap, so size both for the whole
-deployment. Set
-its budget for that deployment and also limit
-real client addresses at the trusted proxy; do not simply trust `X-Forwarded-For` from callers.
-The global cap remains a backstop.
+The address is the TCP peer by default, never an untrusted forwarding header (IPv6 clients are
+bucketed by `/64` prefix so rotating interface IDs cannot bypass caps). Behind a local TLS proxy
+(Caddy, nginx), pass `--trusted-proxy 127.0.0.1,::1` (or your proxy CIDR) so the relay extracts the
+real client IP from `X-Forwarded-For` right-to-left (skipping trusted hops, falling back to
+`X-Real-IP`) while still rejecting spoofed headers from untrusted peers. Without `--trusted-proxy`,
+all users behind a local proxy share the proxy's address bucket and open-socket cap. Pass
+`--public-origin https://relay.example.com` to reject WebSocket requests carrying a mismatched
+`Host` header with `421 Misdirected Request` (while keeping `/health` reachable over loopback).
 
 | Flag | Environment | Default |
 |---|---|---|
@@ -386,11 +398,29 @@ The global cap remains a backstop.
 | `--max-pair-rooms` | `RELAY_MAX_PAIR_ROOMS` | 256 (pairing rooms for typed codes, apart from PCs' rooms) |
 | `--max-addresses` | `RELAY_MAX_ADDRESSES` | 4096 |
 | `--max-sockets-per-address` | `RELAY_MAX_SOCKETS_PER_ADDRESS` | 64 |
+| `--max-backpressure-bytes` | `RELAY_MAX_BACKPRESSURE_BYTES` | 262144 (256 KiB per socket) |
+| `--max-queued-bytes` | `RELAY_MAX_QUEUED_BYTES` | 67108864 (64 MiB total queued across all sockets) |
+| `--max-queued-per-address-bytes` | `RELAY_MAX_QUEUED_PER_ADDRESS_BYTES` | 8388608 (8 MiB queued per address) |
+| `--max-bytes-per-pc` | `RELAY_MAX_BYTES_PER_PC` | 0 (disabled; positive value enables monthly UTC byte metering) |
+| `--control-burst-bytes` | `RELAY_CONTROL_BURST_BYTES` | 33554432 (32 MiB free burst for `?channel=control` per PC) |
+| `--control-rate-bytes-per-sec` | `RELAY_CONTROL_RATE_BYTES_PER_SEC` | 8192 (8 KiB/s free refill for `?channel=control` per PC) |
+| `--meter-state` | `RELAY_METER_STATE` | unset (optional JSON file for persisting monthly meter counts) |
+| `--trusted-proxy` | `RELAY_TRUSTED_PROXY` | unset (comma-separated trusted proxy IPs/CIDRs for `X-Forwarded-For` / `X-Real-IP`) |
+| `--public-origin` | `RELAY_PUBLIC_ORIGIN` | unset (expected `http(s)://host[:port]`; mismatched `Host` gets `421` on WS routes) |
 
-Flags override environment. Values must be positive safe integers; zero, infinity, fractions
-and missing flag values fail startup. `startBunRelay({ limits: { maxSockets: 2048, ... } })`
+Flags override environment. Rate, socket, room and queue values must be positive safe integers;
+zero, infinity, fractions and missing flag values fail startup (`--max-bytes-per-pc` takes a
+non-negative integer, `0` disables metering). `startBunRelay({ limits: { maxSockets: 2048, ... }, meter })`
 accepts the same budgets as camel-case options (`perAddressPerMinute`, `globalPerMinute`,
-`maxSockets`, `maxRooms`, `maxPairRooms`, `maxAddresses`, `maxSocketsPerAddress`). Programmatic options do not read environment.
+`maxSockets`, `maxRooms`, `maxPairRooms`, `maxAddresses`, `maxSocketsPerAddress`,
+`maxBackpressureBytes`, `maxQueuedBytes`, `maxQueuedPerAddressBytes`). Programmatic options do not read environment.
+When metering is enabled (`relay/meter.ts`), bidirectional relayed bytes on default (`metered`)
+clients count toward each PC's monthly UTC cap; once reached, metered clients close with `4430`,
+while the PC's control socket and lightweight `?channel=control` clients stay open as long as they
+stay within their per-PC control token bucket (sustained overflow past the bucket spills into
+metered bytes). If `--meter-state` is configured, corrupt files, invalid schemas or future-dated
+months fail startup closed rather than resetting counters to zero, and dirty counts flush atomically
+to disk periodically and on shutdown.
 `startBunRelay({ limiters })` can replace just the rate limiters; room/socket caps still hold.
 Admission reserves both caps synchronously before upgrade, rolls back failed upgrades and
 reclaims a room when its last pending/open socket leaves. `/health` remains available at capacity.
@@ -404,8 +434,16 @@ beside `relay-ap.ovis.sh` (`REGIONAL_APPS` in `shared/relay-regions.ts`):
 1. A DNS record for the copy's address that points at the box directly (not through a CDN that
    routes the region elsewhere).
 2. The Caddy site, printed from the same rules the Pages build writes (`_redirects`, `_headers`):
-   `bun scripts/shell-caddy.ts app-ap.ovis.sh >> /etc/caddy/Caddyfile`.
-3. `bun relay/shell-mirror.ts --dir /opt/ovis-shell`, run every few minutes (a systemd timer) as a user
+   `bun scripts/shell-caddy.ts app-ap.ovis.sh >> /etc/caddy/Caddyfile`. It holds no policy of its
+   own: it sends the ones the copy's `_headers` gives Pages, which the mirror writes beside the copy
+   (`.policy-page`, `.policy-render`), read on every answer, so a release that changes them changes
+   them here too. A copy without them (or with one unreadable or empty) is answered 503, never served
+   without a policy: on a box whose site predates them, first put the current `relay/shell-mirror.ts`,
+   `shared/web-policy.ts` and `shared/render-host.ts` in the mirror's folder (step 3) and run it once
+   (it installs the copy it serves again, with them), then put the new site in place of the old one
+   (replace its block: Caddy refuses the same address twice) and reload Caddy.
+3. `bun relay/shell-mirror.ts --dir /opt/ovis-shell`, from a folder that holds `relay/shell-mirror.ts`,
+   `shared/web-policy.ts` and `shared/render-host.ts`, run every few minutes (a systemd timer) as a user
    that owns only that folder. Each run reads the commit `app.ovis.sh` serves from its
    `build.json`, finds the GitHub release built from it, checks its `dist-shell.tar.gz` against the
    SHA-256 published with it and its `build.json` against the commit, compares every file with
@@ -418,7 +456,11 @@ beside `relay-ap.ovis.sh` (`REGIONAL_APPS` in `shared/relay-regions.ts`):
 
 `bun test ./relay` from the repository root. `bun.test.ts` runs the Bun relay on a free port and
 drives real WebSockets through it: pairing, holding and its limits, close codes, the client caps,
-oversized frames, byte-for-byte forwarding and a fake rate limiter. `worker.test.ts` runs the
+oversized frames, outbound backpressure/queued-byte budgets, optional byte-cap metering (`4430` and
+`?channel=control` survival), byte-for-byte forwarding and a fake rate limiter. `meter.test.ts`
+exercises monthly UTC rollover, control-bucket overflow and fail-closed state persistence.
+`netsim.test.ts` runs an in-process network simulator (`relay/netsim.ts`) across LAN, good 5G,
+lossy 4G, Wi-Fi→5G blackhole handoff and CGNAT relay-only profiles. `worker.test.ts` runs the
 Worker and the Durable Object over a fake Durable Object state, including an eviction between
 frames, the idle alarm and the limiters. In CI they run with the unit tests in Fast checks
 (`scripts/ci-tests.ts`), as does the typecheck.

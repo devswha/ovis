@@ -1,5 +1,6 @@
 import type { DialogReader } from "./registry.ts";
 import { pickerPlan } from "./interaction-plan.ts";
+import { parseClaudeModelSwitch } from "./claude-model-switch.ts";
 import { type InteractivePromptAnswer, type InteractivePromptStep } from "../../shared/protocol.ts";
 import { piActiveTab } from "./pi-ask-tabs.ts";
 import { ANSI_RE, onePerPass, type CardWords, KEY, NUMBERED_OPTION_RE, type NumberedRow, type ParsedPrompt, SELECTED_RE, SOLID_RULE_RE, cleanLine, editorRowsMatch, englishOf, findLastIndex, finishPrompt, own, isDivider, joinWrapped, keySteps, listNames, listRows, menuRows, navigationKeys, nearestQuestion, normalizeText, parseNumberedRows, screenWidth, sequentialRows, sliderKeys, wrapped } from "./shared.ts";
@@ -259,6 +260,8 @@ function parseClaudeQuestion(screen: string): ParsedPrompt | null {
   }, {
     responder: "claude-question",
     ...(nav ? { claudeTabs: { identity: nav.identity, index: nav.index } } : {}),
+    // one question, no tab bar: the request Claude's hook holds for it is bound by its words (approvals/claude.ts)
+    ...(tabs === null ? { approvalCommand: question, approvalKind: "question" } : {}),
     menuLabels: submit ? [...rows.slice(0, -1).map((row) => row.label), "Submit", rows.at(-1)!.label] : rows.map((row) => row.label),
     selectedIndex,
     checkedOptionIndices: optionRows.flatMap((row, index) => row.checked ? [index] : []),
@@ -514,14 +517,20 @@ function claudeReviewAnswers(panel: string[], width: number): { answers: Interac
  */
 function parseClaudeSubmit(screen: string): ParsedPrompt | null {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
-  const questionIndex = findLastIndex(lines, (line) => /^Ready to submit your answers\?$/i.test(cleanLine(line)));
-  if (questionIndex < 0) return null;
+  let questionIndex = findLastIndex(lines, (line) => /^Ready to submit your answers\?$/i.test(cleanLine(line)));
+  // Claude Code 2.1.336 asks no question over the rows: the review is its heading, the answers and Submit answers / Cancel
+  const asked = questionIndex >= 0;
+  if (!asked) {
+    const submitIndex = findLastIndex(lines, (line) => /^(?:[›>❯]\s*)?1\.\s+Submit answers$/i.test(cleanLine(line)));
+    if (submitIndex < 0 || findLastIndex(lines.slice(0, submitIndex), (line) => /^Review your answers$/i.test(cleanLine(line))) < 0) return null;
+    questionIndex = submitIndex - 1;
+  }
   const tabsIndex = findLastIndex(lines.slice(0, questionIndex), (line) => CLAUDE_TABS_RE.test(cleanLine(line)));
   const panel = lines.slice(tabsIndex + 1, questionIndex);
   if (panel.some((line) => isDivider(line))) return null;
   const rows = parseNumberedRows(lines, questionIndex + 1, lines.length);
   if (!sequentialRows(rows) || rows.length < 2 || rows.filter((row) => row.selected).length !== 1) return null;
-  if (tabsIndex < 0 && (!panel.some((line) => /^→\s/.test(cleanLine(line)))
+  if ((tabsIndex < 0 || !asked) && (!panel.some((line) => /^→\s/.test(cleanLine(line)))
     || rows.map((row) => row.label).join("\n") !== "Submit answers\nCancel")) return null;
   const review = claudeReviewAnswers(panel, screenWidth(lines));
   const answers = review?.answers;
@@ -532,7 +541,7 @@ function parseClaudeSubmit(screen: string): ParsedPrompt | null {
   const nav = shown !== null && shown.index === bar!.tabs.length ? shown : null;
   return finishPrompt("claude", {
     // a menu, not a question: a typed pick submits every answer at once, so it waits for Confirm
-    kind: "menu", title: own("Review your answers"), question: cleanLine(lines[questionIndex]!), body: body || null,
+    kind: "menu", title: own("Review your answers"), question: asked ? cleanLine(lines[questionIndex]!) : own("Submit your answers?"), body: body || null,
     ...(answers ? { answers } : {}),
     options: rows.map((row) => ({ label: row.label, description: null })), multi_select: false, custom_option_index: null,
     ...(nav ? { steps: nav.steps, can_step_back: true } : {}),
@@ -589,8 +598,21 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
   if (/esc to\s+cancel/i.test(lines.slice(rows.at(-1)!.lineIndex + 1, hintIndex).map(cleanLine).join(" "))) return null;
   let title: CardWords;
   let body: string;
+  let bashCommand: string | null | undefined;
   if (approvalIndex >= 0 && approvalIndex < questionIndex) {
-    title = nearestQuestion(lines, approvalIndex) ?? own("Command approval");
+    // Claude Code 2.1.3xx can draw this line under a Bash panel's command: the panel under its rule names the tool
+    const panelRule = requiredIndex === approvalIndex ? findLastIndex(lines.slice(0, approvalIndex), (line) => SOLID_RULE_RE.test(cleanLine(line))) : -1;
+    const panelHead = panelRule < 0 || approvalIndex - panelRule > 60 ? undefined : lines.slice(panelRule + 1, approvalIndex).map(cleanLine).find(Boolean);
+    // or that panel's top is above the pane: no rule over it, its `│` command block and dashed rule right over the line
+    const clipped = requiredIndex === approvalIndex && panelRule < 0 && approvalIndex >= 2
+      && /^╌{8,}$/.test(cleanLine(lines[approvalIndex - 1]!)) && /^│\s/.test(lines[approvalIndex - 2]!.replace(ANSI_RE, "").trim());
+    if (panelHead !== undefined && /^Bash command\b/.test(panelHead)) {
+      title = panelHead;
+      bashCommand = dashedCommand(lines, panelRule, approvalIndex);
+    } else if (clipped) {
+      title = own("Command approval");
+      bashCommand = null;
+    } else title = nearestQuestion(lines, approvalIndex) ?? own("Command approval");
     const bodyEnd = dangerousRmIndex > requiredIndex ? questionIndex : approvalIndex;
     body = lines.slice(Math.max(0, approvalIndex - 8), bodyEnd).map(cleanLine).filter((line) => line && !isDivider(line)).join("\n");
   } else {
@@ -622,6 +644,13 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
     if (panel.length === 0) return null;
     title = scrolled ? own("Command approval") : panel[0]!;
     body = (scrolled ? panel : panel.slice(1)).join("\n");
+    // a command panel taller than the pane: its command is not on the screen whole
+    if (scrolled) bashCommand = null;
+    else if (/^Bash command\b/.test(panel[0]!)) bashCommand = dashedCommand(lines, ruleIndex, questionIndex);
+    // what a held request of Claude's other tools is bound to (server/approvals/claude.ts): a file's path, the address and
+    // words of a fetch, an MCP tool's arguments
+    else if (/^(?:Create|Edit|Overwrite) file$/.test(panel[0]!)) bashCommand = filePath(lines, ruleIndex, questionIndex);
+    else if (panel[0] === "Fetch" || panel[0] === "Tool use") bashCommand = dashedCommand(lines, ruleIndex, questionIndex);
   }
   return finishPrompt("claude", {
     kind: "approval", title, question: cleanLine(lines[questionIndex]!),
@@ -633,7 +662,29 @@ function parseClaudeApproval(screen: string): ParsedPrompt | null {
   }, {
     responder: "claude-approval", menuLabels: rows.map((row) => row.label), selectedIndex: rows.findIndex((row) => row.selected),
     checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
+    ...(bashCommand === undefined ? {} : { approvalCommand: bashCommand }),
   });
+}
+
+/**
+ * A Bash panel's command, whole, between its first and last dashed rules under `from` and over `to` (Claude Code 2.1.29x
+ * on), or null where it shows none: what says whether a request its PermissionRequest hook holds is still open
+ * (server/approvals/hub.ts).
+ */
+function dashedCommand(lines: string[], from: number, to: number): string | null {
+  const dashed = lines.slice(from + 1, to).flatMap((line, index) => /^╌{8,}$/.test(cleanLine(line)) ? [from + 1 + index] : []);
+  const command = dashed.length < 2 ? "" : lines.slice(dashed[0]! + 1, dashed.at(-1)!).map(cleanLine).filter(Boolean).join("\n");
+  return command === "" ? null : command;
+}
+
+/**
+ * A file panel's path, whole: the lines between its title and its first dashed rule (2.1.330: ` Create file`, then
+ * ` ../outside-dir/out.txt`), or null where it shows none.
+ */
+function filePath(lines: string[], from: number, to: number): string | null {
+  const dashed = lines.findIndex((line, index) => index > from && index < to && /^╌{8,}$/.test(cleanLine(line)));
+  const panel = dashed < 0 ? [] : lines.slice(from + 1, dashed).map(cleanLine).filter((line) => line && !/^Tip:/i.test(line));
+  return panel.length > 1 ? panel.slice(1).join("\n") : null;
 }
 
 /** a tool call Claude drew at the top level, not one quoted inside a boxed preview (`│ ● Bash(…)`) */
@@ -1212,7 +1263,7 @@ export const readers: readonly DialogReader[] = [
     id: "claude-confirm", agents: ["claude"], priority: 40,
     reread: "before-commit", list: "none",
     parse: (screen) => {
-      const parsed = parseClaudeConfirm(screen);
+      const parsed = parseClaudeModelSwitch(screen, (lines) => withoutClaudeTasks(lines)) ?? parseClaudeConfirm(screen);
       return parsed?.responder === "claude-confirm" ? parsed : null;
     },
   },

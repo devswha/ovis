@@ -116,7 +116,7 @@ async function main(): Promise<void> {
       socket.addEventListener("message", (event) => { if (typeof event.data === "string" && event.data.includes('"sync"')) synced.resolve(); });
       return socket;
     } });
-    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, relay: service, pushLoopbackHttp: true });
+    const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, relay: service, pushLoopbackHttp: true, accountOpensAll: false });
     const base = `http://127.0.0.1:${app.port}`;
     const post = (path: string) => fetch(`${base}/api/relay${path}`, { method: "POST", headers: { origin: base, "x-herdr-update": "1" } });
     const pc = {
@@ -192,6 +192,36 @@ async function main(): Promise<void> {
       if (ran >= limitMs) throw new Error(`${what}: not within ${limitMs} ms of page time`);
       await page.clock.runFor(16);
     }
+  }
+  /** The drawer on a 390 px phone in the light theme, and the lost carrier's menu when its mark is there; the page is put back after. */
+  async function phoneDrawerShots(page: Page, name: string): Promise<void> {
+    const restore = await page.evaluate(() => {
+      const root = document.documentElement;
+      const before = { theme: root.dataset["theme"], palette: root.dataset["palette"], scheme: root.style.colorScheme };
+      Object.assign(root.dataset, { theme: "light", palette: "codex" });
+      root.style.colorScheme = "light";
+      return before;
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator("#drawer-toggle").click();
+    await page.locator("#workspace-drawer.is-open").waitFor();
+    await page.clock.runFor(500);
+    await page.screenshot({ path: join(evidence!, `${name}-390.png`), animations: "disabled" });
+    const mark = page.locator("#workspace-drawer .machine-lost");
+    if (await mark.count() === 1) {
+      await mark.click();
+      await page.locator(".machine-menu-note").waitFor();
+      await page.clock.runFor(500);
+      await page.screenshot({ path: join(evidence!, `${name}-390-menu.png`), animations: "disabled" });
+      await page.keyboard.press("Escape");
+    }
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate((before) => {
+      const root = document.documentElement;
+      Object.assign(root.dataset, { theme: before.theme, palette: before.palette });
+      root.style.colorScheme = before.scheme;
+    }, restore);
   }
   const state = (page: Page, name: string) => page.locator(`main[data-relay-state="${name}"]`);
   const inApp = async (page: Page): Promise<void> => {
@@ -288,6 +318,7 @@ async function main(): Promise<void> {
     await page.locator(`.workspace-group[data-workspace=${JSON.stringify(workspace.workspace.workspace_id)}] .workspace-select`).first().click();
     await screen.waitFor({ state: "attached" });
     await frames(page, "the terminal reattached after the reload", live);
+    const mountedTerminal = await screen.elementHandle();
     const back = desk.resynced();
     const laptopBack = laptop.resynced();
     await relay.stop();
@@ -295,12 +326,21 @@ async function main(): Promise<void> {
     const banner = page.locator(".terminal-banner-warning", { hasText: "Reconnecting to Ovis" });
     const droppedAt = await page.evaluate(() => Date.now());
     await frames(page, "Reconnecting to Ovis once the reconnect grace ran out", async () => await banner.count() === 1, 10_000);
+    assert.ok(await mountedTerminal.evaluate((node) => node.isConnected), "the same terminal stays mounted after the carrier closes");
     const graceRan = await page.evaluate((at) => Date.now() - at, droppedAt);
     assert.ok(graceRan >= 3_900, `the drop was said only after the grace (${graceRan} ms of page time)`);
     await screen.click();
     await page.keyboard.type(marker);
     await page.locator(".terminal-banner-warning .draft-held", { hasText: marker }).waitFor();
     await shot(page, "relay-down");
+    // the roster's reads fail on the lost carrier too: past its grace the PC's own row says so with a mark beside its
+    // name that opens #4909's words and Retry, never a card over the list that names no PC
+    const lostMark = page.locator(".machine-group header .machine-lost");
+    const listCard = page.locator("#workspace-drawer > .error-state");
+    await frames(page, "the lost carrier told once its grace ran out", async () => await lostMark.count() + await listCard.count() > 0, 15_000);
+    if (evidence) await phoneDrawerShots(page, "task-23-carrier-lost");
+    assert.equal(await listCard.count(), 0, "no card over the list for a lost carrier");
+    assert.equal(await lostMark.getAttribute("aria-label"), "Could not reach this machine");
     const fresh = await tab(main.context);
     await fresh.goto(deskScope);
     await state(fresh, "relay-unreachable").waitFor();
@@ -314,9 +354,12 @@ async function main(): Promise<void> {
     await bounded(back, "Desk PC reconnected to the restarted relay by itself", 45_000);
     await bounded(laptopBack, "Laptop reconnected to the restarted relay by itself", 45_000);
     await frames(page, "the app reconnected through the restarted relay", async () => await page.locator(".terminal-banner-draft .draft-text", { hasText: marker }).count() === 1, 60_000);
+    assert.ok(await mountedTerminal.evaluate((node) => node.isConnected), "the same terminal stays mounted through reconnect");
+    await mountedTerminal.dispose();
     assert.ok(!(await paneRead({ paneId: pane })).text.includes(marker), "the held input never reached the pane");
     assert.ok(!(await terminalText(page, pane)).includes(marker), "the held input is not on the terminal");
     await shot(page, "relay-back");
+    await frames(page, "the mark gone once a roster read got through", async () => await lostMark.count() === 0, 30_000);
     await page.getByRole("button", { name: "Discard held input" }).click();
     await page.locator(".terminal-banner-draft").waitFor({ state: "detached" });
     await fresh.getByRole("button", { name: "Try again" }).click();

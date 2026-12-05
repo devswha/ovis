@@ -4,10 +4,11 @@
 
 .settings-dialog {
   display: grid;
-  grid-template-columns: 13rem minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  width: min(100%, var(--content-w));
-  height: min(100%, 40rem);
+  /* a quarter over the content width, so the topic pages' rows sit side by side with room */
+  width: min(100%, calc(var(--content-w) * 1.25));
+  height: min(100%, 50rem);
 }
 
 .settings-dialog .icon-button svg {
@@ -48,7 +49,22 @@
 .settings-tabs {
   display: flex;
   flex-direction: column;
+  gap: var(--space-4);
+}
+
+.settings-tab-group,
+.settings-tab-list {
+  display: flex;
+  flex-direction: column;
   gap: var(--space-half);
+}
+
+.settings-tab-heading {
+  margin: 0;
+  padding: 0 var(--space-3);
+  color: var(--text-dim);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-semibold);
 }
 
 .settings-tabs[hidden] {
@@ -155,12 +171,22 @@
   white-space: nowrap;
 }
 
-.settings-change-pc {
-  margin-top: var(--space-2);
-}
-
 .settings-tab-chevron {
   display: none;
+}
+
+.settings-tab > .settings-tab-count {
+  flex: 0 0 auto;
+  min-width: var(--chip-h);
+  height: var(--chip-h);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--notice-tint);
+  color: var(--text-strong);
+  font-size: var(--fs-meta);
+  font-variant-numeric: var(--font-numeric);
+  line-height: var(--chip-h);
+  text-align: center;
 }
 
 @media (hover: hover) {
@@ -183,6 +209,14 @@
 .settings-key-bar-body {
   grid-column: 2;
   grid-row: 2;
+}
+
+/* the key bar editor scrolls its palette itself, over the phone it keeps at the bottom */
+.modal-body.settings-key-bar-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
 .settings-body {
@@ -307,15 +341,6 @@
   overflow-wrap: anywhere;
 }
 
-.settings-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--pointer-target);
-  color: var(--accent);
-  font-size: var(--fs-xs);
-  overflow-wrap: anywhere;
-}
-
 .settings-telemetry details:not([open]) > :not(summary) {
   display: none;
 }
@@ -354,6 +379,12 @@
 .quick-replies-list .input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.quick-replies-list .always-pair {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .agent-group-add {
@@ -401,31 +432,6 @@
   min-width: 0;
 }
 
-.relay-pc-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.relay-pc-input {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-
-.relay-pc-found {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.relay-pc-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .voice-error {
   display: block;
   color: var(--danger-text);
@@ -447,13 +453,6 @@
 
 .usage-accounts-row + .usage-accounts-row {
   border-top: var(--hairline) solid var(--border);
-}
-
-.usage-accounts-name {
-  flex: 0 0 auto;
-  color: var(--text-strong);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
 }
 
 .usage-accounts-account {
@@ -510,11 +509,6 @@
     min-height: var(--touch-target);
   }
 
-  .settings-link {
-    min-width: var(--touch-target);
-    min-height: var(--touch-target);
-  }
-
   .settings-telemetry details > summary {
     min-height: var(--touch-target);
   }
@@ -544,7 +538,8 @@
     display: none;
   }
 
-  .settings-tabs {
+  /* a phone lists the groups as cards, a heading above the two that have one */
+  .settings-tab-list {
     gap: 0;
     background: var(--bg-elevated);
     border: var(--hairline) solid var(--border);
@@ -703,18 +698,6 @@
   color: var(--text-dim);
   font-size: var(--fs-xs);
   list-style: none;
-}
-
-.settings-page-note {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-}
-
-@media (max-width: 640px) {
-  .settings-page-note {
-    font-size: var(--fs-sm);
-  }
 }
 
 .settings-fact {

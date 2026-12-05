@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHash, createPrivateKey, sign } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DIST_ARCHIVE, generateKeyPair, MANIFEST, releaseFile, PTY_ASSETS, ptyFile, SERVER_PLATFORMS, signManifest, writeManifest } from "./server-manifest.ts";
 import { download, installServer, NoBinaryRelease, releasesBase, verifiedInstall } from "./server-install.ts";
+import { release, SOURCES as sources } from "./server-release.test-helpers.ts";
 
 /**
  * The key reaches the installer only as the
@@ -20,24 +21,7 @@ const scratch = (): string => {
   return dir;
 };
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
-const sources = { server: "a".repeat(40), shared: "b".repeat(40) };
 const PLATFORM = "linux-x64";
-
-function release(base: string, version: string, privateKeyPem: string, client: Record<string, string> = { "index.html": "<!doctype html>" }, host?: string): string {
-  const dir = join(base, `v${version}`);
-  mkdirSync(dir, { recursive: true });
-  for (const platform of SERVER_PLATFORMS) writeFileSync(join(dir, releaseFile(platform)), `#!/bin/sh\necho ovis-server ${version} ${platform}\n`);
-  for (const build of PTY_ASSETS) writeFileSync(join(dir, ptyFile(build)), host ?? `pty host ${build}\n`);
-  const tree = join(base, `client-${version}`);
-  mkdirSync(tree, { recursive: true });
-  for (const [name, text] of Object.entries(client)) writeFileSync(join(tree, name), text);
-  const tar = Bun.spawnSync(["tar", "-czf", join(dir, DIST_ARCHIVE), "-C", tree, "."]);
-  expect(tar.exitCode).toBe(0);
-  rmSync(tree, { recursive: true });
-  writeManifest(dir, { version, sources });
-  signManifest(dir, privateKeyPem);
-  return dir;
-}
 
 function oldShape(base: string, version: string, privateKeyPem: string, edit: (manifest: Record<string, unknown>) => void = () => {}): string {
   const dir = join(base, `v${version}`);
@@ -112,6 +96,29 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
     expect(readdirSync(join(home, "releases")).filter((name) => !name.startsWith(".")).sort().map((name) => name.split("-")[0])).toEqual(["1.2.4", "1.2.5"]);
   });
 
+  it("stages an in-app update beside bin without swapping it, keeping the release that runs and bin's", async () => {
+    const { install, releases, key, home, binary } = fixture();
+    await install();
+    const before = readlinkSync(join(home, "bin"));
+    const stage = (version: string, keep: string[]) =>
+      installServer({ home, version, platform: PLATFORM, releases: `file://${releases}`, publicKey: key.publicKey, repairKeeper: false, stage: { keep } });
+    release(releases, "1.2.4", key.privateKeyPem);
+    const staged = await stage("1.2.4", []);
+    expect(staged.installed).toBe(true);
+    expect(readlinkSync(join(home, "bin"))).toBe(before);
+    expect(sha256(join(staged.release, "ovis-server"))).toBe(sha256(join(releases, "v1.2.4", releaseFile(PLATFORM))));
+    expect(readFileSync(join(binary, "..", "ovis-server.json"), "utf8")).toContain('"version": "1.2.3"');
+    // the launcher pointed bin at 1.2.4 (it runs), and the next update keeps both it and 1.2.3, bin's after a rollback
+    const running = staged.release.split("/").at(-1)!;
+    release(releases, "1.2.5", key.privateKeyPem);
+    const next = await stage("1.2.5", [running]);
+    expect(readdirSync(join(home, "releases")).filter((name) => !name.startsWith(".")).sort().map((name) => name.split("-")[0])).toEqual(["1.2.3", "1.2.4", "1.2.5"]);
+    // bin naming that version already (an installer run since): nothing is downloaded, and bin's release is named
+    rmSync(join(releases, "v1.2.3"), { recursive: true });
+    expect(await stage("1.2.3", [])).toMatchObject({ installed: false, release: realpathSync(join(home, "bin")) });
+    expect(next.release).not.toBe(staged.release);
+  });
+
   const binaryOf = (dir: string) => join(dir, releaseFile(PLATFORM));
   const refusals: [string, (dir: string, privateKeyPem: string) => void, string][] = [
     ["a binary that does not match its SHA-256", (dir) => writeFileSync(binaryOf(dir), readFileSync(binaryOf(dir)).map((byte, index) => (index === 12 ? byte ^ 1 : byte))), "does not match its SHA-256"],
@@ -150,7 +157,7 @@ describe.skipIf(process.platform === "win32")("installing the server from a rele
   });
 
   it("takes only https:// or a file:// folder as the place releases come from", () => {
-    expect(releasesBase(undefined)).toBe("https://github.com/devswha/ovis/releases/download");
+    expect(releasesBase(undefined)).toBe("https://github.com/ovis-sh/ovis/releases/download");
     expect(releasesBase("https://mirror.example/ovis/")).toBe("https://mirror.example/ovis");
     expect(releasesBase("file:///srv/release")).toBe("file:///srv/release");
     for (const refused of ["http://mirror.example/ovis", "ftp://mirror.example", "/srv/release", "file://relative"]) expect(() => releasesBase(refused)).toThrow("OVIS_RELEASES_URL");
@@ -366,4 +373,17 @@ describe("downloading a release file", () => {
       plain.stop(true);
     }
   });
+});
+
+it("keeps the caller's deadline through a redirect", async () => {
+  const controller = new AbortController();
+  const fetchFile = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith("/one")) {
+      controller.abort(new Error("keeper deadline"));
+      return new Response(null, { status: 302, headers: { location: "/two" } });
+    }
+    init?.signal?.throwIfAborted();
+    return new Response("too late");
+  }) as typeof fetch;
+  await expect(download("https://example.invalid/one", 32, "keeper", fetchFile, controller.signal)).rejects.toThrow("keeper deadline");
 });

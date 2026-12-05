@@ -1,11 +1,13 @@
 import { afterEach, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBunRelay } from "../relay/bun.ts";
 import type { HerdrIdentity, Machine, MachineEvent, PcUpdateAll } from "../shared/machines.ts";
 import type { SessionSnapshot } from "../shared/protocol.ts";
 import { createServer } from "./index.ts";
+import { handleRequest } from "./dispatch.ts";
+import { bindTestPc, expectPcAddRefused, pcAddCases, type PcAddMode } from "./pc-add-policy.test-helpers.ts";
 import { RelayService } from "./relay/service.ts";
 import { newRouteProbes, openRelayPcTunnel, RelayPcKey } from "./relay-pc.ts";
 import { decodeOffer } from "../shared/relay-offer.ts";
@@ -31,7 +33,9 @@ const LAN = "10.99.0.1";
 const TAILNET = "100.64.0.7";
 const listener = { port: 0 };
 
-async function twoPcs(options: { direct?: { reachable: (dial: number, host: string) => boolean; held?: (dial: number) => Promise<void> | undefined; named?: (port: number) => readonly string[] }; updates?: UpdateService } = {}) {
+// An unspecified mode follows the shipped default, on both PCs.
+async function twoPcs(options: { direct?: { reachable: (dial: number, host: string) => boolean; held?: (dial: number) => Promise<void> | undefined; named?: (port: number) => readonly string[] }; updates?: UpdateService; accountOpensAll?: boolean; mode?: PcAddMode; platform?: NodeJS.Platform } = {}) {
+  const opensAll = options.mode ? options.mode !== "off" : options.accountOpensAll;
   const relay = startBunRelay({ port: 0, limiters: {
     perAddress: { async limit() { return { success: true }; } },
     global: { async limit() { return { success: true }; } },
@@ -54,14 +58,17 @@ async function twoPcs(options: { direct?: { reachable: (dial: number, host: stri
     return socket;
   };
   const bState = stateDir();
+  if (options.mode === "target-bound") bindTestPc(bState);
   const service = new RelayService({ stateDir: bState, relay: `wss://127.0.0.1:${relay.port}`, connect: local, pairCodeRelay: `wss://127.0.0.1:${relay.port}`,
     ...(options.direct ? { direct: { addresses: () => ["127.0.0.1"], advertise: (port: number) => { listener.port = port; return options.direct!.named?.(port) ?? [`ws://${LAN}:7319`]; }, peerAllowed: () => true, preferredPort: 0 } } : {}) });
-  const b = createServer({ port: 0, hostname: "127.0.0.1", stateDir: bState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relay: service, ...(options.updates ? { updates: options.updates } : {}) });
+  const b = createServer({ port: 0, hostname: "127.0.0.1", stateDir: bState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relay: service, accountOpensAll: opensAll, ...(options.platform ? { platform: options.platform } : {}), ...(options.updates ? { updates: options.updates } : {}) });
   cleanup.push(async () => { await service.shutdown(); b.stop(); });
   const bBase = `http://127.0.0.1:${b.port}`;
   const started = await fetch(`${bBase}/api/relay/start`, { method: "POST", headers: { origin: bBase, "x-herdr-update": "1" } });
   expect(started.status).toBe(200);
   await bounded(synced.promise);
+  // direct connections are off until the PC's owner turns them on
+  if (options.direct) expect((await fetch(`${bBase}/api/relay/direct`, { method: "POST", headers: { origin: bBase, "x-herdr-update": "1", "content-type": "application/json" }, body: '{"on":true}' })).status).toBe(200);
   const offered = await fetch(`${bBase}/api/relay/offer`, { method: "POST", headers: { origin: bBase, "x-herdr-update": "1" } });
   expect(offered.status).toBe(200);
   const approvals = b.context.services.relay.approvals;
@@ -71,6 +78,7 @@ async function twoPcs(options: { direct?: { reachable: (dial: number, host: stri
   expect(approvals.localOnlyOpen()).toBe(true);
   const { url: link } = await offered.json() as { url: string };
   const aState = stateDir();
+  if (options.mode === "source-bound") bindTestPc(aState);
   const lan = { dials: 0, dialed: [] as string[], ended: [] as string[] };
   const onLan = (url: string): WebSocket => {
     const target = new URL(url);
@@ -91,7 +99,7 @@ async function twoPcs(options: { direct?: { reachable: (dial: number, host: stri
   };
   const startA = () => {
     const a = createServer({ port: 0, hostname: "127.0.0.1", stateDir: aState, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false, relayPcSocket: local, relayPcDirectSocket: onLan,
-      pcUpdateTimings: { pollMs: 20, startMs: 5_000, checkMs: 1_000 } });
+      accountOpensAll: opensAll, pcUpdateTimings: { pollMs: 20, startMs: 5_000, checkMs: 1_000 } });
     let stopped = false;
     const stop = () => { if (!stopped) { stopped = true; a.stop(); } };
     cleanup.push(stop);
@@ -101,6 +109,27 @@ async function twoPcs(options: { direct?: { reachable: (dial: number, host: stri
 }
 
 const findRelayPc = (base: string, code: string) => postRelay(base, { code }, "/code");
+
+it("unreadable account evidence refuses a PC add without claiming the unbound source is in an account", async () => {
+  const { aState, startA, link, b } = await twoPcs({ mode: "unbound", platform: "linux" });
+  writeFileSync(join(aState, "account-tombstones.json"), "unreadable", { mode: 0o600 });
+  const a = startA();
+  expect(a.app.context.services.devices.account()).toBeNull();
+  expect(a.app.context.services.devices.accountError).not.toBeNull();
+  const publicRequest = await addRelayPc(a.base, link);
+  expect([publicRequest.status, await errorCode(publicRequest)]).toEqual([409, "pc_add_account_unavailable"]);
+  // Exercise the already-authorized handler separately. Dispatch must not reveal account details to a blocked caller.
+  const response = await handleRequest(new Request(`${a.base}/api/machines/relay`, { method: "POST",
+    headers: { host: new URL(a.base).host, origin: a.base, "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" },
+    body: JSON.stringify({ link }) }), { ...a.app.context, ownerSocket: true, requestIP: () => ({ address: "127.0.0.1" }), timeout() {} });
+  expect(b.context.services.devices.list(null).filter(row => row.via_relay)).toEqual([]);
+  expect(response?.status).toBe(409);
+  expect(await response?.json()).toMatchObject({ error: { code: "pc_add_account_unavailable", message: "Can't add a PC right now. Try again in a moment." } });
+  const status = await handleRequest(new Request(`${a.base}/api/account/status`, { headers: { host: new URL(a.base).host } }),
+    { ...a.app.context, ownerSocket: true, requestIP: () => ({ address: "127.0.0.1" }), timeout() {} });
+  expect(status?.status).toBe(200);
+  expect(await status?.json()).toMatchObject({ account: null, pc_add_from_account: "unavailable" });
+});
 
 const errorCode = async (response: Response) => (await response.json() as { error: { code: string } }).error.code;
 
@@ -140,11 +169,12 @@ async function machineWhen(base: string, wanted: (machine: Machine) => boolean, 
   } finally { abort.abort(); }
 }
 
-it("adds a PC through the relay, shows its panes, signs in again after a restart and stops at a revocation", async () => {
-  const { b, link, aState, startA } = await twoPcs();
+it.each(pcAddCases)("relay-link PC add follows the live account binding: %s", async mode => {
+  const { b, link, aState, startA } = await twoPcs({ mode, platform: "linux" });
   let a = startA();
 
   const added = await addRelayPc(a.base, link, "Lab");
+  if (mode === "source-bound" || mode === "target-bound") return expectPcAddRefused(added, mode, b);
   expect(added.status).toBe(201);
   const { machine } = await added.json() as { machine: Machine };
   expect(machine).toMatchObject({ kind: "relay", name: "Lab", relay: { server_id: new URL(link).pathname.split("/")[2] } });
@@ -196,9 +226,10 @@ it("adds a PC through the relay, shows its panes, signs in again after a restart
   expect(existsSync(keys) ? readdirSync(keys) : []).toEqual([]);
 }, 60_000);
 
-it("finds a PC by the code it shows, keeps its offer while its ID is compared, and adds it once that ID is confirmed", async () => {
-  const { bBase, startA } = await twoPcs();
+it.each(pcAddCases)("typed-code PC add follows the live account binding: %s", async mode => {
+  const { b, bBase, startA } = await twoPcs({ mode, platform: "linux" });
   const a = startA();
+  if (mode === "source-bound") return expectPcAddRefused(await findRelayPc(a.base, "ZZZZZ-ZZZZZ"), mode, b);
   const notACode = await findRelayPc(a.base, "hello");
   expect(notACode.status).toBe(400);
   expect(await errorCode(notACode)).toBe("typed_code_not-a-code");
@@ -222,6 +253,7 @@ it("finds a PC by the code it shows, keeps its offer while its ID is compared, a
   expect(other.status).toBe(400);
   expect((await other.json() as { error: { message: string } }).error.message).toContain("no longer waiting");
   const added = await postRelay(a.base, { found: answer.ticket });
+  if (mode === "target-bound") return expectPcAddRefused(added, mode, b);
   expect(added.status).toBe(201);
   const { machine } = await added.json() as { machine: Machine };
   expect(machine.relay?.server_id).toBe(server_id);
@@ -297,6 +329,7 @@ it("moves a relay PC's connection to its same-network address without dropping i
     return pc.route === "direct";
   });
   expect(moved.state).toBe("connected");
+  expect(moved.direct_via).toBe("lan");
   expect(seen.filter((state) => state !== "connected")).toEqual([]);
   expect(routedEarly).toEqual([]);
   expect((await fetch(`${a.base}/api/machines/${machine.id}/session`, { headers: { origin: a.base } })).status).toBe(200);
@@ -332,6 +365,8 @@ it("keeps a relay PC on the relay while its same-network address does not answer
   expect(JSON.parse(await terminalAnswers(a.base, machine.id)).type).toBeString();
 }, 60_000);
 
+const withoutDirect = ({ direct: _direct, ...rest }: RelayOffer): RelayOffer => rest;
+
 it("lets a request that starts while a move signs in finish, and still moves", async () => {
   const release = deferred<void>();
   const holding = deferred<void>();
@@ -340,7 +375,7 @@ it("lets a request that starts while a move signs in finish, and still moves", a
     holding.resolve();
     return release.promise;
   } } });
-  const offer = decodeOffer(link)!;
+  const offer = withoutDirect(decodeOffer(link)!);
   const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
   const lost: Error[] = [];
   const moved = deferred<void>();
@@ -363,7 +398,7 @@ it("keeps the old session when input is sent while a move signs in, and moves on
     holding.resolve();
     return release.promise;
   } } });
-  const offer = decodeOffer(link)!;
+  const offer = withoutDirect(decodeOffer(link)!);
   const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
   const lost: Error[] = [];
   const moved = deferred<void>();
@@ -409,7 +444,7 @@ it("checks the direct route again when this PC's addresses change, and moves the
 it("dials none of the carriers a PC names off its listener's port family or on link-local, and uses the one it may", async () => {
   const { link, local, onLan, lan } = await twoPcs({ direct: { reachable: () => true,
     named: (port) => ["ws://169.254.169.254:7319", `ws://${LAN}:80`, `ws://${LAN}:${port === 7319 ? 7320 : port}`, `ws://${LAN}:7319`] } });
-  const offer = decodeOffer(link)!;
+  const offer = withoutDirect(decodeOffer(link)!);
   const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
   const moved = deferred<void>();
   const tunnel = await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, onMoved: () => moved.resolve() });
@@ -462,7 +497,7 @@ it("tries a PC's routes again on reconnect when this PC changed networks while a
 it("still signs in on a working Tailscale route after a check of its same-network route found that silent", async () => {
   const { link, local, onLan, lan } = await twoPcs({ direct: { reachable: (_dial, host) => host === TAILNET,
     named: () => [`ws://${LAN}:7319`, `ws://${TAILNET}:7319`] } });
-  const offer = decodeOffer(link)!;
+  const offer = withoutDirect(decodeOffer(link)!);
   const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
   const probes = newRouteProbes();
   const network = { now: "192.168.1.5" };
@@ -475,6 +510,7 @@ it("still signs in on a working Tailscale route after a check of its same-networ
   const { code: _code, ...signIn } = offer;
   const second = await open(signIn);
   expect(second.route).toBe("direct");
+  expect(second.directVia).toBe("tailscale");
   const endedBefore = lan.ended.filter((host) => host === LAN).length;
   network.now = "10.20.0.3";
   await until(() => lan.ended.filter((host) => host === LAN).length > endedBefore);
@@ -505,7 +541,7 @@ it("records nothing for a PC when its tunnel closes in the middle of a check", a
     holding.resolve();
     return new Promise<void>(() => {});
   } } });
-  const offer = decodeOffer(link)!;
+  const offer = withoutDirect(decodeOffer(link)!);
   const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
   const probes = newRouteProbes();
   const tunnel = await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, probes });
@@ -513,6 +549,62 @@ it("records nothing for a PC when its tunnel closes in the middle of a check", a
   tunnel.close();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(probes.failed).toBe(false);
+}, 60_000);
+
+it("pairs directly on the first tunnel when the offer carries direct hints, without reaching the relay, and signs in on a LAN route mDNS names when the relay fails", async () => {
+  const { link, onLan } = await twoPcs({ direct: { reachable: () => true } });
+  const offer = decodeOffer(link)!;
+  expect(offer.direct?.length).toBeGreaterThan(0);
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  let relayDials = 0;
+  const failingRelay = (): WebSocket => { relayDials++; return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1"); };
+  const first = await openRelayPcTunnel(offer, key, { socket: failingRelay as never, directSocket: onLan as never, onLost: () => {} });
+  cleanup.push(() => first.close());
+  expect(first.route).toBe("direct");
+  expect(relayDials).toBe(0);
+  first.close();
+
+  // Next sign-in with stale/cleared direct hints races the relay with the LAN look: the relay fails, the LAN route opens.
+  const { code: _code, ...signIn } = withoutDirect(offer);
+  await key.update(offer.server_id, (current) => ({ ...current!, direct: [] }));
+  expect(key.direct).toEqual([]);
+  const discovered: string[] = [];
+  const second = await openRelayPcTunnel(signIn, key, {
+    socket: failingRelay as never, directSocket: onLan as never, onLost: () => {},
+    discoverLan: async (serverId) => {
+      expect(serverId).toBe(offer.server_id);
+      const found = offer.direct ?? [];
+      discovered.push(...found);
+      return found;
+    },
+  });
+  cleanup.push(() => second.close());
+  expect(discovered).toEqual([...offer.direct!]);
+  expect(second.route).toBe("direct");
+}, 60_000);
+
+it("signs in through the relay without waiting on a LAN look nobody answers, and does not ask the LAN again on a reconnect", async () => {
+  const { link, local, onLan } = await twoPcs();
+  const offer = decodeOffer(link)!;
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  const paired = await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {} });
+  paired.close();
+  const { code: _code, ...signIn } = offer;
+  // a PC on another network: the look stays silent until the tunnel ends it
+  const silent = (_serverId: string, signal: AbortSignal) => new Promise<readonly string[]>((resolve) => signal.addEventListener("abort", () => resolve([]), { once: true }));
+  const waited = await bounded(openRelayPcTunnel(signIn, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, discoverLan: silent }));
+  expect(waited.route).toBe("relay");
+  waited.close();
+
+  let looks = 0;
+  const missed = async () => { looks++; return []; };
+  const probes = newRouteProbes();
+  for (let open = 0; open < 2; open++) {
+    const tunnel = await openRelayPcTunnel(signIn, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, discoverLan: missed, probes });
+    expect(tunnel.route).toBe("relay");
+    tunnel.close();
+  }
+  expect(looks).toBe(1);
 }, 60_000);
 
 function updater(status: UpdateStatus, after: Partial<UpdateStatus>[]) {
@@ -588,3 +680,87 @@ it("starts every relay PC's update with Update all, and reports a failure there 
   const failed = await machineWhen(a.base, (pc) => pc.id === machine.id && !pc.updating && typeof pc.update_error === "string");
   expect(failed.update_error).toBe("That PC's Ovis could not update itself: The build failed.");
 });
+
+it("races Tailscale alongside a blackholed LAN route and overlaps direct sign-in with the relay after a short head start", async () => {
+  const { link, local, onLan } = await twoPcs({
+    direct: { reachable: () => true, named: () => [`ws://${LAN}:7319`, `ws://${TAILNET}:7319`] },
+  });
+  const offer = withoutDirect(decodeOffer(link)!);
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  // Pair first over relay so the key learns both direct carriers ([LAN, TAILNET]).
+  const paired = await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {} });
+  paired.close();
+  expect(key.direct).toEqual([`ws://${LAN}:7319`, `ws://${TAILNET}:7319`]);
+  const { code: _code, ...signIn } = offer;
+
+  // A silent/blackholed socket that never answers until aborted (simulating a dropped-SYN subnet).
+  const blackhole = () => {
+    let closed = false;
+    const sock = {
+      binaryType: "arraybuffer",
+      get readyState() { return closed ? 3 : 0; },
+      send() {},
+      close(code = 1000, reason = "") {
+        if (closed) return;
+        closed = true;
+        sock.onclose?.({ code, reason });
+      },
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      onclose: null as ((event: { code: number; reason: string }) => void) | null,
+      onerror: null as (() => void) | null,
+    };
+    return sock;
+  };
+
+  // Case 1: LAN is blackholed, Tailscale answers right away -> connects via Tailscale without waiting 750 ms or dialing relay.
+  let relayDials = 0;
+  const countingRelay = (url: string) => { relayDials++; return local(url); };
+  const startedTailnet = performance.now();
+  const tailnetTunnel = await openRelayPcTunnel(signIn, key, {
+    socket: countingRelay as never,
+    directSocket: ((url: string) => new URL(url).hostname === LAN ? blackhole() : onLan(url)) as never,
+    onLost: () => {},
+  });
+  const tailnetMs = performance.now() - startedTailnet;
+  cleanup.push(() => tailnetTunnel.close());
+  expect(tailnetTunnel.route).toBe("direct");
+  expect(tailnetTunnel.directVia).toBe("tailscale");
+  expect(relayDials).toBe(0);
+  expect(tailnetMs).toBeLessThan(400);
+  tailnetTunnel.close();
+
+  // Case 2: Both LAN and Tailscale are blackholed -> relay wins after the head start instead of waiting out 1,500 ms.
+  const probes = newRouteProbes();
+  const startedRelay = performance.now();
+  const relayTunnel = await openRelayPcTunnel(signIn, key, {
+    socket: local as never,
+    directSocket: (() => blackhole()) as never,
+    onLost: () => {},
+    probes,
+  });
+  const relayMs = performance.now() - startedRelay;
+  cleanup.push(() => relayTunnel.close());
+  expect(relayTunnel.route).toBe("relay");
+  expect(relayMs).toBeLessThan(600);
+  expect(probes.failed).toBe(true);
+  relayTunnel.close();
+
+  // Case 3: Relay fails non-fatally while direct is still connecting -> direct still wins instead of being aborted.
+  const relayFailed = deferred<void>();
+  const slowDirect = await openRelayPcTunnel(signIn, key, {
+    socket: (() => { relayFailed.resolve(); return new WebSocket("ws://127.0.0.1:1/v1/ws?v=1"); }) as never,
+    directSocket: ((url: string) => {
+      if (new URL(url).hostname === LAN) return blackhole();
+      const socket = onLan(url);
+      const desc = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onmessage")!;
+      let handler: ((event: MessageEvent) => void) | null = null;
+      desc.set!.call(socket, (event: MessageEvent) => { void relayFailed.promise.then(() => handler?.(event)); });
+      Object.defineProperty(socket, "onmessage", { get: () => handler, set: (next) => { handler = next; } });
+      return socket;
+    }) as never,
+    onLost: () => {},
+  });
+  cleanup.push(() => slowDirect.close());
+  expect(slowDirect.route).toBe("direct");
+  expect(slowDirect.directVia).toBe("tailscale");
+}, 60_000);

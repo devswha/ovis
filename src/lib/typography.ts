@@ -9,6 +9,7 @@ import type { Language } from "./i18n.ts";
  */
 export const UI_FONT_STACK = '"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", "Malgun Gothic", sans-serif';
 
+// The interface font is apart from the code and terminal fonts, as Zed's ui_font_family is
 export const UI_FONT_PRESETS = ["default", "system", "noto"] as const;
 export type UiFontPreset = (typeof UI_FONT_PRESETS)[number];
 
@@ -50,7 +51,7 @@ export function uiFontStack(family: string, language: Language = "en"): string |
 }
 
 /** The interface's body size (`--fs-md`) in px: the chat's range, less the sizes a 32px control cannot hold. */
-export const UI_FONT_MIN = 11;
+export const UI_FONT_MIN = 9;
 export const UI_FONT_MAX = 20;
 
 export function sanitizeUiFontSize(value: unknown): number | null {

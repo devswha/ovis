@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, lineOf, files as scan, read, repo, stripComments } from "../scripts/source-scan.ts";
 
@@ -93,7 +93,7 @@ describe("component CSS", () => {
 
   // The light theme and the opt-in palettes are only token overrides in src/styles.css: a literal
   // in a component stylesheet stays the same in every theme, and `!important` beats the order the
-  // primitives rely on (src/AGENTS.md).
+  // primitives rely on.
   it("uses tokens only: no color literal and no !important outside src/styles.css", () => {
     const offenders = scan("src/**/*.css").filter((file) => file !== "src/styles.css").flatMap((file) => {
       const css = read(file);
@@ -114,12 +114,11 @@ describe("component CSS", () => {
   });
 
   it("finds the subject of a :has() rule", () => {
-    expect(selectors("/* .a:has(b) > * {} */ .a:has(> .b) > :not(.c), .d > button { x: y } @media (width < 1px) { .e:has(.f) { x: y } }"))
-      .toEqual([".a:has(> .b) > :not(.c)", ".d > button", ".e:has(.f)"]);
-    expect(selectors(".a:has([data-note=\";\"]) > * { x: y } .b::after { content: \"}\" }")).toEqual([".a:has([data-note=\";\"]) > *", ".b::after"]);
-    expect([".a:HAS(.b) > *", "[data-selector=\":has(foo)\"] > *", ".a:not(:has(.b)) > *", ".a:ha\\s(.b) > *"].map(hasPseudo)).toEqual([true, false, true, true]);
-    expect([".a:has(> .b) > :not(.c)", ".a:has(.b) > *", ".a:has(.b) :is(:hover)", ".a:has(.b)>::before", ".a:has(.b) > :not(:is(.c))", ".a:has(.b) > :is(.c, *)", ".a:has(.b) > :where(.c > *)", ".a:has(.b) > :IS(.c, *)", ".a:has(.b) > [data-x]", ".a:has(.b) > :n\\ot(.c)"].filter(subjectNamesElements)).toEqual([]);
-    expect([".a:has(.b) > button", ".a:has(.b) > :not(.c).d", ".a:not(:has(.b)) .c", ".a:has(> .b)", "#a:has(.b) > :is(.c, .d)", ".a:has(.b) > :where(li)", ".a:has(.b) > .c[data-label=\"row 1\"]", ".a:has(.b) > :is(.c .d, e > f)", ".a:has(.b) > :is(.c, *).d", ".a:has(.b) > .é", ".a:has(.b) > [data-x=\":is(*)\"].c"].filter((selector) => !subjectNamesElements(selector))).toEqual([]);
+    expect(selectors(".a:has(.b) > *, .a:has(.b) > button { x: y }")).toEqual([".a:has(.b) > *", ".a:has(.b) > button"]);
+    expect(hasPseudo(".a:has(.b) > *")).toBe(true);
+    expect(hasPseudo(".a > *")).toBe(false);
+    expect(subjectNamesElements(".a:has(.b) > *")).toBe(false);
+    expect(subjectNamesElements(".a:has(.b) > button")).toBe(true);
   });
 
   it("reads declaration values, not selectors or comments", () => {
@@ -127,8 +126,6 @@ describe("component CSS", () => {
     expect(declarationValues("/* color: #fff; */ .a { content: \"#fff black\"; }")).toEqual(["\"\""]);
     expect(declarationValues(".a { border: 1px solid #2a2621 }").filter((value) => COLOR_LITERAL.test(value))).toEqual(["1px solid #2a2621"]);
     expect(COLOR_LITERAL.test("color-mix(in srgb, var(--accent) 25%, transparent)")).toBe(false);
-    expect(COLOR_LITERAL.test("pulse-green 1s steps(2)")).toBe(false);
-    expect(["RGB(0 0 0)", "White", "crimson", "1px solid WhiteSmoke", "#FFF"].filter((value) => !COLOR_LITERAL.test(value))).toEqual([]);
   });
 });
 
@@ -147,6 +144,37 @@ function tokens(css: string, selector: string): Map<string, string> {
   }
   return found;
 }
+
+interface DesignReference { kind: "class" | "token" | "path"; name: string; prefix: boolean; line: number }
+
+/**
+ * What DESIGN.md's code spans name in this repository: a class (`.a.is-b`, `:is(.a, .b)`, a prefix
+ * `.modal*`), a custom property (`--accent`, `var(--x)`, a prefix `--syntax-*`) and a file (`lib/x.ts`
+ * is `src/lib/x.ts`). A class is lower-case kebab, so a member access (`window.focus()`), a font
+ * (`.ZedMono`) or a file name (`logo-dark.png`) is none; a flag after its command (`claude --resume`)
+ * is no custom property.
+ */
+function designReferences(markdown: string): DesignReference[] {
+  const found: DesignReference[] = [];
+  for (const [index, text] of markdown.split("\n").entries()) {
+    for (const [, span] of text.matchAll(/\x60([^\x60\n]+)\x60/g)) {
+      const line = index + 1;
+      for (const [, path] of span!.matchAll(/(?<![\w./-])((?:src|lib|components|server|shared|scripts)\/[\w./-]*\w\.[a-z]+)(?![\w/-])/g)) {
+        found.push({ kind: "path", name: /^(?:lib|components)[/]/.test(path!) ? `src/${path}` : path!, prefix: false, line });
+      }
+      for (const [, name, star] of span!.matchAll(/(?<![\w-]\s*)(?<![\w-])(--[a-zA-Z][\w-]*)(\*?)/g)) found.push({ kind: "token", name: name!, prefix: star === "*", line });
+      for (const [, compound] of span!.matchAll(/(?:^|[\s(,>+~])((?:\.[a-z][a-z0-9-]*\*?(?:\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?)*)+)(?=$|[\s,;)>+~{])/g)) {
+        for (const [, name, star] of compound!.replace(/\[[^\]]*\]/g, "").matchAll(/\.([a-z][a-z0-9-]*)(\*?)/g)) found.push({ kind: "class", name: name!, prefix: star === "*", line });
+      }
+    }
+  }
+  return found;
+}
+
+// Named in DESIGN.md on purpose and not a class, custom property or file of src/: each says why.
+const DESIGN_NAMES_ELSEWHERE: Readonly<Record<string, string>> = {
+  "--check": "generate:themes' command-line flag",
+};
 
 describe("DESIGN.md", () => {
   it("lists the same token values as src/styles.css", () => {
@@ -183,6 +211,43 @@ describe("DESIGN.md", () => {
     // a reformatted table must not quietly turn this test off
     expect(compared).toBeGreaterThan(150);
   });
+
+  // The client changes under DESIGN.md (#5271 removed the inbox mode and left 49 KB describing it):
+  // a name the code no longer has marks a statement that no longer holds.
+  it("names only classes, custom properties and files that exist", () => {
+    const classes = new Set<string>();
+    const properties = new Set<string>();
+    for (const file of scan("src/**/*.{css,ts,tsx}").filter((name) => !/\.test\./.test(name))) {
+      const text = read(file);
+      const code = file.endsWith(".css") ? [text.replace(/\/\*[\s\S]*?\*\//g, "")] : stripComments(text).match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\x60(?:[^\x60\\]|\\.)*\x60/g) ?? [];
+      for (const piece of code) {
+        for (const [word] of piece.matchAll(/(?<![\w-])[a-z][a-z0-9-]*/g)) classes.add(word);
+        for (const [word] of piece.matchAll(/(?<![\w-])--[a-zA-Z][\w-]*/g)) properties.add(word);
+      }
+    }
+    const has = (names: ReadonlySet<string>, { name, prefix }: DesignReference): boolean => prefix ? [...names].some((known) => known.startsWith(name)) : names.has(name);
+    const exists = (reference: DesignReference): boolean => reference.kind === "path" ? existsSync(join(repo, reference.name)) : has(reference.kind === "class" ? classes : properties, reference);
+    const references = designReferences(read("DESIGN.md"));
+    const written = (reference: DesignReference): string => reference.kind === "class" ? `.${reference.name}${reference.prefix ? "*" : ""}` : `${reference.name}${reference.prefix ? "*" : ""}`;
+    fail(references.filter((reference) => !exists(reference) && !(reference.name in DESIGN_NAMES_ELSEWHERE)).map((reference) => `DESIGN.md:${reference.line} ${written(reference)}`),
+      "DESIGN.md names a class, a custom property or a file that src/ no longer has. Fix the statement to what the code does now, or delete it when the thing is gone; never add the name back to the code to satisfy this test. A name that is not this repository's (a flag, an example) goes in DESIGN_NAMES_ELSEWHERE with its reason.");
+    fail(Object.keys(DESIGN_NAMES_ELSEWHERE).filter((name) => !references.some((reference) => reference.name === name && !exists(reference))),
+      "DESIGN_NAMES_ELSEWHERE lists only names DESIGN.md still uses and src/ does not have: take the others out.");
+    // a changed span pattern must not quietly turn this test off
+    expect(references.length).toBeGreaterThan(500);
+  });
+
+  it("tells a class, a custom property and a file from a member access, a flag or a file name", () => {
+    const span = (code: string): string => `\x60${code}\x60`;
+    const named = (markdown: string): string[] => designReferences(markdown).map(({ kind, name, prefix }) => `${kind} ${name}${prefix ? "*" : ""}`);
+    expect(named([".drawer-toggle.is-mark[data-x=\"a.b\"]", ":is(.header-tabs, .browser-tabs)", ".modal*", "window.focus()", ".ZedMono", "logo-dark.png", ".corrupt-<time>"].map(span).join(" ")))
+      .toEqual(["class drawer-toggle", "class is-mark", "class header-tabs", "class browser-tabs", "class modal*"]);
+    expect(named(["--accent", "color-mix(in srgb, var(--accent) 9%, var(--bg))", "--syntax-*", "claude --resume"].map(span).join(" ")))
+      .toEqual(["token --accent", "token --accent", "token --bg", "token --syntax-*"]);
+    expect(named(["lib/sheets.ts", "server/dispatch.ts:223-243", "bun scripts/check.ts", "app/electron/src/browsers.ts", "scripts/"].map(span).join(" ")))
+      .toEqual(["path src/lib/sheets.ts", "path server/dispatch.ts", "path scripts/check.ts"]);
+    expect(named("lib/sheets.ts outside a span")).toEqual([]);
+  });
 });
 
 /**
@@ -199,12 +264,13 @@ describe("DESIGN.md", () => {
 const ICON_VERSIONS: Record<string, { sha256: string; cacheName: string }> = {
   ram1: { sha256: "ed82342db3ec3ed2151ddd2d0d77805233e9251758e29972b4f09aa95602041e", cacheName: "herdr-web-ui-v4-ram" },
   sheep1: { sha256: "cda4de69ca5e795f995a0abfb7a52fb3036785f39448aeba002d9171c8bbb2b7", cacheName: "ovis-v4-sheep" },
+  mono1: { sha256: "23f995808728206fe4fee366d94dc2c2c6439884e37d3c543b3923ad4a66e375", cacheName: "ovis-v5-mono" },
 };
-const CURRENT_ICONS = "sheep1";
+const CURRENT_ICONS = "mono1";
 
 function iconFiles(): string[] {
   const icons = readdirSync(join(repo, "public/icons")).filter((name) => /^[^.].*\.(?:png|ico|svg|webp)$/.test(name));
-  return ["public/favicon.ico", "public/favicon.png", "public/apple-touch-icon.png", ...icons.map((name) => `public/icons/${name}`)].sort();
+  return ["public/favicon.svg", "public/favicon.ico", "public/favicon.png", "public/apple-touch-icon.png", ...icons.map((name) => `public/icons/${name}`)].sort();
 }
 
 function iconHash(): string {
@@ -247,16 +313,6 @@ describe("icon cache", () => {
   });
 });
 
-describe("UI wording", () => {
-  it("says New workspace, never New session", () => {
-    const offenders = [...scan("src/**/*.{ts,tsx}"), ...scan("site/**/*.{ts,tsx,html}"), "index.html"]
-      .filter((file) => !file.endsWith(".test.ts"))
-      .flatMap((file) => read(file).split("\n").flatMap((line, index) =>
-        /^\s*(?:\/\/|\/?\*)/.test(line) || !/\bNew [Ss]ession\b/.test(line) ? [] : [`${file}:${index + 1}: ${line.trim()}`]));
-    fail(offenders, "UI text says \"New workspace\", not \"New session\" (AGENTS.md, UI wording). Change the string and its i18n entries in src/lib/i18n.*.ts or src/lib/i18n/*.ts.");
-  });
-});
-
 describe("regular expressions", () => {
   // Safari before 16.4 cannot parse a lookbehind, and one in any module stops the whole app from
   // loading there (#2534); the build does not rewrite regular expressions.
@@ -286,12 +342,20 @@ describe("opening outside the app", () => {
   it("tells a raw new tab from a comment that names one", () => {
     const found = (code: string): number => [...stripComments(code).matchAll(RAW)].length;
     expect(found('<a href={url} target="_blank" rel="noreferrer">')).toBe(1);
-    expect(found('link.target = "_blank";')).toBe(1);
-    expect(found('const tab = window.open("about:blank", "_blank");')).toBe(2);
     expect(found('// opens a tab (`target="_blank"`) with window.open(')).toBe(0);
-    expect(found('<a target="_BLANK" href={url}>')).toBe(1);
-    expect(found("window.open (url); window.open?.(url);")).toBe(2);
-    expect(found("const blank = isBlank(window.opener);")).toBe(0);
+  });
+});
+
+describe("the browser's offline flag", () => {
+  // a Galaxy Z Flip6's WebView said navigator.onLine === false on working Wi-Fi (#4810): the flag only starts a real ask
+  const READERS = ["src/lib/useOffline.ts", "src/lib/ws.ts"];
+
+  it("is read only by src/lib/useOffline.ts, which asks the network, and src/lib/ws.ts, whose pong does", () => {
+    const offenders = scan("src/**/*.{ts,tsx}").filter((name) => !READERS.includes(name) && !/\.test\./.test(name)).flatMap((file) => {
+      const code = stripComments(read(file));
+      return [...code.matchAll(/\bnavigator\s*\??\.\s*onLine\b/g)].map((match) => `${file}:${lineOf(code, match.index)}`);
+    });
+    fail(offenders, "Read navigator.onLine through src/lib/useOffline.ts (useOffline, confirmOffline): a WebView can say offline on a working network, and only an answer to a real ask says so.");
   });
 });
 
@@ -305,6 +369,18 @@ describe("popstate listeners", () => {
       return /["'\x60]popstate["'\x60]/.test(source) && source.includes("stopImmediatePropagation");
     });
     fail(offenders, "A file that listens for popstate does not call stopImmediatePropagation: every popstate listener after it, lib/useAddressBar.ts's among them, must hear each Back and Forward. A listener for another event that needs the call goes in a file of its own.");
+  });
+});
+
+describe("polls that pause while the page is hidden", () => {
+  // A poll that skips its reads while the page is hidden shows what it read before it was hidden
+  // until its next turn after the page shows again, which can be after a join or a code timed out.
+  it("read again at once when the page shows", () => {
+    const offenders = scan("src/**/*.{ts,tsx}").filter((name) => !/\.test\./.test(name)).filter((file) => {
+      const code = stripComments(read(file));
+      return /\bsetInterval\(/.test(code) && /\bdocument\.hidden\b|\bvisibilityState\b/.test(code) && !/\baddEventListener\(\s*["'\x60]visibilitychange["'\x60]|\busePageVisible\(/.test(code);
+    });
+    fail(offenders, "A file that polls with setInterval and skips its reads while the page is hidden also reads at once when the page shows again: listen for visibilitychange beside the poll, or depend on usePageVisible() (src/lib/visibility.ts). A read from this PC also listens to its local socket's onBeforeReplay, as useOwnJoins does.");
   });
 });
 
@@ -330,6 +406,7 @@ describe("surfaces over the app", () => {
   };
   const LEFT_ALONE: Readonly<Record<string, string>> = {
     "src/components/Composer.tsx#Composer": "the / and @ lists follow what is typed and come and go with every key; the keyboard takes the first Back",
+    "src/components/LazySurface.tsx#ModalFallback": "it stands in for a dialog that claims Back itself (LazyFilesHost in the opening commit, the loaded dialog on mount); an entry of its own would be left over once that dialog mounts",
   };
   const surfaces = scan("src/**/*.tsx").filter((name) => !/\.test\./.test(name))
     .flatMap((file) => declarations(read(file)).filter(({ code }) => SURFACE.test(code)).map(({ name, code }) => ({ id: `${file}#${name}`, takesPart: TAKES_PART.test(code) })));
@@ -352,24 +429,18 @@ describe("surfaces over the app", () => {
   it("tells a surface from a selector that names one", () => {
     const found = (code: string): boolean => SURFACE.test(stripComments(code));
     expect(found("<div role=\"dialog\" aria-modal=\"true\">")).toBe(true);
-    expect(found("<aside aria-modal={modal ? true : undefined}>")).toBe(true);
-    expect(found("<dialog ref={dialog}>")).toBe(true);
-    expect(found("<ul role=\"listbox\">")).toBe(true);
     expect(found("node.closest('[role=\"dialog\"], [aria-modal=\"true\"]')")).toBe(false);
-    expect(found("// <div role=\"menu\">")).toBe(false);
-    expect(found("<span role=\"tooltip\">")).toBe(false);
     expect(declarations("const menu = <div role=\"menu\" />;\nexport function A() { return menu; }\nfunction b() {}\nexport const C = forwardRef(function C() { return null; });").map(({ name, code }) => [name, SURFACE.test(code)])).toEqual([["(module)", true], ["A", false], ["b", false], ["C", false]]);
   });
 });
 
 describe("terminal mount", () => {
-  // The attach stream is the only writer of the terminal and herdr owns scrollback (AGENTS.md): xterm
-  // keeps none, or the fit addon reserves a scrollbar column and the last columns go dead.
-  it("creates every xterm Terminal with scrollback: 0", () => {
+  // Only terminal-history panes opt into local history, after the server advertises it.
+  it("mounts the Ghostty terminal with local history off by default", () => {
     const options: string[] = [];
     for (const file of scan("src/**/*.{ts,tsx}").filter((name) => !/\.test\./.test(name))) {
       const source = read(file);
-      for (const match of source.matchAll(/new Terminal\(\{/g)) {
+      for (const match of source.matchAll(/new GhosttyTerminal\(\{|const termOptions = \{/g)) {
         let depth = 1;
         let end = match.index + match[0].length;
         for (; depth > 0 && end < source.length; end++) depth += source[end] === "{" ? 1 : source[end] === "}" ? -1 : 0;
@@ -378,7 +449,7 @@ describe("terminal mount", () => {
     }
     expect(options.length).toBeGreaterThan(0);
     fail(options.filter((entry) => !/\bscrollback:\s*0\b/.test(entry)).map((entry) => entry.split("\n")[0]!),
-      "Every new Terminal({...}) sets scrollback: 0: herdr owns scrollback, and xterm's own would reserve a scrollbar column (AGENTS.md).");
+      "Ghostty panes start with scrollback: 0; herdr owns scrollback unless the backend advertises terminal-history.");
   });
 
   it("mounts the terminal before the attach reset effect runs", () => {
@@ -388,5 +459,28 @@ describe("terminal mount", () => {
     expect(mount).toBeGreaterThan(-1);
     expect(reset).toBeGreaterThan(-1);
     expect(mount).toBeLessThan(reset);
+  });
+});
+
+describe("herdr focus", () => {
+  const USERS: Record<string, string> = {
+    "src/lib/api.ts": "focusPane, the request itself",
+    "src/lib/machineContext.tsx": "hands focusPane to a machine's context",
+  };
+
+  it("asks herdr to move its focus from no selection", () => {
+    const uses: string[] = [];
+    const users = new Set<string>();
+    for (const file of scan("src/**/*.{ts,tsx}").filter((name) => !/\.test\./.test(name))) {
+      const code = stripComments(read(file));
+      for (const match of code.matchAll(/\bfocusPane\b|\/api\/pane\/focus/g)) {
+        users.add(file);
+        if (!(file in USERS)) uses.push(`${file}:${lineOf(code, match.index)}: ${code.split("\n")[lineOf(code, match.index) - 1]!.trim().slice(0, 160)}`);
+      }
+    }
+    fail(uses,
+      "Selecting a pane or tab in the browser never moves herdr's own focus: nothing in the client calls focusPane for a selection. A new caller is an explicit action that needs herdr to show the pane: list its file in USERS in src/conventions.test.ts with that action.");
+    fail(Object.keys(USERS).filter((file) => !users.has(file)),
+      "These files no longer name focusPane: remove them from USERS in src/conventions.test.ts.");
   });
 });

@@ -87,12 +87,12 @@ jobs:
         with:
           name: ovis-pty-sidecar
           path: ${{ runner.temp }}/pty-sidecar
-      - name: Build the five binaries, the client and their manifest, which names the PTY hosts too
+      - name: Build the server manifest and the separate ACP keeper and Ovis launcher manifests
         run: |
           bun run build
           bun scripts/build-server.ts release "$RUNNER_TEMP/server-binary"
-          for host in ovis-pty-sidecar-linux-x64 ovis-pty-sidecar-linux-arm64 ovis-pty-sidecar-darwin-universal; do
-            cp "$RUNNER_TEMP/pty-sidecar/$host" "$RUNNER_TEMP/server-binary/$host"
+          for file in ovis-{pty-sidecar,acp-keeper,launcher}-{linux-x64,linux-arm64,darwin-universal} ovis-launcher-windows-x64.exe; do
+            cp "$RUNNER_TEMP/pty-sidecar/$file" "$RUNNER_TEMP/server-binary/$file"
           done
           bun scripts/build-server.ts manifest "$RUNNER_TEMP/server-binary"
       # the binary for this runner answers before anything is signed
@@ -115,10 +115,11 @@ jobs:
   # names that environment, and a job that deploys (production) never sees the key. Without the environment or its
   # secret this job fails, and publish, which needs it, never runs: nothing is published unsigned. sign refuses a key
   # whose public half is not RELEASE_PUBLIC_KEY (scripts/server-manifest.ts), the one key every installer trusts, so a
-  # key put into the secret by mistake fails the release too. In a fork the job is skipped, and so is publish.
+  # key put into the secret by mistake fails the release too. In a fork the job is skipped, and so is publish: 1374928133
+  # is this repository's id, which a rename or a transfer (devswha/ovis to ovis-sh/ovis) keeps and a fork does not have.
   server-binary-sign:
     needs: server-binary
-    if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1374928133' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 5
@@ -172,6 +173,8 @@ jobs:
             server-binary/ovis-server-*
             server-binary/ovis-dist.tar.gz
             server-binary/ovis-server.json
+            server-binary/ovis-acp-keeper-server.json
+            server-binary/ovis-launcher-server.json
             server-binary/ovis-server.SHA256SUMS
   publish:
     needs: [validate, pty-sidecar, server-binary-sign, server-binary-attest]
@@ -223,11 +226,13 @@ jobs:
           test "$(bun -e 'console.log((await Bun.file(process.argv[1]).json()).version)' "$RUNNER_TEMP/pty-sidecar/ovis-pty-sidecar.json")" = "$RELEASE_VERSION"
           # the server's files by name, and only once they verify for this version against the committed key (not one the
           # sign job reports about itself): a file anything else left in the folder is refused, never attached
-          server_files=(ovis-server-linux-x64 ovis-server-linux-arm64 ovis-server-darwin-arm64 ovis-server-darwin-x64 ovis-server-windows-x64.exe ovis-dist.tar.gz ovis-server.json ovis-server.json.sig ovis-server.SHA256SUMS)
+          server_files=(ovis-server-linux-x64 ovis-server-linux-arm64 ovis-server-darwin-arm64 ovis-server-darwin-x64 ovis-server-windows-x64.exe ovis-dist.tar.gz ovis-server.json ovis-server.json.sig ovis-server.SHA256SUMS ovis-acp-keeper-server.json ovis-acp-keeper-server.json.sig ovis-launcher-server.json ovis-launcher-server.json.sig)
           bun scripts/build-server.ts verify "$RUNNER_TEMP/server-binary" --expect-version "$RELEASE_VERSION"
-          # the PTY hosts attached are the very ones ovis-server.json signed
-          for host in ovis-pty-sidecar-linux-x64 ovis-pty-sidecar-linux-arm64 ovis-pty-sidecar-darwin-universal; do
-            cmp "$RUNNER_TEMP/pty-sidecar/$host" "$RUNNER_TEMP/server-binary/$host"
+          bun scripts/build-server.ts keeper-manifest "$RUNNER_TEMP/pty-sidecar" "$RUNNER_TEMP/server-binary/ovis-server.json" "$RELEASE_VERSION" | cmp - "$RUNNER_TEMP/server-binary/ovis-acp-keeper-server.json"
+          bun scripts/build-server.ts launcher-manifest "$RUNNER_TEMP/pty-sidecar" "$RUNNER_TEMP/server-binary/ovis-server.json" "$RELEASE_VERSION" | cmp - "$RUNNER_TEMP/server-binary/ovis-launcher-server.json"
+          # attach only the native binaries whose exact bytes the signed manifest covers
+          for file in ovis-{pty-sidecar,acp-keeper,launcher}-{linux-x64,linux-arm64,darwin-universal} ovis-launcher-windows-x64.exe; do
+            cmp "$RUNNER_TEMP/pty-sidecar/$file" "$RUNNER_TEMP/server-binary/$file"
           done
           gh release create "v$RELEASE_VERSION" "$RUNNER_TEMP"/pty-sidecar/* "${server_files[@]/#/$RUNNER_TEMP/server-binary/}" --target "$GITHUB_SHA" --title "Ovis v$RELEASE_VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --latest=false
   # The hosted shell (https://app.ovis.sh/) is built from the release tag and nothing else. shell-build
@@ -237,7 +242,7 @@ jobs:
   # secrets are unset (docs/development.md#releasing); shell-attach then attaches the tarball and its SHA-256.
   shell-build:
     needs: publish
-    if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1374928133' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -290,7 +295,7 @@ jobs:
   # No checkout and no local action: nothing from the build's dependencies runs next to the token.
   shell-deploy:
     needs: shell-build
-    if: github.repository == 'devswha/ovis' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1374928133' && github.ref == 'refs/heads/main'
     # GitHub-hosted only: the Cloudflare token never reaches the shared self-hosted runners
     runs-on: ubuntu-24.04
     timeout-minutes: 15

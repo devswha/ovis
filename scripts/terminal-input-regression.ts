@@ -3,6 +3,8 @@ import type { Browser } from "playwright-core";
 import { openSettingsPage } from "./settings-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { shownRows } from "./shown-rows.ts";
+import { KEY_BAR_FULL_ITEMS } from "../src/lib/keyBar.ts";
+import { ptyFrameText } from "./pty-frame-text.ts";
 
 export async function checkTerminalInput(browser: Browser, origin: string, pane: string, otherPane: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -528,7 +530,10 @@ export async function checkTerminalInput(browser: Browser, origin: string, pane:
       box.value = "니다";
       box.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: "다" }));
       box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "다" }));
-      box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: ".", code: "Period", keyCode: 190, which: 190 }));
+      const period = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: ".", code: "Period", keyCode: 190, which: 190 });
+      box.dispatchEvent(period);
+      // as a browser does, a keydown not canceled is followed by its keypress
+      if (!period.defaultPrevented) box.dispatchEvent(new KeyboardEvent("keypress", { bubbles: true, cancelable: true, key: ".", code: "Period", charCode: 46, keyCode: 46, which: 46 }));
     });
     await page.waitForTimeout(75);
     assert.equal(sent.slice(burstBefore).map((frame) => frame.text).join(""), "니다.", "queued compositions must drain before punctuation (#6089)");
@@ -787,11 +792,14 @@ async function checkCanonicalSubmit(browser: Browser): Promise<void> {
       let resultArrived = () => {};
       const resultSeen = new Promise<void>((resolve) => { resultArrived = resolve; });
       let drawn = "";
-      page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
-        const frame = JSON.parse(String(payload));
-        if (frame.type === "submit-result") { results.push(frame); resultArrived(); }
-        if (frame.type === "pty-data" && frame.pane_id === pane) drawn += frame.data;
-      }));
+      page.on("websocket", (socket) => {
+        const read = ptyFrameText();
+        socket.on("framereceived", ({ payload }) => {
+          const frame = JSON.parse(String(payload));
+          if (frame.type === "submit-result") { results.push(frame); resultArrived(); }
+          if (frame.type === "pty-data") { const text = read(frame); if (frame.pane_id === pane) drawn += text; }
+        });
+      });
       const browserMode = () => {
         const on = drawn.lastIndexOf("\u001b[?2004h");
         const off = drawn.lastIndexOf("\u001b[?2004l");
@@ -850,10 +858,12 @@ async function checkKeyBarWhileLineComposes(browser: Browser, origin: string, pa
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(10_000);
-  await context.addInitScript((pane) => {
+  // Basic's row, which carries Esc, ^C and Ctrl, with the Input line switch the person added
+  await context.addInitScript(({ pane, items }) => {
     localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", terminalInputMode: "line" }));
+    localStorage.setItem("ovis:key-bar", JSON.stringify({ items, custom: null, history: true, controls: true }));
     localStorage.setItem(`ovis:view:${pane}`, "terminal");
-  }, pane);
+  }, { pane, items: [{ type: "control", control: "direct" }, ...KEY_BAR_FULL_ITEMS] });
   const frames: any[] = [];
   await page.routeWebSocket(/\/ws(?:\?|$)/, (socket) => {
     const server = socket.connectToServer();

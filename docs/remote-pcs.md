@@ -1,8 +1,8 @@
 # Remote PCs over SSH
 
-Use **Settings → Devices and PCs → Add a connection → SSH** (the command palette has **Add PC** too) to connect a Linux or macOS computer (x64 or arm64) or a Windows PC (x64) running OpenSSH Server. Enter an SSH alias or `user@hostname`; the name defaults to that address. Advanced settings accept a port, a key path on the **web server**, and a named herdr session. Each registration selects one herdr socket. The sidebar groups PC → workspace → pane, and the header and new-session dialog show the destination PC. **Settings → Remote PCs → Show in sidebar** keeps a PC out of this device's sidebar, Agents list and command palette; it stays connected, and links and alerts still open its panes. The sidebar's PCs head counts the PCs hidden there; its menu shows each one again.
+Use **Settings → PCs & devices → Add a connection → SSH** (or its **Tailscale** tab for a PC of your Tailscale login; the command palette's **Add PC** does it too) to connect a Linux or macOS computer (x64 or arm64) or a Windows PC (x64) running OpenSSH Server. Enter an SSH alias or `user@hostname`; the name defaults to that address. Advanced settings accept a port, a key path on the **web server**, and a named herdr session. Each registration selects one herdr socket. The sidebar groups PC → workspace → pane, and the header and new-session dialog show the destination PC. **Settings → PCs & devices → More settings → Show in sidebar** keeps a PC out of this device's sidebar, Agents list and command palette; it stays connected, and links and alerts still open its panes. The sidebar's PCs head counts the PCs hidden there; its menu shows each one again. To put the PCs in another order on this device, drag a PC's header onto another PC, or press Alt+↑/↓ on its name.
 
-The **SSH** tab lists the PCs it can find, each with **Add**, which opens the setup dialog with that address filled in: the PCs saved in herdr that wait for **Connect**, the hosts of the connection server's own ssh config (`~/.ssh/config` and the files its `Include` lines name, a wildcard `Include`'s folders listed through their open handle on Linux with glibc, what they match opened through it too, and by path elsewhere, where a listing gives names only (a folder swapped after its check can redirect it, so a name from outside home can be listed and a file can be missed): any host those files name or set an option for, and any host after that `Include`, is listed but never claims a Tailscale PC; on Linux the folders are read synchronously, so a home on a stalled network mount can freeze the server while the list is built; hosts named only by a pattern and everything under `Match` are left out), and the other online, untagged PCs of its own Tailscale login, by their MagicDNS name. The list stops at 200 rows, and each Tailscale PC it lists keeps its row within them (the first 32 of the login, as for the other Tailscale lists): config hosts fill only the rows left. A Tailscale PC is reached over SSH like any other address, never through the relay, and a PC a config host already names (by alias or HostName) is listed once. A PC already added shows **Added**. Below the list, type any other SSH address. The list is read from `GET /api/machines/ssh-candidates`, which reads both sources and connects to nothing; a watching device, an open LAN window, a Portal visitor and a device on the relay are refused (`read_only`, `owner_only`), and then see only the field; a window refused as `owner_only` that shows the tab (an open LAN window; the relay shell and a Portal visitor show no SSH tab) is told in one line above the field where the list can be seen: on the PC itself, or from a device paired with it directly.
+The **Tailscale** tab lists the PCs of your own Tailscale login, one row a PC: ssh config hosts that reach one the same way (the same User, ssh's port) are that row, under its Tailscale machine name, the dim text saying which alias and user it opens, and Connect opens the alias named as the PC, else the first of them; a host that reaches it on another port, as another user, or with a User a Match may set is a row of its own. Each row has **Connect**, which opens the setup dialog with that address filled in, or **Added** once it is added. The **SSH** tab has one field for an SSH address, then **Add by address**, a text link to another PC's `https://` address and its code ([By its address](#by-its-address)), and, under **ssh config**, one button per PC it can find (a git forge's host, such as `github.com` or a `Host` whose `HostName` is one, is no PC and is left out): a host of the ssh config opens the setup dialog with its address filled in, and a PC saved in herdr opens its setup. Together they list the PCs saved in herdr that are not connected yet, the hosts of the connection server's own ssh config (`~/.ssh/config` and the files its `Include` lines name, a wildcard `Include`'s folders listed through their open handle on Linux with glibc, what they match opened through it too, and by path elsewhere, where a listing gives names only (a folder swapped after its check can redirect it, so a name from outside home can be listed and a file can be missed): any host those files name or set an option for, and any host after that `Include`, is listed but never claims a Tailscale PC; on Linux the folders are read synchronously, so a home on a stalled network mount can freeze the server while the list is built; hosts named only by a pattern and everything under `Match` are left out), and the other online, untagged PCs of its own Tailscale login, by their MagicDNS name. The list stops at 200 rows, and each Tailscale PC it lists keeps its row within them (the first 32 of the login, as for the other Tailscale lists): config hosts fill only the rows left. A Tailscale PC is reached over SSH like any other address, never through the relay, and a PC a config host already names (by alias or HostName) is listed once, unless every such host reaches it on another port or with a User a Match may set: then the PC keeps its own row too. The list says each config host's User and Port when the config sets them. A PC already added shows **Added**. The list is read from `GET /api/machines/ssh-candidates`, which reads both sources and connects to nothing; a watching device, an open LAN window, a Portal visitor and a device on the relay are refused (`read_only`, `owner_only`), and then see only the field; a window refused as `owner_only` that shows the tabs (an open LAN window; the relay shell and a Portal visitor show neither) is told in one line in the **Tailscale** tab where the list can be seen: on the PC itself, or from a device paired with it directly.
 
 **Machines already saved in herdr appear automatically.** The connection server reads its account's
 `herdr machine list --json` at startup and every five seconds after the previous read finishes. Failed reads back off up to five minutes and
@@ -30,7 +30,7 @@ addresses/sessions appear with an error and do not connect.
 
 The connection server uses its own operating-system account’s OpenSSH configuration and ssh-agent (on Windows, when Git for Windows' OpenSSH runs, only an agent named by `SSH_AUTH_SOCK` in the server's environment; see below). The browser never opens SSH itself. Existing keys are tried first; unknown host fingerprints and password/key-passphrase prompts appear in the setup dialog. Secret entry requires HTTPS or localhost. Verify a new fingerprint against the target PC. A changed host key fails closed; correcting trust is a deliberate administrator action, not an automatic reset.
 
-After inspection, **Install and connect** lists the proposed changes. The installer uses a private runtime bundle containing the compiled Ovis server, Node and native node-pty, plus a pinned herdr fallback. It uses an existing herdr where available, starts a daemon only when its socket is absent, and never stops/replaces a running herdr daemon. Agent CLI installation and login remain the remote account’s responsibility. Cancelling a setup closes its SSH processes; already-created remote work is preserved.
+After inspection, **Install and connect** lists the proposed changes. The installer uses a private runtime bundle containing the compiled Ovis server and its Rust PTY host, plus a pinned herdr fallback. It uses an existing herdr where available, starts a daemon only when its socket is absent, and never stops/replaces a running herdr daemon. Agent CLI installation and login remain the remote account’s responsibility. Cancelling a setup closes its SSH processes; already-created remote work is preserved.
 
 Password or encrypted-key authentication also offers registration of an app-specific ed25519 key for unattended reconnection. The private key stays on the connection server under `<stateDir>/ssh/<machine-id>`, mode `0600`; only its public key is appended to the remote account’s `authorized_keys`. The original SSH keys/configuration are preserved. One-time secrets pass in memory through a private askpass socket (a Unix socket, or a named pipe on Windows) that answers only a helper presenting its connection's random token; they are not stored in jobs or configuration files.
 
@@ -46,7 +46,7 @@ The web UI can itself run on Windows x64 and connect to other PCs with Git for W
 
 Setup first asks the PC in `sh`; one that cannot run it (cmd or PowerShell as the OpenSSH default shell, whichever) is asked again in PowerShell, as a base64 `-EncodedCommand` that both shells pass through untouched. The bundle for `win32-x64` carries Bun only, under `%LOCALAPPDATA%\herdr-web-ui\remote-v<N>` (a junction to a checksum-named release directory). herdr is not bundled: an installed one is used (`%LOCALAPPDATA%\Programs\Herdr\bin\herdr.exe`, the stable alias its installer keeps), and otherwise setup runs herdr's own `install.cmd` from herdr.dev, which the approval list names. The bundle goes over by sftp, since PowerShell owns a redirected stdin. Registrations live in `%USERPROFILE%\.config\herdr-web-ui\bridges\`; the bridge is started through WMI (`Win32_Process.Create`), outside the SSH session's job. A missing herdr daemon is started in the same account's signed-in Windows session through a temporary, ordinary-privilege task; the task is removed after launch and herdr survives bridge updates and SSH disconnects. The app key goes to `%ProgramData%\ssh\administrators_authorized_keys` for an administrator account (what Windows OpenSSH reads for one) and to `.ssh\authorized_keys` otherwise. herdr's socket there is a named pipe; the `herdr.sock` file is a `pid:start` marker.
 
-herdr has no `terminal attach` on Windows yet ([herdrdev/herdr#4821](https://github.com/herdrdev/herdr/issues/4821)), so a Windows PC reports `terminal_attach: false` and `terminal_mirror: true`. The chat lens works as on any PC (transcripts, status, prompts, files and input). The terminal lens is a stopgap: the bridge reads the pane's visible screen a few times a second (`pane.read`, ansi) and repaints it in the browser, so output and colours show and typing works, sent through `pane.send_text`. What a repaint cannot give: the cursor is not shown, output that comes and goes between two reads is not seen, and the grid is the pane's own size on that PC (`pane-geometry` with `fixed: true`), never the browser's. A phone narrower than that grid draws it folded to its width; the pane menu's Original width draws it as it is, panned sideways, and Wrap to screen folds it on a desktop too. The real terminal does not turn on by itself: it also needs the PTY sidecar (Node and `@lydell/node-pty`), which the `win32-x64` bundle does not ship, so a bridge without it keeps mirroring whatever herdr reports. It takes over once herdr attaches on Windows and a bundle ships the sidecar. WSL gives a Linux herdr, not the native Windows session.
+herdr has no `terminal attach` on Windows yet ([herdrdev/herdr#4821](https://github.com/herdrdev/herdr/issues/4821)), so a Windows PC reports `terminal_attach: false` and `terminal_mirror: true`. The chat lens works as on any PC (transcripts, status, prompts, files and input). The terminal lens is a stopgap: the bridge reads the pane's visible screen a few times a second (`pane.read`, ansi) and repaints it in the browser, so output and colours show and typing works, sent through `pane.send_text`. What a repaint cannot give: the cursor is not shown, output that comes and goes between two reads is not seen, and the grid is the pane's own size on that PC (`pane-geometry` with `fixed: true`), never the browser's. A phone narrower than that grid draws it folded to its width; the pane menu's Original width draws it as it is, panned sideways, and Wrap to screen folds it on a desktop too. The real terminal does not turn on by itself: an attach also needs the Rust PTY host (`sidecarAvailable` in `server/pty/sidecar.ts`), which cannot run on Windows and which the `win32-x64` bundle does not ship, so the bridge keeps mirroring whatever herdr reports. WSL gives a Linux herdr, not the native Windows session.
 
 ### Windows sign-in and headless startup
 
@@ -69,14 +69,16 @@ headless server into the desktop session, and Ovis never restarts it or its pane
 An initial connection can be cancelled while waiting; already-started work stays running.
 ## Through the relay
 
-Add a connection no longer offers adding a PC through the relay: the relay is used through the Ovis
-account ([relay.md](relay.md)), and a PC on your Tailscale is added over SSH (above). A PC added through
-the relay before keeps working as described here. Such a PC was added with no SSH and no open port: both PCs only connect out to the [Ovis relay](relay.md). On the other PC, open
-**Settings → Devices and PCs → Connect** (with the relay on) and type the ten-character code it shows
-beside its QR code here (an older Ovis names it **Show a code to type**; its pairing link works too):
+In **PCs & devices → Add a connection → Tailscale**, **Connect** opens SSH setup with the PC's address filled in, whether or not either PC is in an account. The relay one-tap API uses a code and is separate from this tab. For a PC in an account, use **Ovis relay → Add from account** to connect through the relay.
+
+PCs already added through the relay keep working. Clients that support pairing links or typed codes can still use them between unbound PCs: both PCs only connect out to the relay that holds the code (the [Ovis relay](relay.md), or a relay of that PC's own beside an app of its own). On the other PC, open
+**Settings → PCs & devices** (with the relay on) and type the ten-character code it shows
+beside its QR code here (its pairing link works too):
 this PC's server finds that PC through the relay as a phone does ([Pairing with a typed code](relay.md)),
 keeps what it found, and shows that PC's ID. Choose **It matches** only if every group matches the ID
-at the top of **My devices** on that PC's screen (under the code on an older Ovis). This PC's server then pairs with that one exactly as a phone does: the same one-time code, the same
+under the code on that PC's screen. On older versions, look for the ID in **Settings → Devices and PCs →
+Connected to this PC**, or go back and use a code from **Settings → Agents → Setup guide → Other ways →
+Show a code to type**. This PC's server then pairs with that one exactly as a phone does: the same one-time code, the same
 end-to-end encryption and the same device key, kept on this server in
 `<stateDir>/relay-pcs/<pc id>.json` (mode `0600`). The other PC lists it under Devices as
 `Ovis on <this PC's name>`, with the access any paired device has. The PC itself is saved in
@@ -87,12 +89,15 @@ the other PCs of this PC's own Tailscale login whose Ovis already lets this PC i
 `tailscale serve`, no token), and **Add PC** adds one through the relay in one tap. This PC reads
 `tailscale status`, asks only online, untagged peers of its own login that do not report iOS or
 Android (the first 32 of them in that list; type a code for one past that), asks the
-chosen PC for its code over Tailscale, and checks that the relay found the same PC (`server_id`)
-before it pairs; on a mismatch nothing is added. A PC whose relay is off shows **Turn the relay on
+chosen PC for its code over Tailscale, and checks that the code names the relay ID that PC's health
+named and that the relay found the same PC (`server_id`) before it pairs; on a mismatch nothing is
+added. A code held on a relay of that PC's own is looked up there only when the relay is one of
+Ovis's or at a public address: a loopback, LAN, Tailscale or link-local relay is refused. A PC whose relay is off shows **Turn the relay on
 on that PC first**. PCs of another login, tagged nodes and iOS or Android devices are never asked, and Tailscale
-alone never adds a PC to your account (`GET` and `POST /api/machines/tailnet`; the `POST` takes only
-an address the latest look found in the last 10 minutes, including a PC it left off the list because
-it was already added).
+alone never adds a PC to your account (`GET` and `POST /api/machines/tailnet`; the `GET` lists a PC
+already added too, with the relay ID it names itself (`server_id`, shown only: the relay tab marks a PC
+of your account by it), and the `POST` takes only an address the latest look found in the last 10
+minutes and refuses a PC already added).
 
 Its workspaces then join the sidebar as an SSH PC's do. Nothing is installed on that PC: it runs
 its own Ovis, which updates itself, so it has no bridge controls; its update can still be started
@@ -103,7 +108,8 @@ the same backoff as an SSH PC's and signs in with the saved key; nothing typed i
 
 The connection takes the best route it can, as the phone apps do ([Direct on the same
 network](relay.md#direct-on-the-same-network)): that PC's direct carriers first (addresses on its own
-network before Tailscale ones), then the relay. The carriers come from that PC inside the encrypted
+network before Tailscale ones), then the relay. That PC names direct carriers only while its owner has
+turned its **Direct connection** on (off by default); with none named, the relay carries it. The carriers come from that PC inside the encrypted
 channel on each sign-in (this server always offers `direct-tailnet`, so a Tailscale address is named
 too) and are kept with the key, so they follow it to another network. This server dials only those on
 a private network or Tailscale's, on the direct listener's port 7319: never link-local or another port,
@@ -124,7 +130,7 @@ shows `reconnecting` for a moment), its status socket reopens on the new route, 
 reconnect as after any drop. `GET /api/machines` names the route of a connected relay PC as `route`:
 `direct` or `relay`.
 
-**Revoke** under Phone & devices on the other PC ends this PC's access: the PC turns to an error
+**Revoke** under PCs & devices on the other PC ends this PC's access: the PC turns to an error
 that says so and is not tried again. **Remove PC** here forgets the PC and its key; revoke it on
 the other PC as well to remove it there. To add it again, paste a new link or type a new code.
 
@@ -139,8 +145,8 @@ that PC, once.
 ## By its address
 
 Another PC whose Ovis answers at an https address (`tailscale serve`, a reverse proxy) can be added
-by that address, with no SSH and no relay. On that PC, start a pairing (**Settings → Devices and
-PCs**) and type the six-digit code it shows here with its address. This PC's server sends that PC
+by that address, with no SSH and no relay. On that PC, start a pairing (**Settings → PCs & devices →
+Add a connection**) and type the six-digit code it shows here with its address. This PC's server sends that PC
 only the code and the label `Ovis on <this PC's name>` (`POST /api/devices/pair`), and keeps the
 device token it answers in `<stateDir>/address-pcs/<pc id>.json` (mode `0600`), never in a PC list, a
 log or an answer. That PC lists it under Devices as one more paired device that **drives** it. The
@@ -239,6 +245,12 @@ server's bridge token, which asks for its own install by revision.
 The request must also come from this app's own page: the `X-Herdr-Update: 1` header, same origin,
 no query. Anything else gets 403 `forbidden`. The app sends the header on every PC request.
 
+Adding a PC of the account ([account.md](account.md#adding-a-pc-of-your-account)) follows the same
+table. A PC added that way admits this server as a device that only watches it: one row for every
+device of this PC, which that PC could not revoke one by one, so it answers every write that comes
+through here, adding PCs there included, with 403 `read_only` until this PC tells it which device
+asks (a later change).
+
 ### Installing Ovis on a PC over SSH
 
 Where a PC's own Ovis cannot update itself, or a PC has none yet, Ovis is installed there from
@@ -253,7 +265,8 @@ and herdr's default session only.
 - An SSH PC whose own Ovis was started by hand (`bun run server`, not its updater) offers
   `ovis_update.how: "install"`: its `steps` name the process it stops; Ovis is installed as a herdr
   plugin that updates itself (`OVIS_RUNTIME=herdr`), started (herdr is started headless when it is
-  not running, which starts the plugin), and the PC connected again. As when it is run by hand, the
+  not running, which starts the plugin: the installer starts it, and sets up a user service that starts
+  it again at boot where lingering is on or can be turned on), and the PC connected again. As when it is run by hand, the
   installer adds what is missing for that account (herdr, Bun, which may add itself to the shell's
   startup file) and serves Ovis to the tailnet when Tailscale runs there; the steps say so first. An
   Ovis already installed there (a herdr plugin or its user service) is started that way instead, since
@@ -376,7 +389,7 @@ starts an incompatible bridge during an update, setup reports a **Bridge connect
 instead of offering an automatic update loop. Update or disconnect the other app before retrying.
 The update path never takes over a terminal or stops herdr sessions.
 
-PC registrations and last snapshots persist in `<stateDir>/machines.json`; `OVIS_STATE_DIR` chooses the state directory. A disconnected PC retains its last roster with controls disabled. Retries back off from 1 second to 60 seconds. Other PCs keep working. Reconnection never changes a non-empty selection or sends held input. Composer drafts, held messages, terminal drafts, lenses, recent panes and notification identities include both machine and pane. Held messages have an explicit **Send now** action.
+PC registrations and last snapshots persist in `<stateDir>/machines.json`; `OVIS_STATE_DIR` chooses the state directory. A disconnected PC retains its last roster with controls disabled. Retries back off from 1 second to 60 seconds; while one waits, `GET /api/machines` gives the time left as the PC's `retry_in_ms` (as of that read, so no clock has to match), and the PC's row in the sidebar counts it down beside **Check again**. Other PCs keep working. Reconnection never changes a non-empty selection or sends held input. Composer drafts, held messages, terminal drafts, lenses, recent panes and notification identities include both machine and pane. Held messages have an explicit **Send now** action.
 
 `machines.json` and `herdr-profile-state.json` are replaced durably (a private temporary file,
 flushed, then renamed), and only when what they hold changed. If a crash still leaves one that is
@@ -384,7 +397,7 @@ not JSON (an unclean shutdown can leave it all NUL bytes), the app does not refu
 moves that file aside, bytes untouched and mode `0600`, to `<name>.corrupt-<time>` in the same
 folder, logs why, and starts without what it held. Every copy keeps its own name, so a later one
 never replaces an earlier one; delete them once you no longer need them. Until the next restart,
-**Settings > Remote PCs** names the copies: after `machines.json`, add the missing PCs again; after
+**Settings > PCs & devices** names the copies: after `machines.json`, add the missing PCs again; after
 `herdr-profile-state.json`, choose **Connect** again on the PCs saved in herdr. A file that is JSON
 of another shape (perhaps from a newer version) still stops the start and is left as it is.
 
@@ -402,13 +415,13 @@ socket and refuses such a host instead ([above](#a-windows-connection-server)).
 
 **Disconnect** closes that PC’s observer, forwards and terminal attachments, preserving remote processes. **Remove PC** additionally forgets its local registration/key; the public key line on the remote account remains visible for manual removal (`ovis:<machine-id>`). No unrelated authorized keys are removed.
 
-**Updating a bridge.** A bridge from another bundle version is refused, and the PC waits instead of retrying. With **Settings → Remote PCs → Update PC bridges automatically** on (the default), the connection server then updates it in the background: installing the app update was the approval, and SSH uses the PC's saved key only (`BatchMode`). A PC that needs a password or passphrase fails with the reason and waits; its **Sign in and update…** button opens the dialog. An update that cannot reach the PC (switched off, asleep, off the network, or gone in the middle) says nothing about its bridge: the PC shows **Reconnecting…** and keeps retrying, and the version check, with its update, runs again once the PC answers. An explicitly cancelled update (**Cancel update**, or closing a dialog that still needs an answer) also sends the PC back to reconnecting; if the bridge is still out of date when the PC answers, it shows the **Update bridge** button and does not start the cancelled update again by itself until the PC has connected. Reaching the setup's time limit instead reports a timeout and resumes reconnection without suppressing automatic bridge updates. With the setting off, the PC's **Update bridge** button starts the same background update, and the tap is the approval. A first install still asks for approval in the dialog.
+**Updating a bridge.** A bridge from another bundle version is refused, and the PC waits instead of retrying. With **Settings → PCs & devices → More settings → Update PC bridges automatically** on (the default), the connection server then updates it in the background: installing the app update was the approval, and SSH uses the PC's saved key only (`BatchMode`). A PC that needs a password or passphrase fails with the reason and waits; its **Sign in and update…** button opens the dialog. An update that cannot reach the PC (switched off, asleep, off the network, or gone in the middle) says nothing about its bridge: the PC shows **Reconnecting…** and keeps retrying, and the version check, with its update, runs again once the PC answers. An explicitly cancelled update (**Cancel update**, or closing a dialog that still needs an answer) also sends the PC back to reconnecting; if the bridge is still out of date when the PC answers, it shows the **Update bridge** button and does not start the cancelled update again by itself until the PC has connected. Reaching the setup's time limit instead reports a timeout and resumes reconnection without suppressing automatic bridge updates. With the setting off, the PC's **Update bridge** button starts the same background update, and the tap is the approval. A first install still asks for approval in the dialog.
 
 The dialog offers the update itself: a connect or reconnect that is refused on the version check turns its **Retry connection** into **Update bridge and connect**, which re-runs the setup with the bridge update included — through the same approval list a first install shows, so a PC that was never registered (and has no sidebar row) can be updated and connected in one go.
 
 The update runs on the server, not in a dialog: closing the dialog after approval, or never opening one, does not stop it, and **Cancel update** does. The sidebar and the header show the step (download, upload to the PC, verify and install, restart), the bytes, and roughly how long is left. The connection server keeps the verified bundle under `<stateDir>/bundles/<sha256>.tgz` (the newest four), downloads each checksum once even for PCs updating together, and streams the file to the PC instead of holding it in memory.
 
-A verified runtime is installed into a checksum-addressed directory before the selected managed bridge is restarted. Existing runtime directories remain available to other running bridges. The updater authenticates the old bridge and checks its socket, managed ownership and PID before stopping it. An approved replacement may have a different bridge protocol, but the new bridge must match the current protocol and bundle version before connecting; herdr itself is left running. A separately managed server must use its own update controls. The connection server's own app update (Settings → Updates) is separate from these bridge updates.
+A verified runtime is installed into a checksum-addressed directory before the selected managed bridge is restarted. Existing runtime directories remain available to other running bridges. The updater authenticates the old bridge and checks its socket, managed ownership and PID before stopping it. An approved replacement may have a different bridge protocol, but the new bridge must match the current protocol and bundle version before connecting; herdr itself is left running. A separately managed server must use its own update controls. The connection server's own app update (Settings → About) is separate from these bridge updates.
 
 An independently managed server is detected before downloading or installing a remote bundle, and
 nothing of this app's is ever installed over it or restarted in its place. When it is older than
@@ -449,7 +462,7 @@ or MSYS tools earlier on PATH cannot reinterpret the archive's drive-letter path
 
 ## Building and distributing runtimes
 
-`bun run build:remote` builds for the host OS and CPU after `bun run build`; any platform can be named and assembled on any OS. Every bundle holds the server compiled for its platform (`ovis-server`, `scripts/server-artifact.ts`) with the built client and the agent integrations beside it, and no server or shared sources. Linux and macOS bundles add checksum-pinned Node 22.23.2 and that platform's prebuilt PTY package (`@lydell/node-pty-<platform>`, fetched checksum-pinned from the npm registry when it is not the host's), and the Rust PTY host with its record when `HERDR_BUNDLE_PTY_SIDECAR` names one (CI always does). The Windows bundle (`win32-x64`) is the compiled server alone, with no Node, PTY package or herdr:
+`bun run build:remote` builds for the host OS and CPU after `bun run build`; any platform can be named and assembled on any OS. Every bundle holds the server compiled for its platform (`ovis-server`, `scripts/server-artifact.ts`) with the built client and the agent integrations beside it, and no server or shared sources. Linux and macOS bundles add the Rust PTY host with its record, which `HERDR_BUNDLE_PTY_SIDECAR` must name (CI always does; the build stops without it). The Windows bundle (`win32-x64`) is the compiled server alone, with no PTY host or herdr:
 
 ```sh
 bun run build:remote darwin-arm64  # Apple Silicon
@@ -457,13 +470,13 @@ bun run build:remote win32-x64     # Windows
 bun run build:remote darwin-x64    # Intel Mac
 ```
 
-The builder verifies herdr 0.9.3, all downloaded runtime checksums, macOS executable architectures and PTY helper permissions. Native builds run an actual PTY smoke test. Cross-platform assembly records `native_smoke_tested: false`; the destination runs the bundled server (`ovis-server remote --help`), herdr and a Node PTY smoke test **before activating** the installed runtime. macOS runtime execution still needs native CI or a real Mac to verify it. No build tools are required on the remote PC.
+The builder verifies herdr 0.9.3, all downloaded runtime checksums and macOS executable architectures. Native builds run an actual PTY smoke test. Cross-platform assembly records `native_smoke_tested: false`; the destination runs the bundled server (`ovis-server remote --help`), herdr and the Rust PTY host on a pty **before activating** the installed runtime. macOS runtime execution still needs native CI or a real Mac to verify it. No build tools are required on the remote PC.
 
 The connection server first honors an explicit `OVIS_BUNDLE_MANIFEST`, then automatically uses `remote-bundles/manifest-<target OS>-<target CPU>.json` beside the server checkout, and otherwise downloads the versioned release. Local discovery follows the **remote** architecture, independently of the server OS and launch directory. Invalid local/configured manifests fail closed; they do not fall back to a different runtime.
 
-`.github/workflows/remote-bundles.yml` builds and smoke-tests Linux/macOS × x64/arm64 and Windows x64 (assembled on Linux, started on a Windows runner against herdr's own installer), plus a real SSH password-authentication job on Linux. `scripts/windows-host-qa.ts` runs the whole Add PC flow against a real Windows PC (`WINDOWS_QA_HOST`, `WINDOWS_QA_PASSWORD`). Dispatching the workflow produces artifacts; pushing a `remote-vN` tag, where N is `REMOTE_BUNDLE_VERSION` in `shared/machines.ts`, publishes all five archives and the combined `manifest.json` after the checks pass. Raising `REMOTE_BUNDLE_VERSION` makes every connected PC's bridge incompatible until it is updated (**Update bridge…**), so publish the `remote-vN` release before the app release that carries the new number. Locally built bundles and manifests under `remote-bundles/` must be rebuilt too, since an older manifest there fails closed.
+`.github/workflows/remote-bundles.yml` builds and smoke-tests Linux/macOS × x64/arm64 and Windows x64 (assembled on Linux, started on a Windows runner against herdr's own installer), plus a real SSH password-authentication job on Linux. A pull request builds and smoke-tests Linux x64 and Windows x64 there; `remote-bundles-platforms.yml` adds Linux arm64 and both macOS architectures when the pull request changes what differs between platforms (the bundle and PTY host builds, the lockfile, the integrations' installers, the server's PTY and macOS code). `scripts/windows-host-qa.ts` runs the whole Add PC flow against a real Windows PC (`WINDOWS_QA_HOST`, `WINDOWS_QA_PASSWORD`). Dispatching the workflow produces artifacts; pushing a `remote-vN` tag, where N is `REMOTE_BUNDLE_VERSION` in `shared/machines.ts`, publishes all five archives and the combined `manifest.json` after the checks pass. Raising `REMOTE_BUNDLE_VERSION` makes every connected PC's bridge incompatible until it is updated (**Update bridge…**), so publish the `remote-vN` release before the app release that carries the new number. Locally built bundles and manifests under `remote-bundles/` must be rebuilt too, since an older manifest there fails closed.
 
-The default manifest is `https://github.com/devswha/ovis/releases/download/remote-v<REMOTE_BUNDLE_VERSION>/manifest.json`, with the version from `shared/machines.ts`. Version and SHA-256 checks run on the connection server and SHA-256 is checked again on the remote PC before extraction. Each runtime contains its own version metadata: `bundle.json` and the bridge descriptor's `bundle_version` carry the bundle number, and the bridge's `/api/health` reports the app version compiled into its server. A malformed/incompatible manifest stops installation before a running bridge is stopped.
+The default manifest is `https://github.com/ovis-sh/ovis/releases/download/remote-v<REMOTE_BUNDLE_VERSION>/manifest.json`, with the version from `shared/machines.ts`. Version and SHA-256 checks run on the connection server and SHA-256 is checked again on the remote PC before extraction. Each runtime contains its own version metadata: `bundle.json` and the bridge descriptor's `bundle_version` carry the bundle number, and the bridge's `/api/health` reports the app version compiled into its server. A malformed/incompatible manifest stops installation before a running bridge is stopped.
 
 ## Verification
 

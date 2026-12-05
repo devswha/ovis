@@ -1,17 +1,41 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { mergeFeeds } from "./feed.ts";
+import { feedShare, mergeFeeds, ROLLOUT_START, rolloutStartedAt, scheduledShare, stageFeed } from "./feed.ts";
+import { installedHelpers, releaseHelpers } from "./native.ts";
 import { stageServerArtifact } from "../../../scripts/server-artifact.ts";
 import { BUN, BUN_LICENSE, BUN_VERSION, download, HC, HC_VERSION, hostTarget, sha256, type Pinned } from "./runtimes.ts";
+import { updateFeed, writeStagingMarker } from "../src/stagingProfile.ts";
 
 const here = resolve(import.meta.dir, "..");
 const repo = resolve(here, "..", "..");
 const step = process.argv[2] === "--stage-only" ? "stage" : process.argv[2] ?? "dist";
-if (!["stage", "bundle", "package", "dist", "merge-feed"].includes(step)) throw new Error("Usage: bun scripts/build.ts [stage|--stage-only|bundle|package|merge-feed <out> <feed>…]");
+if (!["stage", "bundle", "package", "dist", "merge-feed", "stage-feed"].includes(step)) throw new Error("Usage: bun scripts/build.ts [stage|--stage-only|bundle|package|merge-feed <out> <feed>…|stage-feed <start|due|0-100> <feed>…]");
 if (step === "merge-feed") {
   const [out, ...inputs] = process.argv.slice(3);
   if (!out || inputs.length === 0) throw new Error("Usage: bun scripts/build.ts merge-feed <out> <latest-mac.yml>…");
   writeFileSync(out, mergeFeeds(inputs.map((name) => ({ name, text: readFileSync(name, "utf8") }))));
+  process.exit(0);
+}
+// a release's rollout share (feed.ts): `start` for a new release, `due` for the share its rollout's
+// age has reached, or a percent a person chose. Prints the first feed's share before (`before=`), for
+// the upload to check nothing changed meanwhile, and changed=true when a feed changed.
+if (step === "stage-feed") {
+  const [to, ...inputs] = process.argv.slice(3);
+  if (!to || inputs.length === 0) throw new Error("Usage: bun scripts/build.ts stage-feed <start|due|0-100> <feed>…");
+  if (to !== "start" && to !== "due" && !/^\d+$/.test(to)) throw new Error(`stage-feed takes start, due or a percent, not ${to}`);
+  const now = new Date();
+  let changed = false;
+  for (const [index, name] of inputs.entries()) {
+    const text = readFileSync(name, "utf8");
+    const share = feedShare(text, name);
+    if (index === 0) console.log(`before=${share}`);
+    const next = to === "start" ? ROLLOUT_START : to === "due" ? scheduledShare(share, rolloutStartedAt(text, name), now) : Number(to);
+    console.error(`${name.split("/").at(-1)}: ${share}% -> ${next}%`);
+    if (next === share && to !== "start") continue;
+    writeFileSync(name, stageFeed(text, name, next, to === "start" ? now : undefined));
+    changed = true;
+  }
+  console.log(`changed=${changed}`);
   process.exit(0);
 }
 const target = hostTarget();
@@ -78,18 +102,17 @@ async function stageAll(): Promise<void> {
   if (bun !== BUN_VERSION) throw new Error(`The staged Bun says ${bun}, not ${BUN_VERSION}`);
 
   await sh(["bun", "run", "build"], repo);
-  // The release's Rust PTY host (checked against the release manifest) goes in
-  // with its record, which a sign-in the server follows in a terminal of its own needs on a PC without Node; without
-  // it the build goes on
-  await sh(["bun", "scripts/pty-sidecar.ts", "install"], repo);
-  const host = join(repo, "bin", "ovis-pty-sidecar");
-  if (!existsSync(host)) console.log("no Rust PTY host for this version: the app's server falls back to Node, where the PC has it");
+  const tag = process.env["OVIS_RELEASE_TAG"]?.trim();
+  const version: string = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).version;
+  if (tag && tag !== "v" + version) throw new Error("Release tag does not match package version");
+  if (!tag && !windows) await sh(["bun", "scripts/pty-sidecar.ts", "install"], repo);
+  const helpers = windows ? {} : tag ? await releaseHelpers(cache, target, { version, at: "https://github.com/ovis-sh/ovis/releases/download/" + tag }) : installedHelpers(join(repo, "bin"));
+  // the app's terminals run in hc; only a private sign-in terminal needs a PTY host of the server's own
+  if (!helpers.ptySidecar && !windows) console.log("no Rust PTY host for this version: a sign-in from Settings offers a terminal tab instead of a private one");
   await stageServerArtifact({
     platform: windows ? "windows-x64" : target,
     dir: join(stage, "server"),
-    nodePty: true,
-    downloads: join(cache, "server-downloads"),
-    ...(existsSync(host) ? { ptySidecar: { binary: host, ...(existsSync(`${host}.json`) ? { record: `${host}.json` } : {}) } } : {}),
+    ...helpers,
   });
   for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) cpSync(join(repo, file), join(stage, file));
   writeFileSync(join(stage, "versions.json"), JSON.stringify({ hc: HC_VERSION, bun: BUN_VERSION }));
@@ -127,7 +150,7 @@ async function bundle(): Promise<void> {
  */
 async function windowsIcon(): Promise<void> {
   const sizes = [16, 24, 32, 48, 64, 128, 256];
-  const source = join(here, "..", "assets", "icon-only.png");
+  const source = join(here, "..", "assets", "icon-mono-light.png");
   const images = await Promise.all(sizes.map(async (size) => new Uint8Array(await Bun.file(source).image().resize(size, size).png().bytes())));
   const header = Buffer.alloc(6 + 16 * sizes.length);
   header.writeUInt16LE(0, 0);
@@ -157,7 +180,7 @@ async function windowsIcon(): Promise<void> {
 const LINUX_ICON_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
 
 async function linuxIcons(): Promise<void> {
-  const source = join(here, "..", "assets", "icon-only.png");
+  const source = join(here, "..", "assets", "icon-mono-light.png");
   const dir = join(here, ".cache", "linux-icons");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -174,11 +197,13 @@ async function dist(): Promise<void> {
   const platform = os === "darwin" ? "mac" : windows ? "win" : "linux";
   // the CPU written out, since electron-builder's ${arch} says x86_64 in an AppImage's name and amd64 in a deb's
   const args = [join(here, "node_modules", ".bin", `electron-builder${windows ? ".exe" : ""}`), `--${platform}`, `--${arch}`, "--publish", "never", `-c.extraMetadata.version=${version}`, `-c.${platform}.artifactName=Ovis-${platform}-${arch}.\${ext}`];
-  const feed = process.env["OVIS_UPDATE_FEED"]?.trim();
+  const staging = platform === "mac" && process.env["OVIS_BUILD_STAGING"] === "1";
+  const feed = updateFeed(process.env, staging);
   if (feed) {
-    if (new URL(feed).protocol !== "https:") throw new Error("OVIS_UPDATE_FEED must be an https address");
+    if (new URL(feed).protocol !== "https:") throw new Error(`${staging ? "OVIS_PREVIEW_FEED" : "OVIS_UPDATE_FEED"} must be an https address`);
     args.push("-c.publish.provider=generic", `-c.publish.url=${feed}`);
   }
+  writeStagingMarker(stage, staging);
   const child = Bun.spawn(args, { cwd: here, stdout: "inherit", stderr: "inherit" });
   if (await child.exited !== 0) throw new Error("electron-builder failed");
 }

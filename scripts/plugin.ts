@@ -27,41 +27,63 @@ import { writeStateDocument } from "../server/state-document.ts";
 import { defaultStateDir } from "../server/update-state.ts";
 import { fleetPreview } from "../server/preview.ts";
 import { stateDirRefusal } from "../server/machine-profile.ts";
-import { COMPILED, entryCommand, ROOT as SERVER_ROOT } from "../server/entries.ts";
+import { COMPILED, ENTRIES, entryCommand, ROOT as SERVER_ROOT } from "../server/entries.ts";
+import { launcherPaths, ovisLauncherBin } from "../server/launcher-bin.ts";
+import { compareVersions } from "../server/release-notes.ts";
+import { builtVersion as releaseBuildVersion } from "../server/build-version.ts";
+import { buildVersion } from "../server/app-revision.ts";
 import { version as builtVersion } from "../package.json";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, platform, uptime } from "node:os";
+import { homedir, hostname, platform, uptime } from "node:os";
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 
 // No application package (node_modules) is loaded with this file: `stop` and `status` must work in a checkout whose
 // install was cut off, so a server that runs from it can be stopped.
 import { DEFAULT_PORT } from "../shared/protocol.ts";
 import type { RemoteAccess } from "../shared/protocol.ts";
-import { canServe, FALLBACK_PORTS, freePort, savedPort } from "./plugin-port.ts";
-import type { WaitingDevice } from "./plugin-link.ts";
-import { activePluginScript, COMMAND_ALIASES } from "./plugin-runtime.ts";
-import { runTui } from "./plugin-tui.ts";
+import { canServe, FALLBACK_PORTS, freePort, originOf, savedPort, settledPort } from "./plugin-port.ts";
+import type { OwnJoin, WaitingDevice } from "./plugin-link.ts";
+import { activePluginScript, releaseCheckout } from "./plugin-runtime.ts";
+import { parseCommand, shortAccount, unknownCommand } from "./plugin-cli.ts";
+import { discardTyped } from "./libc.ts";
+import { desktopCommandRecord, ENV_FILES, LEGACY_PLUGIN_ID, ownDir, PLUGIN_ID, pluginConfigDir, readEnvFile } from "./plugin-settings.ts";
 import { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE } from "../server/static.ts";
 import { herdrStateDir } from "./plugin-state.ts";
 import { HTTPS_PORT_VARIABLE, HTTPS_PORTS, httpsPorts, parseTailscale, parseTailscaleIp, parseTailscaleOwner, readTailscale, tailscaleBinary } from "../server/tailscale.ts";
-import { descendantProcesses, windowsArgv, windowsProcessTable } from "../server/windows-processes.ts";
+import { descendantProcesses, terminateWindowsTree, windowsArgv, windowsProcessTable } from "../server/windows-processes.ts";
 
-/**
- * Read in this order, so `.env` wins: `env` is what this plugin read first, `.env` is what herdr's
- * plugin docs suggest, and a user who edits `.env` from those docs must not be overridden by an old `env`.
- * Declared before CONFIG_DIR, whose lookup uses it.
- */
-const ENV_FILES = ["env", ".env"];
-const ROOT = resolve(process.env["HERDR_PLUGIN_ROOT"] ?? SERVER_ROOT);
-function ownDir(parent: string): string {
-  const legacy = join(parent, "herdr-web-ui");
-  const next = join(parent, "ovis");
-  return existsSync(next) || !existsSync(legacy) ? next : legacy;
+// Agent and browser helpers start before the work below reads state dirs or copies an old install's settings.
+const words = process.argv.slice(2);
+const early = parseCommand(words);
+if (early.kind === "run" && early.command === "agent") process.exit(await (await import("./plugin-agent.ts")).runAgent(early.args));
+if (early.kind === "run" && early.command === "browser") process.exit(await (await import("./plugin-browser.ts")).runBrowser(early.args));
+
+let desktopPort: number | null = null;
+let desktopListenerIsCurrent: (() => Promise<boolean>) | undefined;
+// help and the version are answered here without a server, so they work with the app closed
+if (process.env["OVIS_DESKTOP_COMMAND"] === "1" && early.kind !== "help" && early.kind !== "version") {
+  // The app owns its server; these commands only explain how to start or stop it.
+  if (early.kind === "run" && (early.command === "start" || early.command === "stop")) {
+    process.stderr.write(early.command === "start" ? "The Ovis app starts its own server: open the app.\n" : "The Ovis app stops its own server: quit the app from its menu or tray.\n");
+    process.exit(1);
+  }
+  const record = desktopCommandRecord(process.env);
+  const { desktopCommandListener } = await import("../shared/desktop-command-listener.ts");
+  const listener = record ? await desktopCommandListener(record) : null;
+  if (!record || listener === null || String(listener.port) !== process.env["PORT"]) {
+    process.stderr.write("ovis: open the Ovis app first, then run this again\n");
+    process.exit(1);
+  }
+  desktopPort = listener.port;
+  desktopListenerIsCurrent = async () => {
+    const current = await desktopCommandListener(record);
+    return current?.port === listener.port && current.identity === listener.identity;
+  };
 }
+
+const ROOT = resolve(process.env["HERDR_PLUGIN_ROOT"] ?? SERVER_ROOT);
 const DEFAULT_STATE_DIR = ownDir(join(homedir(), ".local", "state"));
-const PLUGIN_ID = "devswha.ovis";
-const LEGACY_PLUGIN_ID = "devswha.herdr-web-ui";
 const HERDR_PLUGIN_STATE = join(herdrStateDir(process.env, platform(), homedir()), "plugins");
 const MANAGED_STATE_DIR = [PLUGIN_ID, LEGACY_PLUGIN_ID].map((id) => join(HERDR_PLUGIN_STATE, id)).find((dir) => existsSync(dir)) ?? join(HERDR_PLUGIN_STATE, PLUGIN_ID);
 // run by hand, without herdr's HERDR_PLUGIN_STATE_DIR: a server started from a checkout keeps its
@@ -69,7 +91,7 @@ const MANAGED_STATE_DIR = [PLUGIN_ID, LEGACY_PLUGIN_ID].map((id) => join(HERDR_P
 const REQUESTED_STATE_DIR = process.env["HERDR_PLUGIN_STATE_DIR"]
   ?? (pidIn(join(DEFAULT_STATE_DIR, "server.pid")) !== null || !existsSync(MANAGED_STATE_DIR) ? DEFAULT_STATE_DIR : MANAGED_STATE_DIR);
 let STATE_DIR = runningStateDir(REQUESTED_STATE_DIR);
-const CONFIG_DIR = process.env["HERDR_PLUGIN_CONFIG_DIR"] ?? herdrConfigDir() ?? ownDir(join(homedir(), ".config"));
+const CONFIG_DIR = pluginConfigDir(process.env, homedir());
 adoptLegacyConfig(CONFIG_DIR);
 let PID_FILE = join(STATE_DIR, "server.pid");
 let LOG_FILE = join(STATE_DIR, "server.log");
@@ -102,25 +124,6 @@ const PHONE_AGAIN = platform() === "win32"
   : "curl -fsSL https://ovis.sh/install.sh | sh";
 
 /**
- * Run by hand (`pair` on a headless PC), herdr's env is not there to name the config dir:
- * ask herdr for it, so the PORT, HOST and token the plugin runs with are the ones used.
- */
-function herdrConfigDir(): string | null {
-  const herdr = Bun.which("herdr");
-  if (herdr === null) return null;
-  for (const id of [PLUGIN_ID, LEGACY_PLUGIN_ID]) {
-    try {
-      const result = Bun.spawnSync([herdr, "plugin", "config-dir", id], { windowsHide: true, stdout: "pipe", stderr: "ignore", timeout: 3000 });
-      const dir = result.exitCode === 0 ? result.stdout.toString().trim() : "";
-      if (dir !== "" && ENV_FILES.some((name) => existsSync(join(dir, name)))) return dir;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-/**
  * herdr keeps a plugin's config dir by its id (`plugins/config/<id>`), so the settings and token
  * an install wrote under the old id are copied to the new id's dir the first time it has none.
  * The old dir stays: the plugin under the old id, still installed until the installer removes
@@ -139,23 +142,15 @@ function adoptLegacyConfig(dir: string): void {
   }
 }
 
-function readEnvFile(file: string): Record<string, string> {
-  const vars: Record<string, string> = {};
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq <= 0) continue;
-    vars[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
-  }
-  return vars;
-}
-
 /** the settings files in the plugin's config dir: the token lives here, not in herdr's env */
 const CONFIG_FILES = ENV_FILES.map((name) => join(CONFIG_DIR, name)).filter((file) => existsSync(file));
 const fileVars = CONFIG_FILES.map(readEnvFile);
 const shadowed = fileVars.length === 2 ? Object.keys(fileVars[0]!).filter((key) => key in fileVars[1]! && fileVars[0]![key] !== fileVars[1]![key]) : [];
 const env = mergeEnvLayers([process.env, ...fileVars]);
+if (desktopPort !== null) {
+  env["PORT"] = String(desktopPort);
+  env["HOST"] = "127.0.0.1";
+}
 /**
  * The OVIS_STATE_DIR this command was run with, which a settings file may set over (stateDirWayOut). A command handed on
  * to the release Settings installed (handOn) is told it apart: its own environment is the merged one.
@@ -171,11 +166,10 @@ const PATH_KEY = platform() === "win32" ? Object.keys(env).sort().find(key => ke
 const APP_STATE_DIR = defaultStateDir(env);
 const PORT_FILE = join(APP_STATE_DIR, "plugin-port");
 const portSet = (env["PORT"] ?? "") !== "";
-let port = portSet ? Number(env["PORT"]) : savedPort(PORT_FILE) ?? DEFAULT_PORT;
+let port = settledPort(env, PORT_FILE);
 const host = env["HOST"] ?? "127.0.0.1";
 const ipv6Loopback = env["OVIS_IPV6_LOOPBACK"] === "1";
-const originOf = (value: number): string => `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${value}`;
-let origin = originOf(port);
+let origin = originOf(host, port);
 
 const machineProfile = fleetPreview(env) && env["OVIS_PROFILE"] === "machine";
 const RECORD_MAX_BYTES = 4096;
@@ -283,7 +277,10 @@ function profileRelayOnly(): string {
 }
 
 function serverFetch(path: string, init: RequestInit = {}, door = serverDoor()): Promise<Response> {
-  return door === null ? fetch(`${origin}${path}`, init) : ownerFetch(door, `http://localhost${path}`, init);
+  if (door !== null) return ownerFetch(door, `http://localhost${path}`, init);
+  // A desktop command has a verified loopback target; neither a proxy nor a redirect can answer for it.
+  const options = desktopPort === null ? init : { ...init, proxy: false, redirect: "error" as const };
+  return fetch(`${origin}${path}`, options);
 }
 
 /** A request that ran past its `AbortSignal.timeout`: the server answered health, then stopped answering. */
@@ -331,7 +328,7 @@ async function pairingParts(): Promise<{ qr: (text: string) => string; decodeOff
  * null and nothing is sent, since the profile answers its TCP port with liveness only. `devices`: the groups the
  * answer lists to its owner (accountDevicesOf); `tokenRequired`: the app let the request in only with its token.
  */
-async function appHealth(): Promise<{ readonly engineDown: string | null; readonly devices: AccountDevices | null; readonly tokenRequired: boolean } | null> {
+async function appHealth(): Promise<{ readonly engineDown: string | null; readonly devices: AccountDevices | null; readonly tokenRequired: boolean; readonly strict: boolean; readonly relay: string | null } | null> {
   const door = serverDoor();
   if (machineProfile && door === null) return null;
   try {
@@ -339,7 +336,7 @@ async function appHealth(): Promise<{ readonly engineDown: string | null; readon
     if (!response.ok) return null;
     // the port may hold another program's 200 (a kept port that went stale): only the app's answer
     // counts, in the shape every release has sent (server/index.ts)
-    const body = await response.json() as { ok?: unknown; herdr?: unknown; auth?: unknown; machine_profile?: unknown };
+    const body = await response.json() as { ok?: unknown; herdr?: unknown; auth?: unknown; machine_profile?: unknown; relay?: { phase?: unknown } | null };
     if (body.ok !== true || !appAuth(body.auth)) return null;
     const profile = door === null ? null : body.machine_profile as { runtime_down?: unknown; reason?: unknown } | null | undefined;
     const engine = typeof profile === "object" && profile !== null && typeof profile.runtime_down === "boolean" ? profile : null;
@@ -348,6 +345,9 @@ async function appHealth(): Promise<{ readonly engineDown: string | null; readon
     return {
       engineDown: engine?.runtime_down === true ? (typeof engine.reason === "string" ? engine.reason : "") : null,
       devices: accountDevicesOf(body), tokenRequired: (body.auth as { reason?: unknown }).reason === "token_required",
+      // the PC cannot read its own account state and lets only itself in: this command is then no owner to it either
+      strict: (body.auth as { reason?: unknown }).reason === "strict",
+      relay: typeof body.relay?.phase === "string" ? body.relay.phase : null,
     };
   } catch {
     return null;
@@ -413,8 +413,27 @@ function recordedServer(pid: number): "ours" | "replaced" | "unrecorded" {
   const birth = parseBirth(owner.birth);
   if (birth !== null && birth.platform === process.platform) return now.state === "unknown" || now.birth.value === birth.value ? "ours" : "replaced";
   if (owner.birth_unknown !== true) return "unrecorded";
-  if (recordedAt < Date.now() - uptime() * 1000 - 1000) return "replaced";
-  return now.state === "identified" && startedAfter(now.birth.value, recordedAt) ? "replaced" : "ours";
+  return birthlessReplaced(recordedAt, now.state === "identified" && startedAfter(now.birth.value, recordedAt)) ? "replaced" : "ours";
+}
+
+/** A record start wrote without a birth names another process now: it is from before this boot, or that process started after it. */
+function birthlessReplaced(recordedAt: number, startedAfterRecord: boolean): boolean {
+  return recordedAt < Date.now() - uptime() * 1000 - 1000 || startedAfterRecord;
+}
+
+/**
+ * Whether the recorded pid is positively the server start recorded: the owner record names this pid and its birth (the
+ * start time, with the boot id on Linux), and the live process has that same birth now. A bare pid file (a 0.5.9 record
+ * after a reboot), a record without a birth, or a birth that cannot be read now proves nothing, so `stop` signals none of them.
+ */
+function provenServer(pid: number): boolean {
+  try {
+    const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown };
+    const birth = parseBirth(owner.birth);
+    if (owner.pid !== pid || birth === null || birth.platform !== process.platform) return false;
+    const now = readProcessBirth(pid);
+    return now.state === "identified" && now.birth.value === birth.value;
+  } catch { return false; }
 }
 
 function startedAfter(birth: string, time: number): boolean {
@@ -533,7 +552,7 @@ async function settlePort(): Promise<"ready" | "running" | "failed"> {
     const kept = portSet ? port : savedPort(PORT_FILE) ?? DEFAULT_PORT;
     if (kept !== port) {
       port = kept;
-      origin = originOf(port);
+      origin = originOf(host, port);
     }
     if (await health()) return "running";
     await Bun.sleep(250);
@@ -563,7 +582,7 @@ async function settlePort(): Promise<"ready" | "running" | "failed"> {
   }
   process.stdout.write(`${blocked} Using port ${free} instead; to choose one yourself, put PORT=<port> in ${settings}\n`);
   port = free;
-  origin = originOf(port);
+  origin = originOf(host, port);
   return "ready";
 }
 
@@ -588,14 +607,18 @@ async function start(): Promise<number> {
   }
 }
 
-async function startInTurn(): Promise<number> {
-  if (!portSet) {
-    const kept = savedPort(PORT_FILE) ?? DEFAULT_PORT;
-    if (kept !== port) {
-      port = kept;
-      origin = originOf(port);
-    }
+/** The port a start chose and saved (a fallback when the default was taken), unless PORT sets one. */
+function followSavedPort(): void {
+  if (portSet) return;
+  const kept = savedPort(PORT_FILE) ?? DEFAULT_PORT;
+  if (kept !== port) {
+    port = kept;
+    origin = originOf(host, port);
   }
+}
+
+async function startInTurn(): Promise<number> {
+  followSavedPort();
   if (await health()) {
     process.stdout.write(`Ovis already running at ${origin}\n`);
     return 0;
@@ -622,8 +645,24 @@ async function startInTurn(): Promise<number> {
   keepPreviousLog();
   const log = openSync(LOG_FILE, "a+");
   const logged = fstatSync(log).size;
-  const [runtime, managed] = entryCommand("managed", ROOT);
-  const child = spawn(runtime, [managed], {
+  const managed = entryCommand("managed", ROOT);
+  // a compiled server keeps its launcher beside itself, a checkout in its own bin/ (scripts/pty-sidecar.ts install)
+  const launcher = ovisLauncherBin(env, launcherPaths(COMPILED ? SERVER_ROOT : ROOT));
+  // the Rust launcher (crates/ovis-launcher) first: one that stops before Ovis answers hands over to the TypeScript one
+  const forms = launcher === null ? [managed] : [[launcher, ...entryCommand("launch-plan", ROOT)], managed];
+  for (const [index, [program, ...args]] of forms.entries()) {
+    const outcome = await startForm(program!, args, log, logged, index < forms.length - 1);
+    if (outcome !== "fall back") return outcome;
+    const message = `the Rust launcher ${launcher} stopped before Ovis answered; starting the TypeScript launcher instead`;
+    process.stdout.write(`${message}\n`);
+    appendFileSync(log, `start: ${message}\n`);
+  }
+  return 1;
+}
+
+/** One form of the server's launcher, started, recorded and waited for: "fall back" when it stopped before it answered and another form follows. */
+async function startForm(program: string, args: string[], log: number, logged: number, fallback: boolean): Promise<number | "fall back"> {
+  const child = spawn(program, args, {
     cwd: ROOT,
     detached: true,
     windowsHide: true,
@@ -639,7 +678,10 @@ async function startInTurn(): Promise<number> {
     },
   });
   child.unref();
+  // a program that cannot be started reports it here as well as by having no pid: the pid is what is read
+  child.once("error", () => {});
   if (child.pid === undefined) {
+    if (fallback) return "fall back";
     process.stderr.write("could not spawn the server\n");
     return 1;
   }
@@ -655,7 +697,8 @@ async function startInTurn(): Promise<number> {
   }
 
   const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline && child.exitCode === null) {
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  while (Date.now() < deadline && !ended()) {
     if (await health()) {
       process.stdout.write(`Ovis listening at ${origin}\n`);
       if ((env["OVIS_TOKEN"] ?? "") === "") {
@@ -665,10 +708,100 @@ async function startInTurn(): Promise<number> {
     }
     await Bun.sleep(250);
   }
-  const why = child.exitCode === null
+  if (fallback && ended()) {
+    forgetServer(child.pid);
+    return "fall back";
+  }
+  const why = !ended()
     ? `server did not answer ${origin}/api/health within ${READY_TIMEOUT_MS / 1000}s`
-    : `the server stopped (exit ${child.exitCode}) before it answered ${origin}/api/health`;
+    : `the server stopped (exit ${child.exitCode ?? child.signalCode}) before it answered ${origin}/api/health`;
   return failStart(why, `; ${LOG_FILE} ends with:\n${logSince(log, logged)}`, log);
+}
+
+/**
+ * `launcher-handover <pid>`: run by a release's supervisor (server/supervisor.ts) that the TypeScript launcher of a
+ * plugin checkout from before the Rust launcher started. That checkout's own `start` and `stop` stay its version's until
+ * herdr moves the checkout, so every start of an install updated in Settings comes through its managed.ts. This starts
+ * the release's Rust launcher in its place and, once Ovis answers, records it where the start recorded `pid` (that
+ * managed.ts), by the pid and birth the old `stop` identifies a server by; the old chain then exits. Exit 0 once the
+ * launcher runs and is recorded; any other exit leaves nothing of it running, and the supervisor runs Ovis as before.
+ */
+async function launcherHandover(args: readonly string[]): Promise<number> {
+  const former = Number(args[0]);
+  if (args.length !== 1 || !Number.isInteger(former) || former <= 0) {
+    process.stderr.write("usage: plugin.ts launcher-handover <pid of the launcher it replaces>\n");
+    return 2;
+  }
+  // this release's own launcher: the checkout's (plugin start's launcherPaths) is that version's, which had none
+  const launcher = ovisLauncherBin(env, launcherPaths(SERVER_ROOT));
+  if (launcher === null) return 1;
+  // a Windows stop before 0.5.4 knows the server only as Bun running managed.ts, not by the birth recorded here
+  const checkout = env["OVIS_SOURCE_ROOT"] ?? ROOT;
+  if (process.platform === "win32") {
+    let version = "";
+    try { version = String((JSON.parse(readFileSync(join(checkout, "package.json"), "utf8")) as { version?: unknown }).version); } catch {}
+    if ((compareVersions(version, "0.5.4") ?? -1) < 0) return 1;
+  }
+  // a stop of the old launcher before the new one is recorded ends this process with it: the new one goes too, since
+  // that stop cannot find it. Listened for before the spawn: a signal with no listener would end this process at once
+  let child: ReturnType<typeof spawn> | undefined;
+  let recorded = false;
+  let abandoned = false;
+  const abandon = () => {
+    if (recorded || abandoned) return;
+    abandoned = true;
+    void (child ? stopSpawned(child) : Promise.resolve()).finally(() => process.exit(1));
+  };
+  for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.once(signal, abandon);
+  // OVIS_LAUNCHER_RELEASE: the launcher runs this release only (server/launch-plan.ts), and its updates keep it
+  child = spawn(launcher, entryCommand("launch-plan", SERVER_ROOT), {
+    cwd: checkout, detached: true, windowsHide: true, stdio: ["ignore", "inherit", "inherit"], env: { ...env, OVIS_LAUNCHER_RELEASE: SERVER_ROOT },
+  });
+  child.unref();
+  child.once("error", () => {});
+  if (child.pid === undefined || abandoned) return 1;
+  const launcherPid = child.pid;
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  let answered = false;
+  while (!answered && Date.now() < deadline && !ended()) {
+    answered = await health();
+    if (!answered) await Bun.sleep(250);
+  }
+  const giveUp = async (why: string): Promise<number> => {
+    await stopSpawned(child);
+    process.stderr.write(`The Rust launcher ${launcher} did not take over (${why}); the TypeScript launcher keeps running Ovis.\n`);
+    return 1;
+  };
+  if (!answered || ended()) return await giveUp(ended() ? `it stopped (exit ${child.exitCode ?? child.signalCode})` : `Ovis did not answer ${origin}/api/health within ${READY_TIMEOUT_MS / 1000}s`);
+  // the start that ran the old launcher holds the turn until Ovis answers, and records that launcher before then (on
+  // Windows only after a slow query for its birth): its record is read, and the new one written, once the turn is had
+  const turn = await takeTurn();
+  if (typeof turn === "string") return await giveUp(turn);
+  let owner: string | null = null;
+  try {
+    settleStateDir();
+    // a launcher nothing records could not be stopped: it only ever takes a recorded server's place
+    if (recordedPid() !== former || recordedServer(former) !== "ours") return await giveUp(`pid ${former} is not the Ovis server ${PID_FILE} records`);
+    // a signal's cleanup is stopping it already: never record what it stops
+    if (abandoned) return 1;
+    const birth = readProcessBirth(launcherPid);
+    if (ended() || birth.state === "absent") return await giveUp(`it stopped (exit ${child.exitCode ?? child.signalCode}) while this waited for its turn`);
+    // the old stop signals only a server whose recorded birth it can match
+    if (birth.state !== "identified") return await giveUp("its start time could not be read");
+    owner = readFileSync(OWNER_FILE, "utf8");
+    writeRecord(OWNER_FILE, `${JSON.stringify({ pid: launcherPid, birth: birth.birth })}\n`);
+    writeRecord(PID_FILE, `${launcherPid}\n`);
+    recorded = true;
+  } catch (error) {
+    // the pid file still names the old launcher: its owner record must name it again, or its stop refuses
+    if (owner !== null) try { writeRecord(OWNER_FILE, owner); } catch {}
+    return await giveUp(`it could not be recorded: ${(error as Error).message}`);
+  } finally {
+    turn.release();
+  }
+  process.stdout.write(`The Rust launcher (pid ${launcherPid}) runs Ovis in place of the TypeScript launcher (pid ${former}).\n`);
+  return 0;
 }
 
 /** Written whole or not at all, and flushed before it replaces the old one: a reader never finds half a record, nor an empty one after a power cut. */
@@ -732,7 +865,8 @@ type StopDependencies = {
   readonly isWindows: boolean;
   readonly processTable: typeof windowsProcessTable;
   readonly isAlive: (pid: number) => boolean;
-  readonly terminateTree: (pid: number) => { status: number | null; error: Error | undefined; stderr: string };
+  /** `started`: the creation time the stop verified, which the process must still have when it is ended */
+  readonly terminateTree: (pid: number, started?: number) => { status: number | null; error: Error | undefined; stderr: string };
 };
 
 const stopDependencies: StopDependencies = {
@@ -742,38 +876,42 @@ const stopDependencies: StopDependencies = {
     try { process.kill(pid, 0); return true; }
     catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
   },
-  terminateTree(pid) {
-    const result = spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, encoding: "utf8" });
-    return {
-      status: result.status,
-      error: result.error,
-      stderr: result.stderr?.trim() ?? "",
-    };
-  },
+  terminateTree: terminateWindowsTree,
 };
 
 /**
  * Whether a process (its executable and argv) is this plugin's server in either of the forms it runs in: the form this
  * process would start, Bun running the plugin checkout's server/managed.ts (from source, as before the compiled server),
  * or the checkout's installed ovis-server(.exe) running its managed entry (scripts/plugin-launch.ts). So a stop run by
- * one form finds the server the other started, as after herdr plugin update moved the plugin to the binary.
+ * one form finds the server the other started, as after herdr plugin update moved the plugin to the binary. The Rust
+ * launcher (crates/ovis-launcher) counts in each of those forms too: it runs the launch-plan entry, as the form named
+ * by what follows its own path.
  */
 export function startedByThisPlugin(path: string, argv: string[], env: Record<string, string | undefined> = process.env): boolean {
+  if (/^ovis-launcher(\.exe)?$/i.test(basename(path))) return argv.length >= 3 && startsEntry(argv[1]!, argv.slice(1), "launch-plan", env);
+  return startsEntry(path, argv, "managed", env);
+}
+
+function startsEntry(path: string, argv: string[], name: "managed" | "launch-plan", env: Record<string, string | undefined>): boolean {
   const same = (left: string | undefined, right: string) => left?.toLowerCase() === right.toLowerCase();
-  if (same(path, process.execPath) && same(argv[1], entryCommand("managed", ROOT)[1])) return true;
+  if (same(path, process.execPath) && same(argv[1], entryCommand(name, ROOT)[1])) return true;
   const checkout = env["OVIS_PLUGIN_CHECKOUT"] ?? env["HERDR_PLUGIN_ROOT"];
   if (!checkout) return false;
-  if (same(argv[1], join(checkout, "server", "managed.ts")) && /^bun(\.exe)?$/i.test(basename(path))) return true;
+  if (same(argv[1], join(checkout, ...ENTRIES[name].split("/"))) && /^bun(\.exe)?$/i.test(basename(path))) return true;
   const installed = `${join(checkout, ".ovis", "server").toLowerCase()}${sep}`;
-  return argv[1] === "managed" && path.toLowerCase().startsWith(installed) && /^ovis-server(\.exe)?$/i.test(basename(path));
+  return argv[1] === name && path.toLowerCase().startsWith(installed) && /^ovis-server(\.exe)?$/i.test(basename(path));
 }
 
 /**
  * Returns once the server is gone. It stops answering at once, but its supervisor holds the
  * checkout's lock until the bridge under it exits, and a `start` before then finds that lock,
  * gives up, and leaves nothing running.
+ *
+ * `ifDown` (Ovis for Windows' Start, which stops a recorded server its status read as down): a start
+ * may hold the lifecycle turn while its server comes up, so the server is asked again once this stop
+ * has the turn, and one that answers by then is left running.
  */
-export async function stop(dependencies: StopDependencies = stopDependencies): Promise<number> {
+export async function stop(dependencies: StopDependencies = stopDependencies, { ifDown = false } = {}): Promise<number> {
   if (!existsSync(REQUESTED_STATE_DIR) && recordedPid() === null) {
     process.stdout.write("Ovis is not running\n");
     return 0;
@@ -786,17 +924,34 @@ export async function stop(dependencies: StopDependencies = stopDependencies): P
   }
   try {
     settleStateDir();
+    if (ifDown) {
+      followSavedPort();
+      // the bridge's own answer, as the full one needs herdr: with herdr down the server still runs, and answers again once herdr is back
+      if (await health() || await appOnPort()) {
+        process.stdout.write(`Ovis already running at ${origin}\n`);
+        return 0;
+      }
+    }
     return await stopInTurn(dependencies);
   } finally {
     turn.release();
   }
 }
 
-function recordedWindowsBirth(pid: number): number | null {
+/** Ovis for Windows' Start goes on to start after this line (exit 0); it reports every stop that exits nonzero. */
+function pidReused(pid: number): number {
+  forgetServer(pid);
+  process.stdout.write(`Ovis is not running (pid ${pid} now belongs to another process)\n`);
+  return 0;
+}
+
+/** The owner record start wrote for `pid` on Windows: its creation time, or that it has none, and when it was written. */
+function recordedWindowsOwner(pid: number): { birth: number | null; birthless: boolean; recordedAt: number } | null {
   try {
-    const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown };
+    const owner = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { pid?: unknown; birth?: unknown; birth_unknown?: unknown };
+    if (owner.pid !== pid) return null;
     const birth = parseBirth(owner.birth);
-    return owner.pid === pid && birth?.platform === "win32" ? Number(birth.value) : null;
+    return { birth: birth?.platform === "win32" ? Number(birth.value) : null, birthless: owner.birth_unknown === true, recordedAt: statSync(OWNER_FILE).mtimeMs };
   } catch { return null; }
 }
 
@@ -815,10 +970,17 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
     const owner = processes.find(row => row.pid === pid);
     // The identity start recorded (the pid and the creation time Windows gives it) decides, whichever installation
     // folder runs this stop: herdr plugin update builds the new version in a new one while the old server runs on.
-    const birth = recordedWindowsBirth(pid);
+    const record = recordedWindowsOwner(pid);
+    const birth = record?.birth ?? null;
     const identified = owner?.started !== undefined && (birth !== null
       ? owner.started === birth
       : owner.started <= recordedAt && startedByThisPlugin(owner.path ?? "", windowsArgv(owner.commandLine ?? "")));
+    // what recordedServer calls replaced, where the start goes on: a creation time recorded and read that differ, or a
+    // record without one that is from before this boot or older than the process that holds the pid. An unread table proves nothing
+    const reused = birth !== null
+      ? owner?.started !== undefined && owner.started !== birth
+      : record?.birthless === true && owner?.started !== undefined && birthlessReplaced(record.recordedAt, owner.started > record.recordedAt);
+    if (reused) return pidReused(pid);
     if (!owner || !identified
       || !existsSync(PID_FILE) || statSync(PID_FILE).mtimeMs !== recordedAt
       || Number(readFileSync(PID_FILE, "utf8").trim()) !== pid) {
@@ -830,7 +992,9 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
       return member ? [member] : [];
     })];
     // Windows has no Unix process groups or graceful SIGTERM: include the supervisor and bridge.
-    const killed = dependencies.terminateTree(pid);
+    // a handle whose creation time is not the table's ends nothing and fails the stop, keeping the record: the table's time
+    // (CIM, through local time) can be an hour off the handle's around the end of daylight saving time
+    const killed = dependencies.terminateTree(pid, owner.started);
     if (killed.status !== 0 && recordedPid() !== null) {
       process.stderr.write(`could not stop Ovis: ${killed.error?.message ?? killed.stderr.trim()}\n`);
       return 1;
@@ -863,10 +1027,20 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
     return 0;
   } else {
     // the recorded server is gone and its pid is someone else's now: nothing of ours to signal.
-    if (recordedServer(pid) === "replaced") {
-      forgetServer(pid);
-      process.stdout.write(`Ovis is not running (pid ${pid} now belongs to another process)\n`);
-      return 0;
+    if (recordedServer(pid) === "replaced") return pidReused(pid);
+    if (!provenServer(pid)) {
+      if ((liveProcess(pid) ?? dependencies.isAlive(pid)) === false) {
+        forgetServer(pid);
+        process.stdout.write("Ovis is not running\n");
+        return 0;
+      }
+      process.stderr.write([
+        `could not confirm that pid ${pid} is this Ovis server, so nothing was signalled and its pid file was kept.`,
+        `If it is an older Ovis, quit it where it runs (its herdr plugin's stop, or the window it runs in), or restart this PC.`,
+        `To stop it by hand, first check what it is with: ps -p ${pid} -o command=`,
+        `and only if that shows Ovis: kill ${pid}`,
+      ].join("\n") + "\n");
+      return 1;
     }
     try {
       process.kill(target, "SIGTERM");
@@ -905,8 +1079,8 @@ async function stopInTurn(dependencies: StopDependencies): Promise<number> {
   return 0;
 }
 
-async function pair(parts?: Awaited<ReturnType<typeof pairingParts>>): Promise<number> {
-  if (process.argv.includes("--approve")) return approvePairings();
+async function pair(args: readonly string[], parts?: Awaited<ReturnType<typeof pairingParts>>): Promise<number> {
+  if (args.includes("--approve")) return approvePairings();
   if (machineProfile) {
     process.stderr.write(`${profileRelayOnly()}\n`);
     return 1;
@@ -965,7 +1139,7 @@ async function pair(parts?: Awaited<ReturnType<typeof pairingParts>>): Promise<n
         if (!decodeOffer(offer.url)) throw new Error("invalid relay offer URL");
         out.push("", "Ovis relay", link(offer.url), "", qr(offer.url));
       } else {
-        out.push("To turn on Ovis relay: Settings -> Devices and PCs -> Ovis relay.");
+        out.push("To turn on Ovis relay: Settings -> PCs & devices -> Ovis relay.");
       }
     }
   } catch (error) {
@@ -975,46 +1149,94 @@ async function pair(parts?: Awaited<ReturnType<typeof pairingParts>>): Promise<n
   return 0;
 }
 
-/** The PC's terminal is the PC itself, so this is approval on this PC (docs/account.md, "Who may admit a device"). */
+/**
+ * The PC's terminal is the PC itself, so this is approval on this PC (docs/account.md, "Who may admit a device"): the
+ * devices waiting with their digits, and the account joins this PC's own route lists (GET /api/relay/joins, as its own
+ * window's card does), each let in with all six digits its device shows typed here: one a member could also approve
+ * (#28), and a first join, which only this PC may let in (the first device that opens a PC added in one press).
+ */
 async function approvePairings(): Promise<number> {
-  const { approveWaiting, discardTyped } = await import("./plugin-link.ts");
+  const { approveJoins, approveWaiting, lockRefusal } = await import("./plugin-link.ts");
   if (!(await health())) return notRunning();
+  const listenerGone = new Error("Desktop listener closed");
+  const approvalFetch = async (path: string, init: RequestInit): Promise<Response> => {
+    if (desktopListenerIsCurrent !== undefined && !(await desktopListenerIsCurrent())) throw listenerGone;
+    return serverFetch(path, init);
+  };
   const headers: Record<string, string> = { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1", origin: serverOrigin() };
   if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+  const errorCode = async (response: Response): Promise<unknown> => ((await response.json().catch(() => null)) as { error?: { code?: unknown } } | null)?.error?.code;
+  // a locked or strict PC refuses its terminal too (server/lock-boundary.ts), and says so in words
+  const refused = async (what: string, response: Response): Promise<number> => {
+    const text = await response.text();
+    let code: unknown;
+    try { code = (JSON.parse(text) as { error?: { code?: unknown } }).error?.code; } catch {}
+    process.stderr.write(code === "locked" || code === "strict" ? lockRefusal(code) : `could not read ${what} (${response.status}): ${text}\n`);
+    return 1;
+  };
   let pairings: WaitingDevice[];
+  let joins: OwnJoin[];
+  let account: string | null = null;
   try {
-    const listed = await serverFetch("/api/relay/pairings", { headers, signal: AbortSignal.timeout(15_000) });
-    if (!listed.ok) {
-      process.stderr.write(`could not read the waiting pairings (${listed.status}): ${await listed.text()}\n`);
-      return 1;
-    }
+    const listed = await approvalFetch("/api/relay/pairings", { headers, signal: AbortSignal.timeout(15_000) });
+    if (!listed.ok) return await refused("the waiting pairings", listed);
     ({ pairings } = (await listed.json()) as { pairings: WaitingDevice[] });
+    // an Ovis older than this route lists none (404, 405)
+    const asked = await approvalFetch("/api/relay/joins", { headers, signal: AbortSignal.timeout(15_000) });
+    if (asked.status === 404 || asked.status === 405) joins = [];
+    else if (!asked.ok) return await refused("the waiting account joins", asked);
+    else joins = ((await asked.json()) as { joins: OwnJoin[] }).joins;
+    // a first join's admission came from this PC's account, named beside its device; left out when it cannot be read
+    if (joins.some((join) => join.digits !== undefined)) {
+      const status = await approvalFetch("/api/account/status", { headers, signal: AbortSignal.timeout(5_000) }).catch(() => null);
+      const named = status?.ok === true ? ((await status.json().catch(() => null)) as { account?: unknown } | null)?.account : null;
+      if (typeof named === "string") account = named;
+    }
   } catch (error) {
+    if (error === listenerGone) return notRunning();
     if (!timedOut(error)) throw error;
     process.stderr.write(`Ovis at ${origin} did not answer in time; try again\n`);
     return 1;
   }
-  if (pairings.length === 0) {
+  if (pairings.length === 0 && joins.length === 0) {
     process.stdout.write("No device is waiting to pair.\n");
     return 0;
   }
+  const out = (text: string): void => { process.stdout.write(text); };
+  const lines = console[Symbol.asyncIterator]();
+  // a pipe, a file or a closed stdin approves nothing, whatever it carries and whenever
+  const terminal = process.stdin.isTTY === true;
+  const signal = new AbortController().signal;
+  if (joins.length > 0) {
+    const code = await approveJoins(joins, {
+      out, lines, terminal, discard: discardTyped, signal, account, command: `${env["OVIS_CLI_NAME"] || "ovis"} approve`,
+      approve: async (id, digits) => {
+        try {
+          const typed = await approvalFetch("/api/relay/join", { method: "POST", headers, body: JSON.stringify({ id, digits }), signal: AbortSignal.timeout(15_000) });
+          if (typed.ok) {
+            const answer = await typed.json().catch(() => ({})) as { held_why?: unknown };
+            return typeof answer.held_why === "string" || answer.held_why === null ? { held_why: answer.held_why } : "approved";
+          }
+          const code = await errorCode(typed);
+          if (code === "wrong_digits" || code === "locked" || code === "strict") return code;
+          return code === "relay_pairing_gone" ? "gone" : "away";
+        } catch { return "away"; }
+      },
+    });
+    if (code !== 0 || pairings.length === 0) return code;
+  }
   // asked as `ovis add` asks (scripts/plugin-link.ts): a line answers only the request it was typed under
   return approveWaiting(pairings, {
-    out: (text) => process.stdout.write(text),
-    lines: console[Symbol.asyncIterator](),
-    // a pipe, a file or a closed stdin approves nothing, whatever it carries and whenever
-    terminal: process.stdin.isTTY === true,
-    discard: discardTyped,
-    signal: new AbortController().signal,
+    out, lines, terminal, discard: discardTyped, signal,
     // read again before three digits approve: a request that came since may end in the same three
     list: async () => {
-      const again = await serverFetch("/api/relay/pairings", { headers, signal: AbortSignal.timeout(15_000) });
+      const again = await approvalFetch("/api/relay/pairings", { headers, signal: AbortSignal.timeout(15_000) });
       if (!again.ok) throw new Error(`could not read the waiting pairings (${again.status})`);
       return ((await again.json()) as { pairings: WaitingDevice[] }).pairings;
     },
     decide: async (id, decision) => {
       try {
-        const decided = await serverFetch("/api/relay/pairing", { method: "POST", headers, body: JSON.stringify({ id, decision }), signal: AbortSignal.timeout(15_000) });
+        const decided = await approvalFetch("/api/relay/pairing", { method: "POST", headers, body: JSON.stringify({ id, decision }), signal: AbortSignal.timeout(15_000) });
         return decided.ok ? "taken" : "gone";
       } catch { return "away"; }
     },
@@ -1024,7 +1246,7 @@ async function approvePairings(): Promise<number> {
 /**
  * Runs the release Settings → Updates installed (its scripts/plugin.ts, `active`) with `args` in this terminal, and gives
  * back its exit code: the checkout survives in-app updates, and the release that runs has the command that fits its
- * server. A SIGINT, SIGTERM or SIGHUP sent to this process is passed on, and this process waits for the release, which
+ * server. A start or stop run from that release goes the other way, to its checkout's (releaseCheckout). A SIGINT, SIGTERM or SIGHUP sent to this process is passed on, and this process waits for the release, which
  * ends with it and takes back what it handed out (link's code). A Ctrl+C on the terminal they share reaches the release
  * itself too, so it gets that SIGINT twice: every release ends at the first or catches each (link). On Windows a SIGINT
  * is not passed on: there Bun ends a child outright for any signal it is sent, without the clean-up the release's own
@@ -1033,7 +1255,7 @@ async function approvePairings(): Promise<number> {
  * release left running: Bun runs the listener from the event loop, after `child` is set. A release that could not be
  * started has nothing to pass one on to, and the listeners go on every way out.
  */
-async function handOn(active: string, args: readonly string[]): Promise<number> {
+async function handOn(active: string, args: readonly string[], rebind: Record<string, string> = {}): Promise<number> {
   let child: Bun.Subprocess | undefined;
   const pass = (signal: NodeJS.Signals) => () => { child?.kill(signal); };
   const handlers = { SIGINT: process.platform === "win32" ? () => undefined : pass("SIGINT"), SIGTERM: pass("SIGTERM"), SIGHUP: pass("SIGHUP") } as const;
@@ -1041,40 +1263,68 @@ async function handOn(active: string, args: readonly string[]): Promise<number> 
   try {
     // the merged environment as it is (the release may not find a settings file named by a relative path), and the folder
     // this command was run with apart, to name both where it finds no machine profile (stateDirWayOut)
-    child = Bun.spawn([process.execPath, active, ...args], { cwd: ROOT, windowsHide: true, env: { ...env, [GIVEN_STATE_DIR_VARIABLE]: GIVEN_STATE_DIR }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    child = Bun.spawn([process.execPath, active, ...args], { cwd: ROOT, windowsHide: true, env: { ...env, [GIVEN_STATE_DIR_VARIABLE]: GIVEN_STATE_DIR, ...rebind }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     return await child.exited;
   } finally {
     for (const [signal, handler] of Object.entries(handlers)) process.off(signal, handler);
   }
 }
 
-async function linkCommand(): Promise<number> {
-  const active = activePluginScript(ROOT, port, APP_STATE_DIR);
-  // Always "link", whichever name it was run by: a release from before `add` and `login` knows only that one
-  if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) return await handOn(active, ["link", ...process.argv.slice(3)]);
-  const { discardTyped, link: linkPc, linkSettings } = await import("./plugin-link.ts");
-  if (!(await health())) return notRunning();
-  const headers: Record<string, string> = {};
-  if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+/**
+ * `ovis login` opens its sign-in page itself where a person sits at this PC's desktop, as codex login does: never over
+ * SSH, with --no-browser (codex's --device-auth), or when the output is not a terminal (a script, a test).
+ */
+function desktopBrowser(args: readonly string[]): ((url: string) => boolean) | null {
+  if (args.includes("--no-browser") || args.includes("--device-auth") || process.stdout.isTTY !== true) return null;
+  if ((process.env["SSH_CONNECTION"] ?? "") !== "" || (process.env["SSH_TTY"] ?? "") !== "") return null;
+  const desktop = process.platform === "darwin" || (process.platform === "linux" && ((process.env["DISPLAY"] ?? "") !== "" || (process.env["WAYLAND_DISPLAY"] ?? "") !== ""));
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  if (!desktop || Bun.which(opener) === null) return null;
+  return (url) => {
+    spawn(opener, [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+    return true;
+  };
+}
+
+/**
+ * Ctrl+C, a supervisor's SIGTERM or the terminal closing (SIGHUP) stop a run that has something to undo on the way out
+ * (`link` takes its code back and removes a device the code let in that nobody kept; `join` takes a listing nobody
+ * added off the account's list). A signal can come twice (to the process group, and passed on by a checkout's link),
+ * so every one is caught, and the clean-up gets ten seconds before the process ends anyway. An output that went away
+ * (the terminal closed, a pipe's reader ended) fails the next write. A failed write nobody hears ends the process where
+ * it stands, or leaves it running with nobody to read it: it is heard instead, and stops the run as its signal would.
+ */
+function stopOnSignals(): AbortSignal {
   const stop = new AbortController();
-  // Ctrl+C, a supervisor's SIGTERM or the terminal closing (SIGHUP): each takes the code back on the way out, and
-  // removes a device the code let in that nobody kept. A signal can come twice (to the process group, and passed on
-  // by a checkout's link), so every one is caught, and the clean-up gets ten seconds before the process ends anyway
   const halt = (): void => {
     if (stop.signal.aborted) return;
     stop.abort();
     setTimeout(() => process.exit(1), 10_000).unref();
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, halt);
-  // An output that went away (the terminal closed, a pipe's reader ended) fails the next write. A failed write nobody
-  // hears ends the process where it stands, or leaves it running with nobody to read it: the code stays valid either
-  // way. It is heard instead, and stops the run as its signal would
   process.stdout.on("error", halt);
-  // a machine profile's owner calls go to its socket, the door health() passed on (serverDoor), with the origin it takes there
+  return stop.signal;
+}
+
+/** A machine profile's owner calls go to its socket, the door health() passed on (serverDoor), with the origin it takes there. */
+function ownerCalls(): { readonly origin: string; readonly fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response> } {
   const door = serverDoor();
-  return linkPc(process.argv.slice(3), {
-    origin: door === null ? origin : "http://localhost", headers, signal: stop.signal,
-    ...(door === null ? {} : { fetch: (input: string | URL | Request, init?: RequestInit) => ownerFetch(door, input, init) }),
+  return door === null ? { origin } : { origin: "http://localhost", fetch: (input, init) => ownerFetch(door, input, init) };
+}
+
+async function linkCommand(args: readonly string[]): Promise<number> {
+  const active = activePluginScript(ROOT, port, APP_STATE_DIR);
+  // Always "link", whichever name it was run by: a release from before `add` and `login` knows only that one
+  if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) return await handOn(active, ["link", ...args]);
+  const { link: linkPc, linkSettings } = await import("./plugin-link.ts");
+  if (!(await health())) return notRunning();
+  const headers: Record<string, string> = {};
+  if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+  const signal = stopOnSignals();
+  const openBrowser = desktopBrowser(args);
+  return linkPc(args, {
+    ...(openBrowser === null ? {} : { openBrowser }),
+    ...ownerCalls(), headers, signal,
     accountService: accountServiceOrigin(env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE),
     ...linkSettings(env),
     out: (text) => process.stdout.write(text),
@@ -1085,6 +1335,45 @@ async function linkCommand(): Promise<number> {
     // the QR code that adds this PC is a key to it: drawn on a terminal only, unless --print asks for it anyway
     isTty: process.stdout.isTTY === true,
     size: () => process.stdout.isTTY === true ? { rows: process.stdout.rows, columns: process.stdout.columns } : null,
+  });
+}
+
+/** `ovis join` (scripts/plugin-join.ts): this PC joins an account with an invite, through the same add as `ovis add`. */
+async function joinCommand(args: readonly string[]): Promise<number> {
+  const [{ absoluteInviteFile, join: joinPc, INVITE_READ_MAX, readInviteFile }, { linkSettings }] = await Promise.all([import("./plugin-join.ts"), import("./plugin-link.ts")]);
+  const active = activePluginScript(ROOT, port, APP_STATE_DIR);
+  // the release runs in its own folder: a relative invite file is named from here
+  if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) return await handOn(active, ["join", ...absoluteInviteFile(args, process.cwd())]);
+  // Ctrl+C ends the run from here on, while the invite is read too (handOn passes signals on to a release instead)
+  const signal = stopOnSignals();
+  const running = await health();
+  const headers: Record<string, string> = {};
+  if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+  const json = args.includes("--json");
+  return joinPc(args, {
+    ...ownerCalls(), headers, signal, running,
+    accountService: accountServiceOrigin(env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE),
+    ...linkSettings(env),
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+    lines: console[Symbol.asyncIterator](),
+    terminal: process.stdin.isTTY === true,
+    discard: discardTyped,
+    // what a person reads goes to stderr with --json: that is where the question is asked
+    isTty: (json ? process.stderr : process.stdout).isTTY === true,
+    // the caller's own environment only: an invite belongs in no settings file
+    ...process.env["OVIS_INVITE"] === undefined ? {} : { inviteEnv: process.env["OVIS_INVITE"] },
+    readFile: readInviteFile,
+    readStdin: async () => {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of Bun.stdin.stream()) {
+        chunks.push(chunk);
+        size += chunk.length;
+        if (size > INVITE_READ_MAX) break;
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    },
   });
 }
 
@@ -1185,7 +1474,7 @@ async function phoneSetup(): Promise<number> {
         if (access.tailscale.serve_command) process.stdout.write(`To make a phone address, run this on the PC, then reopen Phone setup:\n\n  ${access.tailscale.serve_command}\n\n`);
         else process.stdout.write("For a phone address, set up Tailscale on both devices, or use your own HTTPS proxy. Settings → Phone shows the connection options.\n\n");
       }
-      code = await pair(parts);
+      code = await pair([], parts);
     } catch {
       process.stderr.write("Could not read phone setup. Check the app's token and connection, then reopen this pane.\n");
       code = 1;
@@ -1203,11 +1492,10 @@ async function phoneSetup(): Promise<number> {
  * herdr's plugin list names only the checkout's, which keeps the version first installed, so Ovis for Windows reads this line to tell an old server from an updated one.
  */
 function runningVersion(): string | null {
-  if (COMPILED) return builtVersion;
-  try {
-    const version = (JSON.parse(readFileSync(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), "..", "package.json"), "utf8")) as { version?: unknown }).version;
-    return typeof version === "string" ? version : null;
-  } catch { return null; }
+  // the compiled binary's, as its server tells it
+  if (COMPILED) return buildVersion();
+  // the release's build, as its Settings shows it: a beta tag's package.json still names the release before it
+  return releaseBuildVersion(join(dirname(activePluginScript(ROOT, port, APP_STATE_DIR)), ".."));
 }
 
 /** The devices an owner's health answer lists apart (server/devices.ts accountGroups). */
@@ -1229,14 +1517,78 @@ const deviceLine = (title: string, devices: readonly ShownDevice[]): string => {
   return `${title}: ${devices.length === 0 ? "none" : devices.map((device) => `${plain(device.label)} (${plain(device.id)})`).join(", ")}\n`;
 };
 
+/**
+ * This PC's account as `GET /api/account/status` tells its owner; null where that does not answer. `problem`: the PC
+ * answered that it cannot read its own account state, and said what (a file, a folder): it then tells nothing else.
+ */
+async function accountTold(): Promise<{ readonly account: string | null; readonly members: number; readonly waiting: boolean | null } | { readonly problem: string } | null> {
+  try {
+    const response = await serverFetch("/api/account/status", { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) {
+      const refused = await response.json().catch(() => null) as { error?: { code?: unknown; reason?: unknown } } | null;
+      return refused?.error?.code === "strict" && typeof refused.error.reason === "string" ? { problem: refused.error.reason } : null;
+    }
+    const body = await response.json() as { account?: unknown; members?: unknown; waiting_for_add?: unknown };
+    if (!(typeof body.account === "string" || body.account === null) || !Number.isSafeInteger(body.members)) return null;
+    // null from a server from before the field
+    return { account: body.account, members: body.members as number, waiting: typeof body.waiting_for_add === "boolean" ? body.waiting_for_add : null };
+  } catch { return null; }
+}
+
+/** This PC's account as its owner is told it; null where that does not answer, or the PC cannot read its account state. */
+async function accountOf() {
+  const told = await accountTold();
+  return told !== null && "problem" in told ? null : told;
+}
+
+/**
+ * `ovis status --json`: what an agent reads to know where this PC stands, as one JSON object. No token, key or e-mail
+ * address is in it. The account, and whether something waits for Add, are told only to the app's owner, as `status`
+ * names the account only to it (`account_known`); the server ID only to this PC's own window and CLI.
+ */
+async function statusJson(): Promise<number> {
+  const answer = await appHealth();
+  // a PC that cannot read its account state tells no owner anything, and says what it could not read to its own CLI
+  const told = answer !== null && (answer.devices != null || answer.strict) ? await accountTold() : null;
+  const account = told !== null && "problem" in told ? null : told;
+  let serverId: string | null = null;
+  if (answer !== null) {
+    try {
+      const response = await serverFetch("/api/relay", { signal: AbortSignal.timeout(1500) });
+      const body = response.ok ? await response.json() as { server_id?: unknown } : null;
+      if (typeof body?.server_id === "string" && /^[0-9a-f]{32}$/.test(body.server_id)) serverId = body.server_id;
+    } catch {}
+  }
+  const phase = answer?.relay ?? null;
+  process.stdout.write(`${JSON.stringify({
+    version: runningVersion() ?? builtVersion,
+    running: answer !== null,
+    server_id: serverId,
+    relay: phase === null ? null : { on: phase !== "off", connected: phase === "online", phase },
+    account: account?.account ?? null,
+    account_known: account !== null,
+    waiting_for_add: account?.waiting ?? null,
+    // the PC cannot read its own account state, and lets only itself in: what it cannot read
+    problem: told !== null && "problem" in told ? told.problem : null,
+  })}\n`);
+  return 0;
+}
+
 /** Reporting "down" is not an action failure: herdr logs a nonzero exit as failed. */
-async function status(): Promise<number> {
+async function status(args: readonly string[] = []): Promise<number> {
+  if (args.includes("--json")) return await statusJson();
   const pid = recordedPid();
   const answer = await appHealth();
   process.stdout.write(`${answer !== null ? "running" : "down"} ${origin}${pid === null ? "" : ` (pid ${pid})`}\n`);
   // on stderr: install.sh reads status's stdout lines, and a folder's name could begin with "running"
   if (answer === null) process.stderr.write(stateDirWayOut());
   if (typeof answer?.engineDown === "string") process.stdout.write(`engine: down${answer.engineDown === "" ? "" : ` (${answer.engineDown})`}\n`);
+  // only to the app's owner, whose answer lists the device groups below: nobody else is told the account
+  const account = answer?.devices == null ? null : await accountOf();
+  if (account !== null) {
+    process.stdout.write(`account: ${account.account === null ? "none (run ovis login)" : `${shortAccount(account.account)} (${account.members} device${account.members === 1 ? "" : "s"})`}\n`);
+  }
+  if (typeof answer?.relay === "string") process.stdout.write(`relay: ${answer.relay}\n`);
   // the groups of the app's own answer, which carries no token: on a machine profile's owner socket, or over TCP when
   // the app lets the command in without one. Nothing proves which program holds a TCP port, so no token goes there
   const devices = answer?.devices ?? null;
@@ -1258,28 +1610,106 @@ async function status(): Promise<number> {
   return 0;
 }
 
+/** `ovis logout` (scripts/plugin-logout.ts runLogout): Revoke all over the local socket, after a typed yes. */
+async function logout(): Promise<number> {
+  const { runLogout } = await import("./plugin-logout.ts");
+  return await withLogoutIo((io) => runLogout({ ...io, label: hostname(), account: async () => {
+    const health = await appHealth();
+    if (health === null) return null;
+    if (serverDoor() !== null || !health.tokenRequired) return await accountOf();
+    // Liveness does not prove who holds the TCP port. Ask the same local socket that will revoke the devices.
+    const reply = await io.send({ act: "account_status" }, 2).catch(() => null);
+    if (typeof reply !== "object" || reply === null || !("account" in reply) || !("members" in reply)) return null;
+    const { account, members } = reply;
+    return (typeof account === "string" || account === null) && typeof members === "number" && Number.isSafeInteger(members) ? { account, members } : null;
+  }, leave: leaveListing }));
+}
+
+/**
+ * Takes this PC off `account`'s list at the account service (POST /v1/pcs/{server_id}/leave), by the proof only the PC
+ * itself makes (POST /api/account/pc-proof): no sign-in is needed, and for 30 days only the PC's own `ovis login` lists
+ * it again. False where it did not happen: a service from before that route, the service off or away.
+ */
+async function leaveListing(account: string): Promise<boolean> {
+  const service = accountServiceOrigin(env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE);
+  if (service === null) return false;
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1", origin: serverOrigin() };
+    if ((env["OVIS_TOKEN"] ?? "") !== "") headers["authorization"] = `Bearer ${env["OVIS_TOKEN"]}`;
+    const proved = await serverFetch("/api/account/pc-proof", { method: "POST", headers, body: "{}", signal: AbortSignal.timeout(15_000) });
+    if (!proved.ok) return false;
+    const proof = await proved.json() as { server_id?: unknown; challenge_id?: unknown; proof?: unknown };
+    if (typeof proof.server_id !== "string" || !/^[0-9a-f]{32}$/.test(proof.server_id) || typeof proof.challenge_id !== "string" || typeof proof.proof !== "string") return false;
+    // never followed: a redirect would carry the proof to another origin
+    const left = await fetch(`${service}/v1/pcs/${proof.server_id}/leave`, {
+      method: "POST", redirect: "error", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ server_id: proof.server_id, account, challenge_id: proof.challenge_id, proof: proof.proof }),
+    });
+    return left.status === 204;
+  } catch { return false; }
+}
+
+async function withLogoutIo(run: (io: Pick<import("./plugin-logout.ts").LogoutIo, "out" | "terminal" | "platform" | "ask" | "send">) => Promise<number>): Promise<number> {
+  const { askRecovery } = await import("../server/account/recovery.ts");
+  const { createInterface } = await import("node:readline/promises");
+  const lines = process.stdin.isTTY === true ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+  try {
+    return await run({
+      out: (text) => process.stdout.write(text),
+      terminal: lines !== null,
+      platform: process.platform,
+      ask: (question) => lines === null ? Promise.resolve("") : lines.question(question),
+      send: (request, timeoutSeconds) => askRecovery(runningStateDir(APP_STATE_DIR), request, timeoutSeconds),
+    });
+  } finally { lines?.close(); }
+}
+
+/** Plain `ovis`: `status`, as every release gave it. */
+
+// install.sh's launcher greps this file for COMMAND_ALIASES (scripts/plugin-runtime.ts) and "link" to tell a
+// checkout that knows a command from one that predates it: keep each of them named here
 export async function runPlugin(): Promise<void> {
-  const named = process.argv[2] ?? "status";
-  const command = Object.hasOwn(COMMAND_ALIASES, named) ? COMMAND_ALIASES[named] : named;
-  if (command === "start") process.exit(await start());
-  else if (command === "stop") process.exit(await stop());
-  else if (command === "status") process.exit(await status());
-  else if (command === "pair") process.exit(await pair());
-  else if (command === "link") process.exit(await linkCommand());
-  else if (command === "phone") process.exit(await phone());
-  else if (command === "phone-setup") process.exit(await phoneSetup());
-  else if (command === "tui") process.exit(await runTui(process.argv.slice(3), { platform: platform(), where: { root: ROOT, home: homedir() }, caller: process.env, settings: env, err: (text) => process.stderr.write(text), on: (signal, handler) => { process.on(signal, handler); return () => process.off(signal, handler); } }));
-  else {
-    const active = activePluginScript(ROOT, port, APP_STATE_DIR);
-    if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) process.exit(await handOn(active, process.argv.slice(2)));
-    process.stderr.write([
-      "usage: bun scripts/plugin.ts <start|stop|status|pair|link|add|login|phone|phone-setup|tui>",
-      "add (also login, link): sign this PC in, then scan its QR code with a device of your Ovis account to add it (--approve: approve that device here instead; --print: write the QR code where there is no terminal).",
-      "link --code: show a code and a QR code to pair one device instead.",
-      "tui: herdr-core's terminals in this terminal, as herdr shows them.",
-      "",
-    ].join("\n"));
+  const words = process.argv.slice(2);
+  // internal (server/supervisor.ts), so it is no command of the CLI's
+  if (words[0] === "launcher-handover") process.exit(await launcherHandover(words.slice(1)));
+  if (words.length === 0) process.exit(await status());
+  const parsed = early;
+  if (parsed.kind === "help") {
+    process.stdout.write(parsed.text);
+    process.exit(0);
+  }
+  if (parsed.kind === "version") {
+    process.stdout.write(`${runningVersion() ?? builtVersion}\n`);
+    process.exit(0);
+  }
+  if (parsed.kind === "bad") {
+    process.stderr.write(parsed.text);
     process.exit(2);
+  }
+  if (parsed.kind === "unknown") {
+    const active = activePluginScript(ROOT, port, APP_STATE_DIR);
+    if (active !== join(resolve(ROOT), "scripts", "plugin.ts") && resolve(active) !== resolve(import.meta.filename)) process.exit(await handOn(active, words));
+    process.stderr.write(unknownCommand(parsed.word));
+    process.exit(2);
+  }
+  const { command, args } = parsed;
+  // run from the release Settings → Updates installed: its checkout starts and stops it, as herdr's Start does, so the
+  // server runs and updates that checkout rather than taking the release's folder for it
+  const checkout = command === "start" || command === "stop" ? releaseCheckout(ROOT, port, APP_STATE_DIR) : null;
+  // a HERDR_PLUGIN_ROOT naming the release would make the checkout's run take the release for its root again
+  if (checkout !== null) process.exit(await handOn(join(checkout, "scripts", "plugin.ts"), words, process.env["HERDR_PLUGIN_ROOT"] === undefined ? {} : { HERDR_PLUGIN_ROOT: checkout }));
+  switch (command) {
+    case "agent": process.exit(await (await import("./plugin-agent.ts")).runAgent(args));
+    case "browser": process.exit(await (await import("./plugin-browser.ts")).runBrowser(args));
+    case "start": process.exit(await start());
+    case "stop": process.exit(await stop(stopDependencies, { ifDown: args.includes("--if-down") }));
+    case "status": process.exit(await status(args));
+    case "pair": process.exit(await pair(args));
+    case "link": process.exit(await linkCommand(args));
+    case "join": process.exit(await joinCommand(args));
+    case "logout": process.exit(await logout());
+    case "phone": process.exit(await phone());
+    case "phone-setup": process.exit(await phoneSetup());
   }
 }
 

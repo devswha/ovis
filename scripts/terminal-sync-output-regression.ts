@@ -24,19 +24,15 @@
  * with a block the pane leaves open (herdr 0.9.5 sends nothing of it until it closes) is herdr's to
  * decide, so it is recorded, not asserted. SYNC_OUTPUT_REPORT=<file> writes the counts as JSON.
  */
-import "./test-herdr.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
-import { createServer } from "../server/index.ts";
-import { UsageService } from "../server/usage.ts";
 import { PtySession, type PtySessionOptions } from "../server/pty/session.ts";
-import { herdrRpc, workspaceClose, workspaceCreate } from "../server/herdr/client.ts";
+import { herdrRpc } from "../server/herdr/client.ts";
 import { STARTUP_PROBES } from "../server/attach-output.ts";
-import { chromePath } from "./chrome-path.ts";
+import { withLiveBrowser } from "./live-browser-harness.ts";
 import { shownRows } from "./shown-rows.ts";
+import { type ptyFrameText, ptyFrameTextInPage } from "./pty-frame-text.ts";
 
 type Variant = "plain" | "heavy" | "korean";
 
@@ -163,6 +159,7 @@ function installSyncTap({ rowSource, shown }: { rowSource: string; shown: string
   let carry = "";
   const Native = window.WebSocket;
   const send = Native.prototype.send;
+  const textOf = (window as unknown as { ptyFrameText: typeof ptyFrameText }).ptyFrameText;
   Native.prototype.send = function (this: WebSocket, data: string | ArrayBufferLike | Blob | ArrayBufferView) {
     if (typeof data === "string" && data.includes("\"pty-ack\"")) {
       const message = JSON.parse(data) as { stream_id: string; offset: number };
@@ -173,11 +170,13 @@ function installSyncTap({ rowSource, shown }: { rowSource: string; shown: string
   window.WebSocket = class extends Native {
     constructor(url: string | URL, protocols?: string | string[]) {
       super(url, protocols);
+      const read = textOf();
       // listeners run in the order added: this one sees each frame before the app writes it
       this.addEventListener("message", (event) => {
         if (typeof event.data !== "string" || !event.data.includes("\"pty-data\"")) return;
-        const message = JSON.parse(event.data) as { type: string; data: string; replay?: boolean; flow?: { stream_id: string; offset: number } };
+        const message = JSON.parse(event.data) as { type: string; pane_id: string; data: string; zstd?: string; replay?: boolean; flow?: { stream_id: string; offset: number } };
         if (message.type !== "pty-data") return;
+        message.data = read(message);
         const text = carry + message.data;
         for (const match of text.matchAll(sync)) open = match[1] === "h";
         const escape = text.lastIndexOf("\x1b");
@@ -242,26 +241,11 @@ function tapAttachReads(): HopChunk[] {
 }
 
 
-async function openTerminalPage(browser: Browser, port: number, pane: string, viewport = { width: 1600, height: 1000 }): Promise<Page> {
-  const context = await browser.newContext({ viewport, bypassCSP: true });
-  await context.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "terminal", alertsOn: false })));
-  await context.addInitScript(installSyncTap, { rowSource: rowText.toString(), shown: shownRows() });
-  const page = await context.newPage();
-  page.setDefaultTimeout(15000);
-  await page.goto(`http://127.0.0.1:${port}/?pane=${encodeURIComponent(pane)}`);
-  await page.locator(".conn-live").waitFor();
-  return page;
-}
-
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-async function run(): Promise<void> {
-  const state = mkdtempSync(join(tmpdir(), "terminal-sync-output-"));
+await withLiveBrowser({ tempPrefix: "terminal-sync-output-" }, async ({ root: state, origin, createWorkspace, openPage }) => {
   const dir = join(state, "steps");
   mkdirSync(dir);
-  const workspaces: string[] = [];
-  let server: ReturnType<typeof createServer> | undefined;
-  let browser: Browser | undefined;
   const reads = tapAttachReads();
   let step = 0;
   const produce = async (message: Record<string, unknown>): Promise<{ cols: number; rows: number; bytes: number }> => {
@@ -275,19 +259,27 @@ async function run(): Promise<void> {
     }
     return JSON.parse(readFileSync(ack, "utf8"));
   };
-  try {
-    writeFileSync(join(state, "producer.mjs"), PRODUCER(dir));
-    const made = await workspaceCreate({ cwd: state, label: "ovis-test-sync-output" });
-    workspaces.push(made.workspace.workspace_id);
-    const pane = made.root_pane.pane_id;
-    const ready = herdrRpc("pane.wait_for_output", { pane_id: pane, source: "visible", match: { type: "substring", value: "PRODUCER_READY" }, timeout_ms: 10000 }, undefined, 12000)
-      .then(() => null, (error: unknown) => error);
-    await herdrRpc("pane.send_input", { pane_id: pane, text: `exec ${quote(process.execPath)} ${quote(join(state, "producer.mjs"))}`, keys: ["enter"] });
-    const unready = await ready;
-    if (unready !== null) throw new Error("the producer never started", { cause: unready });
-    server = createServer({ port: 0, hostname: "127.0.0.1", token: "", stateDir: join(state, "server"), tailscaleOwner: null, usage: new UsageService(undefined, []) });
-    browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox"] });
-    const page = await openTerminalPage(browser, server.port, pane);
+  writeFileSync(join(state, "producer.mjs"), PRODUCER(dir));
+  const made = await createWorkspace({ cwd: state, label: "ovis-test-sync-output" });
+  const pane = made.root_pane.pane_id;
+  const ready = herdrRpc("pane.wait_for_output", { pane_id: pane, source: "visible", match: { type: "substring", value: "PRODUCER_READY" }, timeout_ms: 10000 }, undefined, 12000)
+    .then(() => null, (error: unknown) => error);
+  await herdrRpc("pane.send_input", { pane_id: pane, text: `exec ${quote(process.execPath)} ${quote(join(state, "producer.mjs"))}`, keys: ["enter"] });
+  const unready = await ready;
+  if (unready !== null) throw new Error("the producer never started", { cause: unready });
+
+  await openPage({
+    viewport: { width: 1600, height: 1000 },
+    contextOptions: { bypassCSP: true },
+    settings: { language: "en", defaultView: "terminal", alertsOn: false },
+    timeoutMs: 15000,
+    beforeGoto: async (_page, context) => {
+      await context.addInitScript({ content: await ptyFrameTextInPage() });
+      await context.addInitScript(installSyncTap, { rowSource: rowText.toString(), shown: shownRows() });
+    },
+    url: `${origin}/?pane=${encodeURIComponent(pane)}`,
+    waitForLive: true,
+  }, async ({ page }) => {
     await page.locator(shownRows(), { hasText: "PRODUCER_READY" }).waitFor();
     const grid = await page.evaluate((shown) => {
       const rows = document.querySelector(shown)!.children.length;
@@ -394,12 +386,5 @@ async function run(): Promise<void> {
     assert.equal(hops.D.torn, 0, `${hops.D.torn} of ${hops.D.renders} renders were drawn inside an open block`);
     assert.equal(hops.D.mixed, 0, `${hops.D.mixed} of ${hops.D.renders} renders mixed two frames`);
     console.log(`PASS synchronized output: ${hops.B.blocks} herdr blocks reached the browser intact, ${hops.B.split} split over frames; ${hops.D.mixed} of ${hops.D.renders} renders mixed, ${hops.D.torn} drawn inside an open block`);
-  } finally {
-    await browser?.close();
-    server?.stop();
-    for (const workspace of workspaces) await workspaceClose(workspace).catch(() => {});
-    rmSync(state, { recursive: true, force: true });
-  }
-}
-
-await run();
+  });
+});

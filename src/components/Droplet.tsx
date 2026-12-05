@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { X } from "lucide-react";
 import { flickVelocity, onDroplet, type PressSample, type QueuedDroplet } from "../lib/droplet.ts";
 import { useT } from "../lib/i18n.ts";
+import { useSettings } from "../lib/settings.ts";
 import { STATUS_WORD } from "../lib/status.ts";
+import { StatusMark } from "./StatusMark.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import "./Droplet.css";
 
@@ -21,6 +23,7 @@ function reducedMotion(): boolean {
 
 export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string) => void }) {
   const t = useT();
+  const { settings } = useSettings();
   const [current, setCurrent] = useState<QueuedDroplet | null>(null);
   const [phase, setPhase] = useState<Phase>("in");
   const [drag, setDrag] = useState(0);
@@ -145,10 +148,12 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
   };
 
   if (!current) return <div ref={probe} className="droplet-probe" aria-hidden="true" />;
-  const what = t({ blocked: STATUS_WORD.blocked, done: STATUS_WORD.done, ended: "terminal ended" }[current.kind]);
+  const what = t({ blocked: STATUS_WORD.blocked, done: STATUS_WORD.done, ended: "terminal ended", lost: "all terminals stopped, likely out of memory" }[current.kind]);
   const detail = current.machine ? `${current.machine} · ${what}` : what;
+  // a PC's own notice names no pane to open: a tap only dismisses it
+  const opens = current.paneId !== "";
   return (
-    <div className="droplet" role="status" aria-live="polite" data-phase={phase} data-kind={current.kind} data-dragging={drag !== 0 ? "" : undefined} style={{ "--droplet-drag": `${drag}px`, "--droplet-top": `${top ?? 12}px`, ...(fit === null ? {} : { "--droplet-fit": `${fit}px` }), visibility: top === null ? "hidden" : "visible" } as CSSProperties} key={current.id}>
+    <div className="droplet" role={current.kind === "ended" || current.kind === "lost" ? "status" : undefined} data-phase={phase} data-kind={current.kind} data-dragging={drag !== 0 ? "" : undefined} style={{ "--droplet-drag": `${drag}px`, "--droplet-top": `${top ?? 12}px`, ...(fit === null ? {} : { "--droplet-fit": `${fit}px` }), visibility: top === null ? "hidden" : "visible" } as CSSProperties} key={current.id}>
       <div ref={probe} className="droplet-probe" aria-hidden="true" />
       <svg className="droplet-defs" width="0" height="0" aria-hidden="true" focusable="false">
         <filter id="droplet-goo" x="-50%" y="-50%" width="200%" height="200%" colorInterpolationFilters="sRGB">
@@ -163,14 +168,14 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
         type="button"
         ref={card}
         className="droplet-card"
-        aria-label={`${current.title}, ${detail}. ${t("Open pane")}`}
+        aria-label={opens ? `${current.title}, ${detail}. ${t("Open pane")}` : `${current.title}, ${detail}`}
         onClick={() => {
           if (dragged.current) {
             dragged.current = false;
             return;
           }
           if (phaseRef.current === "out") return;
-          onOpen(current.machineId, current.paneId);
+          if (opens) onOpen(current.machineId, current.paneId);
           leave();
         }}
         onPointerDown={onPointerDown}
@@ -183,7 +188,9 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
           <span className="droplet-title">{current.title}</span>
           <span className="droplet-detail">{detail}</span>
         </span>
-        <span className="droplet-dot" aria-hidden="true" />
+        {current.kind === "blocked" || current.kind === "done"
+          ? <span className="droplet-dot droplet-state" data-status={current.kind} aria-hidden="true"><StatusMark status={current.kind} indicators={settings.statusIndicators} /></span>
+          : <span className="droplet-dot" aria-hidden="true" />}
       </button>
       <button type="button" className="droplet-close" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={leave}>
         <X size={16} aria-hidden="true" />

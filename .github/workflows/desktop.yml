@@ -1,11 +1,16 @@
 name: Desktop app
 # The feed is the latest release's assets, so an installed app sees a version once it
 # is GitHub's latest (docs/development.md#releasing).
+# A pull request that changes the app runs desktop-check.yml: the tests, the type check and the build on Linux
+# x64 and Windows x64. The five builds run here: for a pull request that changes this file, every day on main
+# (so a macOS or Linux arm64 build that broke shows the next day, unless a release is cut first), from Actions,
+# and at a release.
 on:
   pull_request:
     paths:
-      - 'app/electron/**'
       - '.github/workflows/desktop.yml'
+  schedule:
+    - cron: '47 18 * * *'
   workflow_dispatch:
     inputs:
       tag:
@@ -45,6 +50,9 @@ env:
 jobs:
   build:
     name: build (${{ matrix.target }})
+    # a fork's copy of this file has the schedule too: only this repository builds every day (1374928133 is its id,
+    # which a rename or a transfer keeps)
+    if: github.event_name != 'schedule' || github.repository_id == '1374928133'
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +100,12 @@ jobs:
       - name: Install the app's packages
         working-directory: app/electron
         run: bun install --frozen-lockfile
+      # the built-in browser's tests run a real Electron without a display (Linux only): its binary, which
+      # electron-builder fetches on its own later, is not there after bun install
+      - name: Electron for the built-in browser tests
+        if: inputs.tag == '' && startsWith(matrix.target, 'linux-')
+        working-directory: app/electron
+        run: node node_modules/electron/install.js
       - name: Unit tests
         if: inputs.tag == ''
         working-directory: app/electron
@@ -220,6 +234,8 @@ jobs:
             Ovis-win-x64.exe Ovis-win-x64.exe.blockmap; do
             test -s "$out/$name" || { echo "::error::No $name among the builds." >&2; exit 1; }
           done
+          # installed apps take the release in stages: a share of them first, every one a day later (desktop-rollout.yml)
+          bun app/electron/scripts/build.ts stage-feed start "$out"/latest-linux.yml "$out"/latest-linux-arm64.yml "$out"/latest-mac.yml "$out"/latest.yml
           ls -l "$out"
       # not ovis-desktop-*: a rerun's download would take an earlier attempt's gathered files with the builds
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

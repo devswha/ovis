@@ -1,18 +1,21 @@
-import { afterEach, describe, expect, it, jest, setSystemTime } from "bun:test";
+import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, herdrRpc, paneGet, paneProcessInfo, paneRead, paneSendKeys, paneSendText, sessionSnapshot, subscribeEvents, type EventFrame, paneClose, paneMoveBeside, paneMoveToNewTab, tabClose, tabCreate, tabMove, tabRename, workspaceClose, workspaceCreate, workspaceRename, agentManifests, agentPrompt, agentStart, ping, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { claudeInputDraft, viewportShowsLive } from "../claude-input.ts";
-import { type AdapterOptions, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
+import { type AdapterOptions, DRAFT_HOLD_MS, paintedScreen, type SeenObserver, sessionLabeler, startHerdrCoreAdapter } from "./adapter.ts";
 import { SeenMarker } from "./seen-label.ts";
 import { encodeFrame, FRAME_CLOSE, FRAME_DATA, HcConnection, HcError, type HcTransport, makeFrameReader } from "./connection.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { adapterAddress } from "./pipe.ts";
 import { parseCheckouts } from "./worktrees.ts";
+import { readCore } from "./layout-ops.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
-import type { HcTerminal } from "./snapshot.ts";
+import { type HcTerminal, LAYOUT_DOC } from "./snapshot.ts";
+import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -21,7 +24,7 @@ class FakeCore implements HcTransport {
   readonly exited: Promise<unknown>;
   readonly typed: { channel: number; text: string }[] = [];
   readonly closed: number[] = [];
-  readonly calls: { method: string; params: Record<string, unknown> }[] = [];
+  readonly calls: { id?: number; method: string; params: Record<string, unknown> }[] = [];
   replyTail: Uint8Array = new Uint8Array(0);
   killed = false;
   private controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -41,7 +44,7 @@ class FakeCore implements HcTransport {
     if (this.plain) {
       this.plain = false;
       if (!this.answerHello) return;
-      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [] } })}\n`));
+      this.controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ id: 0, jsonrpc: "2.0", result: { generation: 1, framed: true, version: "0.1.14", core: { id: "c1", name: "lab" }, methods: Object.keys(this.handlers), features: [], ...this.handlers["hello"]?.({}) as object | undefined } })}\n`));
       return;
     }
     this.frames(bytes);
@@ -76,14 +79,22 @@ class FakeCore implements HcTransport {
       }
       return;
     }
-    const message = JSON.parse(new TextDecoder().decode(payload)) as { id: number; method: string; params: Record<string, unknown> };
-    this.calls.push({ method: message.method, params: message.params });
+    const message = JSON.parse(new TextDecoder().decode(payload)) as { id?: number; method: string; params: Record<string, unknown> };
+    this.calls.push({ id: message.id, method: message.method, params: message.params });
+    // a notification ($/cancelRequest) is never answered
+    if (message.id === undefined) return;
     const handler = this.handlers[message.method];
-    const reply = handler
-      ? (() => { try { return { result: handler(message.params) }; } catch (error) { return { error: { code: -32000, message: String(error), data: { kind: (error as { kind?: string }).kind ?? "not_found" } } }; } })()
-      : { error: { code: -32601, message: `no ${message.method}`, data: { kind: "unknown_method" } } };
-    this.controller.enqueue(Buffer.concat([encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply })), this.replyTail]));
-    this.replyTail = new Uint8Array(0);
+    const failed = (error: unknown) => ({ error: { code: -32000, message: String(error), data: { kind: (error as { kind?: string }).kind ?? "not_found" } } });
+    const answer = (reply: object) => {
+      this.controller.enqueue(Buffer.concat([encodeFrame(0, FRAME_DATA, JSON.stringify({ jsonrpc: "2.0", id: message.id, ...reply })), this.replyTail]));
+      this.replyTail = new Uint8Array(0);
+    };
+    if (!handler) { answer({ error: { code: -32601, message: `no ${message.method}`, data: { kind: "unknown_method" } } }); return; }
+    let result: unknown;
+    try { result = handler(message.params); } catch (error) { answer(failed(error)); return; }
+    // a handler's promise is answered when it settles, as hc answers a send it held
+    if (result instanceof Promise) void result.then((value: unknown) => answer({ result: value }), (error: unknown) => answer(failed(error)));
+    else answer({ result });
   }
 }
 
@@ -158,6 +169,55 @@ async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {
 }
 
 describe("herdr-core adapter", () => {
+  it("refreshes the host logout warning from server.status instead of keeping the hello result", async () => {
+    let safe: boolean | null = false;
+    let failed = false;
+    const { socket } = await setup([terminal("t1")], {
+      hello: () => ({ version: "0.1.23", keeps_running_after_logout: false, logout_linger_user: "old-user" }),
+      "server.status": () => {
+        if (failed) throw Object.assign(new Error("status timed out"), { kind: "timeout" });
+        return { keeps_running_after_logout: safe, logout_linger_user: "current-user" };
+      },
+    });
+    expect(await sessionSnapshot(socket)).toMatchObject({ logout_warning: { linger_user: "current-user" } });
+    failed = true;
+    expect(await sessionSnapshot(socket)).toMatchObject({ logout_warning: { linger_user: "current-user" } });
+    failed = false;
+    safe = true;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+    safe = null;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+    failed = true;
+    expect(await sessionSnapshot(socket)).not.toHaveProperty("logout_warning");
+  });
+  it("keeps the line when the core says nothing for a while during a read with the logout probe", async () => {
+    const held = Promise.withResolvers<void>();
+    const later = <T>(value: T) => held.promise.then(() => value);
+    const core = new FakeCore({
+      hello: () => ({ version: "0.1.23" }),
+      "terminal.list": () => later({ terminals: [], hidden_finished: 0 }),
+      "doc.get": () => later({ value: null, version: 0 }),
+      "server.status": () => later({ keeps_running_after_logout: false, logout_linger_user: "u" }),
+    });
+    const hc = new HcConnection(() => core);
+    await hc.hello();
+    jest.useFakeTimers();
+    try {
+      const read = readCore(hc, { host: null });
+      // every call goes out synchronously once hello's answer is taken, a few microtasks on
+      for (let turn = 0; turn < 20 && !core.calls.some((call) => call.method === "server.status"); turn++) await Promise.resolve();
+      expect(core.calls.map((call) => call.method)).toContain("server.status");
+      // a core busy for a second and a half answers every call late, as a stalled transport does
+      jest.advanceTimersByTime(1500);
+      held.resolve();
+      expect((await read).shown.logout_warning).toEqual({ linger_user: "u" });
+      expect(core.killed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+      hc.close();
+    }
+  });
+
   it("refuses a second adapter on a live socket and leaves the first serving", async () => {
     const { socket, hc } = await setup([terminal("t1")]);
     await sessionSnapshot(socket);
@@ -186,6 +246,112 @@ describe("herdr-core adapter", () => {
     const snapshot = await sessionSnapshot(socket);
     expect(snapshot.workspaces.map((w) => w.label)).toEqual(["api", "Other terminals"]);
     expect(snapshot.panes.map((p) => [p.pane_id, p.agent, p.agent_status])).toEqual([["t1", "claude", "blocked"], ["t2", null, "unknown"]]);
+  });
+
+  it("shows agy's plan review at rest, whose input box takes the reply, and its question and approvals blocked", async () => {
+    const agy = (msg: string, kind: string) => ({ app: "antigravity", state: "blocked", kind, msg });
+    const { socket } = await setup([
+      terminal("t1", { status: agy("Approve plan", "permission"), status_ms: 1000 }),
+      terminal("t2", { status: agy("Which name would you like?", "question"), status_ms: 1000 }),
+      terminal("t3", { status: agy("Run: rm -rf build", "permission"), status_ms: 1000 }),
+      // a question asked in those very words is still a question
+      terminal("t4", { status: agy("Approve plan", "question"), status_ms: 1000 }),
+    ], { hello: () => ({ version: "0.1.23" }) });
+    const snapshot = await sessionSnapshot(socket);
+    expect(snapshot.panes.map((p) => [p.pane_id, p.agent_status, p.agent_kind ?? null, p.agent_message ?? null])).toEqual([
+      ["t1", "done", null, null],
+      ["t2", "blocked", "question", "Which name would you like?"],
+      ["t3", "blocked", "permission", "Run: rm -rf build"],
+      ["t4", "blocked", "question", "Approve plan"],
+    ]);
+    expect(snapshot.panes.map((pane) => pane.core_status_time)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it("sends a prompt into agy's plan review with force, and into any other blocked program without", async () => {
+    const blocked = (app: string, msg: string, kind = "permission") => ({ status: { app, state: "blocked", kind, msg } });
+    const { socket, cores } = await setup([terminal("t1", blocked("antigravity", "Approve plan")), terminal("t2", blocked("antigravity", "Run: make")),
+      terminal("t3", blocked("codex", "Approve plan")), terminal("t4", blocked("antigravity", "Approve plan", "question"))], { "terminal.send": () => ({ turn: 1 }) });
+    for (const target of ["t1", "t2", "t3", "t4"]) await agentPrompt(target, "use option 2", socket);
+    expect(cores.flatMap((core) => core.calls).filter((call) => call.method === "terminal.send").map((call) => call.params)).toEqual([
+      { terminal: "t1", text: "use option 2", force: true },
+      { terminal: "t2", text: "use option 2" },
+      { terminal: "t3", text: "use option 2" },
+      { terminal: "t4", text: "use option 2" },
+    ]);
+  });
+
+  // hc 0.1.20+ holds a send while the terminal has a draft typed there, up to a minute; the person cannot send or
+  // clear it from Ovis while the message holds the pane, so hc is asked to drop it, and its own answer decides
+  for (const [held, outcome] of [["dropped", "input_draft"], ["begun typing", "sent"]] as const) {
+    it(`asks hc to drop a prompt it still holds after DRAFT_HOLD_MS, and answers as hc does: ${held}, ${outcome}`, async () => {
+      const arrived = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<{ turn: number }>();
+      const { socket, cores } = await setup([terminal("t1", { status: { app: "claude", state: "idle" } })], {
+        "terminal.send": () => { arrived.resolve(); return answer.promise; },
+      });
+      jest.useFakeTimers();
+      try {
+        const prompt = agentPrompt("t1", "hello from chat", socket).then(() => "sent", (error: unknown) => error);
+        await arrived.promise;
+        const core = cores.find((candidate) => candidate.calls.some((call) => call.method === "terminal.send"))!;
+        const send = core.calls.find((call) => call.method === "terminal.send")!;
+        const cancels = () => core.calls.filter((call) => call.method === "$/cancelRequest").map((call) => call.params);
+        jest.advanceTimersByTime(DRAFT_HOLD_MS - 1);
+        expect(cancels()).toEqual([]);
+        jest.advanceTimersByTime(1);
+        expect(cancels()).toEqual([{ id: send.id }]);
+        if (outcome === "sent") answer.resolve({ turn: 1 });
+        else answer.reject(Object.assign(new Error("send cancelled before typing"), { kind: "cancelled" }));
+        const result = await prompt;
+        if (outcome === "sent") expect(result).toBe("sent");
+        else expect(result).toMatchObject({ code: "input_draft", message: AGENT_INPUT_DRAFT_MESSAGE, fromReply: true });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  }
+
+  it("refuses legacy prompts before writing to a terminal owned by an ACP keeper", async () => {
+    const { socket, cores } = await setup([terminal("t1", {
+      labels: { "ovis.acp": "child" }, status: { app: "codex", state: "idle" },
+    })], { "terminal.send": () => ({ turn: 1 }) });
+    await expect(agentPrompt("t1", "do not silently drop this", socket)).rejects.toMatchObject({ code: "acp_prompt_required" });
+    expect(cores.flatMap(core => core.calls).some(call => call.method === "terminal.send")).toBeFalse();
+  });
+
+  it("tells agy's plan review at rest in its status events as in the snapshot, done on the turn that counts it with nothing new to draw, and its question blocked", async () => {
+    let channel = 0;
+    const working = { app: "antigravity", state: "working" };
+    const { socket, cores } = await setup([terminal("t1"), terminal("t2")], {
+      hello: () => ({ version: "0.1.23" }),
+      "events.subscribe": () => {
+        channel = cores.at(-1)!.channel();
+        return { channel, seq: 1, terminals: [terminal("t1", { status: working, turn: 1, labels: { "herdr.seen": "1" } }), terminal("t2", { status: working, turn: 1, labels: { "herdr.seen": "1" } })] };
+      },
+    });
+    const frames: EventFrame[] = [];
+    const started = Promise.withResolvers<void>();
+    const told = Promise.withResolvers<void>();
+    const subscription = subscribeEvents([{ type: "pane.updated" }, { type: "pane.agent_status_changed", pane_id: "t1" }, { type: "pane.agent_status_changed", pane_id: "t2" }], {
+      // the reply that starts the next turn is the last event: what came before it is all told by then
+      onEvent: (frame) => { frames.push(frame); if (frame.data?.["pane_id"] === "t1" && frame.data["agent_status"] === "working") told.resolve(); },
+      onStarted: () => started.resolve(),
+    }, socket);
+    cleanups.push(() => subscription.close());
+    await started.promise;
+    const core = cores[0]!;
+    const blocked = (kind: string, msg: string) => ({ status: { app: "antigravity", state: "blocked", kind, msg }, status_ms: 1000 });
+    core.notify(channel, "event", { seq: 2, type: "status", terminal: "t1", data: blocked("permission", "Approve plan") });
+    core.notify(channel, "event", { seq: 3, type: "turn", terminal: "t1", data: { turn: 2, state: "blocked" } });
+    core.notify(channel, "event", { seq: 4, type: "labels", terminal: "t1", data: { labels: { "herdr.seen": "2" } } });
+    core.notify(channel, "event", { seq: 5, type: "status", terminal: "t2", data: blocked("question", "Approve plan") });
+    core.notify(channel, "event", { seq: 6, type: "status", terminal: "t1", data: { status: working } });
+    await told.promise;
+    const shown = (pane: string, status: string) => ({ event: "pane.agent_status_changed", data: { pane_id: pane, agent_status: status, agent: "agy" } });
+    // the plan review's kind and message are not drawn, so neither it nor the reply after it asks for a fresh snapshot
+    const updated = (pane: string) => ({ event: "pane.updated", data: { type: "pane_updated", pane_id: pane } });
+    const layout = { event: "layout.updated", data: { type: "layout_updated" } };
+    expect(frames).toEqual([shown("t1", "done"), shown("t1", "idle"), layout, updated("t2"), shown("t2", "blocked"), shown("t1", "working")]);
   });
 
   it("types send_text into an attach at the terminal's own grid, and answers once hc took the attach's close", async () => {
@@ -227,12 +393,54 @@ describe("herdr-core adapter", () => {
     expect(claudeInputDraft(live, colors)).toBe(false);
   });
 
+  it("reads the colors of a Claude Code a shell started on the alternate screen from that screen alone, never the shell's lines", async () => {
+    const rule = "\u2500".repeat(20);
+    // as hc 0.1.21 paints it: its reset, the main screen (the shell's modes, tab stops, the line that
+    // typed `claude`, its cursor and title), the switch to the alternate screen, its own modes and tab
+    // stops, then that screen: a blank row over Claude's box, its suggestion dim under its own inverse
+    // cursor, the cursor row blank
+    const paint = "\u0018\u001b[!p\u001b[?2026l\u001b[?1049l\u001b[?1047l\u001b[?47l\u001b[H\u001b[2J\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[H"
+      + "\u001b[0m~/code \u276f claude\u001b[2;1H\u001b]2;claude\u001b\\\u001b[?1049h\u001b[!p\u001b[?1006h\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[H"
+      + `\u001b[0m\r\n\u001b[38;2;136;136;136m${rule}\u001b[0m\r\n\u276f\u00a0\u001b[0m\u001b[7md\u001b[0m\u001b[2mo it\u001b[0m\r\n${rule}  \r\n`
+      + "\u001b[5;1H\u001b[0m\u001b]2;claude\u001b\\\u001b[?9001l\u001b]7501;state=idle:app=claude-code\u001b\\";
+    // hc's text read of the alternate screen: the blank row at the bottom dropped, nothing taken in at the top
+    const text = `\n${rule}\n\u276f\u00a0do it\n${rule}`;
+    const { socket, cores } = await setup([terminal("t1", { rows: 5 })], {
+      "terminal.read": () => ({ text, complete: true, how: "screen" }),
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        const channel = core.channel();
+        core.replyTail = encodeFrame(channel, FRAME_DATA, paint);
+        return { channel, terminal: terminal("t1", { rows: 5 }) };
+      },
+    });
+    const live = (await paneRead({ paneId: "t1", source: "detection", format: "text" }, socket)).text;
+    const colors = (await paneRead({ paneId: "t1", source: "visible", format: "ansi" }, socket)).text;
+    expect(colors).toBe(`\u001b[0m\n\u001b[38;2;136;136;136m${rule}\u001b[0m\n\u276f\u00a0\u001b[0m\u001b[7md\u001b[0m\u001b[2mo it\u001b[0m\n${rule}`);
+    expect(viewportShowsLive(null, null, colors, live, live)).toBe(true);
+    expect(claudeInputDraft(live, colors)).toBe(false);
+  });
+
+  it("leaves out the main screen's history as well, which hc 0.1.21 paints before a full-screen program's screen when the attach asks for history", () => {
+    // measured on hc 0.1.21, as a 3-row terminal: its reset, the shell's history pushed up, a second clear,
+    // the shell's screen (the line that started the program), its title, the switch, then the alternate screen
+    const paint = "\u0018\u001b[!p\u001b[?1049l\u001b[?1047l\u001b[?47l\u001b[H\u001b[2J\u001b[0mline1\r\nline2\u001b[0m\r\n\n\n\n\u001b[H\u001b[2J"
+      + "\u001b[3g\u001b[9G\u001bH\u001b[H\u001b[0mline3\r\n$ claude\u001b[3;1H\u001b[0m\u001b]2;shell\u001b\\\u001b[?1049h\u001b[!p\u001b[3g\u001b[9G\u001bH\u001b[H"
+      + "\r\n\u001b[0m\u276f\u00a0\u001b[2mdo it\u001b[0m\u001b[3;1H\u001b[0m\u001b]2;claude\u001b\\\u001b[?9001l";
+    expect(paintedScreen(paint, 3)).toBe("\n\u001b[0m\u276f\u00a0\u001b[2mdo it\u001b[0m\u001b[0m");
+  });
+
   it("reads no history of a terminal on the alternate screen, which hc would scroll and repaint for every viewer (#3128)", async () => {
     const preamble = "\u0018\u001b[!p\u001b[?2026l\u001b[?1004l\u001b[?1049l\u001b[?1047l\u001b[?47l\u001b[H\u001b[2J";
-    for (const shown of ["alternate", "main", "refused"] as const) {
+    // a program a shell started: hc 0.1.21 paints the shell's modes, tab stops and lines first, then switches
+    const shell = "\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[H\u001b[0m$ codex\u001b[2;1H";
+    // the terminal's own program: hc 0.1.21 paints the main screen it never wrote to first, then switches
+    const own = "\u001b[3g\u001b[H\u001b[1;1H\u001b[0m";
+    const before = { alternate: "\u001b[?1049h", "after a shell": `${shell}\u001b[?1049h\u001b[!p`, "on its own": `${own}\u001b[?1049h\u001b[!p`, main: "", refused: "" };
+    for (const shown of ["alternate", "after a shell", "on its own", "main", "refused"] as const) {
       const full = shown !== "main";
       // as hc 0.1.14 paints with no history: its reset, the alternate screen if the program is on it, the screen
-      const paint = `${preamble}${shown === "alternate" ? "\u001b[?1049h" : ""}\u001b[H\u001b[0m\u203a Ask Codex\r\n\u001b[?9001l`;
+      const paint = `${preamble}${before[shown]}\u001b[H\u001b[0m\u203a Ask Codex\r\n\u001b[?9001l`;
       const { socket, cores } = await setup([terminal("t1", { rows: 4 })], {
         "terminal.read": (params) => ({ text: params["lines"] ? "older\n\u203a Ask Codex" : "\u203a Ask Codex", complete: true, how: params["lines"] ? "history" : "screen" }),
         "terminal.attach": () => {
@@ -251,6 +459,28 @@ describe("herdr-core adapter", () => {
       expect(read.text).toBe(full ? "\u203a Ask Codex" : "older\n\u203a Ask Codex");
       expect(read.truncated).toBe(full);
     }
+  });
+
+  it("reads only the paint hc sends again once another machine's line is back, never the one the drop cut short", async () => {
+    const reset = "\u0018\u001b[!p\u001b[?2026l\u001b[?1049l\u001b[?1047l\u001b[?47l\u001b[H\u001b[2J";
+    // the line drops in the middle of a full-screen program's paint; hc says so, then attaches again on the same
+    // channel and paints afresh (remote/viewers.rs `reattach`), the program back on the main screen meanwhile
+    const cut = `${reset}\u001b[3g\u001b[H\u001b[0m$ vim\u001b[2;1H\u001b[?1049h\u001b[!p\u001b[H\u001b[0mSTALE\r\n`;
+    const lost = "\u0018\r\n[line to lab lost; reconnecting...]\r\n";
+    const again = `${reset}\u001b[H\u001b[0m$ vim\r\n$ \u001b[32mback\u001b[0m\u001b[2;8H\u001b[?9001l`;
+    const { socket, cores } = await setup([terminal("t1", { rows: 4 })], {
+      "terminal.read": (params) => ({ text: params["lines"] ? "older\n$ vim\n$ back" : "$ vim\n$ back", complete: true, how: params["lines"] ? "history" : "screen" }),
+      "terminal.attach": () => {
+        const core = cores.at(-1)!;
+        const channel = core.channel();
+        core.replyTail = Buffer.concat([encodeFrame(channel, FRAME_DATA, cut), encodeFrame(channel, FRAME_DATA, lost + again)]);
+        return { channel, terminal: terminal("t1", { rows: 4 }) };
+      },
+    });
+    expect((await paneRead({ paneId: "t1", source: "visible", format: "ansi" }, socket)).text).toBe("\u001b[0m$ vim\n$ \u001b[32mback\u001b[0m");
+    const read = await paneRead({ paneId: "t1", source: "recent", lines: 400, stripAnsi: true }, socket);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.read").map((call) => call.params["lines"])).toEqual([400]);
+    expect(read.text).toBe("older\n$ vim\n$ back");
   });
 
   it("answers a colored read with hc's plain text when the watch-only attach brings no screen", async () => {
@@ -715,6 +945,60 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     expect(written).toHaveLength(1);
   });
 
+  it("drains accepted OpenCode label writes on orderly shutdown, accepting no more writes", async () => {
+    const written: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    const call = async (_method: string, { labels }: { labels: Record<string, string> }) => {
+      written.push(labels["ovis.opencode"] ?? "");
+      if (written.length === 1) {
+        started.resolve();
+        await first.promise;
+      }
+    };
+    const labels = sessionLabeler({ call: call as HcConnection["call"] });
+    labels.label("t1", "", ["ses_first"]);
+    await started.promise;
+    labels.label("t1", "", ["ses_first", "ses_second"]);
+    const stopping = labels.stop({ drain: true });
+    labels.label("t2", "", ["ses_third"]);
+    first.resolve();
+    await stopping;
+    expect(written).toEqual(["ses_first", "ses_first ses_second"]);
+  });
+
+  it("stops draining after its deadline without sending the next queued OpenCode label", async () => {
+    const written: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    const call = async (_method: string, { labels }: { labels: Record<string, string> }) => {
+      written.push(labels["ovis.opencode"] ?? "");
+      started.resolve();
+      await first.promise;
+    };
+    const labels = sessionLabeler({ call: call as HcConnection["call"] });
+    jest.useFakeTimers();
+    try {
+      labels.label("t1", "", ["ses_first"]);
+      await started.promise;
+      labels.label("t1", "", ["ses_first", "ses_second"]);
+      let stopped = false;
+      void Promise.resolve(labels.stop({ drain: true })).then(() => { stopped = true; });
+      jest.advanceTimersByTime(499);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stopped).toBe(false);
+      jest.advanceTimersByTime(1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stopped).toBe(true);
+      first.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(written).toEqual(["ses_first"]);
+    } finally {
+      first.resolve();
+      jest.useRealTimers();
+    }
+  });
+
   it("remembers an OpenCode session a status event named, for a turn that ended before any snapshot", async () => {
     let channel = 0;
     const t1 = terminal("t1", { title: "OC | short", status: { app: "opencode", state: "idle" } });
@@ -933,6 +1217,27 @@ describe("herdr-core adapter, new and closed terminals", () => {
     return ready;
   }
 
+  it("refuses to delete B when the question named A at the same workspace address", async () => {
+    const { dir, repo, git } = repository();
+    const a = join(dir, "a"), b = join(dir, "b");
+    expect(git("-C", repo, "worktree", "add", "-q", "-b", "a", a).exitCode).toBe(0);
+    expect(git("-C", repo, "worktree", "add", "-q", "-b", "b", b).exitCode).toBe(0);
+    const { socket } = await labeling([terminal("t1", { cwd: b, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
+    await expect(herdrRpc("worktree.remove", { workspace_id: "S", expected_core: "c1", expected_checkout: a }, socket))
+      .rejects.toMatchObject({ code: "worktree_target_changed" });
+    expect([existsSync(a), existsSync(b)]).toEqual([true, true]);
+  });
+
+  it("does not create a branch on another core with the same workspace address", async () => {
+    const { dir, repo, git } = repository();
+    const checkout = join(dir, "misdirected");
+    const { socket } = await labeling([terminal("t1", { cwd: repo, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
+    await expect(herdrRpc("worktree.create", { workspace_id: "S", branch: "misdirected", path: checkout, expected_core: "other-core" }, socket))
+      .rejects.toMatchObject({ code: "worktree_other_core", message: "The Ovis server serves another core" });
+    expect(existsSync(checkout)).toBeFalse();
+    expect(git("-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/misdirected").exitCode).toBe(1);
+  });
+
   it("makes, lists, opens and removes a worktree with git on a core Ovis lays out, grouped under the repository's workspace", async () => {
     const { dir, repo } = repository();
     const { socket } = await labeling([terminal("t1", { cwd: repo, labels: { "herdr.space": "S", "herdr.tab": "T" } })]);
@@ -1032,7 +1337,9 @@ describe("herdr-core adapter, new and closed terminals", () => {
     for (const core of [await labeling(start()), await living(start())]) {
       const shown = await sessionSnapshot(core.socket);
       const factsOf = (address: string) => shown.workspaces.find((workspace) => workspace.workspace_id === shown.panes.find((pane) => pane.pane_id === address)?.workspace_id)?.worktree ?? null;
-      expect([factsOf("t1"), factsOf("t2"), factsOf("t3")]).toEqual([head, { ...head, checkout_path: linked, is_linked_worktree: true }, null]);
+      // each row carries the identity of the checkout's git folder it was drawn with (#4211)
+      const drawn = { ...head, git_id: expect.any(String) };
+      expect([factsOf("t1"), factsOf("t2"), factsOf("t3")]).toEqual([drawn, { ...drawn, checkout_path: linked, is_linked_worktree: true }, null]);
       expect(core.runs).toEqual([]);
     }
     // what the sidebar draws is what its actions do, as on herdr: the repository's workspace closes over the
@@ -1175,6 +1482,51 @@ describe("herdr-core adapter, new and closed terminals", () => {
     release();
     expect(await worktreeRemove("S", true, socket)).toMatchObject({ type: "worktree_removed", path: a });
     expect(existsSync(join(b, "README.md"))).toBeTrue();
+  }, 15_000);
+
+  it("deletes no checkout added again at the path a row was first drawn at from a cached answer, though the delete names that path (#4211)", async () => {
+    const { dir, repo, git } = repository();
+    const a = join(dir, "a");
+    expect(git("-C", repo, "worktree", "add", "-q", "-b", "a", a).exitCode).toBe(0);
+    const terminals = [terminal("t1", { cwd: a, labels: { "herdr.space": "X", "herdr.tab": "T0" } })];
+    const find = (params: Record<string, unknown>) => terminals.find((entry) => entry.address === params["terminal"]) ?? (() => { throw new Error("no terminal"); })();
+    const { socket, cores } = await labeling(terminals, {
+      "terminal.list": () => ({ terminals, hidden_finished: 0 }), "terminal.get": find,
+      "terminal.kill": (params) => Object.assign(find(params), { state: "finished" }),
+      "terminal.rm": (params) => { terminals.splice(terminals.indexOf(find(params)), 1); return { removed: params["terminal"] }; },
+      "events.subscribe": () => ({ channel: cores.at(-1)!.channel(), seq: 1, terminals: [] }),
+    });
+    // git answered for a's folder once, for another workspace
+    expect((await sessionSnapshot(socket)).workspaces[0]?.worktree?.checkout_path).toBe(a);
+    const started = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    const subscription = subscribeEvents([{ type: "layout.updated" }], { onEvent: (frame) => { if (frame.event === "layout.updated") answered.resolve(); }, onStarted: () => started.resolve(), onClose() {} }, socket);
+    cleanups.push(() => subscription.close());
+    await started.promise;
+    terminals.splice(0, 1, terminal("t2", { cwd: a, labels: { "herdr.space": "S", "herdr.tab": "T1" } }));
+    // past the time that answer is kept, and git slow to answer again: S's row is drawn from the cached answer
+    setSystemTime(new Date(Date.now() + 60_000));
+    cleanups.push(() => setSystemTime());
+    const release = gitHeld(dir);
+    const asked = (await sessionSnapshot(socket)).workspaces[0]!;
+    expect([asked.workspace_id, asked.worktree?.checkout_path, typeof asked.worktree?.git_id]).toEqual(["S", a, "string"]);
+    // the user opens Delete over that row; meanwhile the checkout is removed and another added at its path
+    expect(git("-C", repo, "worktree", "remove", a).exitCode).toBe(0);
+    expect(git("-C", repo, "worktree", "add", "-q", "-b", "replacement", a).exitCode).toBe(0);
+    release();
+    // git answers again, and the next snapshot draws the row from that answer
+    await answered.promise;
+    const redrawn = (await sessionSnapshot(socket)).workspaces[0]!.worktree;
+    expect([redrawn?.checkout_path, redrawn?.git_id === asked.worktree?.git_id]).toEqual([a, false]);
+    // the delete confirmed over the first row is refused, here and on a server started since
+    const confirmed = { expected_checkout: a, expected_git_id: asked.worktree!.git_id! };
+    await expect(worktreeRemove("S", true, socket, confirmed)).rejects.toMatchObject({ code: "worktree_target_changed" });
+    const restarted = await labeling(terminals);
+    await expect(worktreeRemove("S", true, restarted.socket, confirmed)).rejects.toMatchObject({ code: "worktree_target_changed" });
+    expect(existsSync(join(a, "README.md"))).toBeTrue();
+    // one confirmed over the row as drawn now deletes the checkout that row shows
+    expect(await worktreeRemove("S", true, socket, { expected_checkout: a, expected_git_id: redrawn!.git_id! })).toMatchObject({ type: "worktree_removed", path: a });
+    expect(existsSync(a)).toBeFalse();
   }, 15_000);
 
   it("deletes no checkout added again at the path after git was asked again (#3890)", async () => {
@@ -1328,15 +1680,21 @@ describe("herdr-core adapter, new and closed terminals", () => {
   });
 
   it("starts a new tab in the app's space, where that space's first pane works, and one in Other terminals on its own", async () => {
-    const { socket, runs } = await living([terminal("t1", { cwd: "/repo/api" })]);
+    const { socket, runs } = await living([terminal("t1", { cwd: tmpdir() })]);
     const tab = await tabCreate({ workspaceId: "s1", label: "logs" }, socket);
-    expect(runs[0]).toMatchObject({ keep: true, cwd: "/repo/api" });
+    expect(runs[0]).toMatchObject({ keep: true, cwd: tmpdir() });
     expect(runs[0]!["labels"]).toMatchObject({ "herdr.space": "s1", "ovis.tab": "logs" });
     expect(tab.tab).toMatchObject({ workspace_id: "s1", label: "logs" });
     expect(tab.root_pane.pane_id).toBe("t2");
     await tabCreate({ workspaceId: "hc-other" }, socket);
-    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0" });
+    expect(runs[1]!["labels"]).toEqual({ "herdr.seen": "0", "ovis.owner": "user" });
     await expect(tabCreate({ workspaceId: "nope" }, socket)).rejects.toMatchObject({ code: "workspace_not_found" });
+  });
+
+  it("starts a new tab at this PC's home when the folder the space's first pane worked in is gone", async () => {
+    const { socket, runs } = await living([terminal("t1", { cwd: "/nonexistent/removed-worktree" })]);
+    await tabCreate({ workspaceId: "s1" }, socket);
+    expect(runs[0]!["cwd"]).toBe(homedir());
   });
 
   it("closes a pane, a tab or a workspace by ending each of its terminals and removing its record", async () => {
@@ -1415,6 +1773,41 @@ describe("herdr-core adapter, agents", () => {
     expect(methods.lastIndexOf("terminal.get")).toBeGreaterThan(methods.indexOf("terminal.attach"));
   });
 
+  it("types a launcher Ovis wrote in place of the agent's command, and answers once the agent it starts is in front", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "codex" } : shell }),
+    });
+    await agentStart({ name: "codex-1", kind: "codex", paneId: "t1", args: ["--model", "m"], program: "/tmp/ovis-codex-x/launch" }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/tmp/ovis-codex-x/launch'\r");
+    await expect(agentStart({ name: "codex-1", kind: "codex", paneId: "t1", program: "launch" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+  });
+
+  it("types the agent's own file in place of its name with its args, as an alias the quoted name would not expand to (#3727)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["-zsh"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "node", argv: ["node", "/Users/me/.claude/local/node_modules/.bin/claude"] } : shell }),
+    });
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", args: ["--model", "m"], agentProgram: "/Users/me/.claude/local/claude" }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/Users/me/.claude/local/claude' '--model' 'm'\r");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1", agentProgram: "claude" }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+  });
+
+  it("starts an agent given the built-in browser with its endpoint and token file in its environment, and refuses another address", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { cols: 90, rows: 20, pid: 10, argv: ["-zsh"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]!.typed.length > 0 ? { pid: 12, name: "claude", argv: ["claude"] } : shell }),
+    });
+    await agentStart({ name: "claude-1", kind: "claude", paneId: "t1", browserDoor: { url: "http://127.0.0.1:4321", tokenFile: "/state/browser-tokens/claude-k.token" } }, socket);
+    expect(cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'/usr/bin/env' 'OVIS_BROWSER_CDP_URL=http://127.0.0.1:4321' 'OVIS_BROWSER_TOKEN_FILE=/state/browser-tokens/claude-k.token' 'claude'\r");
+    for (const url of ["http://192.168.1.4:4321", "http://127.0.0.1:4321/token"]) {
+      await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1", browserDoor: { url, tokenFile: "/state/t.token" } }, socket)).rejects.toMatchObject({ code: "invalid_params" });
+    }
+  });
+
   it("counts an agent run through its interpreter as started, and a shell's command-not-found handler as a failed start", async () => {
     const shell = { pid: 10, name: "bash" };
     const sequence = (after: { pid: number; name: string; argv?: string[] }[]) => {
@@ -1432,6 +1825,47 @@ describe("herdr-core adapter, agents", () => {
     const failed = await posix([missing.record], { "terminal.get": missing.get });
     missing.holder.cores = failed.cores;
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+  });
+
+  it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
+    const loading = [{ pid: 12, name: "conda", argv: ["/opt/miniconda3/bin/conda", "shell.zsh", "hook"] }, shell, { pid: 13, name: "git", argv: ["git", "-C", "/Users/me/src/claude-tools", "status"] }, shell];
+    const after = [...loading, { pid: 14, name: "claude" }];
+    let seen = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? after[Math.min(seen++, after.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+    expect(seen).toBe(after.length);
+    // a handler that names the command inside one argument still ends the start at once
+    const handler = [{ pid: 12, name: "zsh", argv: ["/usr/local/bin/notfound", "zsh: command not found: amp"] }, shell];
+    let looks = 0;
+    const missing = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: missing.cores[0]?.typed.length ? handler[Math.min(looks++, handler.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, missing.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
+    expect(looks).toBe(2);
+  });
+
+  it("confirms installer-launched Hermes on macOS even when hc names the process Python", async () => {
+    const shell = { pid: 10, name: "zsh", argv: ["/bin/zsh"] };
+    const record = terminal("t1", { pid: 10, argv: shell.argv, foreground: shell });
+    const launcher = { pid: 11, name: "Python", argv: [...hermesLauncherArgv] };
+    let checks = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length && checks++ === 0 ? launcher : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "hermes-1", kind: "hermes", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+  });
+
+  it("confirms a cmd launch when Command Code renames itself command-code", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? { pid: 11, name: "command-code", argv: ["command-code"] } : shell }),
+    });
+    await expect(agentStart({ name: "cmd-1", kind: "cmd", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started" });
   });
 
   it("lets what is typed after a start reach the pane while the start waits for its agent", async () => {
@@ -1458,6 +1892,16 @@ describe("herdr-core adapter, agents", () => {
     holder.cores = ready.cores;
     await agentStart({ name: "cursor-1", kind: "cursor", paneId: "t1" }, ready.socket);
     expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'cursor-agent'\r");
+  });
+
+  it("types Kiro's command, kiro-cli, for the kind kiro", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const holder: { cores: FakeCore[] } = { cores: [] };
+    const ready = await posix([record], { "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 11, name: "kiro-cli" } : shell }) });
+    holder.cores = ready.cores;
+    await agentStart({ name: "kiro-1", kind: "kiro", paneId: "t1" }, ready.socket);
+    expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'kiro-cli'\r");
   });
 
   it("refuses a pane with a program in front, a kind that is no command, and an argument with a control character", async () => {
@@ -1571,6 +2015,24 @@ describe("herdr-core adapter, agents", () => {
     expect(kinds).toContain("codex");
     expect(kinds).not.toContain("omo");
     expect(kinds).toContain("cmd");
+  });
+
+  it("starts Command Code and names the pane from its process title", async () => {
+    const shell = { pid: 10, name: "bash" };
+    const record = terminal("t1", { pid: 10, argv: ["/bin/bash"], foreground: shell });
+    const title = { pid: 11, name: "command-code" };
+    let typed = () => "";
+    let looks = 0;
+    const ready = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: typed() === "" ? shell : looks++ === 0 ? { pid: 12, name: "node", argv: ["node", "/srv/app/cmd.js"] } : title }),
+      "terminal.list": () => ({ terminals: [{ ...record, foreground: looks > 1 ? title : shell }] }),
+    });
+    typed = () => ready.cores[0]!.typed.map((write) => write.text).join("");
+
+    await agentStart({ name: "cmd-1", kind: "cmd", paneId: "t1", program: "/opt/agent tools/cmd", args: ["a b"] }, ready.socket);
+
+    expect(typed()).toBe("\u0015'/opt/agent tools/cmd' 'a b'\r");
+    expect((await sessionSnapshot(ready.socket)).panes[0]?.agent).toBe("cmd");
   });
 });
 
@@ -1831,8 +2293,57 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect(await splitRun("/nonexistent/only-on-lab", "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
   });
 
-  it("splits a pane that reports no folder into a shell given none", async () => {
-    expect(await splitRun("")).not.toHaveProperty("cwd");
+  const tabRun = async (folder: string, given: { cwd?: string } = {}, machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`, { cwd: folder, labels: { "herdr.space": "S", "herdr.tab": "T" } })];
+    const { socket } = await setup(terminals, {
+      ...documents().handlers,
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("tab.create", { workspace_id: "S", ...given }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a new tab in the folder its caller gives, also when the space's first pane's folder is gone", async () => {
+    expect((await tabRun("/nonexistent/removed-worktree", { cwd: "/nonexistent/given" }))["cwd"]).toBe("/nonexistent/given");
+  });
+
+  it("starts a new tab on another machine in its first pane's folder, which this PC's disk does not hold", async () => {
+    expect(await tabRun("/nonexistent/only-on-lab", {}, "lab")).toMatchObject({ on: "lab-id", cwd: "/nonexistent/only-on-lab" });
+  });
+
+  it("splits a pane that reports no folder into a shell at this PC's home, not where the server runs", async () => {
+    expect((await splitRun(""))["cwd"]).toBe(homedir());
+  });
+
+  const workspaceRun = async (machine?: string): Promise<Record<string, unknown>> => {
+    const runs: Record<string, unknown>[] = [];
+    const prefix = machine ? `${machine}/` : "";
+    const terminals = [terminal(`${prefix}t1`)];
+    const { socket } = await setup(terminals, {
+      "terminal.run": (params) => {
+        runs.push(params);
+        const record = terminal(`${prefix}t2`, { labels: params["labels"] as Record<string, string> });
+        terminals.push(record);
+        return record;
+      },
+    }, undefined, machine);
+    await herdrRpc("workspace.create", { label: "web" }, socket);
+    return runs[0]!;
+  };
+
+  it("starts a workspace given no folder at this PC's home, not where the server runs", async () => {
+    expect((await workspaceRun())["cwd"]).toBe(homedir());
+  });
+
+  it("starts a workspace given no folder on another machine where its core starts it", async () => {
+    expect(await workspaceRun("lab")).not.toHaveProperty("cwd");
   });
 
   it("writes again at the new version when another writer came first, once", async () => {
@@ -1886,13 +2397,49 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect((await sessionSnapshot(socket)).layouts[0]).toMatchObject({ zoomed: false });
   });
 
-  it("moves a pane beside another tab's pane in no tab of its own and refuses where the Herdr app arranges", async () => {
-    const { socket, store } = await core([labeled("t1"), labeled("t2"), labeled("t3", "S", "U")]);
-    expect(await paneMoveBeside("t1", "t3", "right", socket)).toEqual({ changed: false, reason: "cross_tab" });
-    await expect(herdrRpc("pane.move", { pane_id: "t1", destination: { type: "tab", tab_id: "U", target_pane_id: "t3", split: "right" } }, socket)).rejects.toMatchObject({ code: "unsupported" });
-    expect(store.writes).toEqual([]);
+  it("brings a pane of another tab beside a pane by its labels and one edit, the rest of its tab staying, and refuses where the Herdr app arranges", async () => {
+    // the tabs as Ovis's splits left them
+    const store = documents();
+    store.docs.set("ovis-layout", { version: 1, value: { schema: 1, workspaces: [
+      { id: "S", tabs: [
+        { id: "T", zoomed: null, root: { split: "right", ratio: 0.5, first: { leaf: "t1" }, second: { leaf: "t2" } } },
+        { id: "U", zoomed: null, root: { split: "down", ratio: 0.5, first: { leaf: "t3" }, second: { leaf: "t4" } } },
+      ] },
+      { id: "R", tabs: [{ id: "V", zoomed: null, root: { leaf: "t5" } }] },
+    ] } });
+    const { socket, terminals } = await core([labeled("t1"), labeled("t2"), labeled("t3", "S", "U"), labeled("t4", "S", "U"), labeled("t5", "R", "V")], store);
+    const tabOf = async (tab: string) => Object.fromEntries((await sessionSnapshot(socket)).layouts.find((layout) => layout.tab_id === tab)!.panes.map((pane) => [pane.pane_id, pane.rect]));
+    // t3 leaves a tab of two: t4 stays there, and t3 takes half of t1's place, its terminal and id kept
+    expect(await paneMoveBeside("t3", "t1", "right", socket)).toEqual({ changed: true, reason: null });
+    expect(store.writes).toHaveLength(1);
+    expect(terminals.find((entry) => entry.address === "t3")!.labels).toMatchObject({ "herdr.space": "S", "herdr.tab": "T" });
+    expect(await tabOf("T")).toEqual({ t1: { x: 0, y: 0, width: 250, height: 1000 }, t3: { x: 250, y: 0, width: 250, height: 1000 }, t2: { x: 500, y: 0, width: 500, height: 1000 } });
+    expect(Object.keys(await tabOf("U"))).toEqual(["t4"]);
+    // t5 was its workspace's one pane: the tab and the workspace it leaves are gone, as herdr answers
+    const moved = await herdrRpc<{ move_result: { changed: boolean; pane: { pane_id: string; tab_id: string }; closed_tab_id: string | null; closed_workspace_id: string | null } }>("pane.move", { pane_id: "t5", destination: { type: "tab", tab_id: "T", target_pane_id: "t2", split: "down" } }, socket);
+    expect(moved.move_result).toMatchObject({ changed: true, pane: { pane_id: "t5", tab_id: "T" }, closed_tab_id: "V", closed_workspace_id: "R" });
+    expect((await tabOf("T"))["t5"]).toEqual({ x: 500, y: 500, width: 500, height: 500 });
+    expect((await sessionSnapshot(socket)).workspaces.map((workspace) => workspace.workspace_id)).toEqual(["S"]);
+    const writes = store.writes.length;
     store.docs.set("herdr-app", { value: { spaces: [] }, version: 1 });
-    await expect(paneMoveBeside("t1", "t2", "down", socket)).rejects.toMatchObject({ code: "unsupported" });
+    await expect(paneMoveBeside("t4", "t1", "down", socket)).rejects.toMatchObject({ code: "unsupported" });
+    expect(store.writes).toHaveLength(writes);
+    expect(terminals.find((entry) => entry.address === "t4")!.labels).toMatchObject({ "herdr.tab": "U" });
+  });
+
+  it("says a pane another move took elsewhere between its labels and the edit was not moved, never that it is beside the target", async () => {
+    const store = documents();
+    let held: HcTerminal[] = [];
+    const read = store.handlers["doc.get"];
+    // the first read of Ovis's document after t3 is labeled into T: another client has just labeled it back into U
+    store.handlers["doc.get"] = (params) => {
+      const at = held.findIndex((entry) => entry.address === "t3");
+      if (params["name"] === "ovis-layout" && at !== -1 && held[at]!.labels?.["herdr.tab"] === "T") held[at] = { ...held[at]!, labels: { ...held[at]!.labels, "herdr.tab": "U" } };
+      return read(params);
+    };
+    const { socket, terminals } = await core([labeled("t1"), labeled("t3", "S", "U"), labeled("t4", "S", "U")], store);
+    held = terminals;
+    await expect(herdrRpc("pane.move", { pane_id: "t3", destination: { type: "tab", tab_id: "T", target_pane_id: "t1", split: "right" } }, socket)).rejects.toMatchObject({ code: "pane_not_moved" });
     expect(store.writes).toEqual([]);
   });
 
@@ -1970,11 +2517,206 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     await herdrRpc("pane.rename", { pane_id: "t1", label: null }, socket);
     expect((await paneGet("t1", socket)).label).toBe("shell");
   });
+
+  // What each layout method asks hc today, in order: the behaviour of record for moving the layout
+  // operations out of the adapter. Workspace A holds tab A1 (t1 beside t2) and tab A2 (t3), B holds B1 (t4).
+  describe("the hc calls of each layout method", () => {
+    const known = (zoomed: string | null = null, ratio = 0.5) => ({ schema: 1, workspaces: [
+      { id: "A", tabs: [
+        { id: "A1", zoomed, root: { split: "right", ratio, first: { leaf: "t1" }, second: { leaf: "t2" } } },
+        { id: "A2", zoomed: null, root: { leaf: "t3" } },
+      ] },
+      { id: "B", tabs: [{ id: "B1", zoomed: null, root: { leaf: "t4" } }] },
+    ] });
+    /**
+     * One request on a core holding `layout` at version 1 in `docs`, its handlers changed by `adjust`: its answer (or refusal
+     * code), the store, and the hc calls it made, a document's name after `doc.*`.
+     */
+    const callsOf = async (method: string, params: Record<string, unknown>, layout: unknown = known(), docs = documents(), adjust = (handlers: Record<string, Handler>) => handlers) => {
+      docs.docs.set("ovis-layout", { value: layout, version: 1 });
+      const store = { ...docs, handlers: adjust({ ...docs.handlers, "terminal.kill": () => ({}), "terminal.rm": () => ({}) }) as typeof docs.handlers };
+      const { socket, cores } = await core([
+        terminal("t1", { labels: { "herdr.space": "A", "herdr.tab": "A1", "ovis.pane": "logs" } }), labeled("t2", "A", "A1"), labeled("t3", "A", "A2"), labeled("t4", "B", "B1"),
+      ], store);
+      const from = cores.flatMap((held) => held.calls).length;
+      const answer = await herdrRpc(method, params, socket).catch((error: unknown) => ({ refused: error instanceof HerdrError ? error.code : String(error) }));
+      const steps = cores.flatMap((held) => held.calls).slice(from).map((call) => (call.method.startsWith("doc.") ? `${call.method} ${String(call.params["name"])}` : call.method));
+      return { answer, store, steps };
+    };
+    /** a snapshot: the terminals and both documents at once */
+    const SNAPSHOT = ["terminal.list", "doc.get herdr-app", "doc.get ovis-layout"];
+    /** an edit: Ovis's document first, then the terminals and the app's document, then the write at the version read */
+    const EDIT = ["doc.get ovis-layout", "terminal.list", "doc.get herdr-app", "doc.set ovis-layout"];
+    const EDIT_UNCHANGED = ["doc.get ovis-layout", "terminal.list", "doc.get herdr-app"];
+
+    const edits: [string, Record<string, unknown>, string[]][] = [
+      ["pane.split", { target_pane_id: "t1", direction: "down" }, [...SNAPSHOT, "terminal.get", "doc.get ovis-layout", "terminal.run", ...SNAPSHOT, ...EDIT, ...SNAPSHOT]],
+      ["layout.set_split_ratio", { tab_id: "A1", path: [], ratio: 0.3 }, [...EDIT]],
+      ["pane.resize", { pane_id: "t1", direction: "right", amount: 0.1 }, [...EDIT, ...SNAPSHOT]],
+      ["pane.swap", { pane_id: "t1", direction: "right" }, [...EDIT, ...SNAPSHOT]],
+      ["pane.zoom", { pane_id: "t1" }, [...EDIT, ...SNAPSHOT]],
+      ["pane.move", { pane_id: "t1", destination: { type: "tab", tab_id: "A1", target_pane_id: "t2", split: "down" } }, [...EDIT, ...SNAPSHOT]],
+      ["tab.move", { tab_id: "A2", insert_index: 0 }, [...SNAPSHOT, ...EDIT, ...SNAPSHOT]],
+      ["workspace.move", { workspace_id: "B", insert_index: 0 }, [...SNAPSHOT, ...EDIT]],
+    ];
+    // a name, a move to another workspace and a close are labels and ends: the document follows the terminals
+    const relabels: [string, Record<string, unknown>, string[]][] = [
+      ["pane.move", { pane_id: "t3", destination: { type: "new_tab", workspace_id: "B" } }, [...SNAPSHOT, "terminal.label", ...SNAPSHOT]],
+      ["workspace.rename", { workspace_id: "A", label: "api" }, [...SNAPSHOT, "terminal.label", "terminal.label", "terminal.label"]],
+      ["tab.rename", { tab_id: "A1", label: "main" }, [...SNAPSHOT, "terminal.label", "terminal.label"]],
+      ["pane.rename", { pane_id: "t2", label: "build" }, [...SNAPSHOT, "terminal.label"]],
+      ["pane.close", { pane_id: "t3" }, [...SNAPSHOT, "terminal.kill", "terminal.rm"]],
+      ["tab.close", { tab_id: "A2" }, [...SNAPSHOT, "terminal.kill", "terminal.rm"]],
+      ["workspace.close", { workspace_id: "B" }, [...SNAPSHOT, "terminal.kill", "terminal.rm"]],
+    ];
+    // a new workspace or tab is a shell labeled into place: the document follows it too
+    const shells: [string, Record<string, unknown>, string[]][] = [
+      ["workspace.create", { label: "web" }, ["terminal.run", ...SNAPSHOT]],
+      ["tab.create", { workspace_id: "A" }, [...SNAPSHOT, "terminal.run", ...SNAPSHOT]],
+    ];
+    for (const [method, params, expected] of [...edits, ...relabels, ...shells]) {
+      const destination = (params["destination"] as { type: string } | undefined)?.type;
+      it(`${method}${destination ? ` to ${destination}` : ""} asks hc in today's order`, async () => {
+        const { answer, steps } = await callsOf(method, params);
+        expect(answer).not.toHaveProperty("refused");
+        expect(steps).toEqual(expected);
+      });
+    }
+
+    it("brings a pane of another tab in after the edit that finds it outside: its labels, then the edit, then the snapshot", async () => {
+      const { answer, steps } = await callsOf("pane.move", { pane_id: "t3", destination: { type: "tab", tab_id: "A1", target_pane_id: "t1", split: "right" } });
+      expect(answer).toMatchObject({ move_result: { changed: true, closed_tab_id: "A2", closed_workspace_id: null } });
+      expect(steps).toEqual([...EDIT_UNCHANGED, ...SNAPSHOT, "terminal.get", "terminal.label", ...EDIT, ...SNAPSHOT]);
+    });
+
+    it("reads Ovis's document before the terminals in every edit it writes", async () => {
+      for (const [method, params] of edits) {
+        const { steps } = await callsOf(method, params);
+        const write = steps.indexOf("doc.set ovis-layout");
+        const read = steps.lastIndexOf("doc.get ovis-layout", write);
+        expect([method, write > -1, read > -1, read < steps.lastIndexOf("terminal.list", write)]).toEqual([method, true, true, true]);
+      }
+    });
+
+    it("makes the whole edit again, Ovis's document first, when one other writer came first", async () => {
+      const { answer, steps, store } = await callsOf("layout.set_split_ratio", { tab_id: "A1", path: [], ratio: 0.3 }, known(), documents(1));
+      expect(answer).toEqual({ type: "ok" });
+      expect(steps).toEqual([...EDIT, ...EDIT]);
+      expect(store.docs.get("ovis-layout")!.version).toBe(3);
+    });
+
+    it("makes the edit once when the write fails for any reason but another writer", async () => {
+      const unavailable = (): never => { throw Object.assign(new Error("busy"), { kind: "unavailable" }); };
+      const { answer, steps } = await callsOf("layout.set_split_ratio", { tab_id: "A1", path: [], ratio: 0.3 }, known(), documents(), (handlers) => ({ ...handlers, "doc.set": unavailable }));
+      expect(answer).toEqual({ refused: "server_unavailable" });
+      expect(steps).toEqual([...EDIT]);
+    });
+
+    // FakeCore answers a call as it arrives, so an answer cannot be held: an edit whose first read fails shows
+    // instead that the terminals are asked only once Ovis's document has been answered
+    it("asks nothing more in an edit whose read of Ovis's document fails", async () => {
+      const { answer, steps } = await callsOf("layout.set_split_ratio", { tab_id: "A1", path: [], ratio: 0.3 }, known(), documents(), (handlers) => ({
+        ...handlers,
+        "doc.get": (params) => {
+          if (params["name"] === "ovis-layout") throw Object.assign(new Error("busy"), { kind: "unavailable" });
+          return handlers["doc.get"]!(params);
+        },
+      }));
+      expect(answer).toEqual({ refused: "server_unavailable" });
+      expect(steps).toEqual(["doc.get ovis-layout"]);
+    });
+
+    it("asks hc nothing for an edit on a core that writes no documents", async () => {
+      const { answer, steps } = await callsOf("pane.zoom", { pane_id: "t1" }, known(), documents(), (handlers) => Object.fromEntries(Object.entries(handlers).filter(([name]) => name !== "doc.set")));
+      expect(answer).toEqual({ refused: "unsupported" });
+      expect(steps).toEqual([]);
+    });
+
+    // each edit that finds nothing to change: its answer, and no write
+    const unchanged: [string, string, Record<string, unknown>, Record<string, unknown>, ReturnType<typeof known>?][] = [
+      ["pane.resize", "a pane with no border", { pane_id: "t3", direction: "right" }, { resize: { changed: false, reason: "unchanged" } }],
+      ["pane.resize", "a divider at its limit", { pane_id: "t1", direction: "left", amount: 0.5 }, { resize: { changed: false, reason: "unchanged" } }, known(null, 0.1)],
+      ["pane.swap", "toward no neighbour", { pane_id: "t1", direction: "left" }, { swap: { changed: false, reason: "no_neighbor", target_pane_id: null } }],
+      ["pane.swap", "with itself", { pane_id: "t1", target_pane_id: "t1" }, { swap: { changed: false, reason: "same_pane", target_pane_id: "t1" } }],
+      ["pane.swap", "with another tab's pane", { pane_id: "t1", target_pane_id: "t3" }, { swap: { changed: false, reason: "cross_tab", target_pane_id: "t3" } }],
+      ["pane.zoom", "of a tab's only pane", { pane_id: "t3" }, { zoom: { changed: false, reason: "single_pane", zoomed: false } }],
+      ["pane.zoom", "off where nothing is zoomed", { pane_id: "t1", mode: "off" }, { zoom: { changed: false, reason: "already_unzoomed", zoomed: false } }],
+      ["pane.zoom", "on where it is zoomed", { pane_id: "t1", mode: "on" }, { zoom: { changed: false, reason: "already_zoomed", zoomed: true } }, known("t1")],
+      ["pane.move", "beside itself", { pane_id: "t1", destination: { type: "tab", tab_id: "A1", target_pane_id: "t1", split: "down" } }, { move_result: { changed: false, reason: "same_pane" } }],
+      ["layout.set_split_ratio", "where no split is", { tab_id: "A2", path: [], ratio: 0.3 }, { refused: "split_not_found" }],
+      // a name as it is: labeled again, never a document
+      ["pane.rename", "to the name it has", { pane_id: "t1", label: "logs" }, { type: "ok" }],
+    ];
+    for (const [method, what, params, answered, layout] of unchanged) {
+      it(`${method} ${what} writes no document`, async () => {
+        const { answer, steps, store } = await callsOf(method, params, layout);
+        expect(answer).toMatchObject(answered);
+        expect(steps.filter((step) => step.startsWith("doc.set"))).toEqual([]);
+        expect(steps.slice(0, 3)).toEqual(method === "pane.rename" ? SNAPSHOT : EDIT_UNCHANGED);
+        expect(store.writes).toEqual([]);
+      });
+    }
+
+    // Today these write the document again even though it comes out the same: pinned as they are.
+    const rewrites: [string, Record<string, unknown>, Record<string, unknown>][] = [
+      ["layout.set_split_ratio", { tab_id: "A1", path: [], ratio: 0.5 }, { type: "ok" }],
+      ["tab.move", { tab_id: "A1", insert_index: 0 }, { type: "tab_list" }],
+      ["workspace.move", { workspace_id: "A", insert_index: 0 }, { type: "ok" }],
+      ["pane.move", { pane_id: "t2", destination: { type: "tab", tab_id: "A1", target_pane_id: "t1", split: "right" } }, { move_result: { changed: true, reason: null } }],
+    ];
+    for (const [method, params, answered] of rewrites) {
+      it(`${method} to where it already is writes the same document again`, async () => {
+        const { answer, steps, store } = await callsOf(method, params);
+        expect(answer).toMatchObject(answered);
+        expect(steps.filter((step) => step.startsWith("doc.set"))).toEqual(["doc.set ovis-layout"]);
+        expect(store.docs.get("ovis-layout")).toEqual({ value: known(), version: 2 });
+      });
+    }
+  });
 });
 
 describe("another machine of the core, as its own PC (#2497)", () => {
   const listed = () => [terminal("t5", { cwd: "/here" }), terminal("lab/t1", { cwd: "/there", pid: 41, foreground: { name: "bash", pid: 41 } }), terminal("lab/t2", { parent: "lab/t1" }), terminal("vps/t1")];
   const LAB_LAYOUT = { spaces: [{ id: "lab-s1", name: "lab work", tabs: [{ id: "lab-s1t1", name: "", root: { type: "row", id: "r", children: [{ type: "block", id: "b1", content: { terminal: "t1" } }] } }] }] };
+
+  for (const [local, remote, trusted] of [
+    ["0.1.22", "0.1.23", false],
+    ["0.1.23", "0.1.18", false],
+    ["0.1.23", "0.1.23", true],
+    ["0.1.22", undefined, false],
+    ["0.1.23", undefined, true],
+  ] as const) it(`trusts status time: local ${local}, remote ${remote ?? "none"} → ${trusted}`, async () => {
+    const status = { app: "codex", state: "working" };
+    const address = remote === undefined ? "t1" : "lab/t1";
+    // A 0.1.22 hub can update the remote record's status to working without updating this timestamp.
+    const terminals = [terminal(address, { status, status_ms: 1000 })];
+    let channel = 0;
+    const { socket, cores } = await setup(terminals, {
+      hello: () => ({ version: local }),
+      "machine.list": () => ({ machines: remote === undefined ? [] : [{ name: "lab", id: "lab-id", state: "connected", version: remote }] }),
+      "events.subscribe": () => ({ channel: channel = cores.at(-1)!.channel(), seq: 1, terminals }),
+    }, undefined, remote === undefined ? undefined : "lab");
+    const pane = (await sessionSnapshot(socket)).panes[0];
+    expect(pane).toMatchObject({ pane_id: "t1", agent_status: "working" });
+    const started = Promise.withResolvers<void>();
+    const received = Promise.withResolvers<EventFrame>();
+    const sub = subscribeEvents([{ type: "pane.agent_status_changed", pane_id: "t1" }], {
+      onStarted: () => started.resolve(),
+      onEvent: (frame) => received.resolve(frame),
+    }, socket);
+    cleanups.push(() => sub.close());
+    await started.promise;
+    cores.at(-1)!.notify(channel, "event", { seq: 2, type: "status", terminal: address, data: { status: { ...status, state: "blocked" }, status_ms: 2000 } });
+    const frame = await received.promise;
+    expect(frame).toMatchObject({ data: { pane_id: "t1", agent_status: "blocked" } });
+    if (trusted) {
+      expect(pane).toMatchObject({ core_status_time: { state: "working", status_ms: 1000 } });
+      expect(frame.data).toMatchObject({ core_status_time: { state: "blocked", status_ms: 2000 } });
+    } else {
+      expect(pane).not.toHaveProperty("core_status_time");
+      expect(frame.data).not.toHaveProperty("core_status_time");
+    }
+  });
 
   it("shows only that machine's terminals, by its own addresses, laid out by its own document", async () => {
     const { socket, cores } = await setup(listed(), { "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }) }, undefined, "lab");
@@ -1982,6 +2724,81 @@ describe("another machine of the core, as its own PC (#2497)", () => {
     expect(snapshot.workspaces.map((w) => w.label)).toEqual(["lab work"]);
     expect(snapshot.panes.map((p) => [p.pane_id, p.cwd, p.parent_pane_id ?? null])).toEqual([["t1", "/there", null], ["t2", "/home/u", "t1"]]);
     expect(cores[0]!.calls.filter((call) => call.method === "doc.get").map((call) => call.params["on"])).toEqual(["lab-id", "lab-id"]);
+  });
+
+  it("nests a linked worktree's workspace under its repository by git run on that machine, not on this disk", async () => {
+    const asked: string[][] = [];
+    const answer = (stdout: string) => ({ code: 0, timed_out: false, stdout: Buffer.from(stdout).toString("base64"), stderr: "" });
+    const { socket, cores } = await setup([terminal("lab/t1", { cwd: "/srv/lab/wt" })], {
+      "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }),
+      "machine.exec": (params) => {
+        const argv = params["argv"] as string[];
+        asked.push(argv);
+        if (argv.includes("rev-parse")) return answer("/srv/lab/wt\n/srv/lab/.git\n/srv/lab/.git/worktrees/wt\n");
+        return answer("worktree /srv/lab\0HEAD abc\0branch refs/heads/main\0\0worktree /srv/lab/wt\0HEAD def\0branch refs/heads/fix\0\0");
+      },
+    }, undefined, "lab");
+    const snapshot = await sessionSnapshot(socket);
+    expect(snapshot.workspaces[0]!.worktree).toEqual({ repo_key: "/srv/lab/.git", repo_name: "lab", repo_root: "/srv/lab", checkout_path: "/srv/lab/wt", is_linked_worktree: true });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((argv) => argv.slice(argv.indexOf("/usr/bin/git"), argv.indexOf("/usr/bin/git") + 3).join(" ") === "/usr/bin/git -C /srv/lab/wt")).toBe(true);
+    // aimed at that machine: without `on` the core would run git on this PC, where the folder is not
+    const execs = cores[0]!.calls.filter((call) => call.method === "machine.exec");
+    expect(execs.length).toBeGreaterThan(0);
+    expect(execs.every((call) => call.params["on"] === "lab-id")).toBe(true);
+    // in git's own words, as this PC's git runs: an older git's refused -z is told by its English message
+    expect(execs.every((call) => (call.params["env"] as Record<string, string> | undefined)?.["LC_ALL"] === "C")).toBe(true);
+  });
+
+  // only this PC's core reads its terminals' environment (runtime.ts gives another machine's adapter no terminalEnv);
+  // a program run without a terminal through this connection, whoever runs it, runs on that machine
+  it("runs a program without a terminal on that machine, not on this PC's core", async () => {
+    const { hc, cores } = await setup(listed(), { "machine.exec": () => ({ code: 0, timed_out: false, truncated: false, ms: 1, stdout: "", stderr: "" }) }, undefined, "lab");
+    await hc.call("machine.exec", { argv: ["/usr/bin/env", "-0"], timeout: 5 });
+    expect(cores.flatMap((core) => core.calls.filter((call) => call.method === "machine.exec").map((call) => call.params["on"]))).toEqual(["lab-id"]);
+  });
+
+  it("asks that machine's git about the folder itself, not a repository its core was started in", async () => {
+    const answer = (stdout: string) => ({ code: 0, timed_out: false, truncated: false, stdout: Buffer.from(stdout).toString("base64"), stderr: "" });
+    const inherited = { GIT_DIR: "/home/u/.dotfiles", GIT_WORK_TREE: "/home/u" };
+    const { socket } = await setup([terminal("lab/t1", { cwd: "/srv/plain" })], {
+      "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }),
+      "machine.exec": (params) => {
+        const argv = params["argv"] as string[];
+        // as that machine runs it: on top of its core's environment, less what env -u takes away
+        const unset = argv[0] === "/usr/bin/env" ? argv.filter((_, at) => argv[at - 1] === "-u") : [];
+        if (Object.keys(inherited).some((name) => !unset.includes(name))) {
+          return answer(argv.includes("rev-parse") ? "/srv/plain\n/home/u/.dotfiles\n/home/u/.dotfiles\n" : "worktree /home/u\0HEAD abc\0branch refs/heads/main\0\0");
+        }
+        return { code: 128, timed_out: false, truncated: false, stdout: "", stderr: Buffer.from("fatal: not a git repository").toString("base64") };
+      },
+    }, undefined, "lab");
+    expect((await sessionSnapshot(socket)).workspaces[0]!.worktree ?? null).toBeNull();
+  });
+
+  it("draws nothing from a listing that machine's core cut short", async () => {
+    const answer = (stdout: string, truncated = false) => ({ code: 0, timed_out: false, truncated, stdout: Buffer.from(stdout).toString("base64"), stderr: "" });
+    const { socket } = await setup([terminal("lab/t1", { cwd: "/srv/lab/wt" })], {
+      "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }),
+      "machine.exec": (params) => (params["argv"] as string[]).includes("rev-parse") ? answer("/srv/lab/wt\n/srv/lab/.git\n/srv/lab/.git/worktrees/wt\n") : answer("worktree /srv/la", true),
+    }, undefined, "lab");
+    expect((await sessionSnapshot(socket)).workspaces[0]!.worktree ?? null).toBeNull();
+  });
+
+  it("lists that machine's checkouts by line when its git is older than 2.36, whatever its language", async () => {
+    const answer = (stdout: string, code = 0, stderr = "") => ({ code, timed_out: false, stdout: Buffer.from(stdout).toString("base64"), stderr: Buffer.from(stderr).toString("base64") });
+    const { socket } = await setup([terminal("lab/t1", { cwd: "/srv/lab/wt" })], {
+      "doc.get": (params) => ({ value: params["on"] === "lab-id" ? LAB_LAYOUT : LAYOUT, version: 1 }),
+      "machine.exec": (params) => {
+        const argv = params["argv"] as string[];
+        const english = (params["env"] as Record<string, string> | undefined)?.["LC_ALL"] === "C";
+        if (argv.includes("rev-parse")) return answer("/srv/lab/wt\n/srv/lab/.git\n/srv/lab/.git/worktrees/wt\n");
+        // git 2.34 (Ubuntu 22.04) in that machine's language unless told otherwise
+        if (argv.includes("-z")) return answer("", 129, english ? "error: unknown switch \x60z'\n" : "Fehler: Unbekannter Schalter \x60z'\n");
+        return answer("worktree /srv/lab\nHEAD abc\nbranch refs/heads/main\n\nworktree /srv/lab/wt\nHEAD def\nbranch refs/heads/fix\n\n");
+      },
+    }, undefined, "lab");
+    expect((await sessionSnapshot(socket)).workspaces[0]!.worktree).toEqual({ repo_key: "/srv/lab/.git", repo_name: "lab", repo_root: "/srv/lab", checkout_path: "/srv/lab/wt", is_linked_worktree: true });
   });
 
   it("reaches each terminal by its address on the core, and starts a new one there", async () => {
@@ -2010,9 +2827,11 @@ describe("another machine of the core, as its own PC (#2497)", () => {
   });
 
   it("tells no process of that machine, and opens no checkout here", async () => {
-    const { socket } = await setup(listed(), {}, undefined, "lab");
+    const { socket, cores } = await setup(listed(), {}, undefined, "lab");
     expect(await paneProcessInfo("t1", socket)).toEqual({ pane_id: "t1", shell_pid: null, foreground_process_group_id: null, foreground_processes: [] });
+    expect(cores).toEqual([]);
     expect((await ping(socket)).layout?.worktrees).toBe(false);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.get")).toEqual([]);
     const refused = await worktreeList("lab-s1", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)));
     expect(refused).toBe("unsupported");
   });
@@ -2024,7 +2843,10 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       const holder: { cores: FakeCore[] } = { cores: [] };
       const ready = await setup([record], { "terminal.get": () => ({ ...record, foreground: holder.cores[0]?.typed.length ? { pid: 42, name: "claude" } : shell }) }, undefined, "lab", { platform, processTable: () => { throw new Error("no process table off Windows"); } });
       holder.cores = ready.cores;
-      expect((await agentManifests(ready.socket)).manifests.map((manifest) => manifest.agent)).toContain("claude");
+      const kinds = (await agentManifests(ready.socket)).manifests.map((manifest) => manifest.agent);
+      expect(kinds).toContain("claude");
+      expect(kinds).toContain("codex");
+      expect(kinds).not.toContain("cmd");
       await agentStart({ name: "x", kind: "claude", paneId: "t1" }, ready.socket);
       expect(ready.cores[0]!.typed.map((write) => write.text).join("")).toBe("\u0015'claude'\r");
     }
@@ -2097,5 +2919,168 @@ describe("another machine of the core, as its own PC (#2497)", () => {
       { event: "layout.updated", data: { type: "layout_updated" } },
       { event: "pane.created", data: { type: "pane_created", pane_id: "t4" } },
     ]);
+  });
+
+  it("reads a pane's place from a recent snapshot, not a list of every terminal", async () => {
+    const { socket, cores } = await setup(listed(), {
+      "terminal.read": () => ({ text: "ok", complete: true }),
+    }, undefined, "lab");
+    await sessionSnapshot(socket);
+    await paneRead({ paneId: "t1", source: "detection", format: "text" }, socket);
+    await paneRead({ paneId: "t2", source: "detection", format: "text" }, socket);
+    const counts = new Map<string, number>();
+    for (const call of cores[0]!.calls) counts.set(call.method, (counts.get(call.method) ?? 0) + 1);
+    expect(counts.get("terminal.list")).toBe(1);
+    expect(counts.get("doc.get")).toBe(2);
+    expect(counts.get("terminal.read")).toBe(2);
+  });
+});
+
+describe("reads of the core at once", () => {
+  it("share the read that begins after them, never one begun before (#5227)", async () => {
+    let terminals = [terminal("t1")];
+    let lists = 0;
+    let hold: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+    const held = Promise.withResolvers<void>();
+    // what the adapter's socket has read: a snapshot call joins the reads at once as its one line is read there
+    const listen = Bun.listen;
+    const lines = new WeakMap<object, string>();
+    let snapshots = 0;
+    const third = Promise.withResolvers<void>();
+    const watching = spyOn(Bun, "listen").mockImplementation(((options: Parameters<typeof listen>[0]) => listen({ ...options, socket: { ...options.socket,
+      data(connection, chunk) {
+        options.socket.data?.(connection, chunk);
+        const line = (lines.get(connection) ?? "") + new TextDecoder().decode(chunk);
+        lines.set(connection, line);
+        if (line.endsWith("\n") && line.includes('"session.snapshot"') && ++snapshots === 3) third.resolve();
+      },
+    } })) as typeof listen);
+    let socket: string;
+    try {
+      ({ socket } = await setup([], {
+        "terminal.list": async () => {
+          lists++;
+          const seen = terminals;
+          if (hold !== null) {
+            const release = hold;
+            hold = null;
+            held.resolve();
+            await release.promise;
+          }
+          return { terminals: seen, hidden_finished: 0 };
+        },
+      }));
+    } finally { watching.mockRestore(); }
+    const release = Promise.withResolvers<void>();
+    hold = release;
+    const before = lists;
+    const first = sessionSnapshot(socket);
+    await held.promise;
+    // a pane opens while that read is under way: calls made now must see it
+    terminals = [terminal("t1"), terminal("t2")];
+    const later = [sessionSnapshot(socket), sessionSnapshot(socket)];
+    // the read ends only once the adapter has read both calls: each then waits for the next read
+    await third.promise;
+    release.resolve();
+    expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
+    for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
+    expect(lists - before).toBe(2);
+  });
+});
+
+describe("a pane's screen read", () => {
+  const block = (id: string, address: string) => ({ type: "block", id, content: { terminal: address } });
+  const tab = (id: string, ...addresses: string[]) => ({ id, name: "", root: { type: "row", id: `${id}r`, children: addresses.map((address) => block(`${id}${address}`, address)) } });
+  const together = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1", "t2")] }] };
+  const apart = { spaces: [{ id: "s1", name: "api", tabs: [tab("s1t1", "t1"), tab("s1t2", "t2")] }] };
+  const detection = (paneId: string, socket: string) => paneRead({ paneId, source: "detection", format: "text" }, socket);
+
+  it("reads only the screen while hc's events say no pane moved, ended or counted a turn, and the whole core again after one did", async () => {
+    let channel = 0;
+    let layout: unknown = together;
+    const listed = [terminal("t1"), terminal("t2")];
+    const { socket, cores } = await setup(listed, {
+      "doc.get": () => ({ value: layout, version: 1 }),
+      "terminal.read": () => ({ text: "ok", complete: true }),
+      "events.subscribe": () => {
+        channel = cores.at(-1)!.channel();
+        // t9 is never read: its status changes tell when the adapter heard every event before them
+        return { channel, seq: 1, terminals: [...listed, terminal("t9", { status: { app: "claude-code", state: "working" } })] };
+      },
+    });
+    let heard: (() => void) | null = null;
+    const started = Promise.withResolvers<void>();
+    const subscription = subscribeEvents([{ type: "pane.agent_status_changed", pane_id: "t9" }], {
+      onEvent: (frame) => { if (frame.event === "pane.agent_status_changed") heard?.(); },
+      onStarted: () => started.resolve(),
+      onClose: () => {},
+    }, socket);
+    cleanups.push(() => subscription.close());
+    await started.promise;
+    const core = cores[0]!;
+    let seq = 1;
+    let marker = "working";
+    const told = async (...events: { type: string; terminal?: string; data?: Record<string, unknown> }[]) => {
+      const done = Promise.withResolvers<void>();
+      heard = done.resolve;
+      marker = marker === "working" ? "blocked" : "working";
+      for (const event of [...events, { type: "status", terminal: "t9", data: { status: { app: "claude-code", state: marker } } }]) core.notify(channel, "event", { seq: ++seq, ...event });
+      await done.promise;
+    };
+    const lists = () => core.calls.filter((call) => call.method === "terminal.list").length;
+
+    await sessionSnapshot(socket);
+    let before = lists();
+    const first = await detection("t2", socket);
+    await detection("t1", socket);
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect(core.calls.filter((call) => call.method === "terminal.read")).toHaveLength(3);
+
+    // its title, what runs in front and the grid's size leave every pane where it is
+    await told({ type: "title", terminal: "t1", data: { title: "spinner" } }, { type: "foreground", terminal: "t1", data: { pid: 9, name: "claude" } },
+      { type: "size", terminal: "t1", data: { cols: 80, rows: 20 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(0);
+
+    // a turn counted for t1 (or a status, which hc may count one under) reads the core again for t1 alone, and that read
+    // answers for t2 as well
+    listed[0] = terminal("t1", { turn: 3 });
+    await told({ type: "status", terminal: "t1", data: { status: { app: "claude-code", state: "working" } } }, { type: "turn", terminal: "t1", data: { turn: 3 } });
+    before = lists();
+    await detection("t2", socket);
+    expect(lists() - before).toBe(0);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    await detection("t2", socket);
+    expect((await detection("t1", socket)).revision).toBe(3);
+    expect(lists() - before).toBe(1);
+
+    // the app's document moved t2 into a tab of its own: its next read says where it is now
+    layout = apart;
+    await told({ type: "doc", data: { name: LAYOUT_DOC } });
+    before = lists();
+    const moved = await detection("t2", socket);
+    expect(lists() - before).toBe(1);
+    expect(moved.tab_id).not.toBe(first.tab_id);
+    const now = (await sessionSnapshot(socket)).panes.find((pane) => pane.pane_id === "t2")!;
+    expect(moved.tab_id).toBe(now.tab_id);
+
+    // t2's program ended: the core is read again for every pane (a child is placed beside its parent's tab), and t2 is gone
+    listed.splice(1, 1);
+    await told({ type: "finished", terminal: "t2", data: { reason: "exited", exit_code: 0 } });
+    before = lists();
+    await detection("t1", socket);
+    expect(lists() - before).toBe(1);
+    expect(await detection("t2", socket).then(() => null, (error: unknown) => (error instanceof HerdrError ? error.code : String(error)))).toBe("pane_not_found");
+  });
+
+  it("reads the whole core for each screen while no subscription hears hc's events", async () => {
+    const { socket, cores } = await setup([terminal("t1")], { "terminal.read": () => ({ text: "ok", complete: true }) });
+    await sessionSnapshot(socket);
+    const before = cores[0]!.calls.filter((call) => call.method === "terminal.list").length;
+    await detection("t1", socket);
+    await detection("t1", socket);
+    expect(cores[0]!.calls.filter((call) => call.method === "terminal.list").length - before).toBe(2);
   });
 });

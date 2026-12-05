@@ -1,4 +1,5 @@
 import { afterEach, expect, it, jest } from "bun:test";
+import { PENDING_MS } from "../../../server/account/pending.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -10,17 +11,24 @@ import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import { exportPublicKey, generateKeyPair, openDaemonSecureChannel } from "../../../shared/relay-e2ee.ts";
 import type { SecureChannel, Transport } from "../../../shared/relay-e2ee.ts";
 import { decodeFrame, encodeFrame, FrameType, LIMITS_V1, MuxProtocolError } from "../../../shared/relay-mux.ts";
+import { KEEPALIVE_PING, KEEPALIVE_PONG } from "../../../relay/core.ts";
 import type { MuxFrame } from "../../../shared/relay-mux.ts";
 import { MuxEngine } from "../../../shared/relay-mux-engine.ts";
-import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
+import type { RelayChannelOptions } from "../../../shared/relay-channel.ts";
+import { withAccountDevice } from "../account/accountDevice.ts";
+import type { RelayDevice, RelayDeviceStore } from "./device.ts";
+import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
+import { pairFingerprint, verifyPairProof } from "../../../shared/pair-fingerprint.ts";
+import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "./channel.ts";
 import { probePc } from "../../../shared/relay-channel.ts";
 import { isFatalRelayError } from "./transport.ts";
-import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED } from "../../../shared/relay-pass.ts";
+import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PENDING_FULL } from "../../../shared/relay-pass.ts";
 import type { RelaySocket } from "./channel.ts";
 import { failureOf, pairsAgainWithoutKey } from "./shellState.ts";
 import { base64url, getDevice } from "./device.ts";
 import { MemoryDeviceStore } from "./device.test.ts";
 import { GLOBAL_RELAY } from "../../../shared/relay-regions.ts";
+import { PING, relayStubs } from "./relayRace.fixture.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); jest.useRealTimers(); });
@@ -34,12 +42,19 @@ class FakeSocket implements RelaySocket {
   /** closing with no close event yet, as a browser socket the page closed while the relay has not answered */
   closing = false;
   get readyState(): number { return this.closed ? 3 : this.closing ? 2 : 1; }
+  /** when each frame was put on this socket, by `clock`, and how many were the relay's own keepalive */
+  readonly sentAt: number[] = [];
+  pings = 0;
+  clock: () => number = () => 0;
   constructor(readonly daemon: Transport) {}
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
     if (this.closed) throw new Error("Socket closed");
     // a browser socket in CLOSING drops what it is given, without an error
     if (this.closing) return;
     if (typeof data !== "string" && !(data instanceof ArrayBuffer)) throw new Error("Unexpected carrier type");
+    this.sentAt.push(this.clock());
+    // the relay answers its own keepalive (relay/core.ts), and the PC behind it never sees it
+    if (data === KEEPALIVE_PING) { this.pings += 1; queueMicrotask(() => this.deliver(KEEPALIVE_PONG)); return; }
     this.daemon.onmessage?.({ data, isBinary: typeof data !== "string" });
   }
   deliver(data: string | ArrayBuffer): void {
@@ -53,8 +68,10 @@ class FakeSocket implements RelaySocket {
   }
 }
 
-async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" | "auth-ok" | "features" | "assigned" | "receipt" | "silence" | "protocol" | "early-welcome" | "account", onClose?: (error: Error) => void,
-  pc: { relay?: string; hints?: readonly string[] } = {}) {
+async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" | "auth-ok" | "features" | "assigned" | "receipt" | "silence" | "protocol" | "early-welcome" | "account" | "key-proof" | "key-proof-twice", onClose?: (error: Error) => void,
+  pc: { relay?: string; hints?: readonly string[]; features?: readonly string[]; provisional?: boolean; omitKeyPending?: boolean; wrap?: (store: MemoryDeviceStore, device: RelayDevice) => RelayDeviceStore;
+    /** the relays this device saved the PC with; `others`: a socket to a relay other than the offer's, which no PC is behind; `log`: each frame the PC's relay is sent */
+    named?: readonly string[]; others?: (url: string) => RelaySocket; log?: string[] } = {}, channel: Partial<RelayChannelOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "relay-channel-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const registry = new DeviceStore(dir);
@@ -66,7 +83,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     const device = await getDevice(offer, store);
     const paired = registry.pairRelay(registry.startPairing().code, device.label, device.public_spki);
     if (!paired) throw new Error("Fixture pairing failed");
-    await store.update(offer.server_id, (current) => ({ ...(current ?? device), device_id: paired.device.id }));
+    await store.update(offer.server_id, (current) => ({ ...(current ?? device), device_id: paired.device.id, ...(pc.named ? { relays: pc.named } : {}) }));
   }
   const nonce = new Uint8Array(32).fill(9);
   const trace: string[] = [];
@@ -75,6 +92,7 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
   const authSeen = Promise.withResolvers<void>();
   const allowAuth = Promise.withResolvers<void>();
   const httpSeen = Promise.withResolvers<string>();
+  const receiptSeen = Promise.withResolvers<MuxEngine["stats"]>();
   let secure: SecureChannel;
   let server: MuxEngine;
   let socket: FakeSocket;
@@ -84,6 +102,8 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     close: (code, reason) => socket.close(code, reason),
   };
   socket = new FakeSocket(daemon);
+  const log = pc.log;
+  if (log) socket.clock = () => { log.push(`${offer.relay} sent`); return 0; };
   cleanups.push(() => { server?.carrierLost(); socket.close(); });
   const fail = (error: unknown): void => {
     authSeen.reject(error);
@@ -100,7 +120,11 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
       const bytes = new Uint8Array(data);
       const frame = decodeFrame(bytes);
       trace.push(`client:${Object.entries(FrameType).find(([, value]) => value === frame.type)?.[0]}`);
-      incoming = incoming.then(async () => { await daemonOpening; server.receive(bytes); }).catch(fail);
+      incoming = incoming.then(async () => {
+        await daemonOpening;
+        server.receive(bytes);
+        if (frame.type === FrameType.RECEIVED) receiptSeen.resolve(server.stats);
+      }).catch(fail);
     } },
   }).then((channel) => {
     secure = channel;
@@ -113,13 +137,15 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
       onHttp: (stream) => { httpSeen.resolve(stream.request.target); stream.headers(200); stream.end(); },
       onSession: (frame) => { void handle(frame).catch(fail); },
     });
-    if (attack === "early-welcome") {
+    if (pc.provisional) {
+      server.sendSession({ type: FrameType.WELCOME, flags: 0, stream_id: 0, payload: { ...welcome(), features: [], provisional: true } });
+    } else if (attack === "early-welcome") {
       trace.push("server:WELCOME");
       server.sendSession({ type: FrameType.WELCOME, flags: 0, stream_id: 0, payload: welcome() });
     }
   });
   void daemonOpening.catch(() => {});
-  const welcome = () => ({ protocol: "ovis-mux" as const, version: 1 as const, features: attack === "features" ? ["unoffered"] : attack === "account" ? ["account"] : [],
+  const welcome = () => ({ protocol: "ovis-mux" as const, version: 1 as const, features: pc.features ?? (attack === "features" ? ["unoffered"] : attack === "account" ? ["account"] : []),
     limits: { ...LIMITS_V1, max_streams: 2 }, nonce: attack === "nonce" ? base64url(nonce.slice(1)) : base64url(nonce),
     server_version: "test", relay_protocol: attack === "protocol" ? 2 : 1, min_supported_client: "0.0.0" });
   const raw = (type: number, payload: unknown): Uint8Array => {
@@ -128,7 +154,20 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     bytes[0] = 1; bytes[1] = type; bytes.set(body, 8);
     return bytes;
   };
+  let keyProofSent: MuxFrame | undefined;
+  const keyProof = { challenge: base64url(new Uint8Array(32).fill(7)), proved: Promise.withResolvers<string>(), proofs: 0 };
   const handle = async (frame: MuxFrame): Promise<void> => {
+    if (frame.type === FrameType.KEY_PROVE) {
+      keyProof.proofs++;
+      keyProof.proved.resolve(frame.payload.signature);
+      if (attack === "key-proof-twice") {
+        await secure.send(raw(FrameType.KEY_CHALLENGE, { challenge: base64url(new Uint8Array(32).fill(8)) }).slice().buffer);
+        return;
+      }
+      // a waiting frame that tries to name a fingerprint: the device must never show it
+      if (!pc.omitKeyPending) await secure.send(raw(FrameType.KEY_PENDING, { fingerprint: "ZZZZ-ZZZZ" }).slice().buffer);
+      return;
+    }
     if (frame.type === FrameType.HELLO) {
       offered = frame.payload.features;
       hinting = pc.hints !== undefined && offered.includes("relay-hints");
@@ -155,6 +194,11 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
       return;
     }
     let deviceId: string;
+    if (frame.type === FrameType.PAIR && (attack === "key-proof" || attack === "key-proof-twice") && offered.includes("key-proof-1") && !keyProofSent) {
+      keyProofSent = frame;
+      await secure.send(raw(FrameType.KEY_CHALLENGE, { challenge: keyProof.challenge, fingerprint: "ZZZZ-ZZZZ" }).slice().buffer);
+      await keyProof.proved.promise;
+    }
     if (frame.type === FrameType.PAIR) {
       const paired = registry.pairRelay(frame.payload.code, frame.payload.label, frame.payload.public_key);
       if (!paired) throw new Error("Pairing rejected");
@@ -172,12 +216,14 @@ async function fixture(pairing: boolean, attack?: "welcome" | "nonce" | "ping" |
     await server.flush();
     server.authenticate(deviceId);
   };
-  const opening = openRelayChannel(offer, { store, ...(onClose ? { onClose } : {}), socket: (url) => {
-    expect(url).toBe(`${offer.relay}/v1/ws?server_id=${offer.server_id}&role=client&v=1`);
+  const signingIn = !pairing && pc.wrap ? (await store.get(offer.server_id))! : undefined;
+  const opening = openRelayChannel(offer, { ...channel, store: signingIn ? pc.wrap!(store, signingIn) : store, ...(onClose ? { onClose } : {}), socket: (url) => {
+    if (pc.others && !url.startsWith(`${offer.relay}/`)) return pc.others(url);
+    expect(url).toBe(`${offer.relay}/v1/ws?server_id=${offer.server_id}&role=client&v=1${channel.channel === "control" ? "&channel=control" : ""}`);
     queueMicrotask(() => socket.deliver(JSON.stringify(attack === "assigned" ? { type: "wrong" } : { type: "assigned", connection_id: "ef".repeat(16) })));
     return socket;
   } });
-  return { opening, trace, authSeen, allowAuth, httpSeen, socket, store, offer, get offered() { return offered; } };
+  return { opening, trace, authSeen, allowAuth, httpSeen, receiptSeen, socket, store, offer, keyProof, get offered() { return offered; } };
 }
 
 for (const pairing of [false, true]) {
@@ -190,7 +236,7 @@ for (const pairing of [false, true]) {
     expect(channel.device.device_id).toBe((await f.store.get(f.offer.server_id))?.device_id ?? null);
     expect(channel.connectionId).toBe("ef".repeat(16));
     expect(channel.mux.limits.max_streams).toBe(2);
-    expect(channel.server).toEqual({ version: "test", relayProtocol: 1, features: [] });
+    expect(channel.server).toEqual({ version: "test", relayProtocol: 1, features: [], minSupportedClient: "0.0.0" });
     expect(f.trace.slice(0, 4)).toEqual(["client:HELLO", "server:WELCOME", `client:${pairing ? "PAIR" : "AUTH"}`, "server:AUTH_OK"]);
     console.log(`ORDER: ${f.trace.slice(0, 4).join(" -> ")}; no other client frame before AUTH_OK`);
     channel.mux.openHttp({ method: "GET", target: "/api/test", headers: [], body: "none" });
@@ -205,7 +251,7 @@ for (const pairing of [false, true]) {
     expect(f.trace.filter((entry) => entry.startsWith("client:"))).toEqual(["client:HELLO", `client:${pairing ? "PAIR" : "AUTH"}`]);
     f.allowAuth.resolve();
     const channel = await f.opening;
-    expect(channel.server).toEqual({ version: "test", relayProtocol: 1, features: [] });
+    expect(channel.server).toEqual({ version: "test", relayProtocol: 1, features: [], minSupportedClient: "0.0.0" });
     channel.mux.openHttp({ method: "GET", target: "/api/test", headers: [], body: "none" });
     expect(await f.httpSeen.promise).toBe("/api/test");
     channel.close();
@@ -331,7 +377,7 @@ it("calls the PC offline when the relay assigned the connection but nothing answ
 });
 
 it("names the relay's refusal of a new device (4403), on a code and on compared digits alike, and tries no further", async () => {
-  const run = async (code: number) => {
+  const run = async (code: number, reason = code === RELAY_NEW_SESSIONS_CLOSE ? RELAY_NEW_SESSIONS_REFUSED : "") => {
     const socket = new SilentSocket();
     const created = Promise.withResolvers<void>();
     const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(generateKeyPair().publicKey), relay: "wss://relay.example", code: "ABCD-EFGH" };
@@ -339,7 +385,7 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
     await created.promise;
     socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ef".repeat(16) }));
     await socket.sent.promise;
-    socket.onclose?.(new CloseEvent("close", { code, reason: code === RELAY_NEW_SESSIONS_CLOSE ? RELAY_NEW_SESSIONS_REFUSED : "" }));
+    socket.onclose?.(new CloseEvent("close", { code, reason }));
     await flush();
     return outcome.get()?.error;
   };
@@ -369,6 +415,16 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
   expect(lost).toBeInstanceOf(MuxProtocolError);
   expect(failureOf(lost, { code: true, paired: false })).toBe("pc-offline");
   expect(isFatalRelayError(lost)).toBe(false);
+  // A 1013 close after assigned, before the PC has ever answered (e.g. pending-queue eviction or MAX_CLIENTS on first reply),
+  // is still a relay refusal so multi-relay fallback tries the next relay rather than reporting pc-offline.
+  const evicted = await run(1013, RELAY_PENDING_FULL);
+  expect(evicted).toBeInstanceOf(RelayRefusedError);
+  expect(failureOf(evicted, { code: false, paired: true })).toBe("relay-refused");
+  expect(isFatalRelayError(evicted)).toBe(false);
+  // The relay's own wait for the PC ending (1013 too) is not a refusal: the PC did not answer, as when the app's wait ends.
+  const unanswered = await run(1013, "the server did not answer in time");
+  expect(unanswered).toBeInstanceOf(MuxProtocolError);
+  expect(failureOf(unanswered, { code: true, paired: false })).toBe("pc-offline");
 });
 
 it("waits for the PC as long as pcAnswerMs says, for a reconnect behind the app", async () => {
@@ -448,6 +504,48 @@ it("stops at a PC of another relay protocol before any credential, as an update"
   expect(f.socket.closed).toBe(true);
 });
 
+it("G5: does not send account AUTH when WELCOME selects no account-open feature", async () => {
+  const old = await fixture(false, undefined, undefined, {}, { accountOpensAll: true });
+  old.allowAuth.resolve();
+  await expect(old.opening).rejects.toThrow();
+  expect(old.trace).toEqual(["client:HELLO", "server:WELCOME"]);
+});
+
+it("T34, G5: offers the account-opens-all mux feature in HELLO only when asked, so only a flag-on app hears an account refusal", async () => {
+  const plain = await fixture(false);
+  await plain.authSeen.promise;
+  expect(plain.offered).not.toContain(ACCOUNT_OPENS_ALL_FEATURE);
+  plain.allowAuth.resolve();
+  await plain.opening;
+  const asking = await fixture(false, undefined, undefined, { features: [ACCOUNT_OPENS_ALL_FEATURE] }, { accountOpensAll: true });
+  await asking.authSeen.promise;
+  expect(asking.offered).toContain(ACCOUNT_OPENS_ALL_FEATURE);
+  asking.allowAuth.resolve();
+  await asking.opening;
+});
+
+it("offers none of the signed list's features an Ovis from 0.5.10 to 0.5.13 offered, signing in or pairing", async () => {
+  const plain = await fixture(false);
+  await plain.authSeen.promise;
+  expect(plain.offered.filter((feature) => feature.startsWith("account-list-"))).toEqual([]);
+  plain.allowAuth.resolve();
+  await plain.opening;
+  const pairing = await fixture(true);
+  pairing.allowAuth.resolve();
+  await pairing.opening;
+  expect(pairing.offered.filter((feature) => feature.startsWith("account-list-"))).toEqual([]);
+});
+
+it("T34: an account open after a provisional WELCOME acknowledges every PC setup frame", async () => {
+  const f = await fixture(false, undefined, undefined, { provisional: true, features: [ACCOUNT_OPENS_ALL_FEATURE] }, { accountOpensAll: true });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  await channel.mux.flush();
+  const { acknowledged, submitted } = await bounded(f.receiptSeen.promise);
+  expect(submitted).toBe(3n);
+  expect(acknowledged).toBe(submitted);
+});
+
 it("offers the account feature in HELLO and keeps what the PC selected, so an older PC can be told apart", async () => {
   const f = await fixture(false, "account");
   await f.authSeen.promise;
@@ -494,6 +592,71 @@ it("keeps Ovis's relay when the PC names one that is not Ovis's", async () => {
   const channel = await f.opening;
   expect((await f.store.get(f.offer.server_id))?.relay).toBe(GLOBAL_RELAY);
   channel.close();
+});
+
+it("races the PC's relays and signs in through the first one's pong, the other closed with nothing but a ping before any Noise", async () => {
+  const log: string[] = [];
+  const others = relayStubs(log);
+  const told: [string | null, readonly string[]][] = [];
+  const f = await fixture(false, undefined, undefined, { relay: REGIONAL, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket, log },
+    { race: true, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(told).toEqual([[REGIONAL, [REGIONAL, GLOBAL_RELAY]]]);
+  const global = others.at(GLOBAL_RELAY);
+  expect([global.sent, global.closed]).toEqual([[PING], 4000]);
+  // the PC's relay was sent its ping, then Noise only once the other socket was closed
+  expect(log.filter((entry) => entry.startsWith(REGIONAL)).slice(0, 2)).toEqual([`${REGIONAL} sent`, `${REGIONAL} sent`]);
+  expect(log.indexOf(`${GLOBAL_RELAY} closed`)).toBeLessThan(log.lastIndexOf(`${REGIONAL} sent`));
+  expect(log.indexOf(`${GLOBAL_RELAY} closed`)).toBeGreaterThan(log.indexOf(`${REGIONAL} sent`));
+  expect(f.socket.pings).toBe(1);
+  expect(f.trace.slice(0, 4)).toEqual(["client:HELLO", "server:WELCOME", "client:AUTH", "server:AUTH_OK"]);
+  expect(await f.store.get(f.offer.server_id)).toMatchObject({ relay: REGIONAL, relays: [REGIONAL, GLOBAL_RELAY] });
+  channel.close();
+});
+
+it("keeps the control channel on the socket a relay race opened, so the relay does not meter it", async () => {
+  const others = relayStubs();
+  const f = await fixture(false, undefined, undefined, { relay: REGIONAL, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket }, { race: true, channel: "control" });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(f.socket.pings).toBe(1);
+  channel.close();
+});
+
+it("keeps the relay that won where the PC names another first, so a device far from the regional relay stays on the global one", async () => {
+  const others = relayStubs();
+  const f = await fixture(false, undefined, undefined, { relay: GLOBAL_RELAY, named: [REGIONAL, GLOBAL_RELAY], hints: [REGIONAL, GLOBAL_RELAY], others: others.socket },
+    { race: true });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(others.at(REGIONAL).sent).toEqual([PING]);
+  expect(await f.store.get(f.offer.server_id)).toMatchObject({ relay: GLOBAL_RELAY, relays: [REGIONAL, GLOBAL_RELAY] });
+  channel.close();
+});
+
+it("goes to the one relay the PC still names, not to the one asked for first that it no longer names", async () => {
+  const others = relayStubs();
+  const told: [string | null, readonly string[]][] = [];
+  const f = await fixture(false, undefined, undefined, { relay: GLOBAL_RELAY, named: [GLOBAL_RELAY], hints: [GLOBAL_RELAY], others: others.socket },
+    { race: true, carrier: REGIONAL, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect([told, others.made.size, f.socket.pings]).toEqual([[[GLOBAL_RELAY, [GLOBAL_RELAY]]], 0, 0]);
+  channel.close();
+});
+
+it("races nothing, and sends no ping, with one relay to go to: the global one alone, or a relay of its own", async () => {
+  for (const pc of [{ relay: GLOBAL_RELAY }, { relay: "wss://relay.example", named: [REGIONAL, GLOBAL_RELAY] }]) {
+    const others = relayStubs();
+    const told: [string | null, readonly string[]][] = [];
+    const f = await fixture(false, undefined, undefined, { ...pc, hints: [REGIONAL, GLOBAL_RELAY], others: others.socket },
+      { race: true, onRelay: (relay, candidates) => told.push([relay, candidates]) });
+    f.allowAuth.resolve();
+    const channel = await f.opening;
+    expect([told, others.made.size, f.socket.pings]).toEqual([[[pc.relay, [pc.relay]]], 0, 0]);
+    channel.close();
+  }
 });
 
 function connectReal(f: ReturnType<typeof relayFixture>, keys: ReturnType<typeof generateKeyPair>, offer: RelayOffer, store: MemoryDeviceStore,
@@ -585,6 +748,44 @@ it("saves no key when the PC declines, and lands on the not-approved screen", as
   await cleared;
 });
 
+it("tells the comparison which PC approves it on its own screen, any PC it cannot name being a PC", async () => {
+  for (const [sent, told] of [["mac", "mac"], ["windows", "windows"], ["linux", "linux"], ["toaster", "pc"], [undefined, undefined]] as const) {
+    const keys = generateKeyPair();
+    let socket: FakeSocket;
+    const daemon: Transport = {
+      onmessage: null, onclose: null, onerror: null,
+      send: (data) => socket.deliver(data),
+      close: (code, reason) => { setImmediate(() => socket.close(code, reason)); },
+    };
+    socket = new FakeSocket(daemon);
+    const ready = Promise.withResolvers<SecureChannel>();
+    // a PC endpoint that sends its challenge as JSON of its own, so a value this phone does not know can be sent
+    const send = (frame: MuxFrame, extra: Record<string, unknown> = {}) => ready.promise.then((channel) => {
+      const bytes = encodeFrame(frame);
+      if (Object.keys(extra).length === 0) return channel.send(bytes.slice().buffer);
+      const json = new TextDecoder().decode(bytes.subarray(8));
+      const patched = new TextEncoder().encode(JSON.stringify({ ...JSON.parse(json) as object, ...extra }));
+      const out = new Uint8Array(8 + patched.length);
+      out.set(bytes.subarray(0, 8));
+      out.set(patched, 8);
+      return channel.send(out.buffer);
+    });
+    void openDaemonSecureChannel(daemon, { daemonKeyPair: keys, events: { onmessage: (data) => {
+      const frame = decodeFrame(new Uint8Array(data as ArrayBuffer));
+      if (frame.type === FrameType.HELLO) void send({ type: FrameType.WELCOME, flags: 0, stream_id: 0, payload: { protocol: "ovis-mux", version: 1,
+        features: ["pair-sas"], limits: LIMITS_V1, nonce: base64url(new Uint8Array(32)), server_version: "0.4.21", relay_protocol: 1, min_supported_client: "0.4.20" } });
+      if (frame.type === FrameType.PAIR_REQUEST) void send({ type: FrameType.PAIR_CHALLENGE, flags: 0, stream_id: 0, payload: { nonce: base64url(new Uint8Array(32).fill(7)) } }, sent === undefined ? {} : { approve_on: sent });
+    } } }).then((channel) => ready.resolve(channel), () => {});
+    const offer = { v: 1 as const, server_id: "12".repeat(16), server_public_key: exportPublicKey(keys.publicKey), relay: "wss://relay.example" };
+    const shown = Promise.withResolvers<unknown>();
+    const opening = openRelayChannel(offer, { store: new MemoryDeviceStore(), compare: (_digits, approveOn) => { shown.resolve(approveOn); return new Promise(() => {}); },
+      socket: () => { queueMicrotask(() => socket.deliver(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) }))); return socket; } });
+    void opening.catch(() => {});
+    expect(await bounded(shown.promise)).toBe(told);
+    socket.close();
+  }
+});
+
 it("does not take AUTH_OK from a PC before this phone said the digits match", async () => {
   const keys = generateKeyPair();
   let socket: FakeSocket;
@@ -654,4 +855,67 @@ it("saves the regional relay a real PC names after its provisional WELCOME", asy
   const channel = await bounded(connectReal(f, keys, offer, store, undefined, [REGIONAL, GLOBAL_RELAY]));
   cleanups.push(() => channel.close());
   expect((await store.get(offer.server_id))?.relay).toBe(REGIONAL);
+});
+
+it("T34, T40: a sign-in through the account row's store completes, and the row keeps its key and id", async () => {
+  const f = await fixture(false, undefined, undefined, { hints: ["wss://relay2.example"], wrap: (_store, device) => withAccountDevice(new MemoryDeviceStore(), device) });
+  await f.authSeen.promise;
+  f.allowAuth.resolve();
+  const channel = await f.opening;
+  expect(channel).toBeDefined();
+});
+
+it.each([true, false])("T71, P11: only KEY_PENDING (%s) shows the fingerprint computed by the device", async (pending) => {
+  const shown: string[] = [];
+  const f = await fixture(true, "key-proof", undefined, { omitKeyPending: !pending }, { keyProof: (fingerprint) => { shown.push(fingerprint); } });
+  const signature = await f.keyProof.proved.promise;
+  await f.authSeen.promise;
+  f.allowAuth.resolve();
+  await f.opening;
+  expect(f.offered).toContain("key-proof-1");
+  const key = (await f.store.get(f.offer.server_id))!.public_spki;
+  expect(await verifyPairProof(f.offer.server_id, f.keyProof.challenge, key, signature)).toBe(true);
+  expect(shown).toEqual(pending ? [await pairFingerprint(f.offer.server_id, f.keyProof.challenge, key)] : []);
+});
+
+it("T71: approval just before the PC's pending-key deadline completes pairing", async () => {
+  jest.useFakeTimers();
+  const waiting = Promise.withResolvers<string>();
+  const f = await fixture(true, "key-proof", undefined, {}, { keyProof: waiting.resolve });
+  const outcome = f.opening.then((channel) => {
+    channel.close();
+    return "paired";
+  }, (error: unknown) => error);
+  await waiting.promise;
+  await f.authSeen.promise;
+  jest.advanceTimersByTime(PENDING_MS - 1);
+  f.allowAuth.resolve();
+  expect(await outcome).toBe("paired");
+});
+
+it("G5: without asking for key proof, HELLO does not offer it", async () => {
+  const f = await fixture(true);
+  await f.authSeen.promise;
+  expect(f.offered).not.toContain("key-proof-1");
+  f.allowAuth.resolve();
+  await f.opening;
+});
+
+it("T72: a second challenge in the same pairing is never signed, and the attempt ends", async () => {
+  const f = await fixture(true, "key-proof-twice", undefined, {}, { keyProof: () => {} });
+  await f.keyProof.proved.promise;
+  const error = await f.opening.catch((caught: unknown) => caught);
+  expect(error).toMatchObject({ code: "protocol_error" });
+  expect(f.keyProof.proofs).toBe(1);
+});
+
+it("stops waiting for the device store once the attempt is aborted, before any socket opens", async () => {
+  const controller = new AbortController();
+  const store: RelayDeviceStore = { get: () => new Promise<never>(() => {}), update: async (_id, change) => change(undefined), list: async () => [], remove: async () => {} };
+  let sockets = 0;
+  const opening = openRelayChannel({ v: 1, server_id: "a".repeat(32), server_public_key: "key", code: "123456", relay: "wss://relay.example" },
+    { store, signal: controller.signal, socket: () => { sockets++; throw new Error("No socket before the device is read"); } });
+  controller.abort();
+  expect(await bounded(opening.then(() => null, (error: unknown) => error), 2_000)).toMatchObject({ name: "AbortError" });
+  expect(sockets).toBe(0);
 });

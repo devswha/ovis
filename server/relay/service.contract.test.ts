@@ -8,6 +8,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { importPublicKey, openClientSecureChannel } from "../../shared/relay-e2ee.ts";
 import type { Transport } from "../../shared/relay-e2ee.ts";
 import { decodeOffer, validateOffer } from "../../shared/relay-offer.ts";
+import { GLOBAL_APP, GLOBAL_RELAY } from "../../shared/relay-regions.ts";
 import { normalizePairCode, PairCodeExpiredError, PairCodeGuest, splitPairCode } from "../../shared/relay-pair-code.ts";
 import { PAIR_CLOSE } from "../../relay/pair-room.ts";
 import { offerFromCode } from "../../src/lib/relay/pairCode.ts";
@@ -27,6 +28,7 @@ import { loadRelayIdentity, relayIdentityPath } from "./identity.ts";
 import { handleRelayRequest } from "./routes.ts";
 import { RelayService } from "./service.ts";
 import type { RelayServiceOptions } from "./service.ts";
+import { MIN_SUPPORTED_CLIENT_VERSION } from "./client-floor.ts";
 import { bounded, deferred, TestClock } from "./test-helpers.ts";
 import { relayClock } from "./session.ts";
 import { unitHerdrOnly } from "../../scripts/test-herdr.ts";
@@ -51,7 +53,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
   cleanup.push(() => rmSync(stateDir, { recursive: true, force: true }));
   let synced = deferred<void>();
   let controlLost = deferred<void>();
-  let dataOpened = deferred<WebSocket>();
+  let dataServed = deferred<WebSocket>();
   const opened: { kind: "control" | "data" | "warm"; socket: WebSocket }[] = [];
   const heard: string[] = [];
   const warmOpened: ReturnType<typeof deferred<WebSocket>>[] = [deferred<WebSocket>(), deferred<WebSocket>()];
@@ -62,8 +64,10 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
       const socket = new WebSocket(`ws://127.0.0.1:${localRelay.port}${target.pathname}${target.search}`);
       const kind = target.searchParams.has("connection_id") ? "data" : target.searchParams.has("warm") ? "warm" : "control";
       opened.push({ kind, socket });
-      if (kind === "warm") {
-        const proved = warmOpened[opened.filter((entry) => entry.kind === "warm").length - 1];
+      if (kind !== "control") {
+        // A data socket serves its client once it sent the PC's proof: the relay ignores the close of one still
+        // proving (relay/core.ts finish), so a client must not be timed out before that.
+        const proved = kind === "warm" ? warmOpened[opened.filter((entry) => entry.kind === "warm").length - 1] : dataServed;
         const send = socket.send.bind(socket);
         socket.send = (data) => {
           send(data);
@@ -71,13 +75,11 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
         };
       }
       if (kind === "control") socket.addEventListener("message", (event) => { if (typeof event.data === "string") heard.push(event.data); });
-      if (target.searchParams.has("connection_id")) {
-        socket.addEventListener("open", () => dataOpened.resolve(socket));
-      } else if (target.searchParams.has("warm")) {
+      if (kind === "warm") {
         socket.addEventListener("message", (event) => {
-          if (typeof event.data === "string" && event.data.includes('"bound"')) dataOpened.resolve(socket);
+          if (typeof event.data === "string" && event.data.includes('"bound"')) dataServed.resolve(socket);
         });
-      } else socket.addEventListener("close", () => controlLost.resolve());
+      } else if (kind === "control") socket.addEventListener("close", () => controlLost.resolve());
       socket.addEventListener("message", (event) => {
         if (typeof event.data === "string" && JSON.parse(event.data).type === "sync") synced.resolve();
       });
@@ -85,8 +87,11 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
     }, ...options,
   };
   let service = new RelayService(relayOptions);
-  let app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null,
-    sidecar: false, tailscaleServeOnly: serveOnly, ...appOptions, relay: service });
+  // The transport fixtures use the released Step 1 QR/code admission, not screen-confirmed Step 2 grants.
+  const account = new FakeAccountService();
+  const accountService = { url: "https://account.fixture.test", fetch: (request: Request) => account.fetch(request) };
+  let app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, accountOpensAll: false,
+    sidecar: false, tailscaleServeOnly: serveOnly, accountService, ...appOptions, relay: service });
   cleanup.push(async () => { await service.shutdown(); app.stop(); });
   return {
     stateDir,
@@ -94,7 +99,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
     get app() { return app; },
     get service() { return service; },
     get attempts() { return attempts; },
-    get dataOpened() { return dataOpened.promise; },
+    get dataServed() { return dataServed.promise; },
     get controlLost() { return controlLost.promise; },
     opened, heard, warmOpened: warmOpened.map((entry) => entry.promise),
     get base() { return `http://127.0.0.1:${app.port}`; },
@@ -127,7 +132,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
       app.stop();
       synced = deferred<void>();
       service = new RelayService(relayOptions);
-      app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, ...appOptions, relay: service });
+      app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, accountOpensAll: false, accountService, ...appOptions, relay: service });
     },
     async interruptRelay(clock: TestClock) {
       synced = deferred<void>();
@@ -135,7 +140,7 @@ async function fixture(serveOnly?: boolean, options: Partial<RelayServiceOptions
       await localRelay.stop();
       await bounded(lost);
       controlLost = deferred<void>();
-      dataOpened = deferred<WebSocket>();
+      dataServed = deferred<WebSocket>();
       localRelay = startBunRelay(hostOptions);
       expect(service.status().phase).toBe("error");
       clock.advance(999);
@@ -211,7 +216,7 @@ async function client(f: Awaited<ReturnType<typeof fixture>>, offer: RelayOffer,
   }
   const principal = (await bounded(admitted.promise)).payload;
   return {
-    device: { id: principal.device_id, keys }, error: error.promise, goaway: goaway.promise, closed: closed.promise, mux: engine,
+    device: { id: principal.device_id, keys }, welcome: greeting, error: error.promise, goaway: goaway.promise, closed: closed.promise, mux: engine,
     close: () => channel.close(),
     /** `body`: sent as the request's body, which `init.body` then says is a stream */
     async http(target: string, init: Partial<Omit<HttpRequest, "target" | "device_id">> = {}, body?: string) {
@@ -674,6 +679,15 @@ it("starts, decodes an offer, pairs, authenticates, and carries full HTTP and WS
   }
 });
 
+it("names the oldest client it supports in its WELCOME: the one floor, or the one a test gives it", async () => {
+  const f = await fixture();
+  await f.start();
+  expect((await client(f, await f.offer())).welcome.min_supported_client).toBe(MIN_SUPPORTED_CLIENT_VERSION);
+  const raised = await fixture(false, { minSupportedClient: "9.8.7" });
+  await raised.start();
+  expect((await client(raised, await raised.offer())).welcome.min_supported_client).toBe("9.8.7");
+});
+
 it("hands a phone the PC's proven warm socket, so the PC opens none for it, and keeps the next one ready", async () => {
   const f = await fixture();
   await f.start();
@@ -756,6 +770,23 @@ it("rejects CSRF before connecting or closing the device gate", async () => {
   expect(foreign.status).toBe(403);
   expect(f.attempts).toBe(0);
   expect(f.app.context.services.devices.gated).toBe(false);
+});
+
+it("a bound PC with an unreadable registry refuses identity reset before closing its relay or changing its binding", async () => {
+  const f = await fixture(false, {}, { accountOpensAll: true });
+  await f.start();
+  f.app.context.services.devices.bindByService("acct_fixture");
+  const binding = () => readFileSync(join(f.stateDir, "account-pc.json"), "utf8");
+  const identity = () => readFileSync(relayIdentityPath(f.stateDir), "utf8");
+  const before = [binding(), identity()];
+  const registry = join(f.stateDir, "devices.json");
+  writeFileSync(registry, "not JSON", { mode: 0o600 });
+  await f.restart();
+  expect(f.app.context.services.devices.error).not.toBeNull();
+  const priorPhase = f.service.status().phase;
+  const response = await f.request("/reset-identity", "POST");
+  expect([response.status, (await response.json()).error?.code, f.service.status().phase, binding() === before[0],
+    identity() === before[1], readFileSync(registry, "utf8") === "not JSON"]).toEqual([503, "gate_unavailable", priorPhase, true, true, true]);
 });
 
 it("rotates identity, closes old sessions, revokes only relay devices and reconnects", async () => {
@@ -890,7 +921,7 @@ it("bounds a client's incomplete protected handshake to fifteen seconds", async 
   raw.onclose = (event) => closed.resolve(event.code);
   const opened = deferred<void>();
   raw.onopen = () => opened.resolve();
-  await bounded(Promise.all([f.dataOpened, opened.promise]));
+  await bounded(Promise.all([f.dataServed, opened.promise]));
   clock.advance(14_999);
   expect(raw.readyState).toBe(WebSocket.OPEN);
   clock.advance(1);
@@ -996,41 +1027,56 @@ it("never evicts a signed-in session to make room", async () => {
   expect(f.service.status().sessions).toBe(5);
 });
 
-async function regionalFixture({ rtt = { global: 130, regional: 13 } as { global: number | null; regional: number | null },
-  stateDir = undefined as string | undefined, probeGate = undefined as Promise<void> | undefined, named = undefined as string | undefined } = {}) {
-  const relays = { global: startBunRelay({ port: 0 }), regional: startBunRelay({ port: 0 }) };
-  cleanup.push(() => relays.global.stop(), () => relays.regional.stop());
+async function regionalFixture({ rtt = { global: 130, regional: 13 } as Record<string, number | null>,
+  stateDir = undefined as string | undefined, probeGate = undefined as Promise<void> | undefined, named = undefined as string | undefined,
+  regionalRelays = undefined as readonly string[] | undefined, pairCodeRelay = undefined as string | undefined } = {}) {
+  const names = named ? [named] : (regionalRelays ?? ["wss://regional.test"]);
+  const relays: Record<string, ReturnType<typeof startBunRelay>> = { global: startBunRelay({ port: 0 }) };
+  const synced: Record<string, ReturnType<typeof deferred<void>>> = { global: deferred<void>() };
+  const lost: Record<string, ReturnType<typeof deferred<void>>> = { global: deferred<void>() };
+  for (const r of names) {
+    const host = new URL(r).hostname;
+    const key = host === "regional.test" || named ? "regional" : host;
+    relays[key] = startBunRelay({ port: 0 });
+    synced[key] = deferred<void>();
+    lost[key] = deferred<void>();
+  }
+  cleanup.push(...Object.values(relays).map((relay) => () => relay.stop()));
   const dir = stateDir ?? mkdtempSync(join(tmpdir(), "ovis-relay-region-"));
   if (!stateDir) cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const globalHost = named ? "relay.ovis.sh" : "global.test";
-  const synced = { global: deferred<void>(), regional: deferred<void>() };
-  const lost = { global: deferred<void>(), regional: deferred<void>() };
   const probed: string[] = [];
   const signals: AbortSignal[] = [];
   const service = new RelayService({
-    stateDir: dir, ...(named ? { relay: named } : { relay: "wss://global.test", regionalRelays: ["wss://regional.test"] }),
+    stateDir: dir, ...(named ? { relay: named } : { relay: "wss://global.test", regionalRelays: names }),
+    ...(pairCodeRelay !== undefined ? { pairCodeRelay } : {}),
     probe: async (relay, signal) => {
       probed.push(relay);
       signals.push(signal);
       await probeGate;
-      return relay === `wss://${globalHost}` ? rtt.global : rtt.regional;
+      const host = new URL(relay).hostname;
+      if (host === globalHost) return rtt.global ?? null;
+      return rtt[host] ?? rtt.regional ?? null;
     },
     connect: (url) => {
       const target = new URL(url);
-      const which = target.hostname === globalHost ? "global" : "regional";
-      const socket = new WebSocket(`ws://127.0.0.1:${relays[which].port}${target.pathname}${target.search}`);
+      const which = target.hostname === globalHost ? "global" : (relays[target.hostname] ? target.hostname : "regional");
+      const socket = new WebSocket(`ws://127.0.0.1:${relays[which]!.port}${target.pathname}${target.search}`);
       socket.addEventListener("message", (event) => {
-        if (typeof event.data === "string" && JSON.parse(event.data).type === "sync") synced[which].resolve();
+        if (typeof event.data === "string" && JSON.parse(event.data).type === "sync") synced[which]!.resolve();
       });
-      if (!target.searchParams.has("connection_id") && !target.searchParams.has("warm")) socket.addEventListener("close", () => lost[which].resolve());
+      if (!target.searchParams.has("connection_id") && !target.searchParams.has("warm")) socket.addEventListener("close", () => lost[which]!.resolve());
       return socket;
     },
   });
-  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, relay: service });
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, relay: service, accountOpensAll: false });
   cleanup.push(async () => { await service.shutdown(); app.stop(); });
   const base = `http://127.0.0.1:${app.port}`;
   const post = (path: string) => fetch(`${base}/api/relay${path}`, { method: "POST", headers: { origin: base, "x-herdr-update": "1" } });
-  return { dir, relays, synced, lost, probed, signals, service, post,
+  return { dir, relays: relays as { global: ReturnType<typeof startBunRelay>; regional: ReturnType<typeof startBunRelay>; [key: string]: ReturnType<typeof startBunRelay> },
+    synced: synced as { global: ReturnType<typeof deferred<void>>; regional: ReturnType<typeof deferred<void>>; [key: string]: ReturnType<typeof deferred<void>> },
+    lost: lost as { global: ReturnType<typeof deferred<void>>; regional: ReturnType<typeof deferred<void>>; [key: string]: ReturnType<typeof deferred<void>> },
+    probed, signals, service, post,
     async offer() { return decodeOffer(((await (await post("/offer")).json()) as { url: string }).url)!; },
     async link() { return decodeOffer(((await (await post("/link")).json()) as { url: string }).url)!; } };
 }
@@ -1127,6 +1173,83 @@ it("opens the regional link and keeps running when the choice cannot be saved", 
   expect((await f.offer()).relay).toBe("wss://regional.test");
 });
 
+it("stays online and mints regional offers while the global relay is down, while refusing typed pair codes until global recovers", async () => {
+  const f = await regionalFixture({ pairCodeRelay: "wss://global.test" });
+  expect((await f.post("/start")).status).toBe(200);
+  await bounded(Promise.all([f.synced.global.promise, f.synced.regional.promise]));
+  await f.relays.global.stop();
+  await bounded(f.lost.global.promise);
+  expect(f.service.status()).toMatchObject({ phase: "online", relay: "wss://regional.test", error: null, error_code: null });
+  const offerRes = await f.post("/offer");
+  expect(offerRes.status).toBe(200);
+  const offer = decodeOffer(((await offerRes.json()) as { url: string }).url)!;
+  expect(offer.relay).toBe("wss://regional.test");
+  // A phone scanning that QR code pairs and connects over the surviving regional relay.
+  const phone = await client({ localRelay: { port: f.relays.regional.port } } as Awaited<ReturnType<typeof fixture>>, offer);
+  expect((await phone.http("/api/relay")).status).toBe(200);
+  phone.close();
+  // Typed pairing codes use the global relay, so /code still refuses fast as relay_offline.
+  const codeRes = await f.post("/code");
+  expect(codeRes.status).toBe(409);
+  expect(await codeRes.json()).toMatchObject({ error: { code: "relay_offline" } });
+  // Once the regional link drops too, both links are down and status reports error.
+  await f.relays.regional.stop();
+  await bounded(f.lost.regional.promise);
+  expect(f.service.status().phase).toBe("error");
+  expect((await f.post("/offer")).status).toBe(409);
+});
+
+it("re-probes an expired saved regional choice, switches or drops stale region.json, and keeps it during a global probe outage", async () => {
+  const f = await regionalFixture({
+    regionalRelays: ["wss://ap.test", "wss://eu.test"],
+    rtt: { global: 150, "ap.test": 20, "eu.test": 140 },
+  });
+  expect((await f.post("/start")).status).toBe(200);
+  await bounded(Promise.all([f.synced.global.promise, f.synced["ap.test"]!.promise]));
+  const saved = JSON.parse(readFileSync(join(f.dir, "relay", "region.json"), "utf8")) as { relay: string; measured_at?: number };
+  expect(saved.relay).toBe("wss://ap.test");
+  expect(typeof saved.measured_at).toBe("number");
+  await f.service.shutdown();
+
+  // Backdate region.json past the 24h TTL and simulate traveling to Europe (eu.test is now fastest).
+  writeFileSync(join(f.dir, "relay", "region.json"), JSON.stringify({ relay: "wss://ap.test", measured_at: Date.now() - 25 * 60 * 60_000 }));
+  const inEu = await regionalFixture({
+    stateDir: f.dir,
+    regionalRelays: ["wss://ap.test", "wss://eu.test"],
+    rtt: { global: 150, "ap.test": 140, "eu.test": 20 },
+  });
+  expect((await inEu.post("/start")).status).toBe(200);
+  await bounded(Promise.all([inEu.synced.global.promise, inEu.synced["eu.test"]!.promise]));
+  expect([...inEu.probed].sort()).toEqual(["wss://ap.test", "wss://eu.test", "wss://global.test"]);
+  expect((await inEu.offer()).relay).toBe("wss://eu.test");
+  await inEu.service.shutdown();
+
+  // Backdate again and simulate global probe outage: keep the saved regional relay instead of dropping it.
+  writeFileSync(join(f.dir, "relay", "region.json"), JSON.stringify({ relay: "wss://eu.test", measured_at: Date.now() - 25 * 60 * 60_000 }));
+  const outage = await regionalFixture({
+    stateDir: f.dir,
+    regionalRelays: ["wss://ap.test", "wss://eu.test"],
+    rtt: { global: null, "ap.test": 140, "eu.test": 20 },
+  });
+  expect((await outage.post("/start")).status).toBe(200);
+  await bounded(outage.synced["eu.test"]!.promise);
+  expect((await outage.offer()).relay).toBe("wss://eu.test");
+  await outage.service.shutdown();
+
+  // Backdate again and simulate traveling near the global relay: stale region.json is cleared.
+  writeFileSync(join(f.dir, "relay", "region.json"), JSON.stringify({ relay: "wss://eu.test", measured_at: Date.now() - 25 * 60 * 60_000 }));
+  const nearGlobal = await regionalFixture({
+    stateDir: f.dir,
+    regionalRelays: ["wss://ap.test", "wss://eu.test"],
+    rtt: { global: 20, "ap.test": 140, "eu.test": 120 },
+  });
+  expect((await nearGlobal.post("/start")).status).toBe(200);
+  await bounded(nearGlobal.synced.global.promise);
+  expect([...nearGlobal.probed].sort()).toEqual(["wss://ap.test", "wss://eu.test", "wss://global.test"]);
+  expect(existsSync(join(f.dir, "relay", "region.json"))).toBe(false);
+  expect(nearGlobal.service.status().relay).toBe("wss://global.test");
+});
+
 async function typeCode(f: Awaited<ReturnType<typeof fixture>>, code: string): Promise<{ offer?: string; error?: unknown; close?: number }> {
   const { nameplate } = splitPairCode(code);
   const socket = new WebSocket(`ws://127.0.0.1:${f.localRelay.port}/v1/pair?nameplate=${nameplate}&role=guest&v=1`);
@@ -1150,7 +1273,7 @@ async function typeCode(f: Awaited<ReturnType<typeof fixture>>, code: string): P
 async function mintCode(f: Awaited<ReturnType<typeof fixture>>) {
   const response = await f.request("/code", "POST");
   expect(response.status).toBe(200);
-  const body = await response.json() as { code: string; expires_at: string; server_id: string };
+  const body = await response.json() as { code: string; expires_at: string; server_id: string; app?: string };
   expect(body.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
   return body;
 }
@@ -1207,7 +1330,7 @@ it("a typed code made for an account: its answer names the account and the code,
   await f.start();
   const ask = (path: string, account?: string) => fetch(`${f.base}/api/relay${path}`, { method: "POST", headers: { origin: f.base, "x-herdr-update": "1", ...(account ? { "x-ovis-expect-account": account } : {}) } });
   // without the header the answer is what it always was, and names its code by its id
-  expect(Object.keys(await mintCode(f)).sort()).toEqual(["code", "expires_at", "pairing", "server_id"]);
+  expect(Object.keys(await mintCode(f)).sort()).toEqual(["app", "code", "expires_at", "pairing", "relay", "server_id"]);
   const minted = await (await ask("/code", "acct_owner")).json() as { code: string; expect_account: string; pairing: { id: string } };
   expect(minted.expect_account).toBe("acct_owner");
   const devices = f.app.context.services.devices;
@@ -1222,12 +1345,37 @@ it("a typed code made for an account: its answer names the account and the code,
   expect((await paired.http("/api/health")).status).toBe(403);
 });
 
-it("a relay that is not Ovis's own has no codes to type", async () => {
-  const f = await fixture();
+it("a relay that is not Ovis's own has no codes to type while the app is Ovis's, which looks for them on Ovis's relay", async () => {
+  // named, since OVIS_RELAY_APP_URL is read when the options leave it out; a regional copy of Ovis's app looks on Ovis's relay too
+  for (const app of [GLOBAL_APP, "https://app-ap.ovis.sh"]) {
+    const f = await fixture(false, { app });
+    await f.start();
+    const response = await f.request("/code", "POST");
+    expect(response.status).toBe(409);
+    // the refusal names the setting a self-hosted relay is missing
+    expect(await response.json()).toMatchObject({ error: { code: "code_unavailable", message: expect.stringContaining("OVIS_RELAY_APP_URL") } });
+  }
+});
+
+it("a relay of its own beside an app of its own: the code meets on that relay, the reply names that app, and the app pairs through it", async () => {
+  const f = await fixture(false, { app: "https://app.example.test" });
   await f.start();
-  const response = await f.request("/code", "POST");
-  expect(response.status).toBe(409);
-  expect(await response.json()).toMatchObject({ error: { code: "code_unavailable" } });
+  const minted = await mintCode(f);
+  expect(minted.app).toBe("https://app.example.test");
+  const ownRelay = `wss://127.0.0.1:${f.localRelay.port}`;
+  const offer = await offerFromCode(minted.code, { relay: ownRelay, connect: (url) => new WebSocket(url.replace(ownRelay, `ws://127.0.0.1:${f.localRelay.port}`)) });
+  expect(offer.server_id).toBe(minted.server_id);
+  const paired = await client(f, offer);
+  expect((await paired.http("/api/health")).status).toBe(200);
+});
+
+it("Ovis's relay beside an app of its own: the code meets on Ovis's relay, where a shell built with no relay of its own looks", async () => {
+  // the PC is on Ovis's relay; its app is not Ovis's, and still finds the code there
+  const f = await fixture(false, { relay: GLOBAL_RELAY, app: "https://app.example.test" });
+  await f.start();
+  const minted = await mintCode(f) as Awaited<ReturnType<typeof mintCode>> & { relay?: string };
+  expect({ app: minted.app, relay: minted.relay }).toEqual({ app: "https://app.example.test", relay: GLOBAL_RELAY });
+  expect((await typeCode(f, minted.code)).offer).toBeString();
 });
 
 it("end to end: the hosted app's code screen finds the PC through the relay and the phone pairs with what it gets", async () => {
@@ -1421,6 +1569,9 @@ it("machine profile reuses its key, saved state and paired device across a resta
 it("machine profile opens no direct listener even when the relay service is given one", async () => {
   let bound = 0;
   const f = await machineFixture({ token: "owner-token" }, { direct: { addresses: () => { bound++; return ["127.0.0.1"]; }, peerAllowed: () => true, preferredPort: 0 } });
+  // turned on, as an ordinary PC's owner could: the profile, not the default, keeps the listener closed
+  mkdirSync(join(f.stateDir, "relay"), { recursive: true });
+  writeFileSync(join(f.stateDir, "relay", "direct.json"), '{"on":true}');
   f.service.start();
   expect(f.service.directAvailable).toBe(false);
   expect(bound).toBe(0);

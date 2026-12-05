@@ -103,11 +103,22 @@ describe("the screen a failure lands on", () => {
     expect(forgetsDevice(failureOf(mux("auth_changed"), paired))).toBe(false);
   });
 
+  it("keeps the saved key when the PC could not check its account, or must be added to it again", () => {
+    for (const [code, failure] of [["account_unreachable", "account-unreachable"], ["account_readd_required", "account-readd"]]) {
+      const refusal = Object.assign(new MuxProtocolError("protocol_error", "PC refused"), { code });
+      expect<string>(failureOf(refusal, paired)).toBe(failure!);
+      expect(forgetsDevice(failureOf(refusal, paired))).toBe(false);
+      expect(pairsAgainWithoutKey(refusal, { code: false, paired: true, codeless: true })).toBe(false);
+    }
+  });
+
   it("asks for an update on a protocol the two sides do not share, and calls an unsafe offer damaged", () => {
     expect(failureOf(mux("unsupported_version"), paired)).toBe("needs-update");
     expect(failureOf(mux("unsupported_extension"), pairing)).toBe("needs-update");
     expect(failureOf(new UnsafeRelayDestinationError("relay"), pairing)).toBe("bad-offer");
     expect(failureOf(mux("protocol_error"), paired)).toBe("relay-unreachable");
+    expect(failureOf(mux("resource_exhausted"), paired)).toBe("relay-refused");
+    expect(forgetsDevice(failureOf(mux("resource_exhausted"), paired))).toBe(false);
   });
 
   it("forgets the saved key only when the PC removed the phone", () => {
@@ -232,7 +243,7 @@ describe("the offer fragment", () => {
       WebSocket: function () { order.push("socket"); },
     });
     try {
-      bootRelayShell({ querySelector: () => null } as unknown as HTMLElement, () => ({}) as Root, () => {
+      bootRelayShell({ querySelector: () => null, dataset: {} } as unknown as HTMLElement, () => ({}) as Root, () => {
         order.push("load");
         const shell = { mountRelayShell: async ({ entryUrl }: RelayShellMount) => { mounted.resolve(entryUrl); } };
         return Promise.resolve(shell as Awaited<ReturnType<typeof loadRelayShell>>);
@@ -275,6 +286,21 @@ describe("a link without a code that the PC refused before any digits", () => {
     expect(failureOf(refused, { code: true, paired: false })).toBe("code-expired");
     expect(failureOf(refused, { code: false, paired: true })).toBe("revoked");
     expect(failureOf(refused, { code: false, paired: false, codeless: true, compared: true })).toBe("pair-declined");
+  });
+
+  it("preview-qa #16: once the number was shown, only the PC's refusal reads as declined; a timeout or a lost session is no answer", () => {
+    const compared = { code: false, paired: false, codeless: true, compared: true };
+    expect(failureOf(new MuxProtocolError("auth_failed", "declined"), compared)).toBe("pair-declined");
+    // a PC that keeps the device out by a block or a freeze there says so
+    expect(failureOf(new MuxProtocolError("auth_failed", "list_held_here"), compared)).toBe("list-pc-held");
+    // any other word of the PC's is a decline, as before: the causes of a PC that followed a signed list included
+    for (const word of ["list_something_new", "list_not_in", "list_refused"]) expect(failureOf(new MuxProtocolError("auth_failed", word), compared)).toBe("pair-declined");
+    // a word that names something every object has is no cause either
+    for (const word of ["constructor", "toString", "__proto__", "hasOwnProperty"]) expect(failureOf(new MuxProtocolError("auth_failed", word), compared)).toBe("pair-declined");
+    expect(failureOf(new MuxProtocolError("timeout", "no approval in time"), compared)).toBe("pair-unanswered");
+    expect(failureOf(new RelayAdmissionTimeoutError("welcome"), compared)).toBe("pair-unanswered");
+    expect(failureOf(new MuxProtocolError("internal_error", "upstream_lost"), compared)).toBe("pair-unanswered");
+    expect(failureOf(new RelayUnreachableError(null), compared)).toBe("pair-unanswered");
   });
 });
 

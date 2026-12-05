@@ -1,22 +1,28 @@
 /** The authorized machine event document, shared by SSE and the terminal WebSocket. */
-import type { DevicePairedEvent, DeviceRemovedEvent, Machine, MachineEvent, RelayPairingsEvent, RemotePairingsEvent } from "../shared/machines.ts";
+import type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, PendingRedemptionsEvent, Machine, MachineEvent, RelayPairingsEvent, RemotePairingsEvent } from "../shared/machines.ts";
 import type { AgentRowTokens } from "../shared/pane-tokens.ts";
 import type { SharedPreferences } from "../shared/preferences.ts";
 import type { SeenFinish } from "../shared/seen.ts";
 import type { MachineManager } from "./machines.ts";
 import { decidedRowTokens, reportedTokenValues, snapshotWithoutHiddenTokens, withoutHiddenTokens } from "./herdr-sidebar.ts";
+import { preferencesForClient } from "./preferences.ts";
 
 export interface MachineEventDocument {
-  manager: Pick<MachineManager, "subscribe">;
+  manager: Pick<MachineManager, "subscribe" | "list">;
   preferences?: { get(): SharedPreferences; subscribe(listener: (preferences: SharedPreferences) => void): () => void };
   herdrSidebar?: { get(): AgentRowTokens | null; subscribe(listener: (agents: AgentRowTokens | null) => void): () => void };
   seen?: { list(): SeenFinish[]; subscribe(listener: (finish: SeenFinish) => void): () => void };
   /** Filtered for the authenticated device and browser at the transport's admission boundary. */
-  pairings?: { subscribe(listener: (event: DevicePairedEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent) => void): () => void };
+  pairings?: { subscribe(listener: (event: DevicePairedEvent | DevicePairedSeenEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent | PendingRedemptionsEvent) => void): () => void };
+  /**
+   * PCs this document never names: for anyone but the desktop app's own window, the account PCs that window opened
+   * (MachineManager.ownWindowDrives). Its rows and their messages are left out.
+   */
+  hidden?: (machineId: string) => boolean;
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */
-export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
+export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, hidden }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
   const stops: Array<() => void> = [];
   let active = true;
   let lastRoster: string | null = null;
@@ -35,7 +41,8 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       toldSidebar = encoded;
       tell(event);
     };
-    const sendRoster = (machines: Machine[]) => {
+    const sendRoster = (all: Machine[]) => {
+      const machines = hidden ? all.filter((machine) => !hidden(machine.id)) : all;
       roster = machines;
       const shown = withoutHiddenTokens(rows, machines);
       const incoming = reportedTokenValues(shown);
@@ -48,20 +55,24 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     };
     stops.push(manager.subscribe((event) => {
       if (event.type === "machines") { sendRoster(event.machines); return; }
+      if ("machine_id" in event && hidden?.(event.machine_id)) return;
       tell(event.type === "machine-message" && event.message.type === "snapshot"
         ? { ...event, message: { ...event.message, snapshot: snapshotWithoutHiddenTokens(rows, event.message.snapshot) } }
         : event);
     }));
-    const sendPreferences = (shared: SharedPreferences) => tell({ type: "preferences", preferences: shared });
+    const sendPreferences = (shared: SharedPreferences) => tell({ type: "preferences", preferences: preferencesForClient(shared) });
     if (preferences) {
       stops.push(preferences.subscribe(sendPreferences));
       sendPreferences(preferences.get());
     }
     sendSidebar(reported);
-    if (herdrSidebar) stops.push(herdrSidebar.subscribe((next) => { rows = next; if (roster) sendRoster(roster); else sendSidebar(reported); }));
+    // the roster read again, not the one last sent: a PC's retry_in_ms is a time left as of the read
+    if (herdrSidebar) stops.push(herdrSidebar.subscribe((next) => { rows = next; if (roster) sendRoster(manager.list()); else sendSidebar(reported); }));
     if (seen) {
-      tell({ type: "seen", finishes: seen.list() });
-      stops.push(seen.subscribe((finish) => tell({ type: "seen", finishes: [finish] })));
+      // a PC hidden from this caller is told nothing of, its read receipts included
+      const shown = (finish: SeenFinish): boolean => !hidden?.(finish.pc);
+      tell({ type: "seen", finishes: seen.list().filter(shown) });
+      stops.push(seen.subscribe((finish) => { if (shown(finish)) tell({ type: "seen", finishes: [finish] }); }));
     }
     if (pairings) stops.push(pairings.subscribe(tell));
     return stop;

@@ -26,9 +26,29 @@ export interface SessionCounts {
   waiting: number;
 }
 
+/** An agent that goes no further until someone looks: one that asks, and one whose turn failed (HerdrPane.turn_failed). */
+const needsReader = (status: AgentStatus | undefined): boolean => { const known = knownStatus(status); return known === "blocked" || known === "failed"; };
+
+/**
+ * The page's title in the browser's tab strip and the window list: the count of agents that need the reader
+ * first, as a mail client counts unread, so it shows on a tab that is not in front.
+ */
+export function pageTitle(tabTitle: string | null, appTitle: string, waiting: number): string {
+  return `${waiting > 0 ? `(${waiting}) ` : ""}${tabTitle ? `${tabTitle} · ${appTitle}` : appTitle}`;
+}
+
+/**
+ * The installed app's icon badge (the Badging API, where the browser has it): the same count, cleared at none.
+ * A refusal changes nothing the page shows.
+ */
+export function setIconBadge(waiting: number, target: { setAppBadge?(count: number): Promise<void>; clearAppBadge?(): Promise<void> } = navigator): void {
+  const done = waiting > 0 ? target.setAppBadge?.(waiting) : target.clearAppBadge?.();
+  void done?.catch(() => undefined);
+}
+
 export function sessionCounts<T extends PaneInfo>(panes: readonly T[], status: (pane: T) => AgentStatus | undefined): SessionCounts {
   const counts: SessionCounts = { waiting: 0 };
-  for (const pane of rosterPanes(panes)) if (knownStatus(status(pane)) === "blocked") counts.waiting += 1;
+  for (const pane of rosterPanes(panes)) if (needsReader(status(pane))) counts.waiting += 1;
   return counts;
 }
 
@@ -45,17 +65,6 @@ export function sessionCountsAcross<T extends PaneInfo>(rosters: readonly Machin
   return total;
 }
 
-export function waitingElsewhere<T extends PaneInfo>(rosters: readonly MachineRoster<T>[], selected: { machineId: string; paneId: string | null }): number {
-  let waiting = 0;
-  for (const roster of rosters) {
-    for (const pane of rosterPanes(roster.panes)) {
-      if (roster.machineId === selected.machineId && pane.pane_id === selected.paneId) continue;
-      if (knownStatus(roster.status(pane)) === "blocked") waiting += 1;
-    }
-  }
-  return waiting;
-}
-
 function hiddenByTabZoom<T extends PaneInfo>(panes: readonly T[], layouts: Layouts, pane: T): boolean {
   const layout = layouts?.find((candidate) => candidate.tab_id === pane.tab_id);
   return !!layout?.zoomed && layout.focused_pane_id !== pane.pane_id && panes.some((other) => other.pane_id === layout.focused_pane_id);
@@ -67,7 +76,7 @@ export function nextWaitingTarget<T extends PaneInfo>(rosters: readonly MachineR
     const own = roster.machineId === selected.machineId;
     for (const pane of candidates) {
       if (own && pane.pane_id === selected.paneId) continue;
-      if (knownStatus(roster.status(pane)) === "blocked" && !hiddenByTabZoom(roster.panes, roster.layouts, pane)) {
+      if (needsReader(roster.status(pane)) && !hiddenByTabZoom(roster.panes, roster.layouts, pane)) {
         return { machineId: roster.machineId, paneId: pane.pane_id };
       }
     }
@@ -88,18 +97,6 @@ export function nextWaitingTarget<T extends PaneInfo>(rosters: readonly MachineR
   return selectedIndex > 0 ? pickFrom(first, firstShown.slice(0, selectedIndex)) : null;
 }
 
-export function waitingTargets<T extends PaneInfo>(rosters: readonly MachineRoster<T>[], selected: { machineId: string; paneId: string | null }): number {
-  let targets = 0;
-  for (const roster of rosters) {
-    const own = roster.machineId === selected.machineId;
-    for (const pane of rosterPanes(roster.panes)) {
-      if (own && pane.pane_id === selected.paneId) continue;
-      if (knownStatus(roster.status(pane)) === "blocked" && !hiddenByTabZoom(roster.panes, roster.layouts, pane)) targets += 1;
-    }
-  }
-  return targets;
-}
-
 export function useWaitingRosters(shown: readonly Machine[], selected: Machine | undefined, status: (machineId: string, pane: HerdrPane) => AgentStatus | undefined): MachineRoster<HerdrPane>[] {
   return useMemo(() => {
     const counted = selected === undefined || shown.some((machine) => machine.id === selected.id) ? shown : [...shown, selected];
@@ -108,13 +105,13 @@ export function useWaitingRosters(shown: readonly Machine[], selected: Machine |
   }, [shown, selected, status]);
 }
 
-const drawerHeaderStops = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".app-header .drawer-toggle")];
+const drawerHeaderStops = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(".app-header .drawer-toggle, .app-header .drawer-head-title .pc-switch")];
 
 const drawerReturnButton = (): HTMLElement | null => document.querySelector<HTMLElement>(".app-header .drawer-toggle");
 
 /**
  * A phone's open drawer is a dialog over the pane (App.tsx gives it the role): Tab goes round its own controls
- * and the header's toggle drawn over it (its top row), the pane column is inert under it, and the focus
+ * and the header's toggle and PC switch drawn over it (its top row), the pane column is inert under it, and the focus
  * goes back to the header toggle that opened it when it closes. It opens with the focus on its first control
  * that takes no typing: the filter's field would raise the keyboard on every open. Only a header control takes
  * the focus back: a terminal the drawer was swiped open over would raise the keyboard; a focus left in the

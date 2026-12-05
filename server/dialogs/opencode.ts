@@ -1,5 +1,6 @@
+import type { OpenCodePermissionDecision, OpenCodePermissionRequest } from "../opencode-service.ts";
 import type { DialogReader } from "./registry.ts";
-import { ANSI_RE, type AnswerStep, KEY, editorRowsMatch, finishPrompt, keySteps, own, type ParsedPrompt, type TypedEditorAnswer } from "./shared.ts";
+import { dialogReader, plainLines, type AnswerStep, CARD_BODY_MAX, type CardWords, KEY, editorRowsMatch, finishPrompt, keySteps, own, type ParsedPrompt, type TypedEditorAnswer } from "./shared.ts";
 
 /**
  * OpenCode v2's questions are forms its service holds (GET /api/session/{id}/form), read for the
@@ -15,6 +16,72 @@ export const nativeQuestionReader: DialogReader = {
   reread: "before-commit",
   list: "none",
 };
+
+/**
+ * OpenCode 2's permission requests are held by its service (GET /api/session/{id}/permission) for the session herdr
+ * reports for the pane, answered through POST .../reply (prompt.ts), never from the screen. Its TUI shows the same
+ * request and may answer it first: the request then leaves the list, and the card with it.
+ */
+export const nativePermissionReader: DialogReader = {
+  id: "opencode-permission",
+  agents: ["opencode"],
+  priority: 0,
+  parse: () => null,
+  // the reply re-checks the pane's session, and the request is read again before it
+  reread: "before-commit",
+  list: "none",
+};
+
+/** What the request asks for, as OpenCode's TUI presents it (tui/src/util/permission.ts at 2.2.2): the command, the patch, the URL, the tool's input. */
+function permissionWords({ action, resources, metadata, input }: OpenCodePermissionRequest): { question: CardWords; body: string | null } | null {
+  const listed = resources.filter((resource) => resource !== "*");
+  // the command the call runs, never `resources`: those are pieces of it (`a && b >> f` comes as `a` and `b`)
+  if (action === "shell") return typeof input?.command === "string" && input.command ? { question: own("Run a shell command"), body: `$ ${input.command}` } : null;
+  if (action === "edit") {
+    // every file's patch, or no card: a card showing some of an edit would have its user allow the rest unseen
+    const files = Array.isArray(metadata?.files) ? metadata.files as unknown[] : [];
+    const patches = files.flatMap((file) => typeof file === "object" && file !== null && typeof (file as Record<string, unknown>).patch === "string" ? [(file as Record<string, string>).patch!] : []);
+    if (files.length === 0 || patches.length !== files.length) return null;
+    return { question: own("Edit {file}", { file: listed.join(", ") }), body: patches.join("\n") };
+  }
+  if (action === "webfetch") return { question: own("Fetch {url}", { url: typeof metadata?.url === "string" ? metadata.url : listed.join(", ") }), body: null };
+  if (action === "external_directory") return { question: own("Access a folder outside the project"), body: listed.join("\n") || null };
+  // an MCP tool (`<server>_<tool>`) and every other tool: its name, and the input OpenCode sent with it
+  const toolInput = metadata?.input;
+  return { question: own("Use the tool {tool}", { tool: action }), body: toolInput === undefined ? listed.join("\n") || null : JSON.stringify(toolInput, null, 2) };
+}
+
+/**
+ * The card for a pending request, or null for one it cannot show whole (a command whose call was not read, an edit
+ * without each file's patch, a command, patch or input longer than a card shows): the card would have its user allow
+ * what they never saw, so the terminal answers it.
+ */
+export function openCodePermissionPrompt(request: OpenCodePermissionRequest): ParsedPrompt | null {
+  const words = permissionWords(request);
+  if (!words || (words.body !== null && words.body.length > CARD_BODY_MAX)) return null;
+  const { question, body } = words;
+  const save = request.save ?? [];
+  const choices: { label: CardWords; description: CardWords | null; decision: OpenCodePermissionDecision }[] = [
+    { label: own("Allow once"), description: null, decision: "once" },
+    // OpenCode offers Always allow only for a request that names what it would save
+    ...(save.length === 0 ? [] : [{
+      label: own("Always allow"),
+      description: save.length === 1 && save[0] === "*"
+        ? own("Allows every {action} request in this project from now on", { action: request.action })
+        : own("Allows these in this project from now on: {patterns}", { patterns: save.join(", ") }),
+      decision: "always" as const,
+    }]),
+    { label: own("Deny"), description: null, decision: "reject" },
+  ];
+  return finishPrompt("opencode", {
+    kind: "approval", title: own("Permission request"), question, body,
+    options: choices.map(({ label, description }) => ({ label, description })),
+    multi_select: false, custom_option_index: null,
+  }, {
+    responder: "opencode-permission", menuLabels: [], selectedIndex: 0, checkedOptionIndices: [], customMenuIndex: null, rejectWithEscapeIndex: null,
+    openCodePermission: { requestID: request.id, sessionID: request.sessionID, decisions: choices.map(({ decision }) => decision) },
+  }, { call: `${request.sessionID}:${request.id}` });
+}
 
 /** the TUI's own text for a typed answer's row (routes/session/question.tsx at v1.2.27) */
 const CUSTOM_LABEL = "Type your own answer";
@@ -41,7 +108,7 @@ export function parseOpenCodeV1Question(screen: string): ParsedPrompt | null {
 }
 
 function readOpenCodeV1Question(screen: string, answer?: TypedEditorAnswer): ParsedPrompt | null {
-  const lines = screen.replace(ANSI_RE, "").split(/\r?\n/u).map((line) => line.trimEnd());
+  const lines = plainLines(screen, true);
   let end = lines.length - 1;
   while (end >= 0 && (lines[end] === "" || ROW_RE.exec(lines[end]!)?.[1] === undefined && ROW_RE.test(lines[end]!))) end--;
   const row = (index: number): string | undefined => {
@@ -94,9 +161,7 @@ function readOpenCodeV1Question(screen: string, answer?: TypedEditorAnswer): Par
     responder: "opencode-v1-question",
     menuLabels: options.map((option) => option.label),
     selectedIndex: 0,
-    checkedOptionIndices: [],
     customMenuIndex: custom,
-    rejectWithEscapeIndex: null,
     optionSteps: options.map((_, index) => [digit(index)]),
     // the custom row's digit opens its text box; Enter there submits the typed answer
     ...(custom !== null ? { customSteps: (text: string) => [digit(custom), { text }, ...keySteps([KEY.enter])] } : {}),
@@ -110,13 +175,6 @@ export function openCodeV1CustomEditorMatches(screen: string, answer: TypedEdito
 
 export const openCodeV1QuestionActive = (screen: string): boolean => parseOpenCodeV1Question(screen) !== null;
 
-export const v1QuestionReader: DialogReader = {
-  id: "opencode-v1-question",
-  agents: ["opencode"],
-  priority: 90,
-  reread: "none",
-  list: "none",
-  parse: (screen) => parseOpenCodeV1Question(screen),
-};
+export const v1QuestionReader: DialogReader = dialogReader("opencode-v1-question", ["opencode"], 90, parseOpenCodeV1Question);
 
-export const readers: readonly DialogReader[] = [nativeQuestionReader, v1QuestionReader];
+export const readers: readonly DialogReader[] = [nativeQuestionReader, nativePermissionReader, v1QuestionReader];

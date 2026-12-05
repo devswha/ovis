@@ -1,13 +1,19 @@
-// The one command of this check. See SKILL.md.
-//   bun .claude/skills/verify-turn-gate/check.ts            every run, each against what it must say
+// The one command of this check. README.md says what it assumes; scripts/verify-turn-gate.test.ts, when its pin fails,
+// says how to run it.
+//   bun .claude/skills/verify-turn-gate/check.ts            every run, one after another, each against what it must say
 //   bun .claude/skills/verify-turn-gate/check.ts <name>     one run, with its path when a rule breaks
+//   bun .claude/skills/verify-turn-gate/check.ts --list     the names of the runs, one a line
+// A main run takes from ten minutes to over half an hour and holds millions of states in memory: start runs side by
+// side, one process each, but four at a time at most (all of them at once needed more than 48 GB).
 import { cleanup, type Config, explore, type Result, type Rule, RULES, VARIANTS } from "./explore.ts";
 
-// The agent and herdr as SKILL.md describes them ("What the check assumes"): each `false` below is a thing the real
+// The agent and herdr as README.md describes them ("What the check assumes"): each `false` below is a thing the real
 // system can do, left out because a rule breaks with it. The finding-* and limit-* runs put them back one at a time.
 // A Send now past a turn's end, a second Send now during a Codex restart, a reconcile's baseline and a queue send typed
 // at once behind an open wait were such findings (#4118): the gate meets them now, and every run asks with them.
-const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, ownQueue: false, others: 0 };
+// A Codex on the server Ovis started for it (`served`) is asked in runs of its own: with it, the Codex runs that ask with two
+// messages already ran close to their bounds.
+const described = { free: false, rest: "idle" as const, overtake: false, lateEvents: false, steerPastEnd: true, sendNowDuringRestart: true, baseline: true, atOnce: true, slowEnter: false, ownQueue: false, others: 0, served: false };
 const all: Rule[] = [...RULES];
 const gate: Rule[] = ["QueueWaitsForTurnEvidence"];
 const turn: Rule[] = ["NoAutomaticEnterIntoQueuedTurn"];
@@ -21,20 +27,27 @@ export const CONFIGS: Config[] = [
   { ...described, name: "turns-claude", agent: "claude", messages: 3, owners: ["a"], blocks: 1, gone: true, moves: false, holds: true, rules: all, expect: "holds" },
   { ...described, rest: "done", name: "turns-codex", agent: "codex", messages: 2, owners: ["a"], blocks: 1, gone: true, moves: false, holds: true, rules: all, expect: "holds" },
   { ...described, name: "turns-moved", agent: "codex", messages: 2, owners: ["a", "b"], blocks: 0, gone: false, moves: true, holds: true, rules: all, expect: "holds" },
+  // a Codex whose own server takes a message as a turn and tells that turn's end, or loses it: the queue goes by that end
+  { ...described, free: true, served: true, name: "gate-served", agent: "codex", messages: 2, owners: ["a"], blocks: 0, gone: true, moves: false, holds: true, rules: gate, expect: "holds" },
+  { ...described, served: true, rest: "done", name: "turns-served", agent: "codex", messages: 2, owners: ["a"], blocks: 0, gone: true, moves: false, holds: true, rules: all, expect: "holds" },
   // a snapshot ahead of status events that shows the status the queue already has can open the queue early, yet no Enter
   // of the queue's follows into the turn
   { ...described, overtake: true, rest: "done", name: "turns-ahead", agent: "codex", messages: 2, owners: ["a"], blocks: 1, gone: false, moves: false, holds: false, rules: turn, expect: "holds" },
   // each rule can fail: a broken copy of the class
   broken("claim-replaces-wait", "QueueWaitsForTurnEvidence", { free: true }),
   broken("sent-ends-wait", "QueueWaitsForTurnEvidence", { free: true }),
+  broken("uncertain-ends-wait", "QueueWaitsForTurnEvidence", { free: true }),
   broken("timeout-without-hold", "QueueWaitsForTurnEvidence", { free: true }),
   broken("deadline-at-once", "QueueWaitsForTurnEvidence", { free: true }),
   broken("restart-counts-old-working", "QueueWaitsForTurnEvidence", { free: true }),
   broken("observe-ignores-mark", "QueueWaitsForTurnEvidence", { free: true }),
+  broken("told-end-not-awaited", "QueueWaitsForTurnEvidence", { free: true, served: true }),
+  broken("lost-end-ends-wait", "QueueWaitsForTurnEvidence", { free: true, served: true }),
+  broken("told-wait-not-counted", "QueueWaitsForTurnEvidence", { free: true, served: true }),
   broken("ready-without-working", "NoAutomaticEnterIntoQueuedTurn"),
-  // what the code does today: see SKILL.md, "What it has found"
+  // what the code does today: see README.md, "What it has found"
   { ...small, name: "finding-late-status-events", agent: "claude", overtake: true, lateEvents: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
-  // what status evidence cannot tell: see SKILL.md, "What the check assumes"
+  // what status evidence cannot tell: see README.md, "What the check assumes"
   { ...small, name: "limit-slow-enter", agent: "claude", slowEnter: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   { ...small, name: "limit-own-queue", agent: "claude", ownQueue: true, rules: turn, expect: "NoAutomaticEnterIntoQueuedTurn" },
   // a turn something else starts broke the rule only through a Send now whose steering wait that turn's end completed:
@@ -51,6 +64,7 @@ function print(result: Result): void {
 }
 
 const only = process.argv[2];
+if (only === "--list") { console.log(CONFIGS.map((config) => config.name).join("\n")); process.exit(0); }
 const runs = only ? CONFIGS.filter((config) => config.name === only) : CONFIGS;
 if (runs.length === 0) { console.error(`no run named ${only}. Runs: ${CONFIGS.map((config) => config.name).join(", ")}`); process.exit(2); }
 let wrong = 0;

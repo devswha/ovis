@@ -97,7 +97,8 @@ export function markdownFileTarget(href: string): string | null {
   if (value === "" || value.startsWith("#")) return null;
   const target = value.replace(/#(?!L\d+(?:-L?\d+)?$).*$/, "");
   const path = target.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, "");
-  if (path === "" || /^[a-z][a-z0-9+.-]*:/i.test(path) || (path !== target && !/[./]/.test(path))) return null;
+  // `C:\work\a.md` and `C:/work/a.md` are a Windows PC's paths, not a scheme named `c`
+  if (path === "" || (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) || (path !== target && !/[./]/.test(path))) return null;
   let decoded = path;
   try { decoded = decodeURIComponent(path); } catch {}
   // a control character belongs to no path, an encoded `%3A12` or `%23L12` names the file, not a
@@ -115,7 +116,7 @@ export function markdownFileNode(href: string, children: InlineNode[]): InlineNo
 }
 
 /** A bare URL without the punctuation that closes the sentence around it (GFM's autolink rule). */
-export function trimUrl(url: string): string {
+export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
   let end = url.length;
   let opened = 0;
   let closed = 0;
@@ -125,7 +126,7 @@ export function trimUrl(url: string): string {
   }
   for (;;) {
     const last = url[end - 1];
-    if (last !== undefined && ".,:;!?'\"*_~".includes(last)) { end -= 1; continue; }
+    if (last !== undefined && trailing.includes(last)) { end -= 1; continue; }
     if (last === ")" && closed > opened) { end -= 1; closed -= 1; continue; }
     break;
   }
@@ -154,6 +155,31 @@ function codexFileCitation(token: string): { path: string; label: string } | nul
   return label ? { path, label } : null;
 }
 
+// Hoisted stateless/reset-on-use RegExps for inlineMarks (re-entrant safe: every /g or /y regex sets lastIndex synchronously before exec, never across yield).
+const RE_MARKER = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\((?:<(?:[^<>\n\\]|\\[^\n])+>|[^\s)<][^\s)]*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
+const RE_EMPHASIS = /_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
+const RE_STRONG = /\*\*[^*\n]+\*\*/y;
+const RE_WORD = /^[\p{L}\p{N}\p{M}_]$/u;
+const RE_OPENER = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./g;
+const RE_NON_SPACE = /\S/;
+const RE_LINE_END = /\n/g;
+const RE_CITATION_END = /}/g;
+const RE_MATH_BREAK = /[\n\r\u2028\u2029]/g;
+const RE_MATH_CLOSE = /\\\)/g;
+const RE_DOLLAR_CLOSE = /\$/g;
+const RE_LABEL_END = /[\]\n]/g;
+const RE_TARGET_END = /[\s)]/g;
+const RE_ANGLE_END = /[<>\n]/g;
+const RE_TITLE_START = /[^ \t]/g;
+const RE_DQUOTE_END = /["\n]/g;
+const RE_SQUOTE_END = /['\n]/g;
+const RE_PAREN_END = /[()\n]/g;
+const RE_EMPHASIS_CLOSE = /_(?![\p{L}\p{N}\p{M}_])/gu;
+const RE_STRONG_CLOSE = /__(?![\p{L}\p{N}\p{M}_])/gu;
+const RE_DOLLAR_BEFORE = /[A-Za-z0-9\\$]/;
+const RE_WWW_BEFORE = /[\w.@/-]/;
+const RE_CURRENCY = /^\$\d[\d.,]*\s+\p{L}/u;
+
 /**
  * The marks in a line, left to right, as one search of the line for the pattern found them. That
  * search looks from every `[`, `\(` and `_` to the end of the line for what closes it, so a long
@@ -162,12 +188,12 @@ function codexFileCitation(token: string): { path: string; label: string } | nul
  * once, for every opener before it.
  */
 export function* inlineMarks(source: string): Generator<RegExpExecArray> {
-  const marker = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\([^\s)]+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
-  const emphasis = /_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
-  const strong = /\*\*[^*\n]+\*\*/y;
-  const word = /^[\p{L}\p{N}\p{M}_]$/u;
-  const opener = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./g;
-  const next = (pattern: RegExp, startsAt: (index: number) => boolean = () => true): ((from: number) => number) => {
+  // Fast exit for plain text with no markdown openers (avoids allocating ~15 closures per plain line).
+  RE_OPENER.lastIndex = 0;
+  let firstMatch = RE_OPENER.exec(source);
+  if (firstMatch === null) return;
+
+  const next = (pattern: RegExp, startsAt?: (index: number) => boolean): ((from: number) => number) => {
     let found = -1;
     return (from) => {
       if (found < from) {
@@ -175,75 +201,105 @@ export function* inlineMarks(source: string): Generator<RegExpExecArray> {
         for (;;) {
           const index = pattern.exec(source)?.index;
           if (index === undefined) { found = Infinity; break; }
-          if (startsAt(index)) { found = index; break; }
+          if (startsAt === undefined || startsAt(index)) { found = index; break; }
           pattern.lastIndex = index + 1;
         }
       }
       return found;
     };
   };
-  const afterNonSpace = (index: number): boolean => /\S/.test(source[index - 1] ?? "");
-  const lineEnd = next(/\n/g);
-  const citationEnd = next(/}/g);
+  const afterNonSpace = (index: number): boolean => RE_NON_SPACE.test(source[index - 1] ?? "");
+  const lineEnd = next(RE_LINE_END);
+  const citationEnd = next(RE_CITATION_END);
   // `.` stops at these, and a formula is `.+?`
-  const mathBreak = next(/[\n\r\u2028\u2029]/g);
-  const mathClose = next(/\\\)/g);
-  const dollarClose = next(/\$/g);
-  const labelEnd = next(/[\]\n]/g);
-  const targetEnd = next(/[\s)]/g);
-  const titleStart = next(/[^ \t]/g);
-  const doubleQuoteEnd = next(/["\n]/g);
-  const singleQuoteEnd = next(/['\n]/g);
-  const parenthesisEnd = next(/[()\n]/g);
-  const emphasisClose = next(/_(?![\p{L}\p{N}\p{M}_])/gu, afterNonSpace);
-  const strongClose = next(/__(?![\p{L}\p{N}\p{M}_])/gu, afterNonSpace);
+  const mathBreak = next(RE_MATH_BREAK);
+  const mathClose = next(RE_MATH_CLOSE);
+  const dollarClose = next(RE_DOLLAR_CLOSE);
+  const labelEnd = next(RE_LABEL_END);
+  const targetEnd = next(RE_TARGET_END);
+  // `[x](<a b.md>)`, CommonMark's other form of a destination: it may hold spaces and parentheses,
+  // and ends at the first `<` or `>` no backslash escapes, or at the line's end
+  const escaped = (index: number): boolean => {
+    let before = index;
+    while (source[before - 1] === "\\") before -= 1;
+    return (index - before) % 2 === 1;
+  };
+  const angleEnd = next(RE_ANGLE_END, (index) => source[index] === "\n" || !escaped(index));
+  // what may follow a destination: `)`, or a title and then `)`. Each closer is asked from a
+  // position that only grows, and the two forms end apart, so each reads its title with its own
+  const titled = (): ((end: number) => boolean) => {
+    const titleStart = next(RE_TITLE_START);
+    const doubleQuoteEnd = next(RE_DQUOTE_END);
+    const singleQuoteEnd = next(RE_SQUOTE_END);
+    const parenthesisEnd = next(RE_PAREN_END);
+    return (end) => {
+      if (source[end] === ")") return true;
+      if (source[end] !== " " && source[end] !== "\t") return false;
+      const open = titleStart(end);
+      const quote = source[open];
+      const close = quote === '"' ? doubleQuoteEnd(open + 1) : quote === "'" ? singleQuoteEnd(open + 1) : quote === "(" ? parenthesisEnd(open + 1) : null;
+      return close !== null && source[close] === (quote === "(" ? ")" : quote) && source[close + 1] === ")";
+    };
+  };
+  const closesTarget = titled();
+  const closesAngle = titled();
+  const emphasisClose = next(RE_EMPHASIS_CLOSE, afterNonSpace);
+  const strongClose = next(RE_STRONG_CLOSE, afterNonSpace);
   const closesLink = (target: number): boolean => {
+    if (source[target] === "<") {
+      const close = angleEnd(target + 1);
+      return close > target + 1 && source[close] === ">" && closesAngle(close + 1);
+    }
     const end = targetEnd(target);
-    if (!(end > target)) return false;
-    if (source[end] === ")") return true;
-    if (source[end] !== " " && source[end] !== "\t") return false;
-    const open = titleStart(end);
-    const quote = source[open];
-    const close = quote === '"' ? doubleQuoteEnd(open + 1) : quote === "'" ? singleQuoteEnd(open + 1) : quote === "(" ? parenthesisEnd(open + 1) : null;
-    return close !== null && source[close] === (quote === "(" ? ")" : quote) && source[close + 1] === ")";
+    return end > target && closesTarget(end);
   };
   let from = 0;
   for (;;) {
-    opener.lastIndex = from;
-    const start = opener.exec(source)?.index;
+    let start: number | undefined;
+    if (firstMatch !== null) {
+      start = firstMatch.index;
+      firstMatch = null;
+    } else {
+      RE_OPENER.lastIndex = from;
+      start = RE_OPENER.exec(source)?.index;
+    }
     if (start === undefined) return;
     from = start + 1;
-    let pattern: RegExp | null = marker;
+    let pattern: RegExp | null = RE_MARKER;
     const char = source[start];
     if (char === ":") {
       if (!(citationEnd(start + 21) < lineEnd(start + 21))) pattern = null;
     } else if (char === "\\") {
       if (!(mathClose(start + 3) < mathBreak(start + 2))) pattern = null;
     } else if (char === "$") {
-      if (/[A-Za-z0-9\\$]/.test(source[start - 1] ?? "") || !(dollarClose(start + 2) < mathBreak(start + 1))) pattern = null;
+      if (RE_DOLLAR_BEFORE.test(source[start - 1] ?? "") || !(dollarClose(start + 2) < mathBreak(start + 1))) pattern = null;
     } else if (char === "[") {
       const label = labelEnd(start + 1);
       if (!(label > start + 1 && source[label] === "]" && source[label + 1] === "(" && closesLink(label + 2))) pattern = null;
     } else if (char === "w") {
-      if (/[\w.@/-]/.test(source[start - 1] ?? "")) pattern = null;
+      if (RE_WWW_BEFORE.test(source[start - 1] ?? "")) pattern = null;
     } else if (char === "*") {
-      if (source[start - 1] === "*") pattern = strong;
+      if (source[start - 1] === "*") pattern = RE_STRONG;
     } else if (char === "_") {
       const end = lineEnd(start + 1);
-      if (word.test(charBefore(source, start))) continue;
-      if (!(source[start + 1] === "_" && strongClose(start + 3) < end)) pattern = emphasisClose(start + 2) < end ? emphasis : null;
+      if (RE_WORD.test(charBefore(source, start))) continue;
+      if (!(source[start + 1] === "_" && strongClose(start + 3) < end)) pattern = emphasisClose(start + 2) < end ? RE_EMPHASIS : null;
     }
     if (pattern === null) continue;
     pattern.lastIndex = start;
     const match = pattern.exec(source);
     if (match === null) continue;
-    if (char === "$" && /^\$\d[\d.,]*\s+\p{L}/u.test(match[0])) continue;
+    if (char === "$" && RE_CURRENCY.test(match[0])) continue;
     from = start + match[0].length;
     yield match;
   }
 }
 
 function inlineLink(inside: string): { destination: string; title?: string } {
+  // the brackets are not part of the destination. Only `\<` and `\>` are read as escapes: any other
+  // backslash stays, as in a destination without them, so a Windows path keeps its separators
+  const angle = /^<((?:[^<>\n\\]|\\[^\n])+)>/u.exec(inside);
+  if (angle !== null) return { destination: angle[1]!.replace(/\\([<>])/g, "$1"), title: inside.slice(angle[0].length).trim().slice(1, -1) };
   const space = inside.search(/\s/);
   return space === -1 ? { destination: inside } : { destination: inside.slice(0, space), title: inside.slice(space).trim().slice(1, -1) };
 }
@@ -384,6 +440,23 @@ function parseList(lines: string[], start: number, visualizations = false): { bl
         index = ahead + 1;
         continue;
       }
+      // A fence indented to the item's content past what a top-level fence may be (3 spaces) is the item's
+      // own code block, as CommonMark reads a list item; read as a line it broke the list and drew the fence and its body
+      // as text. A fence indented 3 or less still ends the list and is drawn by parseMarkdown, as before.
+      const itemFence = ahead < lines.length && sibling === null && indent >= baseIndent + 2 && indent > 3 ? /^(\s*)```\s*([^\s`]*)/.exec(line) : null;
+      if (itemFence !== null) {
+        const pad = itemFence[1] ?? "";
+        const body: string[] = [];
+        let at = ahead + 1;
+        while (at < lines.length && !/^\s*```\s*$/.test(lineAt(lines, at))) {
+          const bodyLine = lineAt(lines, at++);
+          body.push(bodyLine.startsWith(pad) ? bodyLine.slice(pad.length) : bodyLine.trimStart());
+        }
+        if (at < lines.length) at += 1;
+        (block.items.at(-1)!.blocks ??= []).push({ type: "code", language: itemFence[2] ?? "", value: body.join("\n") });
+        index = at;
+        continue;
+      }
       if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*```/.test(line)) {
         const item = block.items.at(-1)!;
         const last = item.blocks?.at(-1);
@@ -477,6 +550,145 @@ export function foldToolOutput(output: string): { head: string; lines: number | 
 
 const MAX_QUOTE_DEPTH = 32;
 
+/** A line's quote marks, read as parseMarkdown reads them (`^\s*>\s?`, a no-break space too). */
+const QUOTE_PREFIX = /^(?:\s*>\s?)*/;
+const quoteDepth = (prefix: string): number => prefix.split(">").length - 1;
+
+/**
+ * Whether `last`, the line after `head`, is inside a code fence or display formula still open:
+ * what streams there is code or TeX, not marks to close. Fences are read as parseMarkdown reads
+ * them, inside quotes too; a formula runs from its opener to its own closer or a blank line, which
+ * may count one open where parseMarkdown has ended it, never the other way.
+ */
+function tailInBlock(head: string, last: string): boolean {
+  let fence: number | null = null;
+  let math: string | null = null;
+  for (const raw of head === "" ? [] : head.slice(0, -1).split("\n")) {
+    const prefix = QUOTE_PREFIX.exec(raw)![0];
+    const depth = quoteDepth(prefix);
+    const line = raw.slice(prefix.length);
+    if (fence !== null) {
+      // a fence in a quote ends where the quote does
+      if (depth >= fence) {
+        if (depth === fence && /^\s{0,3}```\s*$/.test(line)) fence = null;
+        continue;
+      }
+      fence = null;
+    }
+    if (math !== null) {
+      if (line.trim() === "" || line.includes(math)) { math = null; continue; }
+      if (!/^\s{0,3}```/.test(line)) continue;
+      math = null;
+    }
+    if (/^ {0,3}```/.test(line)) { fence = depth; continue; }
+    const open = /^\s*(\\\[|\$\$)/.exec(line);
+    const close = open?.[1] === "$$" ? "$$" : "\\]";
+    if (open !== null && !line.slice(open[0].length).includes(close)) math = close;
+  }
+  return (fence !== null && quoteDepth(QUOTE_PREFIX.exec(last)![0]) >= fence) || math !== null;
+}
+
+type StreamMark = "`" | "**" | "__" | "~~" | "~" | "*" | "_";
+
+/**
+ * A reply still streaming, as it will read once its last line is whole: on that line a `**`, `__`,
+ * `~~`, `*`, `_` or backtick still waiting for its closer is closed, one with nothing after it yet
+ * is held back, and a link whose address is still arriving shows its words, so the marks never
+ * flash as raw symbols. Only for drawing: the text kept and copied is the agent's own, and a reply
+ * that has ended is drawn from it. Inside an unclosed code fence or formula nothing changes.
+ */
+export function healStreamingMarkdown(source: string): string {
+  const text = source.replace(/\r\n?/g, "\n");
+  const start = text.lastIndexOf("\n") + 1;
+  const head = text.slice(0, start);
+  const line = text.slice(start);
+  if (line.trim() === "" || tailInBlock(head, line)) return text;
+  const prefix = QUOTE_PREFIX.exec(line)![0];
+  const body = line.slice(prefix.length);
+  if (/^ {0,3}```|^\s*(?:\\\[|\$\$)/.test(body)) return text;
+  // the first backticks of a fence
+  if (/^ {0,3}`{1,2}$/.test(body)) return head + prefix;
+  // what is open, innermost last: each mark at most once (its next copy closes it), links any number of times
+  const stack: ({ mark: StreamMark | "["; at: number; image: boolean; target?: number })[] = [];
+  // where each mark and each link's `[` stands in the stack: a line of thousands of `[` is read once, not once per `]`
+  const marks = new Map<StreamMark, number>();
+  const labels: number[] = [];
+  const truncate = (length: number): void => {
+    stack.length = length;
+    for (const [mark, at] of marks) if (at >= length) marks.delete(mark);
+    while ((labels.at(-1) ?? -1) >= length) labels.pop();
+  };
+  const word = /[\p{L}\p{N}\p{M}_]/u;
+  // a formula or an `<address>` still arriving: what follows is TeX or address, every `*` in it kept
+  const unhealed = /\\\(|<https?:\/\//y;
+  // what the parser already reads whole (code, a formula, a link, an address, closed emphasis): its marks are spent
+  const whole = inlineMarks(line);
+  let next = whole.next();
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]!;
+    const top = stack.at(-1);
+    if (top?.mark === "`") { if (char === "`") stack.pop(); continue; }
+    if (top?.target !== undefined) { if (char === ")") truncate(stack.length - 1); continue; }
+    while (!next.done && next.value.index < index) next = whole.next();
+    if (!next.done && next.value.index === index) { index += next.value[0].length - 1; next = whole.next(); continue; }
+    unhealed.lastIndex = index;
+    if ((char === "\\" || char === "<") && unhealed.test(line)) break;
+    if (char === "\\") { index += 1; continue; }
+    if (char === "`") { stack.push({ mark: "`", at: index, image: false }); continue; }
+    // `arr[0](x` is an index and a call, not a link's words: a link's `[` follows no word
+    if (char === "[") { if (line[index - 1] === "!" || !word.test(charBefore(line, index))) { labels.push(stack.length); stack.push({ mark: "[", at: index, image: line[index - 1] === "!" }); } continue; }
+    if (char === "]") {
+      const label = labels.at(-1);
+      if (label === undefined) continue;
+      // what opened inside the words closed with them
+      if (line[index + 1] === "(") { truncate(label + 1); stack[label]!.target = index + 1; index += 1; }
+      else truncate(label);
+      continue;
+    }
+    if (char !== "*" && char !== "_" && char !== "~") continue;
+    let run = 1;
+    while (line[index + run] === char) run += 1;
+    const after = line[index + run];
+    // a lone `~` is a mark only as the line's last character: the first half of a `~~`
+    const mark = (run === 1 && (char !== "~" || after === undefined) ? char : run === 2 ? char + char : null) as StreamMark | null;
+    if (mark !== null) {
+      const open = marks.get(mark);
+      if (open !== undefined) {
+        if (char !== "_" || (/\S/.test(line[index - 1] ?? "") && !word.test(after ?? ""))) truncate(open);
+      // one at the line's end is held back whatever it follows: it may be half of a closer (`~~old~`).
+      // Others open onto a word, not a glob's `*.ts`; `*` and `_` after no word (`a*b`), `**` and `~~`
+      // after a letter too (`이것은**중요**`), not a digit (`2**10`)
+      } else if (after === undefined || (/\S/.test(after) && !/[./]/.test(after)
+        && (!word.test(charBefore(line, index)) || (run === 2 && char !== "_" && /\p{L}/u.test(charBefore(line, index)))))) {
+        marks.set(mark, stack.length);
+        stack.push({ mark, at: index, image: false });
+      }
+    }
+    index += run - 1;
+  }
+  let healed = line;
+  for (const open of stack.reverse()) {
+    if (open.mark === "[") {
+      // an image still arriving would be fetched from half its address: it waits whole
+      if (open.image) healed = healed.slice(0, open.at - 1);
+      if (open.image || open.target === undefined) continue;
+      const label = healed.slice(open.at + 1, open.target - 1);
+      // its words, read as text, unless they would read as more than the link's words do: an address
+      // of their own, or a heading or list at a paragraph's start. Those wait as a link to nowhere,
+      // which parseInline draws as its words, unread
+      const plain = /<|:\/\/|www\./i.test(label) || (healed.slice(prefix.length, open.at).trim() === "" && /^\s*(?:#|>|[-*+]\s|\d+\.\s|```)/.test(label));
+      healed = plain ? `${healed.slice(0, open.target + 1)}#)` : healed.slice(0, open.at) + label;
+    } else if (healed.slice(open.at + open.mark.length).trim() === "") {
+      healed = healed.slice(0, open.at);
+    } else {
+      // a closer goes after the words, not the spaces after them, or `_` would not close
+      const words = open.mark === "`" ? healed : healed.trimEnd();
+      healed = words + open.mark + healed.slice(words.length);
+    }
+  }
+  return head + healed;
+}
+
 export function parseMarkdown(source: string, depth = 0, html = false, visualizations = false): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
@@ -520,7 +732,8 @@ export function parseMarkdown(source: string, depth = 0, html = false, visualiza
         if (at !== -1 && next === index && part.slice(at + 2).trim() !== "") break;
         if (at !== -1 && part.slice(at + 2).trim() === "") {
           body.push(part.slice(0, at));
-          const value = body.join("\n").trim();
+          const raw = body.join("\n");
+          const value = next === index ? raw.trim() : raw.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "");
           blocks.push(open === "$$" ? { type: "math", value, dollar: true, ...(next === index ? { oneLine: true as const } : {}) } : { type: "math", value });
           index = next + 1;
           complete = true;

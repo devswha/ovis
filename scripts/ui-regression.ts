@@ -21,6 +21,7 @@ import { checkTerminalInput } from "./terminal-input-regression.ts";
 import { checkSafariIme } from "./terminal-safari-ime-regression.ts";
 import { checkIpadIme } from "./terminal-ipad-ime-regression.ts";
 import { checkLinuxIme } from "./terminal-linux-ime-regression.ts";
+import { checkTextareaDrafts } from "./textarea-draft-regression.ts";
 import { checkHeldDraftPaneSwitch } from "./terminal-draft-regression.ts";
 import { checkCommandBackspace } from "./terminal-command-backspace-regression.ts";
 import { checkCtrlEnter } from "./terminal-ctrl-enter-regression.ts";
@@ -29,6 +30,7 @@ import { checkFolderFilter, checkNewFolder } from "./folder-filter-regression.ts
 import { checkPaletteKeys } from "./palette-keys-regression.ts";
 import { checkFollowHerdrFocus } from "./follow-focus-regression.ts";
 import { checkRelayPanel } from "./relay-panel-regression.ts";
+import { checkConnectDialogScroll } from "./connect-dialog-scroll-regression.ts";
 import { systemUsageContext, UsageService } from "../server/usage.ts";
 import { openSettingsFolds, openSettingsPage } from "./settings-page.ts";
 import { assertCspClean, watchCsp } from "./csp-violations.ts";
@@ -37,6 +39,7 @@ import { browserEvidencePage, browserEvidenceTracing, startBrowserEvidence } fro
 import type { BrowserEvidenceSession } from "./browser-evidence.ts";
 import { chromePath } from "./chrome-path.ts";
 import { openLens } from "./header-lens.ts";
+import { appContext } from "./app-context.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-ui-")));
 const workspaces: string[] = [];
@@ -137,10 +140,10 @@ try {
     headless: true, args: ["--no-sandbox", "--accept-lang=en-US"],
   });
   if (part === "main") {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const context = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     await context.addInitScript((ids) => {
-      // The pending-input cases exercise automatic queue delivery, which is opt-in.
-      if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", autoSendQueued: true }));
+      // The pending-input cases exercise automatic queue delivery, and the dictation cases the mic, both opt-in.
+      if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", autoSendQueued: true, voiceInput: "auto" }));
       for (const id of ids) localStorage.setItem(`ovis:view:${id}`, "chat");
     }, panes);
     await context.addInitScript(rewriteMachinesFrames);
@@ -186,6 +189,7 @@ try {
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => errors.push(error.message));
     const painted = new Set<string>();
+    const paneFrames: Array<{ type: "attach" | "detach" | "pty-data"; pane_id: string }> = [];
     const sockets: import("playwright-core").WebSocket[] = [];
     const inputs: Array<{ type: "input" | "submit"; pane_id: string; text: string; delivery?: "immediate" | "queue"; stop?: true }> = [];
     const pendingActions: Array<{ pane_id: string; pending_id: string; action: string }> = [];
@@ -198,14 +202,20 @@ try {
       sockets.push(socket);
       socket.on("framereceived", ({ payload }) => {
         const message = JSON.parse(String(payload));
-        if (message.type === "pty-data") painted.add(message.pane_id);
+        if (message.type === "pty-data") {
+          painted.add(message.pane_id);
+          paneFrames.push({ type: "pty-data", pane_id: message.pane_id });
+        }
         if (message.type === "input-ready") inputStates.set(message.pane_id, { ready: message.ready !== false, at: Date.now(), socket });
       });
       socket.on("framesent", ({ payload }) => {
         const { id: _receipt, ...message } = JSON.parse(String(payload));
         if (message.type === "input" || message.type === "submit") inputs.push(message);
         if (message.type === "pending-action") pendingActions.push(message);
-        if (message.type === "attach" || message.type === "detach") inputStates.set(message.pane_id, { ready: false, at: Date.now(), socket });
+        if (message.type === "attach" || message.type === "detach") {
+          inputStates.set(message.pane_id, { ready: false, at: Date.now(), socket });
+          paneFrames.push({ type: message.type, pane_id: message.pane_id });
+        }
       });
     });
     await page.goto(`${origin}/?pane=${encodeURIComponent(paneA)}`);
@@ -214,7 +224,7 @@ try {
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
     await composer.waitFor();
     await page.locator(".composer .voice-mic").waitFor();
-    console.log("PASS a desktop's chat offers the mic before Settings is asked");
+    console.log("PASS a desktop's chat on Auto offers the mic before Settings is asked");
     assert.equal(await workspaceHeader(workspaces[0]!).locator(".workspace-name").textContent(), "ovis-test-browser-a",
       "Spaces names the workspace rather than its current pane");
     assert.equal(await workspaceGroup(workspaces[0]!).locator(".pane-select").count(), 1, "a workspace has one representative selector");
@@ -358,8 +368,8 @@ try {
     await agentRow(paneA).locator('.badge[data-status="blocked"]').waitFor();
     assert.equal(await agentRow(paneA).locator('.agent-select[aria-current="true"]').count(), 1,
       "Agents independently marks its selected pane");
-    assert.equal(await agentRow(paneA).locator('.sidebar-status[role="status"]').count(), 1,
-      "Agents uses a compact accessible status");
+    assert.equal(await agentRow(paneA).getByRole("img", { name: /Agent Needs you/ }).count(), 1,
+      "Agents uses a named, non-live status badge");
     assert.ok((await agentRow(paneA).locator(".agent-title").textContent())?.trim(), "an agent has a task title");
     let releasePoll!: () => void;
     const heldPoll = new Promise<void>((resolve) => { releasePoll = resolve; });
@@ -423,14 +433,27 @@ try {
     await agentRow(paneB).waitFor();
     assert.equal(await page.locator(".machine-group .machine-header").count(), 0, "the lone Host is drawn without its header");
     assert.equal(await page.getByRole("button", { name: "New workspace", exact: true }).count(), 1, "its + offers New workspace");
+    // the terminal marks its presented screen (data-pane-content) only in the Terminal view
+    await page.locator(".view-switch").getByRole("button", { name: "Terminal", exact: true }).click();
+    await page.locator(`.pane-frame.is-current[data-layout-pane="${paneA}"] .terminal-stack[data-pane-content]`).waitFor();
+    const leftA = paneFrames.length;
     await agentRow(paneB).locator(".agent-select").click();
     await agentRow(paneB).locator('.agent-select[aria-current="true"]').waitFor();
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ovis:selection") ?? "null")),
       { machine_id: "local", pane_id: paneB }, "Agent selection retains its machine and pane target");
-    painted.delete(paneA);
     await agentRow(paneA).locator(".agent-select").click();
     await agentRow(paneA).locator('.agent-select[aria-current="true"]').waitFor();
-    await until(() => painted.has(paneA), "returning from Agents paints the current pane");
+    // A visited tab's pane may stay attached with its screen drawn (#1061), and a mirrored pane (no PTY host) sends no
+    // output for a screen that holds still (#5054): A's terminal must present its screen, and if it was detached on the
+    // way, it must be attached again and drawn after that attach.
+    await until(async () => {
+      const since = paneFrames.slice(leftA).filter((frame) => frame.pane_id === paneA).map((frame) => frame.type);
+      const detached = since.lastIndexOf("detach");
+      const attached = detached < 0 ? -1 : since.indexOf("attach", detached);
+      const drawn = detached < 0 || (attached >= 0 && since.includes("pty-data", attached));
+      return drawn && await page.locator(`.pane-frame.is-current[data-layout-pane="${paneA}"] .terminal-stack[data-pane-content]`).isVisible();
+    }, "returning from Agents paints the current pane");
+    await page.locator(".view-switch").getByRole("button", { name: "Chat", exact: true }).click();
     await workspaceHeader(workspaces[0]!).locator('.workspace-select[aria-current="true"]').waitFor();
 
     const cachedRoster = await (await context.request.get(`${origin}/api/machines`)).json() as { machines: Machine[] };
@@ -439,7 +462,7 @@ try {
       state: "disconnected" as const,
       snapshot: machine.snapshot && { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => ({ ...pane, plan: { done: 1, total: 4, current: "Writing the parser" } })) },
     }));
-    const offlineContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const offlineContext = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     let offlineEvidence: BrowserEvidenceSession | undefined;
     try {
       await offlineContext.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", alertsOn: false })));
@@ -522,13 +545,13 @@ try {
     await readBackground(null);
     const waitingBadge = agentRow(paneA).locator(".badge[data-status=waiting]");
     await waitingBadge.waitFor();
-    assert.equal((await waitingBadge.textContent())?.trim(), "BG");
+    assert.equal((await waitingBadge.textContent())?.trim(), "Background");
     assert.equal(await waitingBadge.getAttribute("title"), "Agent waiting on background work");
     assert.equal(await waitingBadge.locator("svg").count(), 0, "BG draws no arc any more");
     const ring = waitingBadge.locator(".sidebar-status-dot");
     assert.equal(await ring.count(), 1, "BG draws a ring");
     assert.deepEqual(await ring.evaluate((dot) => { const style = getComputedStyle(dot); return { hollow: style.backgroundColor === "rgba(0, 0, 0, 0)", bordered: parseFloat(style.borderTopWidth) > 0, animation: style.animationName }; }), { hollow: true, bordered: true, animation: "none" }, "the ring is hollow, bordered and still");
-    await page.locator('.composer-status[data-status="waiting"] strong.visually-hidden', { hasText: "BG" }).waitFor();
+    await page.locator('.composer-status[data-status="waiting"] strong.visually-hidden', { hasText: "Background" }).waitFor();
     for (const peer of ["working", "done", "blocked", "idle"] as const) {
       await readBackground(peer);
       const expected = peer === "idle" ? "waiting" : peer;
@@ -764,13 +787,13 @@ try {
 
     assert.equal(await page.locator(".sidebar").getByRole("button", { name: "Add PC", exact: true }).count(), 0, "the sidebar has no Add PC button");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(page, "Devices and PCs");
+    await openSettingsPage(page, "PCs & devices");
     await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Add a connection", exact: true }).click();
     const connectSheet = page.getByRole("dialog", { name: "Add a connection", exact: true });
-    await connectSheet.locator('.connect-tabs [data-tab="direct"]').click();
+    await connectSheet.locator('.connect-tabs [data-tab="ssh"]').click();
     const sshAdd = connectSheet.locator(".connect-ssh-form").getByRole("button", { name: "Connect", exact: true });
     assert.equal(await sshAdd.isDisabled(), true, "Connect waits for an address");
-    await connectSheet.getByLabel("Address or SSH", { exact: true }).fill("qa@pc.invalid");
+    await connectSheet.getByLabel("Add another PC from this one", { exact: true }).fill("qa@pc.invalid");
     await sshAdd.click();
     await page.getByRole("dialog", { name: "Add PC", exact: true }).waitFor();
     assert.equal(await page.getByRole("dialog", { name: "Add PC", exact: true }).getByLabel("SSH alias or user@address", { exact: true }).inputValue(), "qa@pc.invalid", "Add PC opens with the typed address");
@@ -896,7 +919,7 @@ try {
     assert.equal(await alertsOffMarked(page), false);
     console.log("PASS the Alerts item turns alerts off and on again");
 
-    const blocked = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const blocked = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     await blocked.addInitScript(() => {
       if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
       Object.defineProperty(Notification, "permission", { configurable: true, get: () => "denied" });
@@ -1064,6 +1087,9 @@ try {
       }
       return { x: Math.round(card.x), width: Math.round(card.width), pane: Math.round(pane.width) };
     };
+    // Pane A has no conversation to show: its first answer takes the empty list's .chat-transcript out of the page and
+    // puts the notice's own in. A box read between the two is null, the removed element's (#4026).
+    await page.locator(".chat-unavailable-reason").waitFor();
     const floor = await laneColumn();
     assert.ok(floor.pane < 1148, "71% of this pane is under the lane's floor");
     assert.equal(floor.width, 820);
@@ -1232,6 +1258,8 @@ try {
     assert.equal(await composer.inputValue(), "draft for B");
     console.log("PASS upload batch cannot cross panes");
 
+    // Each path goes where the pick was made (here the start of an empty box) as its upload finishes,
+    // in the order the files were picked, and what the user types there meanwhile goes after it.
     await page.unroute("**/api/pane/image");
     const held = new Map<string, () => void>();
     await page.route("**/api/pane/image", async (route) => {
@@ -1376,9 +1404,13 @@ try {
     await pickFiles("eleventh.txt");
     await until(() => held.has("eleventh.txt"), "eleventh upload in flight");
     await finish("eleventh.txt");
-    await until(async () => /^@\S*eleventh-\S* hello$/.test(await composer.inputValue()), "the path went to the start");
+    await until(async () => /^h @\S*eleventh-\S* ello$/.test(await composer.inputValue()), "the path went to the selection's start, where the pick was made");
     const selection = await composer.evaluate((element: HTMLTextAreaElement) => ({ text: element.value.slice(element.selectionStart, element.selectionEnd), direction: element.selectionDirection }));
     assert.deepEqual(selection, { text: "ell", direction: "backward" }, "the selection keeps its text and direction");
+    // done with these files: Remove takes each one and its path out (clearing the box would only
+    // detach them from the message, #3216)
+    const tileRemove = page.locator(".composer-attachment button");
+    while (await tileRemove.count() > 0) await tileRemove.first().click();
     await composer.fill("");
     console.log("PASS paths wait for a /command, typed or dictated, or an IME composition to finish, and selections keep their direction");
 
@@ -1401,12 +1433,17 @@ try {
     const short = Number(/· (\d+) over/.exec(await statusHint.textContent() ?? "")![1]);
     assert.equal(await sendButton.isDisabled(), true, "Send waits for the path");
     assert.equal(await composer.inputValue(), "x".repeat(MAX_COMPOSER_CHARS - 5), "no part of the path went in");
-    await composer.fill("x".repeat(MAX_COMPOSER_CHARS - 200));
-    await until(async () => /^@\S*fourteenth-\S* x+$/.test(await composer.inputValue()), "the path goes in once there is room");
-    assert.equal(short, /^@\S+ /.exec(await composer.inputValue())![0].length - 5, "the count was what the path needed");
+    // shortened from its start: the place picked at the end stays at the end
+    await composer.focus();
+    await composer.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 195));
+    await page.keyboard.press("Backspace");
+    await until(async () => /^x+ @\S*fourteenth-\S* $/.test(await composer.inputValue()), "the path goes in at the end, where it was picked, once there is room");
+    assert.equal(short, / @\S+ $/.exec(await composer.inputValue())![0].length - 5, "the count was what the path needed");
     assert.equal(await roomless.count(), 0, "the chip is attached again");
-    const mentionLength = /^@\S+ /.exec(await composer.inputValue())![0].length - "fourteenth.txt".length;
+    const mentionLength = / @\S+ $/.exec(await composer.inputValue())![0].length - "fourteenth.txt".length;
     const long = `fifteenth${"y".repeat(60)}.txt`;
+    // done with it: Remove takes it and its path out, so the draft below holds no file whose path it erased (#3216)
+    await page.getByRole("button", { name: "Remove fourteenth.txt", exact: true }).click();
     await composer.fill("x".repeat(MAX_COMPOSER_CHARS - mentionLength - "sixteenth.txt".length - 20));
     await pickFiles(long, "sixteenth.txt");
     await until(() => held.has(long) && held.has("sixteenth.txt"), "fifteenth and sixteenth uploads in flight");
@@ -1417,10 +1454,35 @@ try {
     assert.equal(await sendButton.isDisabled(), true, "the short path waits behind the long one");
     assert.doesNotMatch(await composer.inputValue(), /sixteenth/u);
     await page.getByRole("button", { name: `Remove ${long}`, exact: true }).click();
-    await until(async () => /^@\S*sixteenth-\S* x+$/.test(await composer.inputValue()), "the short path goes in once the long one is removed");
+    await until(async () => /^x+ @\S*sixteenth-\S* $/.test(await composer.inputValue()), "the short path goes in once the long one is removed");
     await until(async () => !(await sendButton.isDisabled()), "Send is back once every path is in");
     await composer.fill("");
     console.log("PASS a path that does not fit waits whole and says how much to cut, and the count shows only near the limit");
+
+    // A placed path the user erased: its file is detached with it, nothing new is shown (no status
+    // line), Send is not held, and an undo brings path and tile back (#3216).
+    // It starts with no file in the box: the one above was left with its path cleared
+    while (await tileRemove.count() > 0) await tileRemove.first().click();
+    held.clear();
+    await composer.fill("look at this");
+    await composer.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(8, 8));
+    await pickFiles("erased.txt");
+    await until(() => held.has("erased.txt"), "erased upload in flight");
+    await finish("erased.txt");
+    await until(async () => /^look at @\S*erased-\S* this$/.test(await composer.inputValue()), "the path went where it was picked");
+    await composer.focus();
+    await composer.evaluate((element: HTMLTextAreaElement) => { const at = element.value.indexOf(".txt"); element.setSelectionRange(at, at + 1); });
+    await page.keyboard.press("Backspace");
+    await until(async () => await page.locator(".composer-attachment").count() === 0, "the file went with its path");
+    assert.equal(await statusHint.count(), 0, "no status line for it");
+    assert.equal(await sendButton.isDisabled(), false, "Send is not held");
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.locator(".composer-attachment.is-ready").waitFor();
+    assert.match(await composer.inputValue(), /^look at @\S*erased-\S* this$/u, "the undo brought the path back whole");
+    assert.equal(await statusHint.count(), 0, "and the status line is clear again");
+    await page.getByRole("button", { name: "Remove erased.txt", exact: true }).click();
+    await composer.fill("");
+    console.log("PASS a placed path the user erased: its file goes with it, nothing new is shown, Send is not held, and an undo brings both back");
     await page.unroute("**/api/pane/image");
     // watched, not routed: a routed request makes a round trip to this script, and 99 of them follow
     const limitedUploads: string[] = [];
@@ -1494,7 +1556,10 @@ try {
     await dialog.getByLabel("Optional workspace label", { exact: true }).fill("ovis-test-browser-created");
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
     await until(() => createRequests === 1, "creation started");
-    assert.equal(createCwd, join(root, "a", "made-here"), "Start uses the folder Browse is showing");
+    const madeHere = join(root, "a", "made-here");
+    // a fixture root under the home folder (TMPDIR=$HOME/...) is sent home-relative, as Browse shows it
+    const madeHereFromHome = madeHere.startsWith(`${homedir()}/`) ? `~${madeHere.slice(homedir().length)}` : madeHere;
+    assert.ok(createCwd === madeHere || createCwd === madeHereFromHome, `Start uses the folder Browse is showing: ${createCwd}`);
     await page.keyboard.press("Escape");
     assert.equal(await dialog.isVisible(), true, "in-flight creation cannot be dismissed");
     assert.equal(await dialog.getByRole("button", { name: "Close dialog" }).isDisabled(), true);
@@ -1887,10 +1952,41 @@ try {
     await tabName.fill("build");
     await page.keyboard.press("Enter");
     await until(async () => (await tabsInHerdr()).join() === "first,build", "the menu's rename reaches herdr");
+    // #4250: an agent row under its workspace (Agents under workspaces) opens its tab's menu by right-click, after the
+    // agent's own items, and its Rename tab renames that tab in herdr though another pane was open
+    const treeCwd = join(root, "agent-tree"); mkdirSync(treeCwd);
+    const treeWorkspace = await workspaceCreate({ cwd: treeCwd, label: "ovis-test-agent-tree" });
+    workspaces.push(treeWorkspace.workspace.workspace_id);
+    const treePane = treeWorkspace.root_pane.pane_id;
+    await herdrRpc("pane.report_agent", { pane_id: treePane, source: "manual", agent: "claude", state: "idle" });
+    const treeContext = await appContext(browser, { viewport: { width: 1280, height: 800 } });
+    await treeContext.addInitScript(() => {
+      localStorage.setItem("ovis:settings", JSON.stringify({ language: "en" }));
+      localStorage.setItem("ovis:sidebar-agent-tree", "true");
+    });
+    const treePage = await treeContext.newPage();
+    treePage.on("pageerror", (error) => errors.push(error.message));
+    await treePage.goto(`${origin}/?pane=${encodeURIComponent(createdTab.pane_id)}`);
+    const treeRow = treePage.locator(`.pcs-sidebar li[data-agent-pane="${treePane}"]`);
+    await treeRow.waitFor();
+    await treeRow.click({ button: "right" });
+    const treeMenu = treePage.locator('[role="menu"]');
+    await treeMenu.waitFor();
+    const treeItems = await treeMenu.getByRole("menuitem").allTextContents();
+    assert.equal(treeItems[0], "Pin agent", "the agent's own items lead its row's menu under the workspace");
+    assert.ok(["New tab with agent…", "Rename tab", "Close tab"].every((label) => treeItems.includes(label)), `the tab's items follow them: ${treeItems.join(", ")}`);
+    await treeMenu.getByRole("menuitem", { name: "Rename tab", exact: true }).click();
+    // the inline field of a tab row, or the dialog of a lone tab whose row is hidden (PaneCanvas.tsx): the tab row's own rename either way
+    const treeTabName = treePage.getByLabel("Tab name", { exact: true });
+    await treeTabName.waitFor();
+    await treeTabName.fill("from the tree");
+    await treePage.keyboard.press("Enter");
+    await until(async () => (await sessionSnapshot()).tabs.some((tab) => tab.workspace_id === treeWorkspace.workspace.workspace_id && tab.label === "from the tree"), "the tree row's rename reaches herdr");
+    await treeContext.close();
     await herdrRpc("pane.focus", { pane_id: createdTab.pane_id });
     const neighbour = await herdrRpc<{ tab: { tab_id: string } }>("tab.create", { workspace_id: created.workspace_id, label: "neighbour", focus: false });
     await until(async () => (await tabsInHerdr()).length === 3, "build has two neighbours");
-    const tabPhone = await browser.newContext({ viewport: { width: 700, height: 900 }, isMobile: true, hasTouch: true });
+    const tabPhone = await appContext(browser, { viewport: { width: 700, height: 900 }, isMobile: true, hasTouch: true });
     const tabPhonePage = await tabPhone.newPage();
     const tabPhoneEvidence = evidenceDirectory ? await watchBrowserEvidence(tabPhone, tabPhonePage, "touch-tab-menu") : undefined;
     csp.push(await watchCsp(tabPhonePage));
@@ -1906,7 +2002,7 @@ try {
     await tabSheet.waitFor();
     const touchTabItems = await tabSheet.getByRole("menuitem").allTextContents();
     assert.deepEqual(touchTabItems.slice(-6), ["Move tab left", "Move tab right", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"], "a tab between siblings offers both adjacent moves on touch");
-    assert.ok(touchTabItems.includes("Rename pane") && touchTabItems.includes("Close pane"), "the touch menu carries the open pane's actions");
+    assert.ok(touchTabItems.includes("Rename pane") && !touchTabItems.includes("Close pane"), "the touch menu carries the open pane's actions, less a Close pane Close tab already does");
     await tabPhonePage.keyboard.press("Escape");
     await tabSheet.waitFor({ state: "detached" });
     if (tabPhoneEvidence) await tabPhoneEvidence.finish();
@@ -2136,7 +2232,7 @@ try {
     }
     console.log("PASS a dragged row opens its pane beside the open one; a press switches the active half; a half closes");
 
-    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const mobile = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await mobile.addInitScript(() => {
       Storage.prototype.getItem = () => { throw new DOMException("Storage unavailable", "SecurityError"); };
     });
@@ -2161,7 +2257,7 @@ try {
     assertCspClean(csp, "the chat, the composer and the phone views load with no CSP violation");
     console.log("PASS mobile composer with unavailable storage and no horizontal overflow");
 
-    const planPhone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const planPhone = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await planPhone.addInitScript(() => localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", defaultView: "chat" })));
     const phone = await planPhone.newPage();
     phone.on("pageerror", (error) => errors.push(error.message));
@@ -2322,7 +2418,9 @@ try {
     await checkTerminalInput(browser, origin, paneA, paneB);
     await checkHeldDraftPaneSwitch(browser, origin, paneA, paneB);
 
-    const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const touch = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    // a Custom bar: it keeps the Input line switch both ways (Lean and Basic show it only while the line is on)
+    await touch.addInitScript(() => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ keyBarItems: [{ type: "key", key: "Escape" }] })); });
     const touchPage = await touch.newPage();
     const touchEvidence = evidenceDirectory ? await watchBrowserEvidence(touch, touchPage, "touch-terminal-input") : undefined;
     csp.push(await watchCsp(touchPage));
@@ -2380,6 +2478,27 @@ try {
     await line.waitFor();
     assert.equal(await line.inputValue(), "unsent 한글 😀", "reload preserves the unsent line");
     await line.fill("");
+    // the key bar's Paste: into the input line while it is open, straight into the terminal once it is put away
+    const pasteKey = touchPage.locator('.key-bar [data-key="paste"]');
+    await touchPage.evaluate(() => { Object.assign(navigator.clipboard, { read: undefined, readText: () => Promise.resolve("echo keybar-line-paste") }); });
+    await pasteKey.tap();
+    await until(async () => (await line.inputValue()) === "echo keybar-line-paste", "the key bar's Paste fills the open input line");
+    await line.fill("");
+    await lineKey.click();
+    await touchPage.locator(".terminal-input").waitFor({ state: "detached" });
+    const beforeGridPaste = touchSent.length;
+    await touchPage.evaluate(() => { Object.assign(navigator.clipboard, { readText: () => Promise.resolve("keybar-grid-paste") }); });
+    await pasteKey.tap();
+    await until(() => touchSent.slice(beforeGridPaste).some((message) => message.type === "input"), "the key bar's Paste reaches the terminal with the input line put away");
+    const gridPaste = touchSent.slice(beforeGridPaste);
+    assert.deepEqual(gridPaste.map((message) => [message.type, message.pane_id]), [["input", paneB]], "one input frame, for this pane, and no submit");
+    assert.match(String(gridPaste[0]!.text), /^(?:keybar-grid-paste|\u001b\[200~keybar-grid-paste\u001b\[201~)$/, "the clipboard pasted once, bracketed when the program asked for it");
+    assert.equal(await touchPage.locator(".terminal-input").count(), 0, "the paste leaves the input line put away");
+    // the pasted word waits on the shell's prompt: Ctrl+U clears it for the checks after this one
+    await touchPage.locator(".pane-frame.is-current .xterm-helper-textarea").press("Control+U");
+    await until(() => touchSent.at(-1)?.type === "input" && touchSent.at(-1)?.text === "\u0015", "Ctrl+U clears the prompt");
+    await lineKey.click();
+    await line.waitFor();
     assert.equal(await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(errors.length, 0, errors.join("\n"));
     assertCspClean(csp, "touch terminal input loads with no CSP violation");
@@ -2394,6 +2513,7 @@ try {
   }
 
   if (part === "ime") {
+    await checkTextareaDrafts(browser, origin, paneA, paneB);
     await checkSafariIme(browser, origin, paneA, paneB);
     await checkIpadIme(browser, origin, paneA, paneB);
     await checkLinuxIme(browser, origin, paneA);
@@ -2403,7 +2523,7 @@ try {
     const secured = createServer({ port: 0, hostname: "127.0.0.1", token: "browser-test-token", stateDir: join(root, "secured"), tailscaleOwner: null, tailnetPcs: { readStatus: async () => null }, sshCandidates: { sshDir: join(root, "no-ssh"), readStatus: async () => null } });
     releases.push(() => secured.stop());
     const securedOrigin = `http://127.0.0.1:${secured.port}`;
-    const securedContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const securedContext = await appContext(browser, { viewport: { width: 1280, height: 800 } });
     const securedWorkspace = await workspaceCreate({ cwd: root, label: "ovis-test-browser-signout" });
     workspaces.push(securedWorkspace.workspace.workspace_id);
     const securedPage = await securedContext.newPage();
@@ -2422,7 +2542,7 @@ try {
     await securedPage.keyboard.press("Escape");
     await securedPage.getByRole("dialog", { name: "Command palette", exact: true }).waitFor({ state: "hidden" });
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "PCs & devices");
     await openSettingsFolds(securedPage);
     const settingsSignOut = securedPage.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: "Sign out of this PC", exact: true });
     const signOutConfirm = securedPage.getByRole("alertdialog", { name: "Sign out of this browser?", exact: true });
@@ -2450,7 +2570,7 @@ try {
     await securedPage.reload();
     await securedPage.locator(".app-header.is-zoned").waitFor();
     await securedPage.keyboard.press("ControlOrMeta+Shift+Comma");
-    await openSettingsPage(securedPage, "Devices and PCs");
+    await openSettingsPage(securedPage, "PCs & devices");
     await settingsSignOut.click();
     await signOutConfirm.getByRole("button", { name: "Sign out", exact: true }).click();
     await securedPage.getByTestId("token-gate").waitFor();
@@ -2461,6 +2581,7 @@ try {
     console.log("PASS Settings sign out: cancel preserves access, failure permits retry, token and paired-device sign out return to the access gate");
 
     await checkRelayPanel(browser);
+    await checkConnectDialogScroll(browser);
   }
 } catch (error) {
   for (const evidence of evidenceSessions) {

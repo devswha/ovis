@@ -178,6 +178,15 @@ describe("startScreenMetadata", () => {
     expect(opencodeStartScreenUnused(home.replace(/^ *\u2503.*$/gmu, ""))).toBeFalse();
   });
 
+  it("reads Antigravity's status row with the background tasks marker 1.5.24 appends", () => {
+    const tasks = AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "esc to cancel          auto · Gemini 4 Neon · high · 1 task(s) · /tasks");
+    expect(startScreenMetadata("agy-transcript", tasks)).toEqual({ model: "Gemini 4 Neon", reasoning_effort: "high" });
+    const three = AGY.replace("Gemini 3.8 Flash · high", "Gemini 3.8 Flash · high · 3 task(s) · /tasks");
+    expect(startScreenMetadata("agy-transcript", three)).toEqual({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
+    const crlf = AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "esc to cancel          auto · Gemini 4 Neon · high · 1 task(s) · /tasks\r");
+    expect(startScreenMetadata("agy-transcript", crlf)).toEqual({ model: "Gemini 4 Neon", reasoning_effort: "high" });
+  });
+
   it("reads Antigravity's status row, the display name and effort, not the banner", () => {
     expect(startScreenMetadata("agy-transcript", AGY)).toEqual({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
     const working = AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "esc to cancel          Gemini 3.8 Flash · high");
@@ -186,6 +195,11 @@ describe("startScreenMetadata", () => {
     expect(startScreenMetadata("agy-transcript", panel)).toEqual({ model: "Gemini 3.8 Flash", reasoning_effort: "high" });
     const mode = AGY.replace("Gemini 3.8 Flash · high", "auto · Gemini 4 Hydrogen · medium");
     expect(startScreenMetadata("agy-transcript", mode)).toEqual({ model: "Gemini 4 Hydrogen", reasoning_effort: "medium" });
+    // agy names its modes in one word (default, accept-edits, plan, auto): a longer prefix is not this row
+    const hyphenated = AGY.replace("Gemini 3.8 Flash · high", "accept-edits · Gemini 4 Neon · medium");
+    expect(startScreenMetadata("agy-transcript", hyphenated)).toEqual({ model: "Gemini 4 Neon", reasoning_effort: "medium" });
+    const twoWords = AGY.replace("Gemini 3.8 Flash · high", "test cases · Release notes · high");
+    expect(startScreenMetadata("agy-transcript", twoWords)).toEqual({ model: null, reasoning_effort: null });
     // the banner and a quoted picker are not the row; a missing row names none
     expect(startScreenMetadata("agy-transcript", AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "? for shortcuts"))).toEqual({ model: null, reasoning_effort: null });
     expect(startScreenMetadata("agy-transcript", AGY.replace("? for shortcuts   Gemini 3.8 Flash · high", "Switch Model\n> Gemini 3.1 Pro (Low)"))).toEqual({ model: null, reasoning_effort: null });

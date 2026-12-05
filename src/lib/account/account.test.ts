@@ -5,9 +5,9 @@ import { DEVICE_CODE_TTL_S, FakeAccountService, WEB_REDIRECT } from "../../../sh
 import { startDeviceSignIn, startLinkPageSignIn } from "./deviceSignIn.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { myPcs, OFFLINE_AFTER_MS } from "./myPcs.ts";
-import { accountProvidersOf, AccountService, AccountServiceError, accountServiceOf, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "./service.ts";
+import { accountProvidersOf, AccountService, AccountServiceError, AccountServiceUnreachableError, accountServiceOf, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "./service.ts";
 import { beginSignIn, finishOwnSignIn, finishSignIn, SignInError, signInReturn } from "./signin.ts";
-import { memoryAccountStore, memoryLock } from "./store.ts";
+import { memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
 import { desktopProviders } from "./desktop.ts";
 
 const SERVICE = "https://account.example";
@@ -106,6 +106,23 @@ describe("signing in", () => {
     await expect(client.listPcs()).rejects.toBeInstanceOf(SignedOutError);
     expect(await store.get("session")).toBeUndefined();
   });
+});
+
+it.each(["/v1/pcs", "/v1/token"] as const)("a redirect from %s does not end the stored sign-in", async (path) => {
+  const fixture = serviceWithSignIn();
+  const { store, session } = await signIn(fixture);
+  const start = { ...session, expires_at: path === "/v1/token" ? Date.now() : session.expires_at };
+  await store.set("session", start);
+  const asked: string[] = [];
+  const client = new AccountService({ store, fetch: async (input, init) => {
+    asked.push(new URL(String(input)).pathname);
+    if (init?.redirect === "error") throw new TypeError("redirected");
+    return path === "/v1/token" ? Response.json({ error: { code: "invalid_grant" } }, { status: 400 })
+      : Response.json({ error: { code: "unauthorized" } }, { status: 401 });
+  } });
+  await expect(client.listPcs()).rejects.toBeInstanceOf(AccountServiceUnreachableError);
+  expect(asked).toEqual([path]);
+  expect(await store.get("session")).toEqual(start);
 });
 
 describe("a sign-in shared by tabs", () => {
@@ -252,6 +269,13 @@ describe("a sign-in shared by tabs", () => {
     expect(await store.get("session")).toEqual(session);
   });
 
+  it("keeps a listed PC whose new window does not read as a time, as one with none", async () => {
+    const store = memoryAccountStore();
+    await store.set("session", { service: SERVICE, account: "acct_1", provider: "github", access_token: "t", refresh_token: "r", expires_at: Date.now() + 3600_000 });
+    const listing = async () => Response.json({ pcs: [{ server_id: PC_A, label: "p620", added_at: "2026-11-05T12:00:00.000Z", last_seen_at: null, new_until: "soon" }] });
+    expect((await new AccountService({ store, fetch: listing }).listPcs()).map(({ label, new_until }) => [label, new_until])).toEqual([["p620", null]]);
+  });
+
   it("keeps the service's own words out of its errors, which could echo a token", async () => {
     const store = memoryAccountStore();
     await store.set("session", { service: SERVICE, account: "acct_1", provider: "github", access_token: "secret-token", refresh_token: "r", expires_at: Date.now() + 3600_000 });
@@ -344,7 +368,7 @@ describe("signing in on a PC's own page, with GitHub's device flow", () => {
   it("takes back the session of a sign-in cancelled while it was being written", async () => {
     const { fake, store, options } = setup();
     const cancel = new AbortController();
-    const slow = { ...store, set: async (...args: Parameters<typeof store.set>) => { await store.set(...args); cancel.abort(); } };
+    const slow: AccountStore = { ...store, updateMany: async (names, change) => { await store.updateMany(names, change); cancel.abort(); } };
     const started = await startDeviceSignIn({ ...options, store: slow });
     fake.approveDevice(started.userCode, "acct_page");
     await expect(started.finish(cancel.signal)).rejects.toMatchObject({ name: "AbortError" });
@@ -553,14 +577,14 @@ describe("My PCs", () => {
   const stale = new Date(now - OFFLINE_AFTER_MS - 1).toISOString();
 
   it("marks a listed PC this device is not paired with as needing approval, and keeps a paired PC the account does not list", () => {
-    const rows = myPcs([{ server_id: PC_B, label: "nuc", added_at: recent, last_seen_at: recent, public_key: null, relay: null }], [paired(PC_A, "p620")], { now });
+    const rows = myPcs([{ server_id: PC_B, label: "nuc", added_at: recent, last_seen_at: recent, new_until: null, admitted_at: null, public_key: null, relay: null }], [paired(PC_A, "p620")], { now });
     expect(rows.map(({ name, state, listed }) => [name, state, listed])).toEqual([["p620", "paired", false], ["nuc", "needs-approval", true]]);
   });
 
   it("calls a PC offline once it stops coming by the service, and never one it has not seen", () => {
     const rows = myPcs([
-      { server_id: PC_A, label: "p620", added_at: recent, last_seen_at: stale, public_key: null, relay: null },
-      { server_id: PC_B, label: "nuc", added_at: recent, last_seen_at: null, public_key: null, relay: null },
+      { server_id: PC_A, label: "p620", added_at: recent, last_seen_at: stale, new_until: null, admitted_at: null, public_key: null, relay: null },
+      { server_id: PC_B, label: "nuc", added_at: recent, last_seen_at: null, new_until: null, admitted_at: null, public_key: null, relay: null },
     ], [paired(PC_A, "p620"), paired(PC_B, "nuc")], { now });
     expect(rows.map(({ name, state }) => [name, state])).toEqual([["nuc", "paired"], ["p620", "offline"]]);
   });
@@ -572,10 +596,26 @@ describe("My PCs", () => {
     const real = generateKeyPair().publicKey;
     const other = generateKeyPair().publicKey;
     const id = deriveServerId(real);
-    const listed = (key: Uint8Array) => myPcs([{ server_id: id, label: "nuc", added_at: recent, last_seen_at: recent, public_key: hex(key), relay: "wss://relay.example" }], [], { now })[0];
+    const listed = (key: Uint8Array) => myPcs([{ server_id: id, label: "nuc", added_at: recent, last_seen_at: recent, new_until: null, admitted_at: null, public_key: hex(key), relay: "wss://relay.example" }], [], { now })[0];
     expect(listed(real)?.join?.relay).toBe("wss://relay.example");
     // a directory that hands out another key for this id gets no way in
     expect(listed(other)?.join).toBeUndefined();
+  });
+
+  // docs/account.md, "Adding a PC over SSH": a listing or an admission alone never shows as added
+  it("counts a listed PC as in the account only once it completed its add or came by as the account's PC", () => {
+    const row = (fields: { last_seen_at: string | null; completed_at?: string | null; admitted_at?: string | null }) =>
+      myPcs([{ server_id: PC_B, label: "nuc", added_at: recent, new_until: null, admitted_at: null, public_key: null, relay: null, ...fields }], [], { now })[0]?.joined === true;
+    // listed, and admitted, but the PC never took the admission: not in the account
+    expect(row({ last_seen_at: null, completed_at: null })).toBe(false);
+    expect(row({ last_seen_at: null, completed_at: null, admitted_at: recent })).toBe(false);
+    // an older service that does not say: listed alone is not in the account either
+    expect(row({ last_seen_at: null })).toBe(false);
+    // the PC said it is bound by this listing's add
+    expect(row({ last_seen_at: null, completed_at: recent })).toBe(true);
+    // it pulled the account's mailbox, which only a PC in the account does (one that joined by a device's pairing too)
+    expect(row({ last_seen_at: recent, completed_at: null })).toBe(true);
+    expect(row({ last_seen_at: recent })).toBe(true);
   });
 
   it("says a PC needs an update when its Ovis has no accounts", () => {
@@ -584,9 +624,9 @@ describe("My PCs", () => {
   });
 
   it("names a paired PC by its own name, never the directory's label, even when it has none", () => {
-    const rows = myPcs([{ server_id: PC_A, label: "renamed by anyone", added_at: recent, last_seen_at: recent, public_key: null, relay: null }], [paired(PC_A, "p620")], { now });
+    const rows = myPcs([{ server_id: PC_A, label: "renamed by anyone", added_at: recent, last_seen_at: recent, new_until: null, admitted_at: null, public_key: null, relay: null }], [paired(PC_A, "p620")], { now });
     expect(rows[0]?.name).toBe("p620");
     const { name: _unnamed, ...nameless } = paired(PC_A, "p620");
-    expect(myPcs([{ server_id: PC_A, label: "renamed by anyone", added_at: recent, last_seen_at: recent, public_key: null, relay: null }], [nameless], { now })[0]?.name).toBe(PC_A.slice(0, 8));
+    expect(myPcs([{ server_id: PC_A, label: "renamed by anyone", added_at: recent, last_seen_at: recent, new_until: null, admitted_at: null, public_key: null, relay: null }], [nameless], { now })[0]?.name).toBe(PC_A.slice(0, 8));
   });
 });
