@@ -881,6 +881,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           restoring.current = null; pagingAway.current = false; stickToBottom.current = true; setAway(false);
         }
         if (conversation === lastAnswer.current) {
+          if (conversation.source !== "scrollback" && revealTrackerRef.current.scope === JSON.stringify(slots.current.scope)) {
+            revealTrackerRef.current.liveLoaded = true;
+          }
           if (canAnnounceRef.current && conversation.source !== "scrollback") setReplyRead(true);
           setStale(false); setError(null); setErrorStatus(null); setFailures(0); setReadPresentation(proved ? readKey : undefined);
           return;

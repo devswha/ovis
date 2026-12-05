@@ -72,22 +72,15 @@ describe("useProgressiveText", () => {
     }
   });
 
-  it("never animates under prefers-reduced-motion: reduce", async () => {
+  it("continues progressive chunk reveal even under prefers-reduced-motion: reduce (matching WebSocket streaming)", async () => {
     reducedMotion = true;
     const base = "Start.";
     const grown = `${base} ${"alpha beta gamma delta ".repeat(10).trim()}`;
-    const setTimeoutSpy = spyOn(globalThis, "setTimeout");
-    try {
-      await page.render(createElement(Harness, { text: base, streaming: true }));
-      await page.render(createElement(Harness, { text: grown, streaming: true }));
-      expect(shown()).toBe(grown);
-      expect(setTimeoutSpy.mock.calls.filter((call) => call[1] === PROGRESSIVE_STEP_MS)).toHaveLength(0);
-      const rendersAfterUpdate = renderCount;
-      await act(async () => { jest.advanceTimersByTime(500); });
-      expect(renderCount).toBe(rendersAfterUpdate);
-    } finally {
-      setTimeoutSpy.mockRestore();
-    }
+    await page.render(createElement(Harness, { text: base, streaming: true }));
+    await page.render(createElement(Harness, { text: grown, streaming: true }));
+    expect(shown().length).toBeLessThan(grown.length);
+    await act(async () => { jest.advanceTimersByTime(400); });
+    expect(shown()).toBe(grown);
   });
 
   it("shows small prefix extensions (< 24 chars) immediately without scheduling timers", async () => {
@@ -269,10 +262,18 @@ describe("useProgressiveText", () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it("disables revealOnMount under prefers-reduced-motion: reduce", async () => {
+  it("continues revealOnMount even under prefers-reduced-motion: reduce (CSS fades stay off)", async () => {
     reducedMotion = true;
-    const answer = "Reduced motion shows newly arrived one-shot answers immediately without timers.";
+    const answer = "Reduced motion still reveals newly arrived one-shot answers smoothly on word boundaries.";
     await page.render(createElement(Harness, { text: answer, streaming: false, revealOnMount: true }));
+    expect(shown().length).toBeGreaterThan(0);
+    expect(shown().length).toBeLessThan(answer.length);
+    let elapsed = 0;
+    const ceiling = REVEAL_MAX_STEPS * PROGRESSIVE_STEP_MS;
+    while (shown().length < answer.length && elapsed <= ceiling) {
+      await act(async () => { jest.advanceTimersByTime(PROGRESSIVE_STEP_MS); });
+      elapsed += PROGRESSIVE_STEP_MS;
+    }
     expect(shown()).toBe(answer);
     expect(jest.getTimerCount()).toBe(0);
   });

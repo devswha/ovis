@@ -20,7 +20,7 @@ export interface ProgressiveTextOptions {
   /**
    * When true, a newly arrived assistant answer mounted on an active visible pane reveals smoothly
    * on word boundaries even if `streaming` is false (e.g. terminal JSONL transcripts writing completed
-   * turns in one block). Never activates on initial pane load, tab switches, or `prefers-reduced-motion`.
+   * turns in one block). Never activates on initial pane load, tab switches, or history paging.
    */
   readonly revealOnMount?: boolean;
 }
@@ -31,14 +31,6 @@ interface AnimState {
   shownLen: number;
   stepsLeft: number;
   revealingMount: boolean;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 function snapToWordBoundary(text: string, currentLen: number, rawTarget: number): number {
@@ -62,14 +54,15 @@ function snapToWordBoundary(text: string, currentLen: number, rawTarget: number)
 /**
  * Smoothly reveals coarse live chunks (e.g. whole paragraphs appended to a transcript at once) on
  * word boundaries within a strict <= 320ms budget, and optionally reveals freshly arrived one-shot
- * assistant answers on mount within a <= 1.15s ceiling.
+ * assistant answers on mount within a <= 3.3s ceiling.
  *
  * - Never animates on initial mount unless `options.revealOnMount` is explicitly true.
- * - Never animates when `prefers-reduced-motion: reduce` is active.
+ * - Keeps progressive text delivery consistent with WebSocket streaming even when OS window
+ *   animations are disabled (`prefers-reduced-motion: reduce` still disables CSS opacity fades in
+ *   `MarkdownStream.css`).
  * - Flushes immediately if text shrinks or stops extending the previous text as a pure prefix.
  */
 export function useProgressiveText(text: string, streaming: boolean, options?: ProgressiveTextOptions): string {
-  const reducedMotion = prefersReducedMotion();
   const [, setTick] = useState(0);
 
   // Authoritative last-committed text & revealed length. Starts at full text on mount unless
@@ -78,7 +71,7 @@ export function useProgressiveText(text: string, streaming: boolean, options?: P
   const animRef = useRef<AnimState | null>(null);
 
   if (committedRef.current === null || animRef.current === null) {
-    const startReveal = options?.revealOnMount === true && !reducedMotion && text.length >= REVEAL_MIN_CHARS;
+    const startReveal = options?.revealOnMount === true && text.length >= REVEAL_MIN_CHARS;
     if (startReveal) {
       const totalSteps = Math.min(REVEAL_MAX_STEPS, Math.max(4, Math.ceil(text.length / REVEAL_CHARS_PER_STEP)));
       const firstLen = snapToWordBoundary(text, 0, Math.ceil(text.length / totalSteps));
@@ -104,7 +97,7 @@ export function useProgressiveText(text: string, streaming: boolean, options?: P
   }
 
   // Compute display length synchronously for this render so flushing (streaming=false when not
-  // doing a mount reveal, reduced motion, edit/shrink) takes effect immediately with zero flash.
+  // doing a mount reveal, edit/shrink) takes effect immediately with zero flash.
   const prev = committedRef.current;
   const animState = animRef.current;
   let shownLen: number;
@@ -112,7 +105,7 @@ export function useProgressiveText(text: string, streaming: boolean, options?: P
   let shouldAnimate: boolean;
   let nextRevealingMount = animState.revealingMount;
 
-  if (reducedMotion || (!streaming && !animState.revealingMount)) {
+  if (!streaming && !animState.revealingMount) {
     shownLen = text.length;
     stepsLeft = 0;
     shouldAnimate = false;
@@ -194,7 +187,7 @@ export function useProgressiveText(text: string, streaming: boolean, options?: P
     };
 
     anim.timer = globalThis.setTimeout(tick, PROGRESSIVE_STEP_MS);
-  }, [text, streaming, reducedMotion, shouldAnimate, shownLen, stepsLeft, nextRevealingMount]);
+  }, [text, streaming, shouldAnimate, shownLen, stepsLeft, nextRevealingMount]);
 
   useEffect(() => {
     return () => {
