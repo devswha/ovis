@@ -23,8 +23,9 @@ export interface ClaudeTurnEndsDeps {
 
 /**
  * How each Claude pane's turn ended, which herdr does not say: a turn that stopped on an API error rests as one that
- * answered does. The end is read from what the session's transcript gained since herdr read the pane at work. The hub
- * (server/core/status.ts) tells what is found.
+ * answered does. The end is read from the turn's part of the session's transcript: what it gained since herdr read the
+ * pane at work, or the whole of a transcript found later that began for the turn. The hub (server/core/status.ts)
+ * tells what is found.
  */
 export class ClaudeTurnEnds {
   private readonly looked = new Map<string, Mark>();
@@ -62,7 +63,7 @@ export class ClaudeTurnEnds {
     this.looked.delete(paneId);
   }
 
-  /** What the transcript gained since the last read says of the turn's end; `null` with nothing new to read. */
+  /** What the turn's part of the transcript says of its end, read anew each time the transcript grew; `null` when it did not. */
   rest(paneId: string): ClaudeTurnEnd {
     let mark = this.looked.get(paneId);
     if (mark === undefined || this.deps.wrapped(paneId)) return null;
