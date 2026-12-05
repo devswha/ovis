@@ -87,16 +87,13 @@ It reaches only that PC, and **Revoke** there removes it. See [relay.md](relay.m
 Older apps and older PCs still work together with new ones. An older PC may show a waiting line on
 the new app until it's updated, and the app retries by itself. Once #5327 is in a release, a PC
 ignores the files older releases kept for blocks, holds and approvals, and removes them at start.
-<!-- TODO(#5327): confirm the start-up cleanup wording once #5327 merges. -->
+A local **Revoke** made by an older release is kept.
 
 ## PC API
 
 All under `/api/account/`, JSON, `cache-control: no-store`. Every route needs drive access, through the
 relay too. Mutations need the app's mutation guard. Routes marked "own window" answer 403
 `owner_only` through the relay.
-
-<!-- TODO(#5327): re-check this list against server/account/routes.ts after #5327 (records, enroll,
-introduce and link are expected to change or go). -->
 
 | route | what it does |
 |---|---|
@@ -108,7 +105,9 @@ introduce and link are expected to change or go). -->
 | `GET` / `POST /api/account/move` | own window: moves this PC to the account the window is signed in to (`stage`: `prepare`, `cancel`, or none to finish) |
 | `GET /api/account/introduction` | the PCs of the account a new device can open next |
 | `POST /api/account/link` | `{ "record": <link> }`: a device's own session moves its row to its account key |
-| `POST /api/account/records` | `{ "records": [<remove>, …] }`: signed removes handed over directly, each with its own outcome |
+| `POST /api/account/records` | `{ "records": [<remove>, …] }`: signed removes handed over directly, each with its own outcome. A `block` from an older app is answered with a receipt and changes nothing |
+| `POST /api/account/introduce` | `{ "key", "pcs" }`: an account device tells this PC which PCs (at most 32) a device it added can open next |
+| `POST /api/account/enroll` | `{ "account", "records" }`: a linked account device hands over signed records in order, at most 512 |
 
 The PC's own device list stays under `/api/devices` (pairing, **Revoke**, **Revoke all**) in
 [`server/devices.ts`](../server/devices.ts).
