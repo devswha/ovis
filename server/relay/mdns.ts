@@ -14,6 +14,8 @@ export const MDNS_MULTICAST_ADDR = "224.0.0.251";
 export const MDNS_PORT = 5353;
 export const OVIS_MDNS_SERVICE = "_ovis._tcp.local";
 export const MDNS_TTL_SECONDS = 120;
+/** How long after a failed bind the advertiser binds again: another responder may hold the port for a while. */
+export const MDNS_REBIND_MS = 30_000;
 
 const TYPE_A = 1;
 const TYPE_PTR = 12;
@@ -269,7 +271,8 @@ export class DirectMdnsAdvertiser {
   private state: { readonly port: number; readonly addresses: readonly string[] } | null = null;
   private stopped = false;
 
-  constructor(private readonly serverId: string, private readonly port = MDNS_PORT, private readonly multicastAddr = MDNS_MULTICAST_ADDR) {}
+  constructor(private readonly serverId: string, private readonly port = MDNS_PORT, private readonly multicastAddr = MDNS_MULTICAST_ADDR,
+    private readonly rebind: (again: () => void) => void = (again) => { setTimeout(again, MDNS_REBIND_MS).unref(); }) {}
 
   update(port: number, addresses: readonly string[]): void {
     if (this.stopped) return;
@@ -288,7 +291,15 @@ export class DirectMdnsAdvertiser {
     try {
       const socket = createSocket({ type: "udp4", reuseAddr: true });
       this.socket = socket;
-      socket.on("error", () => { /* multicast may be unavailable in containers or restricted hosts */ });
+      let bound = false;
+      socket.on("error", () => {
+        // multicast may be unavailable in containers or restricted hosts; a bind that failed is not kept as the
+        // advertiser's socket, so it binds again later instead of announcing from a socket that never listens
+        if (bound || this.socket !== socket) return;
+        try { socket.close(); } catch {}
+        this.socket = undefined;
+        this.rebind(() => { if (!this.stopped && !this.socket && this.state) this.open(); });
+      });
       socket.on("message", (msg, rinfo) => {
         if (this.stopped || !this.state) return;
         const questions = decodeMdnsQuestions(new Uint8Array(msg.buffer, msg.byteOffset, msg.byteLength));
@@ -301,6 +312,7 @@ export class DirectMdnsAdvertiser {
         }
       });
       socket.bind(this.port, () => {
+        bound = true;
         if (this.stopped || this.socket !== socket) { try { socket.close(); } catch {} return; }
         if (this.multicastAddr !== "127.0.0.1") {
           try { socket.addMembership(this.multicastAddr); } catch {}

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { createSocket } from "node:dgram";
+import { bounded, deferred } from "./test-helpers.ts";
 import {
   decodeMdnsAnnouncements, decodeMdnsQuestions, DirectMdnsAdvertiser, discoverDirectMdns,
   encodeMdnsAnnouncement, encodeMdnsQuery, instanceName, isMdnsLanIpv4, mdnsCarriersFor, OVIS_MDNS_SERVICE,
@@ -59,5 +61,26 @@ describe("LAN mDNS direct carrier discovery", () => {
 
     const missed = await discoverDirectMdns(OTHER_ID, { port: port!, multicastAddr: "127.0.0.1", timeoutMs: 100 });
     expect(missed).toEqual([]);
+  });
+
+  it("binds again after its port was taken, and then answers queries", async () => {
+    // a socket without SO_REUSEADDR holds the port, so the advertiser's bind fails
+    const holder = createSocket({ type: "udp4" });
+    const held = deferred<void>();
+    holder.bind(0, "127.0.0.1", () => held.resolve());
+    await bounded(held.promise);
+    const port = holder.address().port;
+    const retry = deferred<() => void>();
+    const advertiser = new DirectMdnsAdvertiser(SERVER_ID, port, "127.0.0.1", (again) => retry.resolve(again));
+    cleanups.push(() => advertiser.stop());
+    advertiser.update(7319, ["192.168.1.25"]);
+    const again = await bounded(retry.promise, 2_000);
+    expect(advertiser.boundPort).toBeNull();
+
+    const released = deferred<void>();
+    holder.close(() => released.resolve());
+    await bounded(released.promise);
+    again();
+    expect(await discoverDirectMdns(SERVER_ID, { port, multicastAddr: "127.0.0.1", timeoutMs: 500 })).toEqual(["ws://192.168.1.25:7319"]);
   });
 });
