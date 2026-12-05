@@ -13,6 +13,7 @@ import { openRefusalOf } from "../account/openPc.ts";
 import type { RelayChannel, RelayChannelOptions, RelayServerInfo, RelaySocket } from "./channel.ts";
 import { indexedDeviceStore, ServerIdentityChangedError } from "./device.ts";
 import { relayResourceUrl, serveRelayResources } from "./resources.ts";
+import { startWakeDetector, type WakeDetector } from "../../../shared/relay-wake.ts";
 
 export interface RelayTransportOptions extends RelayChannelOptions {
   readonly openChannel?: typeof openRelayChannel;
@@ -33,6 +34,10 @@ export interface RelayTransportOptions extends RelayChannelOptions {
   readonly directTailnet?: () => boolean;
   /** PCs whose last direct-vs-relay race was won by the relay (0 ms head start on the next race); module cache by default. */
   readonly relayWinners?: Set<string>;
+  /** Wall clock for OS sleep/wake detection; Date.now by default. */
+  readonly now?: () => number;
+  /** Clock for OS sleep/wake checks; real clock in production when `clock` is omitted. */
+  readonly wakeClock?: MuxClock;
 }
 
 export const DIRECT_BUDGET_MS = 1_500;
@@ -252,7 +257,35 @@ export class RelayTransport implements Transport {
   private reracing: AbortController | undefined;
   private found: "pc" | "relay" | undefined;
   private readonly relayWinners: Set<string>;
+  private readonly wakeDetector: WakeDetector | undefined;
+  private wakeReconnect = false;
   private readonly stopResources: () => void;
+  private readonly sleptWake = (): void => {
+    if (this.stopped) return;
+    // a sleep may end on a different network and with half-open sockets still reporting OPEN
+    this.relayWinners.delete(this.offer.server_id);
+    if (this.channel) {
+      this.wakeReconnect = true;
+      this.delay = RETRY_FIRST_MS;
+      this.channel.close();
+      return;
+    }
+    if (this.opening) {
+      ++this.generation;
+      this.attempt?.abort.abort();
+      this.cancelRetry?.();
+      this.cancelRetry = undefined;
+      this.delay = RETRY_FIRST_MS;
+      this.begin(this.opening);
+      return;
+    }
+    if (this.cancelRetry) {
+      this.cancelRetry();
+      this.cancelRetry = undefined;
+      this.delay = RETRY_FIRST_MS;
+      void this.connect().catch((error: unknown) => this.failed(error));
+    }
+  };
   private readonly networkBack = (): void => {
     // a network change may have brought the device back onto the PC's LAN or Tailscale: give direct its head start again
     this.relayWinners.delete(this.offer.server_id);
@@ -298,6 +331,8 @@ export class RelayTransport implements Transport {
     this.relay = offer.relay;
     this.relayWinners = options.relayWinners ?? defaultRelayWinners;
     this.stopResources = serveRelayResources(this, offer.server_id, () => !this.stopped && this.channel?.mux.active === true);
+    const wakeClock = options.wakeClock ?? (options.clock === undefined || options.now !== undefined ? (options.clock ?? clock) : undefined);
+    this.wakeDetector = wakeClock ? startWakeDetector({ clock: wakeClock, wallNow: options.now ?? Date.now, onWake: this.sleptWake }) : undefined;
     options.signal?.addEventListener("abort", this.aborted, { once: true });
     globalThis.addEventListener?.("online", this.networkBack);
     globalThis.addEventListener?.("pageshow", this.restored);
@@ -712,7 +747,9 @@ export class RelayTransport implements Transport {
   private retry(): void {
     if (this.stopped || this.cancelRetry) return;
     const timers = this.options.clock ?? clock;
-    const steady = this.upSince !== null && timers.now() - this.upSince >= RETRY_AT_ONCE_AFTER_MS;
+    const woke = this.wakeReconnect;
+    this.wakeReconnect = false;
+    const steady = woke || (this.upSince !== null && timers.now() - this.upSince >= RETRY_AT_ONCE_AFTER_MS);
     this.upSince = null;
     const step = globalThis.document?.visibilityState === "hidden" ? Math.max(RETRY_HIDDEN_FIRST_MS, this.delay) : steady ? 0 : this.delay;
     this.cancelRetry = timers.setTimeout(() => {
@@ -874,6 +911,7 @@ export class RelayTransport implements Transport {
     this.failWaitingHttp(new TypeError("Relay transport is closed"));
     this.renewing.clear();
     this.stopResources();
+    this.wakeDetector?.stop();
     ++this.generation;
     this.cancelRetry?.();
     this.cancelRetry = undefined;

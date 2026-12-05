@@ -1259,3 +1259,47 @@ it("moves nothing when the relay it is on did not answer its ping, though anothe
   await turns();
   expect([f.attempts.relays, f.carriers[0]!.open]).toEqual([[GLOBAL_RELAY], true]);
 });
+
+it("drops a potentially half-open carrier and reconnects immediately on an OS sleep/wake jump", async () => {
+  const app = relayFixture();
+  cleanups.push(() => app.close());
+  const device = await relayDevice(app);
+  const clock = new TestClock();
+  let wall = 5_000_000;
+  const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef", server_public_key: "", relay: "wss://relay.example" };
+  let opens = 0;
+  const reconnected = deferred<void>();
+  const connections: Awaited<ReturnType<typeof relayConnection>>[] = [];
+  const transport = await openRelayTransport(offer, {
+    clock, now: () => wall,
+    openChannel: async (_offer, config = {}) => {
+      opens++;
+      const connection = await relayConnection(app, {});
+      connections.push(connection);
+      await connection.auth(device);
+      const notify = config.onClose ?? (() => {});
+      void connection.closed.then(() => notify(new TypeError("Carrier dropped")));
+      if (opens === 2) reconnected.resolve();
+      return {
+        carrierOpen: true,
+        mux: connection.mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
+        server: { version: "0.4.20", relayProtocol: 1 },
+        device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
+          public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
+        close: () => connection.stop(),
+      };
+    },
+  });
+  cleanups.push(() => transport.close());
+  expect(opens).toBe(1);
+
+  // Wall clock jumps 45 s during sleep while monotonic advances one 5 s check tick: carrier drops and reconnects at 0 ms.
+  wall += 45_000;
+  clock.advance(5_000);
+  await bounded(connections[0]!.closed);
+  clock.advance(0);
+  await bounded(reconnected.promise);
+  expect(opens).toBe(2);
+  transport.close();
+  expect(clock.tasks.size).toBe(0);
+});
