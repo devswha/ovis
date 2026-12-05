@@ -551,7 +551,7 @@ it("records nothing for a PC when its tunnel closes in the middle of a check", a
   expect(probes.failed).toBe(false);
 }, 60_000);
 
-it("pairs directly on the first tunnel when the offer carries direct hints, without reaching the relay, and discovers LAN routes via mDNS", async () => {
+it("pairs directly on the first tunnel when the offer carries direct hints, without reaching the relay, and signs in on a LAN route mDNS names when the relay fails", async () => {
   const { link, onLan } = await twoPcs({ direct: { reachable: () => true } });
   const offer = decodeOffer(link)!;
   expect(offer.direct?.length).toBeGreaterThan(0);
@@ -564,7 +564,7 @@ it("pairs directly on the first tunnel when the offer carries direct hints, with
   expect(relayDials).toBe(0);
   first.close();
 
-  // Next sign-in with stale/cleared direct hints discovers the peer via LAN mDNS hook without using the relay.
+  // Next sign-in with stale/cleared direct hints races the relay with the LAN look: the relay fails, the LAN route opens.
   const { code: _code, ...signIn } = withoutDirect(offer);
   await key.update(offer.server_id, (current) => ({ ...current!, direct: [] }));
   expect(key.direct).toEqual([]);
@@ -581,7 +581,30 @@ it("pairs directly on the first tunnel when the offer carries direct hints, with
   cleanup.push(() => second.close());
   expect(discovered).toEqual([...offer.direct!]);
   expect(second.route).toBe("direct");
-  expect(relayDials).toBe(0);
+}, 60_000);
+
+it("signs in through the relay without waiting on a LAN look nobody answers, and does not ask the LAN again on a reconnect", async () => {
+  const { link, local, onLan } = await twoPcs();
+  const offer = decodeOffer(link)!;
+  const key = await RelayPcKey.create(join(stateDir(), "key.json"), offer, () => true);
+  const paired = await openRelayPcTunnel(offer, key, { socket: local as never, directSocket: onLan as never, onLost: () => {} });
+  paired.close();
+  const { code: _code, ...signIn } = offer;
+  // a PC on another network: the look stays silent until the tunnel ends it
+  const silent = (_serverId: string, signal: AbortSignal) => new Promise<readonly string[]>((resolve) => signal.addEventListener("abort", () => resolve([]), { once: true }));
+  const waited = await bounded(openRelayPcTunnel(signIn, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, discoverLan: silent }));
+  expect(waited.route).toBe("relay");
+  waited.close();
+
+  let looks = 0;
+  const missed = async () => { looks++; return []; };
+  const probes = newRouteProbes();
+  for (let open = 0; open < 2; open++) {
+    const tunnel = await openRelayPcTunnel(signIn, key, { socket: local as never, directSocket: onLan as never, onLost: () => {}, discoverLan: missed, probes });
+    expect(tunnel.route).toBe("relay");
+    tunnel.close();
+  }
+  expect(looks).toBe(1);
 }, 60_000);
 
 function updater(status: UpdateStatus, after: Partial<UpdateStatus>[]) {
