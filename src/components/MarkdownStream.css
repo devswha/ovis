@@ -1,0 +1,16 @@
+/* Opacity-only arrival reveal for newly mounted blocks while a reply streams (zero layout shift). */
+.markdown[data-streaming="true"] > * {
+  transition: opacity var(--dur-slow, 280ms) var(--ease-out, ease-out);
+}
+
+@starting-style {
+  .markdown[data-streaming="true"] > * {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown[data-streaming="true"] > * {
+    transition: none;
+  }
+}

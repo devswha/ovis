@@ -4,6 +4,9 @@ import { BookOpen, Check, CircleDot, Copy, GitBranch, GitCommitHorizontal, GitMe
 
 import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
 import { parseCachedMarkdown } from "../lib/markdownCache.ts";
+import { splitStreamingMarkdownBlocks } from "../lib/markdownStreamBlocks.ts";
+import { useProgressiveText } from "../lib/useProgressiveText.ts";
+import "./MarkdownStream.css";
 import { tableToCsv, tableToMarkdown } from "../lib/tableCopy.ts";
 import { classifyExternalLink, isBareUrlLink, linkHasVisibleText, type ExternalLinkKind } from "../lib/linkMeta.ts";
 import { extractMarkdownAlert, type MarkdownAlertKind } from "../lib/markdownAlerts.ts";
@@ -593,6 +596,54 @@ function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
   })}</>;
 }
 
+const MAX_SEEN_STREAMING = 64;
+const seenStreamingText = new Set<string>();
+
+function rememberSeenStreamingText(text: string): void {
+  if (text === "") return;
+  if (seenStreamingText.has(text)) {
+    seenStreamingText.delete(text);
+    seenStreamingText.add(text);
+    return;
+  }
+  if (seenStreamingText.size >= MAX_SEEN_STREAMING) {
+    const oldest = seenStreamingText.values().next().value;
+    if (oldest !== undefined) seenStreamingText.delete(oldest);
+  }
+  seenStreamingText.add(text);
+}
+
+/** Clears remembered streaming texts so tests start from a clean slate. */
+export function clearSeenStreamingText(): void {
+  seenStreamingText.clear();
+}
+
+/**
+ * Memoized block slice for streaming replies: settled prefix blocks use `parseCachedMarkdown` so
+ * they never re-parse or remount while the trailing active block streams with `healStreamingMarkdown`.
+ * Using one component type keyed by block index keeps each block's DOM node intact when it promotes
+ * from active to settled, preserving text selection and avoiding a duplicate fade-in.
+ */
+const SettledMarkdownBlock = memo(function SettledMarkdownBlock({
+  source,
+  html,
+  visualizations,
+  active = false,
+}: {
+  source: string;
+  html: boolean;
+  visualizations: boolean;
+  active?: boolean;
+}) {
+  const blocks = useMemo(
+    () => (active
+      ? parseMarkdown(healStreamingMarkdown(source), 0, html, visualizations)
+      : parseCachedMarkdown(source, html, visualizations)),
+    [source, html, visualizations, active],
+  );
+  return <Blocks blocks={blocks} />;
+});
+
 /** `streaming`: the text is a reply still arriving, its last line drawn as it will read once whole (healStreamingMarkdown). */
 export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false, streaming = false }: {
   children: string; className?: string; html?: boolean; skills?: SkillMatcher | null;
@@ -600,16 +651,59 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
 }) {
   const images = useContext(InlineImagesContext);
   const held = images !== null && images.text === children ? images : null;
-  const blocks = useMemo(() => held === null
-    ? (streaming
-      ? parseMarkdown(healStreamingMarkdown(children), 0, html, visualizations)
-      : parseCachedMarkdown(children, html, visualizations))
-    : imagesOutOfCode(streaming ? parseMarkdown(held.source, 0, html, visualizations) : parseCachedMarkdown(held.source, html, visualizations), held), [children, held, html, visualizations, streaming]);
+  const displayedText = useProgressiveText(children, streaming && held === null);
+
+  // If this mount starts on streaming text already rendered before (e.g. switching back to an
+  // in-progress pane), suppress entry fade until new text arrives so existing blocks stay still.
+  const mountSeenText = useRef<string | null | undefined>(undefined);
+  if (mountSeenText.current === undefined) {
+    mountSeenText.current = streaming && children !== "" && seenStreamingText.has(children) ? children : null;
+  }
+  if (mountSeenText.current !== null && children !== mountSeenText.current) {
+    mountSeenText.current = null;
+  }
+  useEffect(() => {
+    if (streaming && children !== "") rememberSeenStreamingText(children);
+  }, [streaming, children]);
+
+  const splitBlocks = useMemo(
+    () => (streaming && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
+    [streaming, held, displayedText],
+  );
+  const useIncremental = streaming && held === null && splitBlocks !== null && splitBlocks.length >= 1;
+  const blocks = useMemo(() => {
+    if (useIncremental) return null;
+    return held === null
+      ? (streaming
+        ? parseMarkdown(healStreamingMarkdown(displayedText), 0, html, visualizations)
+        : parseCachedMarkdown(children, html, visualizations))
+      : imagesOutOfCode(streaming ? parseMarkdown(held.source, 0, html, visualizations) : parseCachedMarkdown(held.source, html, visualizations), held);
+  }, [useIncremental, children, displayedText, held, html, visualizations, streaming]);
   // always a provider, which passes on the names around it when it has none of its own: the pane's skill names
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot
   const around = useContext(SkillMatcherContext);
-  return <SkillMatcherContext.Provider value={skills ?? around}><ParsedMarkdown blocks={blocks} className={className} /></SkillMatcherContext.Provider>;
+  const animateStreaming = streaming && mountSeenText.current === null;
+  const wrapperClass = className === undefined ? "markdown" : `markdown ${className}`;
+  return (
+    <SkillMatcherContext.Provider value={skills ?? around}>
+      {useIncremental ? (
+        <div className={wrapperClass} data-streaming={animateStreaming ? "true" : undefined}>
+          {splitBlocks.map((blockSource, index) => (
+            <SettledMarkdownBlock
+              key={index}
+              source={blockSource}
+              html={html}
+              visualizations={visualizations}
+              active={index === splitBlocks.length - 1}
+            />
+          ))}
+        </div>
+      ) : (
+        <ParsedMarkdown blocks={blocks!} className={className} streaming={animateStreaming} />
+      )}
+    </SkillMatcherContext.Provider>
+  );
 });
 
 /**
@@ -678,8 +772,8 @@ export const InlineMarkdown = memo(function InlineMarkdown({ children }: { child
   return <Inline nodes={nodes} interactive={false} />;
 });
 
-export const ParsedMarkdown = memo(function ParsedMarkdown({ blocks, className }: { blocks: MarkdownBlock[]; className?: string }) {
-  return <div className={className === undefined ? "markdown" : `markdown ${className}`}><Blocks blocks={blocks} /></div>;
+export const ParsedMarkdown = memo(function ParsedMarkdown({ blocks, className, streaming = false }: { blocks: MarkdownBlock[]; className?: string; streaming?: boolean }) {
+  return <div className={className === undefined ? "markdown" : `markdown ${className}`} data-streaming={streaming ? "true" : undefined}><Blocks blocks={blocks} /></div>;
 });
 
 const BlockChunk = memo(function BlockChunk({ blocks }: { blocks: MarkdownBlock[] }) {
