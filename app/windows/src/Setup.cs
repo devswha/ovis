@@ -42,7 +42,7 @@ namespace Ovis
         public string MinHerdr;
         /// <summary>
         /// Not this project's GitHub install: a linked checkout (herdr refuses a reinstall over it) or a fork, which a
-        /// reinstall from devswha/ovis would replace. The app offers neither the move nor the reinstall for it.
+        /// reinstall from devswha/ovis (or ovis-sh/ovis) would replace. The app offers neither the move nor the reinstall for it.
         /// </summary>
         public bool NotOurs;
     }
@@ -128,9 +128,11 @@ namespace Ovis
                     var kind = source == null ? null : Text(source, "kind");
                     var owner = source == null ? null : Text(source, "owner");
                     var repo = source == null ? null : Text(source, "repo");
-                    // herdr 0.9.x names a GitHub install's owner and repo; one that does not is taken as ours
-                    var fork = kind == "github" && owner != null && repo != null &&
-                               !(string.Equals(owner, "devswha", StringComparison.OrdinalIgnoreCase) && (string.Equals(repo, "ovis", StringComparison.OrdinalIgnoreCase) || string.Equals(repo, "herdr-web-ui", StringComparison.OrdinalIgnoreCase)));
+                    // herdr 0.9.x names a GitHub install's owner and repo; one that does not is taken as ours. Ours: devswha/ovis
+                    // (herdr-web-ui before its rename), and ovis-sh/ovis, the organisation the repository moves to
+                    var ours = (string.Equals(owner, "devswha", StringComparison.OrdinalIgnoreCase) && (string.Equals(repo, "ovis", StringComparison.OrdinalIgnoreCase) || string.Equals(repo, "herdr-web-ui", StringComparison.OrdinalIgnoreCase))) ||
+                               (string.Equals(owner, "ovis-sh", StringComparison.OrdinalIgnoreCase) && string.Equals(repo, "ovis", StringComparison.OrdinalIgnoreCase));
+                    var fork = kind == "github" && owner != null && repo != null && !ours;
                     return new Plugin
                     {
                         Id = id,
