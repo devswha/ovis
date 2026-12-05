@@ -54,6 +54,7 @@ run_script scripts/demo-build.ts "$HERDR_DEMO_BUILD"
 run_script scripts/ui-regression.ts
 run_script scripts/ui-terminal-regression.ts
 run_script scripts/ui-ime-regression.ts
+run_script scripts/terminal-ime-echo-gap-regression.ts
 run_script scripts/ui-access-regression.ts
 run_script scripts/ui-contexts-regression.ts
 run_script scripts/ui-contexts-layout-regression.ts
