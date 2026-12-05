@@ -1,7 +1,7 @@
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, CircleDot, SquareTerminal } from "lucide-react";
+import { ArrowDown, ChevronRight, SquareTerminal } from "lucide-react";
 
 import "./ChatView.css";
 // the timeline's styles stay in the entry: its chunk loads apart (chatTimelineLoader.ts), but
@@ -23,7 +23,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { continuesHistory, createChatRowSlots, growChatRowSlots, prependChatRowSlots } from "../lib/chatRows.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
-import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex } from "../lib/panePresentation.ts";
+import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex, paneCovered } from "../lib/panePresentation.ts";
 import { seenKey } from "../lib/seenFinishes.ts";
 import { ApiError, pinPaneConversation, unpinPaneConversation } from "../lib/api.ts";
 import type { GalleryImage } from "../lib/imageViewer.ts";
@@ -156,6 +156,8 @@ export interface ChatViewProps {
   agent: string | null;
   agentStatus?: AgentStatus;
   backgroundWait?: boolean;
+  backgroundTasks?: number;
+  onOpenBackgroundTasks?: () => void;
   agentSession?: string | null;
   onMetadata?: (paneId: string, metadata: ConversationMetadata | null) => void;
   onRead?: (paneId: string, read: ChatRead | null) => void;
@@ -407,7 +409,7 @@ function TerminalFallback({ paneId, visible, explained = false }: { paneId: stri
   </details>;
 }
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundTasks = 0, onOpenBackgroundTasks, agentSession = null, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -1655,10 +1657,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const { turn } = row;
     const live = isLiveWorkTurn(turn, row.index === shownTurns.length - 1, workStatus, finishedBeforeSend);
     return <RenderBoundary resetKey={turnRevision(turn, true)} fallback={() => <p className="chat-inline-state chat-inline-error" data-pane-content-error>{t("This message can't be shown here. The terminal has it.")}</p>}>
-      <Turn paneId={paneId} turn={turn} rowKey={row.key} live={live} waiting={isWaitingWorkTurn(live, agentStatus)} showThinking={settings.showThinking}
+      <Turn paneId={paneId} agent={agent} turn={turn} rowKey={row.key} live={live} waiting={isWaitingWorkTurn(live, agentStatus)} showThinking={settings.showThinking}
         expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} />
     </RenderBoundary>;
-  }, [shownTurns.length, workStatus, finishedBeforeSend, t, paneId, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
+  }, [shownTurns.length, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
   const shownTitle = title?.trim() ?? "";
   const logLabel = shownTitle !== "" && shownTitle !== paneId ? t("conversation of {pane}", { pane: shownTitle }) : t("Conversation");
   const header = <>
@@ -1720,9 +1722,30 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     setReplyAnnouncement({ scope: timelineScope, key: answerKey, text: text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text });
   }, [answerIndex, answerKey, canAnnounce, replyRead, state.turns, timelineScope, turnsRead, workStatus]);
   const replyWords = useAnnouncedText(canAnnounce && replyAnnouncement?.scope === timelineScope ? replyAnnouncement.text : null);
+  // the sends the last settling matched to their turns, for the send timings below
+  const settledSends = useRef<ReturnType<typeof settleWaitingSends>>(undefined);
   useLayoutEffect(() => {
-    settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
+    settledSends.current = settleWaitingSends(waitKey, state.turns, Date.now(), turnsRead, state.conversationSource);
   }, [sentWaiting, state.conversationSource, state.turns, turnsRead, waitKey]);
+  useLayoutEffect(() => {
+    const settled = settledSends.current;
+    if (!active || !visible || covered || !connected || away || state.source !== "conversation") return;
+    const view = scroller.current;
+    if (view === null) return;
+    for (const send of sentWaiting) {
+      if (send.timing === undefined || send.unanswered === true) continue;
+      // A fast transcript can replace the waiting bubble before it gets a frame of its own.
+      const match = settled?.get(send);
+      const row = match === undefined ? undefined : timelineRows.find(({ turn }) => turn === match);
+      send.timing(() => {
+        const bubble = view.querySelector(`[data-timed-send="${send.id}"]`)
+          ?? (row === undefined ? null : view.querySelector(`[data-chat-row="${CSS.escape(row.key)}"] .chat-turn-user`));
+        if (bubble === null || !view.isConnected || paneCovered()) return false;
+        const box = bubble.getBoundingClientRect(), clip = view.getBoundingClientRect();
+        return box.height > 0 && box.bottom > Math.max(0, clip.top) && box.top < Math.min(window.innerHeight, clip.bottom);
+      });
+    }
+  }, [active, away, connected, covered, sentWaiting, state.source, state.turns, timelineRows, visible]);
   const waitWords = useAnnouncedText(!loaded && error === null ? t("Loading conversation…") : waiting ? t("Waiting for the PC…") : null);
   const retryRead = useCallback(() => { setFailures(0); conversationRefresh.refresh(); }, [conversationRefresh]);
   const footer = <>
@@ -1742,13 +1765,20 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           in. One Working at a time, so none before the first read: its rows may hold the running
           turn's own head. None seen under an answer while the status may still be catching up with it. */}
       {showActivity && activity !== "idle" && (activity === "thinking" || !workBlockLive) && (workBlockLive
-        ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{t("Thinking…")}</p>
+        ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{t("Thinking…")}</p>
         : answerOnlyLive
-          ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}</p>
+          ? <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{activity === "thinking" ? t("Thinking…") : t("Working…")}</p>
           : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}
-      {showBackgroundWait && (
-        <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><CircleDot aria-hidden="true" />{t("Waiting for background tasks…")}</p>
-      )}
+      {showBackgroundWait && (onOpenBackgroundTasks !== undefined && backgroundTasks > 0 ? (
+        <button type="button" className={`${activityClass} chat-activity-line is-interactive`} aria-hidden={activityReserved || undefined} onPointerDown={(event) => event.stopPropagation()} onClick={onOpenBackgroundTasks}>
+          <span className="chat-activity-dot" aria-hidden="true" />
+          <span className="chat-activity-text">{t("Waiting for background tasks…")}</span>
+          <span className="chat-activity-meta">· {t("{n} running", { n: backgroundTasks })}</span>
+          <ChevronRight className="chat-activity-caret" aria-hidden="true" />
+        </button>
+      ) : (
+        <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{t("Waiting for background tasks…")}</p>
+      ))}
       {loaded && empty && error === null && prompt === null && activity === "idle" && !showBackgroundWait && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
       {ended && <p className="chat-endcap">{t("terminal ended")}</p>}
   </>;

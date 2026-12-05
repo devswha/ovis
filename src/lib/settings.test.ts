@@ -492,19 +492,19 @@ describe("saved theme migration", () => {
   });
 
   it("keeps Expand thinking, Collapse work and Files beside the pane in keys of their own, out of an old tab's whole-record save", () => {
-    for (const [key, stored] of [["expandThinking", "ovis:expand-thinking"], ["foldWork", "ovis:fold-work"], ["filesPanel", "ovis:files-panel"]] as const) {
-      expect(loadSettings()[key]).toBe(false);
-      saveSettings(sanitizeSettings({ [key]: true }));
+    for (const [key, stored, initial] of [["expandThinking", "ovis:expand-thinking", false], ["foldWork", "ovis:fold-work", true], ["filesPanel", "ovis:files-panel", false]] as const) {
+      expect(loadSettings()[key]).toBe(initial);
+      saveSettings(sanitizeSettings({ [key]: !initial }));
       expect(JSON.parse(records.get(main) ?? "{}")).not.toHaveProperty(key);
       oldSaveSettings({ ...readOld(), terminalFontSize: 18 });
-      expect(loadSettings()[key]).toBe(true);
+      expect(loadSettings()[key]).toBe(!initial);
       expect(loadSettings().terminalFontSize).toBe(18);
-      saveSettings({ ...loadSettings(), [key]: false });
-      expect(loadSettings()[key]).toBe(false);
-      records.set(stored, "\"true\"");
-      expect(loadSettings()[key]).toBe(false);
+      saveSettings({ ...loadSettings(), [key]: initial });
+      expect(loadSettings()[key]).toBe(initial);
+      records.set(stored, JSON.stringify(!initial ? "true" : "false"));
+      expect(loadSettings()[key]).toBe(initial);
       records.set(stored, "not json");
-      expect(loadSettings()[key]).toBe(false);
+      expect(loadSettings()[key]).toBe(initial);
     }
   });
 
@@ -753,11 +753,11 @@ it("keeps the composer's Paste and send button off until this device turns it on
   expect(SETTING_SCOPE.composerPasteSend).toBe("device");
 });
 
-it("keeps the chat's folds as they always started until this device chooses Expand thinking or Collapse work, and keeps that choice its own", () => {
-  for (const key of ["expandThinking", "foldWork"] as const) {
-    expect(sanitizeSettings({})[key]).toBe(false);
-    expect(sanitizeSettings({ [key]: true })[key]).toBe(true);
-    expect(sanitizeSettings({ [key]: "true" })[key]).toBe(false);
+it("keeps the chat's folds at their defaults until this device chooses Expand thinking or Collapse work, and keeps that choice its own", () => {
+  for (const [key, initial] of [["expandThinking", false], ["foldWork", true]] as const) {
+    expect(sanitizeSettings({})[key]).toBe(initial);
+    expect(sanitizeSettings({ [key]: !initial })[key]).toBe(!initial);
+    expect(sanitizeSettings({ [key]: String(!initial) })[key]).toBe(initial);
     expect(SETTING_SCOPE[key]).toBe("device");
     expect(SHARED_SETTING_KEYS as readonly string[]).not.toContain(key);
   }
@@ -1311,9 +1311,14 @@ describe("alert choices", () => {
   });
 
   it("default to questions and long turns, and drop anything unknown to the default", () => {
-    expect(alertPrefs(DEFAULT_SETTINGS)).toEqual({ input: true, done: "long" });
-    expect(alertPrefs(sanitizeSettings({ alertInput: false, alertDone: "always" }))).toEqual({ input: false, done: "always" });
-    expect(alertPrefs(sanitizeSettings({ alertInput: "no", alertDone: "sometimes" }))).toEqual({ input: true, done: "long" });
+    expect(alertPrefs(sanitizeSettings({ language: "en" }))).toEqual({ input: true, done: "long", language: "en" });
+    expect(alertPrefs(sanitizeSettings({ language: "en", alertInput: false, alertDone: "always" }))).toEqual({ input: false, done: "always", language: "en" });
+    expect(alertPrefs(sanitizeSettings({ language: "en", alertInput: "no", alertDone: "sometimes" }))).toEqual({ input: true, done: "long", language: "en" });
+  });
+
+  it("say the language the app is shown in, so the server writes an alert's words in it", () => {
+    expect(alertPrefs(sanitizeSettings({ language: "ko" })).language).toBe("ko");
+    expect(alertPrefs(sanitizeSettings({ language: "ja" })).language).toBe("ja");
   });
 });
 
