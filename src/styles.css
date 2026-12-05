@@ -4164,13 +4164,9 @@ button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [r
   gap: 0;
 }
 
-/* the left column: the header's logo row and the inbox rail pad by the same inset the margin above keeps */
+/* the left column: the header's logo row pads by the same inset the margin above keeps */
 :root[data-fold-rail="left"] .app:not(.sidebar-collapsed) .header-side {
   padding-left: var(--space-3);
-}
-
-:root[data-fold-rail="left"] .inbox-rail {
-  --inbox-rail-box: var(--inbox-rail-w);
 }
 
 /* ---- the cover display (closed): the island's column is a strip at the side held upright, and the
