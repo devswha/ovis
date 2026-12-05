@@ -1053,7 +1053,9 @@ export class AccountMailbox {
 
 
   private post(path: string, body: unknown): Promise<Response> {
-    return (this.options.fetch ?? fetch)(new Request(String(this.options.service) + path, {
+    const service = this.options.service;
+    if (service instanceof Error) return Promise.reject(service);
+    return (this.options.fetch ?? fetch)(new Request(service + path, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000), redirect: "error",
     }));
   }

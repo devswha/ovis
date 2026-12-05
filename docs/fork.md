@@ -20,6 +20,8 @@ This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged th
 
 No fork feature was replaced. `3bbb02696`, `e1c621e9d` and `385cb3fa3` replace the old upstream account controls and admission flow, not the fork's separate integrations. Bun regenerated the root lockfile from upstream's copy with the fork's Notes dependencies.
 
+Upstream's mailbox tried to use an invalid URL when the account service was off. The follow-up returns its configuration error before fetching. The sign-in contract still checks both refusals and now checks that turning the service off sends no requests.
+
 ## Upstream sync to 869f4a97c
 
 In `server/machine-api.test.ts`, keep the fork's hidden-page event stream and per-device Omarchy theme tests. Take upstream's removal of the signed-block acceptance test: account blocks and freezes no longer keep devices out. The tests for forwarding account records and refusing them when the account release is off still run. The removed TypeScript inbox and key helpers have no callers in the fork.
