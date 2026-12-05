@@ -882,8 +882,10 @@ try {
       node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -node.scrollTop }));
       node.scrollTop = 0;
     });
-    // Grow the viewport only after the top is drawn. Growing it at the end first fills
-    // the pool with newer rows, and the top can then reuse those slots without evicting ROW-497.
+    // Make the viewport need more containers than the spare pool, so this checks restoration
+    // after actual eviction rather than a cached offscreen DOM node. Grow it only after the top
+    // is drawn: growing it at the end first fills the pool with newer rows, and the top can then
+    // reuse those slots without evicting ROW-497.
     await visibleMessage(page, "local E1 ROW--40");
     await page.setViewportSize({ width, height: 5000 });
     await page.evaluate(() => window.chatQa.resize(5000));
