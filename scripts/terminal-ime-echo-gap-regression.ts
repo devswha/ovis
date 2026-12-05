@@ -112,7 +112,9 @@ await withLiveBrowser({ tempPrefix: "ovis-ime-echo-gap-" }, async ({ root, origi
     const rowsBecome = (test: string, text: string) => page.waitForFunction(([rows, test, text]) => {
       const now = document.querySelector(rows)?.textContent?.replace(/\s+/g, "") ?? "";
       return test === "ends" ? now.endsWith(text) : test === "is" ? now === text : now.includes(text);
-    }, [rows, test, text] as const, { timeout: 15_000 });
+    }, [rows, test, text] as const, { timeout: 15_000 }).catch(async (error: unknown) => {
+      throw new Error(`the rows never ${test} ${JSON.stringify(text)}; they end ${JSON.stringify((await rowsNow()).slice(-60))}`, { cause: error });
+    });
 
     // the shell takes input once a key typed comes back: x, then Backspace; the echo of x shows the delay is on
     await page.waitForFunction((rows) => /\S/.test(document.querySelector(rows)?.textContent ?? ""), rows, { timeout: 30_000 });
@@ -148,7 +150,9 @@ await withLiveBrowser({ tempPrefix: "ovis-ime-echo-gap-" }, async ({ root, origi
     console.log(`ok ${typed}: every committed syllable shown in all ${after} frames at an ${ECHO_DELAY_MS} ms echo`);
 
     // a masked prompt echoes nothing: the input layer draws none of what is typed there
+    // the line typed above is cleared through the page, the command goes to herdr directly: it waits for the clear
     await page.keyboard.press("Control+U");
+    await rowsBecome("is", prompt);
     await herdrRpc("pane.send_text", { pane_id: pane, text: "read -s -p 'Password: ' answer; echo; echo read-done\r" });
     await rowsBecome("ends", "Password:");
     await keyboard.focus();
