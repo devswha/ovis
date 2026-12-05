@@ -189,8 +189,6 @@ export interface TerminalMountDeps {
   /** set here: the key bar's Paste with typing going straight to the terminal, text pasted into the grid as a paste
    * is (bracketed when the program asked); false when the pane cannot take it now */
   gridPasteRef: RefObject<(text: string) => boolean>;
-  /** set here: the key bar's Copy, the selection when there is one, else the rows on screen */
-  copyRef: RefObject<() => void>;
   watchingRef: RefObject<boolean>;
   wheelStateRef: RefObject<{ speed: number; omoQuestion: boolean; }>;
 }
@@ -632,19 +630,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           noteClipboard("clipboard write blocked by the browser");
           return;
         }
-        void navigator.clipboard.writeText(text).then(
-          () => { if (!disposed) noteClipboard("copied to clipboard"); },
-          () => { if (!disposed) noteClipboard("clipboard write blocked by the browser"); },
-        );
-      };
-      copyRef.current = (): void => {
-        if (terminalScreen(term).hasSelection()) { copySelection(); return; }
-        const rows = screenRows(term);
-        const lines: string[] = [];
-        for (let row = 0; row < term.rows; row++) lines.push(rows.getLine(rows.viewportY + row)?.translateToString(true) ?? "");
-        const text = lines.join("\n").replace(/\s+$/, "");
-        if (!text) return;
-        if (!navigator.clipboard?.writeText) { noteClipboard("clipboard write blocked by the browser"); return; }
         void navigator.clipboard.writeText(text).then(
           () => { if (!disposed) noteClipboard("copied to clipboard"); },
           () => { if (!disposed) noteClipboard("clipboard write blocked by the browser"); },
@@ -2874,7 +2859,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         host.removeEventListener(TERMINAL_FAILED_EVENT, onTerminalFailed);
         attachFilesRef.current = () => {};
         gridPasteRef.current = () => false;
-        copyRef.current = () => {};
         keyboardHoldsRef.current = () => false;
         fittedRef.current = () => {};
         deferAttachRef.current = () => false;

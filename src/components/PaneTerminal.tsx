@@ -86,8 +86,6 @@ import { useTerminalImages } from "../lib/terminalImages.ts";
 import { mountRole, paneObserving } from "../lib/paneObserving.ts";
 import { typeAheadFocused } from "../lib/typeAhead.ts";
 
-/** How long the key bar says where Paste goes while the input line is put away: two lines to read. */
-
 export interface PaneTerminalProps {
   presentationKey?: string;
   finishEpoch?: string;
@@ -232,7 +230,6 @@ export function PaneTerminal({
   uploadFileRef.current = uploadPaneImage;
   const attachFilesRef = useRef<(files: File[], still: () => boolean) => void>(() => {});
   const gridPasteRef = useRef<(text: string) => boolean>(() => false);
-  const copyRef = useRef<() => void>(() => {});
   const peek = peekProp !== null && peekProp.paneId === paneId && peekProp.machineId === machineId ? peekProp : null;
   const peekRef = useRef(peek); peekRef.current = peek;
   const { chatMounted, gridCovered: chatView } = paneLensFlags(view, peek);
@@ -810,10 +807,6 @@ export function PaneTerminal({
     const sent = sendTerminalLine(reply);
     if (sent !== false) void sent.then((result) => { if (result !== true) setInputError(result); });
   }, [commitComposing, sendTerminalLine]);
-  // With typing going straight to the terminal, the Paste of a bar that holds the Input line switch names
-  // it (pasteIntoLine). Lean's, Basic's and that of any bar without the switch read the clipboard in the
-  // tap and open the input line with the text in it: still never typed into the grid, and nothing sent
-  // (a browser that cannot read the clipboard opens the line all the same, for the keyboard's own paste)
   const floatingBar = coarse && keyBarFloats(settings.keyBarItems, settings.keyBarCustomStyle);
   const lineSwitch = settings.keyBarItems.some((item) => item.type === "control" && item.control === "direct");
   // A bar without the Input line switch has no way to put the line away: a line its Paste, History or a text key
@@ -1564,7 +1557,6 @@ export function PaneTerminal({
         onKeyHoldEnd={consumeModifiers}
         modifiers={modifiers} lockedModifiers={lockedModifiers} onToggleModifier={toggleModifier} items={settings.keyBarItems}
         {...(coarse ? { directTyping, onToggleDirect: () => { commitComposing(); toggleDirect(); }, directDisabled: lineComposing || viewOnly, onPaste: pasteFromBar, pasteDisabled: linePasting || viewOnly,
-          onCopy: () => copyRef.current(),
           onToggleKeyboard: toggleKeyboard, keyboardOwner, keyboardDisabled: !connected || !inputReady || held || ended || viewOnly, keyboardRefused: composing || lineComposing || linePasting } : {})}
         {...(coarse && directTyping && settings.terminalAttachButton ? { onAttach: attachTarget } : {})}
         replies={quickReplyButtons(settings)} onReply={sendReply} history={sentLines} onRecall={putInLine} onClearHistory={() => clearSentHistory(machineId)} onText={typeText}
