@@ -185,7 +185,9 @@ const wallNow = (): number => performance.timeOrigin + performance.now();
 function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
   try {
     const stat = bindingFs.statSync(lock, { bigint: true });
-    const holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? "";
+    // a lock that cannot be read names no process, and waits out its age
+    let holder = "";
+    try { holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? ""; } catch { /* named by inode and change time alone */ }
     return { id: `${stat.ino}-${stat.ctimeNs}-${holder}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
 }

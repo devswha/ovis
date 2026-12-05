@@ -383,6 +383,21 @@ describe("the binding's file, shared by the Ovis servers of one folder", () => {
     expect(pc.admit("pc", "code", null, Date.now()).admit_no).toBeGreaterThan(0);
   });
 
+  test("a lock that cannot be read is waited for like any other: the write ends with an error after its wait, and spins nothing", async () => {
+    const dir = stateDir();
+    await linked(store(dir));
+    const pc = PcAccountState.open(dir);
+    mkdirSync(`${join(dir, ADMISSION_FILE)}.lock`);
+    // a wait looks again every few milliseconds; a loop that never reaches its deadline would look thousands of times
+    const open = bindingFs.openSync;
+    let tries = 0;
+    const counted = spyOn(bindingFs, "openSync").mockImplementation(((...args: Parameters<typeof open>) => {
+      if (++tries > 1_000) throw new Error("the lock was tried again without a wait");
+      return open(...args);
+    }) as typeof open);
+    try { expect(() => pc.admit("pc", "code", null, Date.now())).toThrow("another Ovis"); } finally { counted.mockRestore(); }
+  });
+
   test("two writers of the binding's file take turns: one that finds the other at it waits, and a lock nobody holds any more is taken over", async () => {
     const dir = stateDir();
     await linked(store(dir));
