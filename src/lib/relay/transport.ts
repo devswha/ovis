@@ -31,10 +31,28 @@ export interface RelayTransportOptions extends RelayChannelOptions {
    */
   readonly directSocket?: (url: string) => RelaySocket;
   readonly directTailnet?: () => boolean;
+  /** PCs whose last direct-vs-relay race was won by the relay (0 ms head start on the next race); module cache by default. */
+  readonly relayWinners?: Set<string>;
 }
 
 export const DIRECT_BUDGET_MS = 1_500;
-export const DIRECT_HEAD_START_MS = 300;
+export const DIRECT_HEAD_START_MS = 100;
+/** PCs remembered in the adaptive relay-winner cache: bounded so long-lived apps stay O(1) in memory. */
+const MAX_RELAY_WINNERS = 256;
+const defaultRelayWinners = new Set<string>();
+
+/** Clears the module-level adaptive direct-vs-relay winner cache. */
+export function clearRelayWinners(): void { defaultRelayWinners.clear(); }
+
+function rememberRelayWinner(winners: Set<string>, serverId: string): void {
+  winners.delete(serverId);
+  winners.add(serverId);
+  while (winners.size > MAX_RELAY_WINNERS) {
+    const oldest = winners.values().next().value;
+    if (oldest === undefined) break;
+    winners.delete(oldest);
+  }
+}
 /** Direct carriers tried at once: the apps' plugins open at most two sockets (OvisDirectPlugin MAX_SOCKETS). */
 export const DIRECT_SOCKETS = 2;
 const DIRECT_PROBE_EVERY_MS = 5 * 60_000;
@@ -233,7 +251,13 @@ export class RelayTransport implements Transport {
   private reracedAt = -Infinity;
   private reracing: AbortController | undefined;
   private found: "pc" | "relay" | undefined;
+  private readonly relayWinners: Set<string>;
   private readonly stopResources: () => void;
+  private readonly networkBack = (): void => {
+    // a network change may have brought the device back onto the PC's LAN or Tailscale: give direct its head start again
+    this.relayWinners.delete(this.offer.server_id);
+    this.wake();
+  };
   private readonly wake = (): void => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") {
       if (this.attempt) this.attempt.hidden = true;
@@ -272,9 +296,10 @@ export class RelayTransport implements Transport {
   constructor(private readonly offer: RelayOffer, private readonly options: RelayTransportOptions = {}) {
     options.signal?.throwIfAborted();
     this.relay = offer.relay;
+    this.relayWinners = options.relayWinners ?? defaultRelayWinners;
     this.stopResources = serveRelayResources(this, offer.server_id, () => !this.stopped && this.channel?.mux.active === true);
     options.signal?.addEventListener("abort", this.aborted, { once: true });
-    globalThis.addEventListener?.("online", this.wake);
+    globalThis.addEventListener?.("online", this.networkBack);
     globalThis.addEventListener?.("pageshow", this.restored);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.wake);
   }
@@ -380,11 +405,14 @@ export class RelayTransport implements Transport {
       { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
         ...(moved ? { raceHeadStartMs: RERACE_HEAD_START_MS } : {}) }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);
     if (!this.options.directSocket || offer.code !== undefined) return viaRelay(options.signal);
-    // a race the relay won by a hair would bring a switch the probe just earned back onto the relay, time after time
+    // a race the relay won by a hair would bring a switch the probe just earned back onto the relay, time after time;
+    // when the relay won the previous race for this PC against direct candidates, skip the head start (0 ms) so away
+    // clients do not pay DIRECT_HEAD_START_MS on every reconnect
     const proven = this.switchingDirect;
-    const headStartMs = proven ? undefined : DIRECT_HEAD_START_MS;
+    const headStartMs = proven ? undefined : this.relayWinners.has(offer.server_id) ? 0 : DIRECT_HEAD_START_MS;
     this.switchingDirect = false;
     let winner: "direct" | "relay" | undefined;
+    let hadDirectCandidates = false;
     const lost = (side: "direct" | "relay") => (error: Error): void => { if (winner === side) options.onClose?.(error); };
     const directEnd = new AbortController();
     const relayEnd = new AbortController();
@@ -398,6 +426,8 @@ export class RelayTransport implements Transport {
         if (settled) { result.channel.close(); return; }
         settled = true;
         winner = side;
+        if (side === "direct") this.relayWinners.delete(offer.server_id);
+        else if (hadDirectCandidates) rememberRelayWinner(this.relayWinners, offer.server_id);
         cancelHeadStart?.();
         (side === "direct" ? relayEnd : directEnd).abort();
         resolve(result);
@@ -418,18 +448,19 @@ export class RelayTransport implements Transport {
           if (directDone || isFatalRelayError(error, this.options)) fail(error);
         });
       };
-      if (headStartMs !== undefined) cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
-      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven).then((channel) => {
+      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, () => { hadDirectCandidates = true; }).then((channel) => {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay, candidates: [] });
         else if (relayFailure) fail(relayFailure.error);
         else { cancelHeadStart?.(); startRelay(); }
       }, (error: unknown) => { directDone = true; fail(error); });
+      if (headStartMs === 0) startRelay();
+      else if (headStartMs !== undefined) cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
     });
   }
 
   /** Only a refusal by the PC itself, after Noise proved it is the PC, is final there as it is through the relay. */
-  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false): Promise<RelayChannel | undefined> {
+  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, onCandidates?: () => void): Promise<RelayChannel | undefined> {
     const socket = this.options.directSocket;
     if (!socket) return undefined;
     // the direct budget counts from here: reading the saved route spends it too, so a store that never answers ends
@@ -452,6 +483,7 @@ export class RelayTransport implements Transport {
     }
     const carriers = [...new Set(this.directCarriers)];
     if (ended.aborted || carriers.length === 0) return undefined;
+    onCandidates?.();
     // at most DIRECT_SOCKETS at once (the apps' plugins open no more), in two lanes: the PC's Tailscale carriers and
     // its LAN ones. With both, each lane has one socket, so a silent LAN address never keeps the Tailscale one out of
     // the race, and the Tailscale one keeps its whole budget (away from home it is the slow one); a lane alone has both.
@@ -536,6 +568,7 @@ export class RelayTransport implements Transport {
         if (!current()) return;
         if (await probeDirect(this.offer, direct, socket, DIRECT_BUDGET_MS, ending.signal)) {
           proven = true;
+          this.relayWinners.delete(this.offer.server_id);
           this.directCarriers = [direct, ...carriers.filter((other) => other !== direct)];
           break;
         }
@@ -850,7 +883,7 @@ export class RelayTransport implements Transport {
     this.channel = undefined;
     this.routeChanged();
     this.options.signal?.removeEventListener("abort", this.aborted);
-    globalThis.removeEventListener?.("online", this.wake);
+    globalThis.removeEventListener?.("online", this.networkBack);
     globalThis.removeEventListener?.("pageshow", this.restored);
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.wake);
   }

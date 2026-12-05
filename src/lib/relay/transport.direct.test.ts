@@ -14,11 +14,11 @@ import type { RelayDevice, RelayDeviceStore } from "../../../shared/relay-device
 import { MuxProtocolError } from "../../../shared/relay-mux.ts";
 import { decodeOffer } from "../../../shared/relay-offer.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
-import { openRelayTransport } from "./transport.ts";
+import { clearRelayWinners, DIRECT_HEAD_START_MS, openRelayTransport } from "./transport.ts";
 import type { RelayTransport } from "./transport.ts";
 
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
+afterEach(async () => { clearRelayWinners(); for (const step of cleanup.splice(0).reverse()) await step(); });
 
 const LAN = "10.0.0.7";
 
@@ -337,10 +337,90 @@ describe("racing the relay at the start", () => {
     const transport = await transportFor(pc, new MemoryStore(), pc.offer, { openChannel, clock });
     paired = true;
     await bounded(directAsked.promise, 15_000);
-    clock.advance(300);
+    clock.advance(DIRECT_HEAD_START_MS);
     gate.resolve();
     await routeBecomes(transport, "direct");
     expect(relayAfterPairing).toBe(0);
+  });
+
+  it("gives direct a 100 ms head start, drops it to 0 ms after the relay wins, and restores it after direct wins or the network returns", async () => {
+    expect(DIRECT_HEAD_START_MS).toBe(100);
+    const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }),
+      websocket: { open: (socket) => { socket.send(JSON.stringify({ type: "assigned", connection_id: "ab".repeat(16) })); }, message() {} } });
+    cleanup.push(() => silent.stop(true));
+    const { pc, store, saved } = await paired();
+    const winners = new Set<string>();
+    const silentSocket = (): WebSocket => new WebSocket(`ws://127.0.0.1:${silent.port}/v1/ws?v=1`);
+
+    // 1. First race: direct gets a 100 ms head start before the relay is started.
+    const clock1 = new TestClock();
+    let relayStarts1 = 0;
+    const directStarted1 = deferred<void>();
+    const open1 = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) relayStarts1++;
+      else directStarted1.resolve();
+      return pc.openChannel(channelOffer, options);
+    };
+    const connecting1 = openRelayTransport(saved, { store, openChannel: open1, directSocket: silentSocket, clock: clock1, relayWinners: winners });
+    await bounded(directStarted1.promise);
+    clock1.advance(DIRECT_HEAD_START_MS - 1);
+    expect(relayStarts1).toBe(0);
+    clock1.advance(1);
+    const first = await bounded(connecting1);
+    cleanup.push(() => first.close());
+    expect(relayStarts1).toBe(1);
+    expect(first.route).toBe("relay");
+    expect(winners.has(saved.server_id)).toBe(true);
+    first.close();
+
+    // 2. Second race for the same PC: relay won the last race, so relay starts at 0 ms (simultaneously).
+    const clock2 = new TestClock();
+    let relayStarts2 = 0;
+    const open2 = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) relayStarts2++;
+      return pc.openChannel(channelOffer, options);
+    };
+    const second = await bounded(openRelayTransport(saved, { store, openChannel: open2, directSocket: silentSocket, clock: clock2, relayWinners: winners }));
+    cleanup.push(() => second.close());
+    expect(relayStarts2).toBe(1);
+    expect(clock2.now()).toBe(0);
+    expect(second.route).toBe("relay");
+
+    // 3. Network returns (`online`): cache is cleared so direct gets its 100 ms head start again.
+    globalThis.dispatchEvent(new Event("online"));
+    expect(winners.has(saved.server_id)).toBe(false);
+    second.close();
+
+    // 4. Direct wins a simultaneous 0 ms race: cache is cleared, and subsequent race waits 100 ms before starting the relay.
+    winners.add(saved.server_id);
+    const holdRelay = deferred<void>();
+    const open4 = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) await holdRelay.promise;
+      return pc.openChannel(channelOffer, options);
+    };
+    const directWinner = await bounded(openRelayTransport(saved, { store, openChannel: open4, directSocket: pc.directSocket, relayWinners: winners }));
+    cleanup.push(() => { holdRelay.resolve(); directWinner.close(); });
+    expect(directWinner.route).toBe("direct");
+    expect(winners.has(saved.server_id)).toBe(false);
+    holdRelay.resolve();
+    directWinner.close();
+
+    const clock3 = new TestClock();
+    let relayStarts3 = 0;
+    const directStarted3 = deferred<void>();
+    const open3 = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) relayStarts3++;
+      else directStarted3.resolve();
+      return pc.openChannel(channelOffer, options);
+    };
+    const connecting3 = openRelayTransport(saved, { store, openChannel: open3, directSocket: silentSocket, clock: clock3, relayWinners: winners });
+    await bounded(directStarted3.promise);
+    clock3.advance(DIRECT_HEAD_START_MS - 1);
+    expect(relayStarts3).toBe(0);
+    clock3.advance(1);
+    const third = await bounded(connecting3);
+    cleanup.push(() => third.close());
+    expect(relayStarts3).toBe(1);
   });
 });
 
