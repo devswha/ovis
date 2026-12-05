@@ -11,6 +11,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { importPublicKey, importSecretKey } from "../shared/relay-e2ee.ts";
 import { answerServerChallenge } from "../shared/relay-server-proof.ts";
 import type { RelayIdentity } from "./relay/identity.ts";
+import { discoverDirectMdns } from "./relay/mdns.ts";
 import { DirectCarrierUnusableError, openRelayChannel, openRelayChannelWithFallback, orderDirectRoutes, probeDirect, RelayPcOfflineError, UnsafeRelayDestinationError } from "../shared/relay-channel.ts";
 import type { RelayChannelOptions } from "../shared/relay-channel.ts";
 import type { RelayChannel, RelaySocket } from "../shared/relay-channel.ts";
@@ -257,6 +258,8 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
   network?: () => string;
   networkCheckMs?: number;
   probes?: RouteProbes;
+  /** LAN mDNS discovery hook; queries `_ovis._tcp.local.` on real networks when no custom sockets are injected. */
+  discoverLan?: (serverId: string, signal: AbortSignal) => Promise<readonly string[]>;
   windowAuth?: {
     readonly signal: AbortSignal;
     sign(nonce: Uint8Array, serverId: string, signal: AbortSignal): Promise<string>;
@@ -297,7 +300,7 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
    * The deadline is the admission's only:
    * an aborted signal ends an admitted channel too, so it is never handed to the channel itself.
    */
-  const openOn = async (direct: string | undefined, ms = 0): Promise<RelayChannel> => {
+  const openOn = async (direct: string | undefined, ms = 0, useOffer = false): Promise<RelayChannel> => {
     let channel: RelayChannel | undefined;
     const settings: RelayChannelOptions = { ...base(), onClose: (error) => {
       if (channel === undefined || channel !== current) return;
@@ -328,7 +331,7 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     ending.signal.addEventListener("abort", stop, { once: true });
     try {
       const signal = windowAuth ? AbortSignal.any([attempt.signal, windowAuth.signal]) : attempt.signal;
-      channel = await openRelayChannel(signIn, { ...settings, direct, socket: directSocket, signal,
+      channel = await openRelayChannel(useOffer ? offer : signIn, { ...settings, direct, socket: directSocket, signal,
         ...(windowAuth ? { accountOpensAll: true, signAuth: (nonce, serverId) => windowAuth.sign(nonce, serverId, signal) } : {}),
       });
     } finally {
@@ -338,32 +341,50 @@ export async function openRelayPcTunnel(offer: RelayOffer, key: RelayPcKey | Win
     return channel;
   };
   let paired = false;
-  let learned: readonly string[] = key.direct;
+  let learned: readonly string[] = [...new Set([...key.direct, ...(offer.direct ?? []).filter(serverDialable)])];
   let worked: string | undefined;
   const routes = (): string[] => orderDirectRoutes(learned, worked);
-  const openDirect = async (): Promise<RelayChannel | undefined> => {
-    const carriers = routes();
-    if (carriers.length === 0 || !due()) return undefined;
+  const discoverLan = options.discoverLan ?? (!options.socket && !options.directSocket
+    ? (serverId: string, signal: AbortSignal) => discoverDirectMdns(serverId, { timeoutMs: 300, signal }) : undefined);
+  const openDirect = async (useOffer = false): Promise<RelayChannel | undefined> => {
+    const known = routes();
+    if (!due()) return undefined;
     const ends = performance.now() + DIRECT_BUDGET_MS;
-    for (const [index, direct] of carriers.entries()) {
-      const left = ends - performance.now();
-      if (left <= 0) break;
-      try {
-        const channel = await openOn(direct, Math.max(1, left / (carriers.length - index)));
-        probes.failed = false;
-        return channel;
-      } catch (error) {
-        // the PC itself refused after Noise proved it: final here as through the relay
-        if (fatal(error) && !(error instanceof DirectCarrierUnusableError)) throw error;
+    const tryCarriers = async (carriers: readonly string[]): Promise<RelayChannel | undefined> => {
+      for (const [index, direct] of carriers.entries()) {
+        const left = ends - performance.now();
+        if (left <= 0) break;
+        try {
+          const channel = await openOn(direct, Math.max(1, left / (carriers.length - index)), useOffer);
+          probes.failed = false;
+          return channel;
+        } catch (error) {
+          // On a code pairing, auth_failed over direct may mean an older PC still refuses direct pairing: fall back to the relay.
+          if (fatal(error) && !(error instanceof DirectCarrierUnusableError) && !(useOffer && error instanceof MuxProtocolError && error.code === "auth_failed")) throw error;
+        }
+      }
+      return undefined;
+    };
+    const fromKnown = await tryCarriers(known);
+    if (fromKnown) return fromKnown;
+    if (discoverLan && performance.now() < ends) {
+      const discovered = (await discoverLan(offer.server_id, ending.signal).catch(() => [])).filter((c) => serverDialable(c) && !known.includes(c));
+      if (discovered.length > 0) {
+        learned = [...new Set([...learned, ...discovered])].slice(0, MAX_DIRECT_CARRIERS);
+        const fromMdns = await tryCarriers(discovered);
+        if (fromMdns) return fromMdns;
       }
     }
-    tried(probes);
-    probes.failed = true;
+    if (known.length > 0) {
+      tried(probes);
+      probes.failed = true;
+    }
     return undefined;
   };
   try {
-    // a pairing goes through the relay only; a sign-in tries the PC's own network first
-    current = (offer.code === undefined && options.pairing === undefined ? await openDirect() : undefined) ?? await openOn(undefined);
+    // Vouched SAS pairings go through the relay; sign-ins and offers carrying direct hints try direct carriers first.
+    const tryDirectFirst = options.pairing === undefined && (offer.code === undefined || (offer.direct !== undefined && offer.direct.length > 0));
+    current = (tryDirectFirst ? await openDirect(offer.code !== undefined) : undefined) ?? await openOn(undefined);
   } catch (error) {
     throw fatal(error) ? new RelayPcRefused(refusal(error, offer.code !== undefined || options.pairing !== undefined), { cause: error }) : error;
   }

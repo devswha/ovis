@@ -92,18 +92,40 @@ async function transportFor(pc: Awaited<ReturnType<typeof pcFixture>>, store: Me
   return transport;
 }
 
+const withoutDirect = ({ direct: _direct, ...rest }: RelayOffer): RelayOffer => rest;
+
 describe("direct carriers in the relay transport", () => {
-  it("pairs through the relay, then moves to the PC's direct carrier on its own", async () => {
+  it("pairs through the relay when an offer carries no direct hints, then moves to the PC's direct carrier on its own", async () => {
     const pc = await pcFixture();
     const store = new MemoryStore();
     const moved = pc.opened().then(() => pc.opened());
-    const transport = await transportFor(pc, store, pc.offer);
+    const transport = await transportFor(pc, store, withoutDirect(pc.offer));
     expect(pc.channels[0]!.direct).toBeUndefined();
     expect(store.saved?.direct).toEqual([`ws://${LAN}:${pc.service.status().direct!.carriers[0]!.split(":").at(-1)}`]);
     const direct = await moved;
     expect(direct.direct).toBe(store.saved!.direct![0]);
     expect(direct.device.device_id).toBe(pc.channels[0]!.device.device_id);
     await routeBecomes(transport, "direct");
+  });
+
+  it("pairs directly on the first attempt when the offer carries direct hints, even if the relay is unreachable", async () => {
+    const pc = await pcFixture();
+    const store = new MemoryStore();
+    expect(pc.offer.direct).toEqual([`ws://${LAN}:${pc.service.status().direct!.carriers[0]!.split(":").at(-1)}`]);
+    let relayAttempts = 0;
+    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) {
+        relayAttempts++;
+        return Promise.reject(new RelayUnreachableError(null, true));
+      }
+      return pc.openChannel(channelOffer, options);
+    };
+    const transport = await transportFor(pc, store, pc.offer, { openChannel });
+    expect(transport.route).toBe("direct");
+    expect(relayAttempts).toBe(0);
+    expect(pc.channels[0]!.direct).toBe(pc.offer.direct![0]);
+    expect(store.saved?.device_id).toBeTruthy();
+    expect(store.saved?.direct).toEqual(pc.offer.direct);
   });
 
   it("opens directly first next time, without the relay", async () => {
@@ -145,12 +167,13 @@ describe("direct carriers in the relay transport", () => {
     const pc = await pcFixture();
     const store = new MemoryStore();
     (await transportFor(pc, store, pc.offer)).close();
+    const afterPair = pc.channels.length;
     pc.app.context.services.devices.revoke(store.saved!.device_id!);
     const { code: _code, ...saved } = pc.offer;
     const error = await openRelayTransport(saved, { store, openChannel: pc.openChannel, directSocket: pc.directSocket }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(MuxProtocolError);
     expect((error as MuxProtocolError).code).toBe("auth_failed");
-    expect(pc.channels.every((channel) => channel.direct === undefined)).toBe(true);
+    expect(pc.channels).toHaveLength(afterPair);
   });
 
   it("never opens a direct carrier without the app's socket for it", async () => {
@@ -291,7 +314,7 @@ describe("racing the relay at the start", () => {
       if (paired && options?.direct === lan) await third.promise;
       return pc.openChannel(channelOffer, options);
     };
-    const transport = await transportFor(pc, new MemoryStore(), pc.offer, { openChannel, directSocket: socketFor });
+    const transport = await transportFor(pc, new MemoryStore(), withoutDirect(pc.offer), { openChannel, directSocket: socketFor });
     paired = true;
     await routeBecomes(transport, "direct");
     expect(pc.channels.at(-1)!.direct).toBe(lan);
@@ -334,7 +357,7 @@ describe("racing the relay at the start", () => {
       if (options?.direct !== undefined) { directAsked.resolve(); await gate.promise; }
       return pc.openChannel(channelOffer, options);
     };
-    const transport = await transportFor(pc, new MemoryStore(), pc.offer, { openChannel, clock });
+    const transport = await transportFor(pc, new MemoryStore(), withoutDirect(pc.offer), { openChannel, clock });
     paired = true;
     await bounded(directAsked.promise, 15_000);
     clock.advance(DIRECT_HEAD_START_MS);
@@ -433,7 +456,7 @@ describe("direct carriers that do not all answer", () => {
     const store = new MemoryStore();
     const socketFor = (url: string): WebSocket => new WebSocket(url.replace(`ws://${LAN}:`, "ws://127.0.0.1:").replace("ws://10.0.0.8:", "ws://127.0.0.1:"));
     const moved = pc.opened().then(() => pc.opened());
-    const transport = await transportFor(pc, store, pc.offer, { directSocket: socketFor });
+    const transport = await transportFor(pc, store, withoutDirect(pc.offer), { directSocket: socketFor });
     const direct = await bounded(moved, 15_000);
     expect(direct.direct).toBe(`ws://${LAN}:${pc.service.status().direct!.carriers.at(-1)!.split(":").at(-1)}`);
     expect(transport.route).toBe("direct");
@@ -465,7 +488,7 @@ describe("a planned switch", () => {
     const pc = await pcFixture();
     const losses: Error[] = [];
     const moved = pc.opened().then(() => pc.opened());
-    await transportFor(pc, new MemoryStore(), pc.offer, { onClose: (error) => losses.push(error) });
+    await transportFor(pc, new MemoryStore(), withoutDirect(pc.offer), { onClose: (error) => losses.push(error) });
     const direct = await moved;
     expect(direct.direct).toBeDefined();
     expect(losses).toEqual([]);
@@ -559,11 +582,16 @@ describe("probing a direct carrier", () => {
     expect(live.size).toBe(0);
   });
 
-  it("is never asked to pair", async () => {
+  it("pairs with a six-digit code directly, and still refuses codeless pairing without a saved device", async () => {
     const pc = await pcFixture();
     const carrier = `ws://${LAN}:${pc.service.status().direct!.carriers[0]!.split(":").at(-1)}`;
-    const error = await openRelayChannel(pc.offer, { store: new MemoryStore(), direct: carrier, socket: pc.directSocket }).catch((caught: unknown) => caught);
+    const { code: _code, ...codeless } = pc.offer;
+    const error = await openRelayChannel(codeless, { store: new MemoryStore(), direct: carrier, socket: pc.directSocket }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(DirectCarrierUnusableError);
     expect(pc.direct).toEqual([]);
+    const channel = await openRelayChannel(pc.offer, { store: new MemoryStore(), direct: carrier, socket: pc.directSocket });
+    cleanup.push(() => channel.close());
+    expect(channel.direct).toBe(carrier);
+    expect(channel.device.device_id).toBeTruthy();
   });
 });

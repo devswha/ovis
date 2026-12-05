@@ -2,6 +2,7 @@ import type { MuxClock, WsStream } from "../../../shared/relay-mux-engine.ts";
 import { MuxStreamError } from "../../../shared/relay-mux-engine.ts";
 import { LIMITS_V1, REQUEST_HEADERS } from "../../../shared/relay-mux.ts";
 import { isTailnetCarrier, MuxProtocolError } from "../../../shared/relay-mux.ts";
+import { isOfferDirectCarrier } from "../../../shared/relay-offer.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import type { EventSourceLike, Transport, WebSocketLike } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
@@ -439,7 +440,9 @@ export class RelayTransport implements Transport {
     const viaRelay = (signal: AbortSignal, onClose = options.onClose) => openRelayChannelWithFallback(offer,
       { ...options, signal, onClose, offerDirect: this.options.directSocket !== undefined, offerTailnet: this.options.directTailnet?.() === true,
         ...(moved ? { raceHeadStartMs: RERACE_HEAD_START_MS } : {}) }, this.options.openChannel ?? openRelayChannel, this.relay, mayFallBack);
-    if (!this.options.directSocket || offer.code !== undefined) return viaRelay(options.signal);
+    const offerDirect = offer.direct?.filter((carrier) => isOfferDirectCarrier(carrier) && (this.options.directTailnet?.() === true || !isTailnetCarrier(carrier))) ?? [];
+    const codePairing = offer.code !== undefined;
+    if (!this.options.directSocket || (codePairing && offerDirect.length === 0)) return viaRelay(options.signal);
     // a race the relay won by a hair would bring a switch the probe just earned back onto the relay, time after time;
     // when the relay won the previous race for this PC against direct candidates, skip the head start (0 ms) so away
     // clients do not pay DIRECT_HEAD_START_MS on every reconnect
@@ -451,11 +454,13 @@ export class RelayTransport implements Transport {
     const lost = (side: "direct" | "relay") => (error: Error): void => { if (winner === side) options.onClose?.(error); };
     const directEnd = new AbortController();
     const relayEnd = new AbortController();
+    const codeRaceAuthFailed = (error: unknown): boolean => codePairing && error instanceof MuxProtocolError && error.code === "auth_failed";
     return new Promise((resolve, reject) => {
       let settled = false;
       let directDone = false;
       let relayStarted = false;
       let relayFailure: { error: unknown } | undefined;
+      let directFailure: { error: unknown } | undefined;
       let cancelHeadStart: (() => void) | undefined;
       const win = (side: "direct" | "relay", result: { channel: RelayChannel; relay: string; candidates: readonly string[]; missed?: string }): void => {
         if (settled) { result.channel.close(); return; }
@@ -480,43 +485,59 @@ export class RelayTransport implements Transport {
         relayStarted = true;
         viaRelay(AbortSignal.any([options.signal, relayEnd.signal]), lost("relay")).then((result) => win("relay", result), (error: unknown) => {
           relayFailure = { error };
-          if (directDone || isFatalRelayError(error, this.options)) fail(error);
+          if (directDone) fail(directFailure && !isFatalRelayError(error, this.options) ? directFailure.error : error);
+          else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error)) fail(error);
         });
       };
-      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, () => { hadDirectCandidates = true; }).then((channel) => {
+      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, offerDirect, () => { hadDirectCandidates = true; }).then((channel) => {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay, candidates: [] });
         else if (relayFailure) fail(relayFailure.error);
         else { cancelHeadStart?.(); startRelay(); }
-      }, (error: unknown) => { directDone = true; fail(error); });
+      }, (error: unknown) => {
+        directDone = true;
+        // During a single-use code race, auth_failed on direct may mean the relay already spent the code (or an older PC refuses direct pairing): let the relay settle before failing.
+        if (codeRaceAuthFailed(error)) {
+          directFailure = { error };
+          if (relayFailure) fail(isFatalRelayError(relayFailure.error, this.options) ? relayFailure.error : error);
+          else { cancelHeadStart?.(); startRelay(); }
+          return;
+        }
+        fail(error);
+      });
       if (headStartMs === 0) startRelay();
       else if (headStartMs !== undefined) cancelHeadStart = (this.options.clock ?? clock).setTimeout(startRelay, headStartMs);
     });
   }
 
   /** Only a refusal by the PC itself, after Noise proved it is the PC, is final there as it is through the relay. */
-  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, onCandidates?: () => void): Promise<RelayChannel | undefined> {
+  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, offerDirect: readonly string[] = [], onCandidates?: () => void): Promise<RelayChannel | undefined> {
     const socket = this.options.directSocket;
     if (!socket) return undefined;
     // the direct budget counts from here: reading the saved route spends it too, so a store that never answers ends
     // with no direct carrier and leaves the outcome to the relay
     const ends = performance.now() + DIRECT_BUDGET_MS;
-    if (this.directCarriers === undefined) {
-      const read = (this.options.store ?? indexedDeviceStore).get(offer.server_id);
-      const signal = AbortSignal.any([options.signal, ended]);
-      let gaveUp = (): void => {};
-      // null: the read did not answer in time (a later attempt reads again); a failed read is an answer with no route
-      const saved = await new Promise<readonly string[] | null>((resolve) => {
-        const timer = setTimeout(() => resolve(null), DIRECT_BUDGET_MS);
-        const aborted = (): void => resolve(null);
-        signal.addEventListener("abort", aborted, { once: true });
-        gaveUp = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
-        read.then((device) => resolve(device?.direct ?? []), () => resolve([]));
-      }).finally(() => gaveUp());
-      if (saved === null) return undefined;
-      this.directCarriers ??= saved;
+    let carriers: string[];
+    if (offer.code !== undefined) {
+      carriers = [...new Set(offerDirect)];
+    } else {
+      if (this.directCarriers === undefined) {
+        const read = (this.options.store ?? indexedDeviceStore).get(offer.server_id);
+        const signal = AbortSignal.any([options.signal, ended]);
+        let gaveUp = (): void => {};
+        // null: the read did not answer in time (a later attempt reads again); a failed read is an answer with no route
+        const saved = await new Promise<readonly string[] | null>((resolve) => {
+          const timer = setTimeout(() => resolve(null), DIRECT_BUDGET_MS);
+          const aborted = (): void => resolve(null);
+          signal.addEventListener("abort", aborted, { once: true });
+          gaveUp = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
+          read.then((device) => resolve(device?.direct ?? []), () => resolve([]));
+        }).finally(() => gaveUp());
+        if (saved === null) return undefined;
+        this.directCarriers ??= saved;
+      }
+      carriers = [...new Set([...this.directCarriers, ...offerDirect])];
     }
-    const carriers = [...new Set(this.directCarriers)];
     if (ended.aborted || carriers.length === 0) return undefined;
     onCandidates?.();
     // at most DIRECT_SOCKETS at once (the apps' plugins open no more), in two lanes: the PC's Tailscale carriers and

@@ -152,7 +152,8 @@ export interface RelayChannelOptions {
   readonly beforeRequest?: (server: RelayServerInfo) => void;
   /**
    * Open the channel on one of the PC's direct carriers (`ws://<private IPv4>:<port>`, docs/relay.md
-   * "Direct on the same network") instead of through the relay: signing in only, never a pairing.
+   * "Direct on the same network") instead of through the relay: signed-in sessions and six-digit code
+   * pairing are allowed; codeless digit-comparison pairing stays on the relay.
    */
   readonly direct?: string;
   /**
@@ -238,13 +239,13 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   if (options.carrier !== undefined && !isWssOrigin(options.carrier)) throw new UnsafeRelayDestinationError("relay");
   if (typeof offer.server_id !== "string" || !SERVER_ID_PATTERN.test(offer.server_id)) throw new UnsafeRelayDestinationError("server_id");
   const direct = options.direct;
-  if (direct !== undefined && (!isDirectCarrier(direct) || offer.code !== undefined)) throw new DirectCarrierUnusableError();
+  if (direct !== undefined && !isDirectCarrier(direct)) throw new DirectCarrierUnusableError();
   options.signal?.throwIfAborted();
   const store = options.store;
   const stored = await beforeSocket(getDevice(offer, store, options.label, options.accountKey), options.signal);
   const signAuth = offer.code === undefined ? options.signAuth : undefined;
   const device = signAuth ? { ...stored, device_id: accountDeviceId(offer.server_id, stored.public_spki) } : stored;
-  if (direct !== undefined && device.device_id === null) throw new DirectCarrierUnusableError();
+  if (direct !== undefined && device.device_id === null && offer.code === undefined) throw new DirectCarrierUnusableError();
   options.signal?.throwIfAborted();
   const socketFor = options.socket ?? ((address: string) => new WebSocket(address));
   const first = options.carrier ?? offer.relay;
