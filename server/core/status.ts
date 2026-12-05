@@ -415,8 +415,28 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const codexAlertTurn = new Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean }>();
   const displayStatus = (paneId: string, status: AgentStatus): AgentStatus =>
     status !== "blocked" && toldFailures.has(paneId) ? "idle" : status;
+  // the tracker's failed rest is the agent's that was in the pane when it was first seen, for that stay of the agent:
+  // another program there, or none, did not fail, nor did the one that failed once it comes back with no new work. A
+  // failed rest the tracker began since (work in between ended the last) is bound anew, read or not in between.
+  const failedAgents = new Map<string, { rest: number; agent: string | null; lifetime: number }>();
+  const trackedFailure = (paneId: string): boolean => {
+    const rest = completions.failure(paneId);
+    if (rest === undefined) { failedAgents.delete(paneId); return false; }
+    const agent = agentNow.get(paneId) ?? null;
+    const lifetime = agentLifetime.get(paneId) ?? 0;
+    let bound = failedAgents.get(paneId);
+    if (bound?.rest !== rest) failedAgents.set(paneId, bound = { rest, agent, lifetime });
+    return bound.agent === agent && bound.lifetime === lifetime;
+  };
+  // a snapshot's panes say a failed rest where its finishes are numbered (Finishes.snapshot), the overlay's with the tracker's
+  finishes.failed = (pane) => (pane.agent_status === "idle" && trackedFailure(pane.pane_id))
+    || (pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent);
+  // the status a client draws stays idle for a failed turn; this says why, for the ones that draw it (HerdrPane.turn_failed)
+  const failedRest = (paneId: string, shown: AgentStatus): { turn_failed?: true } =>
+    shown === "idle" && (trackedFailure(paneId) || toldFailures.has(paneId)) ? { turn_failed: true } : {};
   function broadcastDisplayStatus(paneId: string, status: AgentStatus): void {
-    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)),
+    const shown = cards.status(paneId, displayStatus(paneId, status));
+    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: shown, ...failedRest(paneId, shown),
       ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   }
   function tellFailure(paneId: string, agent: "claude" | "codex"): void {
@@ -729,7 +749,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     }));
   }
   const paneStatus = (paneId: string, status: AgentStatus, about: { background_tasks?: number; plan?: PlanSummary | null; context?: PaneContext | null; core_status_time?: CoreStatusTime } = {}): ServerMessage =>
-    ({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
+    ({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)), ...failedRest(paneId, cards.status(paneId, displayStatus(paneId, status))), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   const machines = options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, relaySocket: options.relayPcSocket, relayDirectSocket: options.relayPcDirectSocket, serverId: options.serverId, tailnet: options.tailnetPcs, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) });
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
@@ -978,7 +998,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number; time?: CoreStatusTime } = {}): void {
     const told = toldFailures.get(paneId);
     if (told !== undefined) {
-      if (told.agent !== agent || (told.rested && raw === "working")) toldFailures.delete(paneId);
+      // after resting on its failure the agent works or asks again: that failure is over
+      if (told.agent !== agent || (told.rested && (raw === "working" || raw === "blocked"))) toldFailures.delete(paneId);
       else if (atRest(raw)) told.rested = true;
     }
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
@@ -1308,6 +1329,17 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       alert(paneId, alertStatus("idle", waitingOn(paneId)));
     },
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map(), tabs: readonly TabInfo[] = []) => {
+      // A roster may already show a terminal under its new pane ID while its move event is in transit.
+      const roster = new Map<string, string | null>();
+      for (const pane of panes) {
+        if (pane.terminal_id) roster.set(pane.terminal_id, roster.has(pane.terminal_id) ? null : pane.pane_id);
+      }
+      // Hand a terminal's grant to the pane ID this roster already shows for it before the snapshot takes the old
+      // ID for gone: herdr renames a moved pane, but its terminal_id stays, and the move event may still be in transit.
+      for (const [terminal, pane] of roster) {
+        const before = alertRoster.get(terminal);
+        if (before && pane && before !== pane) moveBuiltInBrowserToken(before, pane);
+      }
       // A pane can still be there after its agent has exited. Newer events and launches in flight
       // win over a snapshot that only saw the shell.
       const withAgent = new Set(panes.filter((pane) => pane.agent != null).map((pane) => pane.pane_id));
@@ -1321,12 +1353,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         const began = created.get(pane.pane_id);
         if (began !== undefined) push.firstStatus(pane.pane_id, began, pane.agent_status).catch(logPushError);
       }
-      // A roster may already show a terminal under its new pane ID while its move event is in transit.
-      const roster = new Map<string, string | null>();
       const present = new Set(alerted.map((pane) => pane.pane_id));
-      for (const pane of alerted) {
-        if (pane.terminal_id) roster.set(pane.terminal_id, roster.has(pane.terminal_id) ? null : pane.pane_id);
-      }
       for (const pane of alerted) {
         const before = alertRoster.get(pane.terminal_id);
         // The roster gives us the terminal's identity; push checks the latest question at its source,
@@ -1401,6 +1428,11 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     },
     onPaneMoved: (from, to, status) => {
       moveBuiltInBrowserToken(from, to);
+      // Keep the roster this reconcile reads in step with the move: a snapshot taken while the next move is in
+      // flight already shows the newer pane, and it must transfer the grant from where the grant is now.
+      for (const [terminal, pane] of alertRoster) {
+        if (pane === from) alertRoster.set(terminal, to);
+      }
       sidebarTurns.vacated(from);
       options.paneVacated?.(from);
       const renumber = finishes.moved(from, to);

@@ -1032,8 +1032,8 @@ Component-level implementation details live in `src/components/` and Git history
 - Agents under workspaces (off by default, #773) turns the PCs list into a PC > workspace > agent tree.
 - A selected row is the `--bg-hover` fill alone: #1618's leading stroke read as a bracket on a rounded row, so
   the fill stays under the 3:1 it asked for, a trade-off the owner chose (`scripts/sidebar-selection-contrast-demo-regression.ts`).
-- A state is said in one word wherever it is named; Korean says 작업 중 and 준비됨 (owner, 2026-12-04, over
-  실행, 대기 and 쉬는 중).
+- A state is said in one word wherever it is named, in every language: English says Needs you, Working, Done,
+  Ready and Background, and Korean 작업 중 and 준비됨 (owner, 2026-12-04, over 실행, 대기 and 쉬는 중).
 - On a phone, Add PC's sidebar lists every PC of the account, so a phone is never sent to a list of PCs to pick
   from (owner, 2026-12-03, as the Codex app and T3 Code keep every project in the sidebar).
 
@@ -1105,7 +1105,7 @@ The values are the ones in `src/styles.css`.
 | Standard | `--dur-base` | `180ms` | Drawer slide; reserved dialog timing token |
 | Pulse | `--dur-pulse` | `1600ms` | Working and reconnecting dots (trough opacity 0.35; text never pulses) |
 | Spin | `--dur-spin` | `1600ms` | One turn of a stepped spinner (the command palette's busy arc); the step count sets the frame rate |
-| Breathe | `--dur-breathe` | `2000ms` | The working dot of a sidebar row and of its tab, and the status badge's RUN dot with it (`badge-breathe`, down to `--breathe-min-opacity`): full for 40% of the cycle, six steps down to that opacity (`0.68`), held, six steps back; every dot shares the document clock's phase, so several runs breathe together. It replaced a spinning arc that read as flicker beside the rows |
+| Breathe | `--dur-breathe` | `2000ms` | The working dot of a sidebar row and of its tab, and the status badge's Working dot with it (`badge-breathe`, down to `--breathe-min-opacity`): full for 40% of the cycle, six steps down to that opacity (`0.68`), held, six steps back; every dot shares the document clock's phase, so several runs breathe together. It replaced a spinning arc that read as flicker beside the rows |
 | Easing | `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Finite transitions |
 | Pulse easing | `--ease-pulse` | `steps(2, jump-none)` | Endless working and reconnecting dots; avoids drawing every display refresh |
 | Spring easing | `--ease-spring` | `cubic-bezier(0.32, 0.72, 0, 1)` | Voice recording pill enter (180ms, scale 0.96->1 + opacity, from the mic button) and exit (120ms); a phone's sheet rising and springing back |
@@ -1123,7 +1123,7 @@ The values are the ones in `src/styles.css`.
   a state change, not a dialog, so the snap rule above does not apply to it.
 - `prefers-reduced-motion: reduce` removes pulses, drawer/control transitions, sheet rise and drop,
   smooth chat scrolling and settings toggle motion; a drag still follows the finger. State remains legible without animation.
-  One exception: the sidebar's RUN dot keeps its stepped breath, opacity only and nothing moving,
+  One exception: the sidebar's working dot keeps its stepped breath, opacity only and nothing moving,
   so a running agent does not look frozen.
 - Under reduced motion the voice pill swaps its bars for one level bar updated at 4 Hz and drops
   the ring and the morph; the **Recording** label and the timer stay.
