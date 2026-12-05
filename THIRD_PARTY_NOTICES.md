@@ -1991,6 +1991,13 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## PDF.js
+
+The file viewer draws PDFs with [PDF.js](https://github.com/mozilla/pdf.js) (`pdfjs-dist`),
+Copyright 2024 Mozilla Foundation, under the Apache License 2.0, whose full text ships in
+`node_modules/pdfjs-dist/LICENSE`. Its bundled WebAssembly decoders keep their own license files
+in `node_modules/pdfjs-dist/wasm/`.
+
 ## Mermaid
 
 The chat's diagrams and the file viewer's are drawn by [Mermaid](https://github.com/mermaid-js/mermaid),

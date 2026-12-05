@@ -271,34 +271,26 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
       assert.ok(dimensions > 0);
     }
     async function pdf(page: Page, p: typeof pcs[number], machine = "local", blob = false, name = "document.pdf"): Promise<void> {
-      const viewer = page.waitForEvent("framenavigated", { predicate: (frame) => frame.url().startsWith("chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/") });
       const response = blob ? null : page.waitForResponse((response) => response.url().includes("/~/api/")
         && new URL(response.url()).searchParams.get("path")?.endsWith(name) === true
         && new URL(response.url()).searchParams.get("download") !== "1");
       await read(page, p, name, machine);
       if (response) {
-        const navigation = await response;
-        assert.equal(navigation.status(), 200);
-        assert.equal(navigation.headers()["content-type"], "application/pdf");
-        assert.ok(navigation.fromServiceWorker());
-        assert.equal(navigation.request().isNavigationRequest(), true);
+        const read = await response;
+        assert.equal(read.status(), 200);
+        assert.equal(read.headers()["content-type"], "application/pdf");
       }
-      await page.locator("iframe.file-viewer-pdf").waitFor();
-      const frame = await viewer;
-      const loaded = await bounded(frame.evaluate(async () => {
-        await customElements.whenDefined("pdf-viewer");
-        const loaded = new Promise<string>((resolve) => addEventListener("message", function receive(event) {
-          if (event.data?.type !== "documentLoaded") return;
-          removeEventListener("message", receive);
-          resolve(event.data.load_state);
-        }));
-        // Chrome's viewer reports its completed parser/render state through its scripting API.
-        postMessage({ type: "getSelectedText" }, "*");
-        return loaded;
-      }), "Chrome PDF viewer documentLoaded");
-      assert.equal(loaded, name === "spoof.pdf" ? "failed" : "success", "Chrome reports the PDF parser state, not just iframe navigation");
+      // pdf.js draws the file into canvases: a spoofed PDF is refused before anything is drawn
+      if (name === "spoof.pdf") {
+        await page.getByRole("alert").filter({ hasText: "The file could not be opened." }).waitFor();
+        assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
+      } else {
+        const first = page.locator(".file-viewer-pdf-page canvas").first();
+        await first.waitFor();
+        await page.waitForFunction(() => (document.querySelector(".file-viewer-pdf-page canvas") as HTMLCanvasElement | null)?.width !== 0, undefined, { timeout: 10_000 });
+      }
       await shot(page, `${p.name}-${blob ? "blob" : machine === "local" ? "local" : "remote"}-${name}`);
-      note(`PDF ${p.name}/${blob ? "blob" : machine}/${name}: Chrome documentLoaded=${loaded}`);
+      note(`PDF ${p.name}/${blob ? "blob" : machine}/${name}: drawn by pdf.js`);
     }
     async function isolation(page: Page): Promise<Record<string, string>> {
       return bounded(page.evaluate(async () => {
@@ -413,7 +405,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
         await page.frameLocator("iframe.file-viewer-page").locator("body").evaluate(() => (window as Window & { painted: Promise<void> }).painted);
         await shot(page, `${p.name}-render`);
         await seek(page, p);
-        note(`${p.name}: image decoded, real transcript attachment decoded, PDF iframe navigated, rendered inline script ran`);
+        note(`${p.name}: image decoded, real transcript attachment decoded, PDF drawn, rendered inline script ran`);
       }
       const page = tabs[0];
       assert.ok(page);
@@ -525,7 +517,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
           await check(async (page) => {
             await read(page, first, "large.pdf");
             await page.getByRole("alert").filter({ hasText: "Too large to open on the phone" }).waitFor();
-            assert.equal(await page.locator('iframe[src^="blob:"]').count(), 0);
+            assert.equal(await page.locator(".file-viewer-pdf-page").count(), 0);
             assert.deepEqual(await page.evaluate(() => (window as Window & { blobSizes: number[] }).blobSizes), []);
             await shot(page, "too-large");
             for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
@@ -533,7 +525,7 @@ export async function relayMediaQa(tree: RelayServerTree): Promise<void> {
               await page.evaluate((theme) => { document.documentElement.dataset["theme"] = theme; }, theme);
               await shot(page, `too-large-${width}-${theme}`);
             }
-            note("blob limit: 70 MiB refused with too-large state; no blob iframe created");
+            note("blob limit: 70 MiB refused with too-large state; no page drawn");
           });
           await closeContext(ctx);
         }

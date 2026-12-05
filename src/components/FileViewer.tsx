@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Braces, Check, Code, Copy, Download, Ellipsis, ExternalLink as ExternalLinkIcon, Link2, Maximize2, PanelRight, Pencil, TableOfContents, TriangleAlert, X } from "lucide-react";
 
 import "./FileViewer.css";
@@ -46,6 +46,8 @@ import { useResourceUrl, useResourceUrlState } from "../lib/useResourceUrl.ts";
 import { RelayResourceTooLargeError } from "../lib/relay/resources.ts";
 import { fileFailure, fileFailureText, type FileFailure } from "../lib/fileFailure.ts";
 import { ExternalLink } from "../lib/externalLink.ts";
+
+const PdfView = lazy(() => import("./PdfView.tsx"));
 
 type Preview = { status: "none" | "pending" | "failed" } | { status: "ready"; blocks: MarkdownBlock[] };
 
@@ -337,15 +339,15 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
     flushSync(() => { setScriptsFor(null); setStopped(info?.path ?? null); });
   });
   const relay = getTransport().kind === "relay";
-  const resource = useResourceUrlState(info !== null && info.kind !== "text" && info.kind !== "image" ? url : null);
+  const resource = useResourceUrlState(info !== null && info.kind !== "text" && info.kind !== "image" && info.kind !== "pdf" ? url : null);
   const urlSrc = relay ? resource.url : url;
   const pageSrc = useResourceUrl(!relay && htmlPage && !source ? pageUrl : null);
   const image = useResourceUrlState(info?.kind === "image" && info.size <= MAX_INLINE_IMAGE_BYTES ? `${url}&revision=${encodeURIComponent(`${info.modified}:${info.size}`)}` : null);
   const imageSrc = image.url;
   const savedHere = saveRoute !== "link";
   // The same inert media body can be saved through the download attribute. In blob mode this
-  // avoids fetching and retaining a second complete video/PDF merely to draw its download link.
-  const mediaDownload = relay && (info?.kind === "video" || info?.kind === "audio" || info?.kind === "pdf");
+  // avoids fetching and retaining a second complete video merely to draw its download link.
+  const mediaDownload = relay && (info?.kind === "video" || info?.kind === "audio");
   const download = useResourceUrlState(savedHere || info === null || mediaDownload ? null : fileUrl(info.path, paneId, true));
   const downloadHref = mediaDownload ? resource.url : download.url;
   // Where a download link saves nothing (the Android app's WebView drops it) or would load the file
@@ -516,7 +518,9 @@ export function FileViewer({ path: asked, paneId, onClose, onOpen, keyboardActiv
       case "audio":
         return <audio ref={(node) => { mediaRef.current = node; }} className="file-viewer-audio" src={urlSrc ?? undefined} controls preload="metadata" />;
       case "pdf":
-        return <iframe className="file-viewer-pdf" src={urlSrc ?? undefined} title={info.name} />;
+        return <Suspense fallback={<p className="file-viewer-note">{t("Opening…")}</p>}>
+          <PdfView key={`${info.path}:${info.modified}:${info.size}`} src={url} title={info.name} />
+        </Suspense>;
       case "text":
         if (editing && paneId !== null) return <TextFileEditor path={info.path} paneId={paneId} name={info.name} onChanged={setEditChanged}
           onDone={(saved) => { setEditing(false); setEditChanged(false); if (saved) setSaves((count) => count + 1); }} />;
