@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { FakeAccountService } from "../../shared/account-service-fake.ts";
@@ -128,12 +128,14 @@ test("an id with a row and a proof that does not hold is answered as an id with 
 });
 
 test("no wait is told while no read can come: an account service turned off answers every unknown key as before", async () => {
-  const pc = await pcInAccount({ url: "off" });
+  const fetch = mock(async () => { throw new Error("Account service is off"); });
+  const pc = await pcInAccount({ url: "off", fetch });
   const device = await stranger();
   for (let tries = 0; tries < 2; tries++) {
     expect(await signIn(pc, device)).toMatchObject(REFUSED);
     await pc.mailbox.pull();
   }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 
