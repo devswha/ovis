@@ -914,6 +914,25 @@ describe("a commit waiting for its echo", () => {
     expect([e.sent, held()]).toEqual([["\uc548", " ", "a"], ""]);
   });
 
+  it("keeps it while a frame draws the cursor elsewhere, as herdr's redraw of a pane in parts does", () => {
+    const { e, compose, commit, held } = korean();
+    compose("\uc548");
+    commit("\uc548");
+    for (const [x, y] of [[0, 7], [0, 2], [6, 2]] as const) {
+      e.host.cursor = () => ({ x, y });
+      e.term.drawn();
+      expect(held()).toBe(x === 6 ? "" : "\uc548");
+    }
+  });
+
+  it("keeps it when the input viewport is set again, as the mount does after every drawn frame", () => {
+    const { e, compose, commit, held } = korean();
+    compose("\uc548");
+    commit("\uc548");
+    e.term.setTextAreaViewportBounds({ left: 0, top: 0, right: 800, bottom: 336 });
+    expect([held(), e.echo.style.left]).toEqual(["\uc548", "40px"]);
+  });
+
   it("drops it once the view is scrolled back off the cursor", () => {
     const { e, compose, commit, held } = korean();
     compose("\uc548");

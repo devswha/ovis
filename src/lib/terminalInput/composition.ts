@@ -154,7 +154,8 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
-    this._dropEcho();
+    // the mount sets the bounds again after every drawn frame: a hold is drawn where they put it, not dropped
+    this._drawEcho();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -733,8 +734,9 @@ export class CompositionHelper {
   }
 
   /**
-   * A frame was drawn: the held text the cursor has moved past is on the screen now. A cursor anywhere else (another
-   * row, before the text, inside a character) is the program drawing something else there, and the text goes.
+   * A frame was drawn: the held text the cursor has moved past on its row is on the screen now. A cursor anywhere
+   * else (another row, before the text, inside a character) leaves it: herdr's redraw of a pane can come in parts, the
+   * cursor parked elsewhere between them, and the row is drawn with the next part.
    */
   public echoDrawn(): void {
     const echo = this._echo;
@@ -745,14 +747,15 @@ export class CompositionHelper {
       this._dropEcho();
       return;
     }
-    if (cursor.x === echo.x && cursor.y === echo.y) return;
+    if (cursor.y !== echo.y || cursor.x <= echo.x) return;
     const rest = Array.from(echo.text);
     let x = echo.x;
-    while (cursor.y === echo.y && rest.length > 0 && x + displayWidth(rest[0]!) <= cursor.x) x += displayWidth(rest.shift()!);
-    if (x !== cursor.x || rest.length === 0) {
+    while (rest.length > 0 && x + displayWidth(rest[0]!) <= cursor.x) x += displayWidth(rest.shift()!);
+    if (rest.length === 0) {
       this._dropEcho();
       return;
     }
+    if (x !== cursor.x) return;
     clearTimeout(echo.timer);
     this._echo = { text: rest.join(''), x, y: echo.y, width: echo.width - (x - echo.x), timer: setTimeout(() => this._dropEcho(), ECHO_HOLD_MS) };
     this._drawEcho();
