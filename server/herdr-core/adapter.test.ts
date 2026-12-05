@@ -2963,6 +2963,9 @@ describe("reads of the core at once", () => {
     // a pane opens while that read is under way: calls made now must see it
     terminals = [terminal("t1"), terminal("t2")];
     const later = [sessionSnapshot(socket), sessionSnapshot(socket)];
+    // the adapter has both calls before the read ends: a ping sent after them is read after them on this one event loop,
+    // and each call joins the reads at once as its line is read, so by the ping's answer both wait for the next read
+    await ping(socket);
     release.resolve();
     expect((await first).panes.map((pane) => pane.pane_id)).toEqual(["t1"]);
     for (const shown of await Promise.all(later)) expect(shown.panes.map((pane) => pane.pane_id)).toEqual(["t1", "t2"]);
