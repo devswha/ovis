@@ -258,7 +258,7 @@ export class RelayTransport implements Transport {
   private reracing: AbortController | undefined;
   private found: "pc" | "relay" | undefined;
   private readonly relayWinners: Set<string>;
-  private readonly wakeDetector: WakeDetector | undefined;
+  private wakeDetector: WakeDetector | undefined;
   private wakeReconnect = false;
   private readonly stopResources: () => void;
   private readonly sleptWake = (): void => {
@@ -332,17 +332,24 @@ export class RelayTransport implements Transport {
     this.relay = offer.relay;
     this.relayWinners = options.relayWinners ?? defaultRelayWinners;
     this.stopResources = serveRelayResources(this, offer.server_id, () => !this.stopped && this.channel?.mux.active === true);
-    const wakeClock = options.wakeClock ?? (options.clock === undefined || options.now !== undefined ? (options.clock ?? clock) : undefined);
-    this.wakeDetector = wakeClock ? startWakeDetector({ clock: wakeClock, wallNow: options.now ?? Date.now, onWake: this.sleptWake }) : undefined;
     options.signal?.addEventListener("abort", this.aborted, { once: true });
     globalThis.addEventListener?.("online", this.networkBack);
     globalThis.addEventListener?.("pageshow", this.restored);
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.wake);
   }
 
+  private armWake(): void {
+    if (this.stopped || this.wakeDetector) return;
+    const wakeClock = this.options.wakeClock
+      ?? (this.options.clock === undefined || this.options.now !== undefined ? (this.options.clock ?? clock) : undefined);
+    if (!wakeClock) return;
+    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.sleptWake });
+  }
+
   connect(): Promise<void> {
     if (this.opening) return this.opening.promise;
     if (this.stopped || this.channel) return Promise.resolve();
+    this.armWake();
     const opening = deferred();
     this.opening = opening;
     // a switch started on a carrier that was up says nothing of the one it opens: a failure waits its usual pause
@@ -933,6 +940,7 @@ export class RelayTransport implements Transport {
     this.renewing.clear();
     this.stopResources();
     this.wakeDetector?.stop();
+    this.wakeDetector = undefined;
     ++this.generation;
     this.cancelRetry?.();
     this.cancelRetry = undefined;

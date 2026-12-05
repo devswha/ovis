@@ -147,19 +147,18 @@ describe("direct carrier", () => {
   });
 
   it("still mints a pairing offer with direct hints when the relay is unreachable if direct connections are on", async () => {
-    const fixture = relayFixture();
-    cleanup.push(() => fixture.close());
+    const holder = relayFixture();
+    holder.close();
     const service = new RelayService({
-      stateDir: fixture.stateDir, relay: "wss://unreachable.relay.test",
+      stateDir: holder.stateDir, relay: "wss://unreachable.relay.test",
       connect: () => { throw new Error("relay blocked"); },
       direct: { addresses: () => ["127.0.0.1"], peerAllowed: () => true, preferredPort: 0, advertise: (port) => [`ws://10.0.0.7:${port}`] },
     });
-    service.resume(fixture.app.context.services, fixture.app.port);
-    cleanup.push(() => service.shutdown());
+    const fixture = relayFixture(false, { stateDir: holder.stateDir, relay: service });
+    cleanup.push(() => fixture.close(), () => service.shutdown());
     service.start();
     // With direct off and relay in error, offer is still refused as relay_offline
     const base = `http://127.0.0.1:${fixture.app.port}`;
-    fixture.app.context.services.relay = service;
     const offlineResp = await fetch(`${base}/api/relay/offer`, { method: "POST", headers: { origin: base, "x-herdr-update": "1" } });
     expect(offlineResp.status).toBe(409);
     // Once direct is on and listening, offer succeeds and embeds the direct hint even while the relay stays unreachable

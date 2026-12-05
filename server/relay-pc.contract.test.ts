@@ -579,7 +579,7 @@ it("pairs directly on the first tunnel when the offer carries direct hints, with
     },
   });
   cleanup.push(() => second.close());
-  expect(discovered).toEqual(offer.direct!);
+  expect(discovered).toEqual([...offer.direct!]);
   expect(second.route).toBe("direct");
   expect(relayDials).toBe(0);
 }, 60_000);
