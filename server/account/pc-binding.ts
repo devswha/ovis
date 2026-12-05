@@ -177,11 +177,16 @@ const LOCK_WAIT_MS = 500;
 /** The wall clock, whatever a test set `Date.now` to: a lock's age is real time. */
 const wallNow = (): number => performance.timeOrigin + performance.now();
 
-/** A lock as one look at it found it: which file it is (its inode and change time, to the nanosecond) and how old. */
+/**
+ * A lock as one look at it found it: which file it is (its inode, its change time to the nanosecond, and the process it
+ * names) and how old. The process counts too: where change times only move with the kernel's clock tick, a lock deleted
+ * and made again by another writer within one tick can have the inode and change time of the one before.
+ */
 function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
   try {
     const stat = statSync(lock, { bigint: true });
-    return { id: `${stat.ino}-${stat.ctimeNs}`, age: wallNow() - Number(stat.mtimeMs) };
+    const holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? "";
+    return { id: `${stat.ino}-${stat.ctimeNs}-${holder}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
 }
 
