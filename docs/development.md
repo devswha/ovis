@@ -53,6 +53,12 @@ failed validation creates neither. When a Release run stops before the tag, run 
 (`bun scripts/build-server.ts verify <dir> --expect-version <X.Y.Z>` checks a downloaded set) and the
 desktop apps; one without the PTY hosts gets them from **Actions → Attach the Rust PTY host** with its tag.
 
+Release validation reports same-runner demo rendering times for the candidate and the previous published
+Ovis release. The render check vetoes tagging only for a measured slowdown of at least 1.5× and more
+than 100 ms in a scene's main latency; an unavailable measurement is reported as inconclusive. A slowdown
+that is meant (or a false alarm that keeps coming back) is let through by changing the limits in
+`scripts/render-bench-report.ts` in a reviewed pull request, not by skipping the check.
+
 ### The server binary's signing key
 
 The private key is the secret `OVIS_SERVER_SIGNING_KEY` of the GitHub environment `release-signing`, whose
@@ -87,6 +93,14 @@ after a change to its macOS packaging run **Actions → Desktop app** from `main
 releasing. The desktop builds are signed only once the repository variables `DESKTOP_MAC_SIGN` (with the
 `MAC_*` secrets of Ovis for Mac) and `DESKTOP_WIN_SIGN` (with `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`)
 are `true`.
+
+Installed desktop apps take a release in stages: its update feeds offer it to a quarter of installs
+first, and **Desktop rollout** (`.github/workflows/desktop-rollout.yml`, hourly) offers it to every
+install once it is a day old. A fresh download from the release page is not staged. When a release
+turns out bad, run **Actions → Desktop rollout** with percent `0` (and its tag, if it is not the latest
+release yet): no further install takes it, and the ones that did get the fix as the next patch release
+(an installed app never moves back a version). Percent `100` ends a rollout at once, and the schedule
+leaves a paused release paused. To change a share again, dispatch a new run rather than re-running one.
 
 Do not push release tags by hand: installed updaters read Git tags directly, so a tag is
 visible to them even without a GitHub release. Existing tags cannot be reused; fix a
