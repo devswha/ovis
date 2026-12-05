@@ -498,7 +498,9 @@ export class RelayTransport implements Transport {
           else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error)) fail(error);
         });
       };
-      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, offerDirect, () => { hadDirectCandidates = true; }).then((channel) => {
+      // a direct code pairing the PC holds for its screen: the relay is not raced against the person's approval
+      const pending = (): void => cancelHeadStart?.();
+      this.openDirect(offer, { ...options, onClose: lost("direct") }, directEnd.signal, proven, offerDirect, () => { hadDirectCandidates = true; }, pending).then((channel) => {
         directDone = true;
         if (channel) win("direct", { channel, relay: this.relay, candidates: [] });
         else if (relayFailure) fail(relayFailure.error);
@@ -520,7 +522,7 @@ export class RelayTransport implements Transport {
   }
 
   /** Only a refusal by the PC itself, after Noise proved it is the PC, is final there as it is through the relay. */
-  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, offerDirect: readonly string[] = [], onCandidates?: () => void): Promise<RelayChannel | undefined> {
+  private async openDirect(offer: RelayOffer, options: RelayChannelOptions & { readonly signal: AbortSignal }, ended: AbortSignal, proven = false, offerDirect: readonly string[] = [], onCandidates?: () => void, onPending?: () => void): Promise<RelayChannel | undefined> {
     const socket = this.options.directSocket;
     if (!socket) return undefined;
     // the direct budget counts from here: reading the saved route spends it too, so a store that never answers ends
@@ -580,7 +582,11 @@ export class RelayTransport implements Transport {
           const freed = deferred();
           let opened = false;
           const counted = (url: string): RelaySocket => { opened = true; return untilClosed(socket(url), freed.resolve); };
-          (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet }).then((channel) => {
+          // KEY_PENDING: the PC proved itself and holds this code pairing for its screen, so the carrier is up and the
+          // channel's own approval window (shared/relay-channel.ts) bounds the wait, not the direct budget
+          const keyProof = options.keyProof;
+          const waiting = keyProof && ((fingerprint: string): void => { clearTimeout(timer); onPending?.(); keyProof(fingerprint); });
+          (this.options.openChannel ?? openRelayChannel)(offer, { ...options, onClose, signal, direct, socket: counted, offerDirect: true, offerTailnet, ...(waiting ? { keyProof: waiting } : {}) }).then((channel) => {
             if (settled || ended.aborted) { channel.close(); return; }
             settled = true;
             kept = direct;

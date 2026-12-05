@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBunRelay } from "../../../relay/bun.ts";
+import { PcAccountState } from "../../../server/account/pc-binding.ts";
 import { createServer } from "../../../server/index.ts";
 import { RelayService } from "../../../server/relay/service.ts";
 import { bounded, deferred, TestClock } from "../../../server/relay/test-helpers.ts";
@@ -14,7 +15,7 @@ import type { RelayDevice, RelayDeviceStore } from "../../../shared/relay-device
 import { MuxProtocolError } from "../../../shared/relay-mux.ts";
 import { decodeOffer } from "../../../shared/relay-offer.ts";
 import type { RelayOffer } from "../../../shared/relay-offer.ts";
-import { clearRelayWinners, DIRECT_HEAD_START_MS, openRelayTransport } from "./transport.ts";
+import { clearRelayWinners, DIRECT_BUDGET_MS, DIRECT_HEAD_START_MS, openRelayTransport } from "./transport.ts";
 import type { RelayTransport } from "./transport.ts";
 
 const cleanup: (() => unknown)[] = [];
@@ -30,9 +31,24 @@ class MemoryStore implements RelayDeviceStore {
   async remove() { this.saved = undefined; }
 }
 
-async function pcFixture(extraCarriers: readonly string[] = []) {
+/** A PC whose screen approves each key a code pairing proves (Linux, in an account): what it asks, and its answers. */
+function screenOwner() {
+  const told: { pending: { id: string; action: { kind: string } }[] }[] = [];
+  let push: (line: string) => void = () => {};
+  const input = new ReadableStream<Uint8Array>({ start(controller) { push = (line) => controller.enqueue(new TextEncoder().encode(line)); } });
+  const asked = deferred<string>();
+  const write = (line: string): void => {
+    told.push(JSON.parse(line));
+    const prompt = told.at(-1)?.pending.find((entry) => entry.action.kind === "approve_key");
+    if (prompt) asked.resolve(prompt.id);
+  };
+  return { desktopOwner: { input, write }, asked: asked.promise, approve: (id: string) => push(`${JSON.stringify({ approve: id })}\n`) };
+}
+
+async function pcFixture(extraCarriers: readonly string[] = [], screen?: ReturnType<typeof screenOwner>) {
   const relay = startBunRelay({ port: 0 });
   const stateDir = mkdtempSync(join(tmpdir(), "ovis-direct-transport-"));
+  if (screen) PcAccountState.open(stateDir).migrate("acct_proof", true);
   const synced = deferred<void>();
   const toRelay = (url: string): WebSocket => {
     const target = new URL(url);
@@ -50,7 +66,7 @@ async function pcFixture(extraCarriers: readonly string[] = []) {
   const previous = process.env["OVIS_ACCOUNT_OPENS_ALL"];
   process.env["OVIS_ACCOUNT_OPENS_ALL"] = "0";
   let app: ReturnType<typeof createServer>;
-  try { app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, relay: service }); }
+  try { app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", tailscaleOwner: null, sidecar: false, relay: service, ...(screen ? { platform: "linux" as const, desktopOwner: screen.desktopOwner } : {}) }); }
   finally {
     if (previous === undefined) delete process.env["OVIS_ACCOUNT_OPENS_ALL"];
     else process.env["OVIS_ACCOUNT_OPENS_ALL"] = previous;
@@ -126,6 +142,47 @@ describe("direct carriers in the relay transport", () => {
     expect(pc.channels[0]!.direct).toBe(pc.offer.direct![0]);
     expect(store.saved?.device_id).toBeTruthy();
     expect(store.saved?.direct).toEqual(pc.offer.direct);
+  });
+
+  it("keeps a direct code pairing the PC's screen approves after the direct budget, with the relay unreachable", async () => {
+    const screen = screenOwner();
+    const pc = await pcFixture([], screen);
+    const store = new MemoryStore();
+    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> =>
+      options?.direct === undefined ? Promise.reject(new RelayUnreachableError(null, true)) : pc.openChannel(channelOffer, options);
+    const shown = deferred<string>();
+    const opening = openRelayTransport(pc.offer, { store, openChannel, directSocket: pc.directSocket, keyProof: (fingerprint) => shown.resolve(fingerprint) });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    const prompt = await bounded(screen.asked);
+    await bounded(shown.promise);
+    // the person takes longer than the direct race's whole budget to press Allow: that budget is what is under test
+    await Bun.sleep(DIRECT_BUDGET_MS + 300);
+    screen.approve(prompt);
+    const transport = await bounded(opening);
+    expect(transport.route).toBe("direct");
+    expect(store.saved?.device_id).toBeTruthy();
+  });
+
+  it("does not race the relay against a direct code pairing the PC holds for its screen", async () => {
+    const screen = screenOwner();
+    const pc = await pcFixture([], screen);
+    const store = new MemoryStore();
+    const timers = new TestClock();
+    let relayStarts = 0;
+    const openChannel = (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) relayStarts++;
+      return pc.openChannel(channelOffer, options);
+    };
+    const shown = deferred<string>();
+    const opening = openRelayTransport(pc.offer, { store, openChannel, directSocket: pc.directSocket, clock: timers, keyProof: (fingerprint) => shown.resolve(fingerprint) });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    const prompt = await bounded(screen.asked);
+    await bounded(shown.promise);
+    timers.advance(DIRECT_HEAD_START_MS);
+    expect(relayStarts).toBe(0);
+    screen.approve(prompt);
+    expect((await bounded(opening)).route).toBe("direct");
+    expect(relayStarts).toBe(0);
   });
 
   it("opens directly first next time, without the relay", async () => {
