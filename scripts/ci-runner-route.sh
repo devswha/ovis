@@ -14,8 +14,9 @@ event="${EVENT_NAME:-}"
 # this repository's code by the runner's own rule (scripts/self-hosted-runner/job-started.sh). Its Linux jobs stay
 # GitHub-hosted like any other event's unless the repository variable CI_QUEUE_SELF_HOSTED is exactly "true" (an
 # opt-in: unset or anything else is the hosted image, and deleting it is the way back): then they take a
-# same-repository pull request's route (route_pull_request), the pool while its queue is short. Its Rust PTY host and
-# Native Windows install jobs stay hosted either way, and CI_LINUX_SELF_HOSTED_LABELS does not move it.
+# same-repository pull request's route (route_pull_request), the pool while its queue is short, and Fast checks and
+# Integration tests its preferred labels (prefer). Its Rust PTY host and Native Windows install jobs stay hosted either
+# way, and CI_LINUX_SELF_HOSTED_LABELS does not move it.
 queue_pool=false
 if [[ "$event" == merge_group && "${QUEUE_SELF_HOSTED:-}" == true ]]; then queue_pool=true; fi
 requested="${REQUESTED_LABELS:-}"
@@ -339,7 +340,7 @@ echo "$line"
 prefer() {
   local name="$1" variable="$2" value="$3" field="$4" chosen counts wait live
   local -a all
-  if [[ -z "${value//[[:space:]]/}" || ("$event" != pull_request && "$event" != push) || "$linux" != "$default_labels" ]]; then echo "$linux"; return; fi
+  if [[ -z "${value//[[:space:]]/}" || ("$event" != pull_request && "$event" != push && "$queue_pool" != true) || "$linux" != "$default_labels" ]]; then echo "$linux"; return; fi
   if ! chosen=$(label_list "$value"); then
     echo "::warning::repository variable $variable must be a JSON array of strings that contains \"self-hosted\", got: $value; $name follow the Linux jobs" >&2
     echo "$linux"; return

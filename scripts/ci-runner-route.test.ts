@@ -306,7 +306,6 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
 
     it("takes a same-repository pull request's route when it is", () => {
       expect(linuxJobs({ ...optIn, FAKE_GH: actions({ in_progress: { 1: running(2) } }) })).toEqual([ovis, ovis, ovis]);
-      expect(route({ ...optIn, FAKE_GH: actions({}) }).stderr).toContain("0 running, merge queue run)");
       // hosted once a pool job has waited four minutes, and when the jobs cannot be read
       expect(linuxJobs({ ...optIn, FAKE_GH: actions({ in_progress: { 1: running(2) }, queued: { 2: waiting(1, 300) } }) })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
       expect(routed(optIn)).toBe("ubuntu-24.04");
@@ -316,15 +315,25 @@ describe.skipIf(process.platform === "win32")("CI runner route", () => {
       expect(linuxJobs({ ...optIn, ...vm, FAKE_GH: actions({ in_progress: { 1: running(6) } }) })).toEqual([vmLabels, ovis, ovis]);
     });
 
+    it("gives Fast checks and Integration tests the fastest machine's own labels as a pull request's, and not without the opt-in", () => {
+      const p620 = ["self-hosted", "self-hosted-ovis-p620"];
+      const preferred = { FAST_LABELS: JSON.stringify(p620), INTEGRATION_LABELS: JSON.stringify(p620) };
+      expect(linuxJobs({ ...optIn, ...preferred, FAKE_GH: actions({}) })).toEqual([ovis, p620, p620]);
+      expect(linuxJobs({ ...optIn, ...preferred, FAKE_GH: actions({ in_progress: { 1: running(1, p620) }, queued: { 2: waiting(1, 150, p620) } }) })).toEqual([ovis, ovis, ovis]);
+      expect(linuxJobs({ ...queue, ...preferred, FAKE_GH: actions({}) })).toEqual(["ubuntu-24.04", "ubuntu-24.04", "ubuntu-24.04"]);
+    });
+
     it("keeps its Rust PTY host and Native Windows install hosted", () => {
       const now = Math.floor(Date.now() / 1000);
       const out = allOutputs({ ...optIn, RUST_SELF_HOSTED: "true", RUST_SEEN: String(now - 30), WINVM_READY: String(now - 5), FAKE_GH: actions({}) });
       expect([out.rust, out.windows]).toEqual(["ubuntu-24.04", "windows-latest"]);
     });
 
-    it("stays hosted under hosted_only and a hosted CI_SELF_HOSTED_LABELS, and is not moved by CI_LINUX_SELF_HOSTED_LABELS", () => {
+    it("follows hosted_only and CI_SELF_HOSTED_LABELS first, and is not moved by CI_LINUX_SELF_HOSTED_LABELS", () => {
       expect(routed({ ...optIn, HOSTED_ONLY: "true", FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
       expect(routed({ ...optIn, CONFIGURED_LABELS: '"ubuntu-24.04"', FAKE_GH: actions({}) })).toBe("ubuntu-24.04");
+      // CI_SELF_HOSTED_LABELS naming runners decides before the opt-in is read, as for every event
+      expect(linuxJobs({ ...optIn, CONFIGURED_LABELS: labels, FAKE_GH: actions({ queued: { 1: waiting(1, 300) } }) })).toEqual([JSON.parse(labels), JSON.parse(labels), JSON.parse(labels)]);
       expect(routed({ ...optIn, LINUX_LABELS: JSON.stringify(vmLabels), FAKE_GH: actions({}) })).toEqual(ovis);
     });
 

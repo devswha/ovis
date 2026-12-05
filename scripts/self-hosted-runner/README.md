@@ -350,10 +350,11 @@ GitHub-hosted like every event but a pull request and a push. Its Integration te
 minutes there against about 5 on these runners, and one run asks for 11 hosted jobs at once. The
 repository variable `CI_QUEUE_SELF_HOSTED`, when exactly `true`, gives its Linux jobs a same-repository
 pull request's route instead: these runners while none of their jobs has waited four minutes, the
-cloud VM runners for the browser jobs while the pool is busy, GitHub-hosted otherwise. Its Rust PTY
+cloud VM runners for the browser jobs while the pool is busy, GitHub-hosted otherwise; Fast checks and
+Integration tests take the fastest machine's own label too, when one is set (below). Its Rust PTY
 host and Native Windows install jobs stay hosted either way. The code is this repository's by the
-runner's own rule (Security model): a maintainer queued that head, and it runs on main's runners
-once merged.
+runner's own rule (Security model): someone with write access queued that head, and it runs on
+main's runners once merged.
 
 ```sh
 gh variable set CI_QUEUE_SELF_HOSTED --body true   # merge queue runs take the pull requests' route
