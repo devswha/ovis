@@ -53,7 +53,13 @@ export class AccountDeviceStore implements AccountRowSource {
   }
 
   rememberRemoved(list: ListCommit): void {
-    if (this.file.account === list.account && list.removed.length) this.write({ ...this.file, removed: list.removed });
+    if (this.file.account === list.account && list.removed.length) this.write({ ...this.file, removed: this.removalsThrough(list) });
+  }
+
+  private removalsThrough(list: ListCommit): ListCommit["removed"] {
+    const seen = new Map((this.file.account === list.account ? this.file.removed : [])?.map(row => [row.key, row]));
+    for (const row of list.removed) if ((seen.get(row.key)?.no ?? 0) < row.no) seen.set(row.key, row);
+    return [...seen.values()];
   }
 
   lastVersion(account: string | null): number | null { return account !== null && this.file.account === account ? this.file.version : null; }
@@ -159,7 +165,7 @@ export class AccountDeviceStore implements AccountRowSource {
         two_step: entry.two_step ?? "unknown", ...(entry.provider === undefined ? {} : { provider: entry.provider }) });
     }
     const devices = [...retained, ...rows];
-    this.write({ account: list.account, version: list.version, snapshot: list.snapshot, devices, removed: list.removed });
+    this.write({ account: list.account, version: list.version, snapshot: list.snapshot, devices, removed: this.removalsThrough(list) });
     this.legacy = false;
     return { admitted: added.map(entry => entry.key), dropped };
   }

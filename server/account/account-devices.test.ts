@@ -75,6 +75,17 @@ describe("S2-25 account-joined rows in their own file (T34, T35, T44, T49)", () 
     expect(reloaded.access(full.rows()[102]!.id)).toEqual({ ok: true });
   });
 
+  test("older and partial reads retain the highest removal per key across restart", () => {
+    const dir = stateDir(), p = ports(dir).ports;
+    const store = new AccountDeviceStore(dir, SERVER, p);
+    const key = keyOf("removed"), other = keyOf("also-removed");
+    store.commitList({ ...list([]), removed: [{ key, no: 12 }, { key: other, no: 3 }] });
+    store.rememberRemoved({ ...list([]), removed: [{ key, no: 9 }] });
+    store.commitList({ ...list([], [], 2), removed: [{ key, no: 9 }] });
+    const reopened = new AccountDeviceStore(dir, SERVER, p);
+    expect([reopened.observedRemoval(key), reopened.observedRemoval(other)]).toEqual(["acct_1:12", "acct_1:3"]);
+  });
+
   test("failure to replace the cache cannot restore a removed credential on restart", () => {
     const dir = stateDir();
     const closed: string[] = [];
