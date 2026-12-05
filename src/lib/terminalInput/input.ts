@@ -241,8 +241,8 @@ export class TerminalInput {
   private triggerData(data: string, wasUserInput = false, committed = false): void {
     if (this.disableStdin || this.listeners.signal.aborted) return;
     if (wasUserInput) {
-      this._composition.noteSent(data, committed);
       this.host.scrollOnUserInput?.();
+      this._composition.noteSent(data, committed);
       this.userInputEvent.fire();
     }
     this.dataEvent.fire(data);

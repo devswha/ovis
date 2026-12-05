@@ -154,6 +154,7 @@ export class CompositionHelper {
 
   public setInputViewport(bounds: TextAreaViewportBounds | undefined): void {
     this._inputViewportBounds = bounds;
+    this._dropEcho();
     this.updateTextareaPosition();
     this.updateCompositionElements(true);
   }
@@ -701,13 +702,14 @@ export class CompositionHelper {
 
   /**
    * Something the user sent to the pty (`committed`: a composition's commit). A commit is drawn where it was composed
-   * until its echo is (echoDrawn), and printable text sent while one waits is drawn after it, where the pty echoes it.
-   * Nothing is held at a masked prompt, which echoes nothing and whose text the page keeps none of (#4918).
+   * until its echo is (echoDrawn), and a space sent while one waits is drawn after it, where the pty echoes it.
+   * Nothing is held at a masked prompt, which echoes nothing and whose text the page keeps none of (#4918). Other
+   * typed text, which no composition view showed, is never drawn: a masked prompt the screen does not tell may be up.
    */
   public noteSent(data: string, committed = false): void {
     const echo = this._echo;
     if (!data || (!echo && !committed)) return;
-    if (CONTROL.test(data) || (committed && this.host.secretUp?.())) {
+    if (CONTROL.test(data) || (!committed && data.trim() !== '') || (committed && this.host.secretUp?.())) {
       this._dropEcho();
       return;
     }
@@ -736,8 +738,14 @@ export class CompositionHelper {
    */
   public echoDrawn(): void {
     const echo = this._echo;
+    if (!echo) return;
+    // a view scrolled back has no cursor, and the held text would be drawn over history
     const cursor = this.host.cursor();
-    if (!echo || !cursor || (cursor.x === echo.x && cursor.y === echo.y)) return;
+    if (!cursor) {
+      this._dropEcho();
+      return;
+    }
+    if (cursor.x === echo.x && cursor.y === echo.y) return;
     const rest = Array.from(echo.text);
     let x = echo.x;
     while (cursor.y === echo.y && rest.length > 0 && x + displayWidth(rest[0]!) <= cursor.x) x += displayWidth(rest.shift()!);

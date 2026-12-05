@@ -901,6 +901,28 @@ describe("a commit waiting for its echo", () => {
     expect([held(), e.echo.textContent]).toEqual(["", ""]);
   });
 
+  it("draws a space typed after it, and drops it for other typed text, which no composition showed", () => {
+    const { e, compose, commit, held } = korean();
+    const type = (key: string, keyCode: number) => {
+      if (!dispatch(e.term.textarea, "keydown", { key, keyCode }).defaultPrevented) dispatch(e.term.textarea, "keypress", { key, charCode: key.charCodeAt(0) });
+    };
+    compose("\uc548");
+    commit("\uc548");
+    type(" ", 32);
+    expect([e.sent, held()]).toEqual([["\uc548", " "], "\uc548 "]);
+    type("a", 65);
+    expect([e.sent, held()]).toEqual([["\uc548", " ", "a"], ""]);
+  });
+
+  it("drops it once the view is scrolled back off the cursor", () => {
+    const { e, compose, commit, held } = korean();
+    compose("\uc548");
+    commit("\uc548");
+    e.host.cursor = () => null;
+    e.term.drawn();
+    expect(held()).toBe("");
+  });
+
   it("drops it for a key that moves the cursor elsewhere, and on a reset", () => {
     const { e, compose, commit, held } = korean();
     compose("\uc548");
