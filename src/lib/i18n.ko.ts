@@ -164,6 +164,7 @@ const BASE: Record<string, string> = {
 
   "Working": "작업 중",
   "Background": "백그라운드",
+  "Failed|agent state": "오류",
   "—": "—",
 
   "Opening link…": "링크 여는 중…",

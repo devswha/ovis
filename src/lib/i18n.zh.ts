@@ -168,6 +168,7 @@ const BASE: Record<string, string> = {
 
   "Working": "工作中",
   "Background": "后台",
+  "Failed|agent state": "出错",
   "—": "—",
 
   "Opening link…": "正在打开链接…",
