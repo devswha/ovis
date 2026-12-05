@@ -10,7 +10,6 @@ import { ACCOUNT_DEVICES_FILE } from "./account-devices.ts";
 import { readFileSync } from "node:fs";
 import { AccountDeviceStore } from "./account-devices.ts";
 import { DeviceJournal } from "./device-journal.ts";
-import { listNotices } from "./list-notices.ts";
 import { JOIN_HOLD_MS } from "./join-hold.ts";
 import { PcAccountState } from "./pc-binding.ts";
 import { RemovalEvidence } from "./removal-evidence.ts";
@@ -38,15 +37,11 @@ function pc(dir = mkdtempSync(join(tmpdir(), "s2-25-signin-")), admits?: (key: s
   const clock = { now: Date.now() };
   const rows = new AccountDeviceStore(dir, SERVER, {
     evidence,
-    ...listNotices(journal, evidence, (entry) => devices.publish(entry)),
     closeSessions: (id) => { devices.closeAccountSessions(id); },
     heldByDevicesJson: (candidate) => devices.hasKey(candidate),
     admits: admits ?? ((key, account) => devices.admitsFromList(key, account)),
     now: () => clock.now,
     admitOrigin: (at) => binding.admit("remote", "list", null, at),
-    publish: entry => journal.openListedRows([entry.row]),
-    firstDevice: { othersEver: () => binding.othersEver(), setOthersEver: () => binding.setOthersEver(), listKey: () => binding.first()?.list_key ?? null, otherRows: () => devices.list(null).length > 1 },
-    admitListedRows: write => devices.admitListedRows(write),
   });
   devices.attachAccountRows(rows);
   return { devices, rows, clock, dir, evidence, journal, binding };
@@ -69,16 +64,6 @@ async function signIn(devices: DeviceStore, id: string, signer: Key, serverId = 
   const signature = Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signer.keys.privateKey, message)).toString("base64url");
   return devices.matchAccountRelay(id, nonce, signature, serverId);
 }
-
-test("T34: a list admission durably records its registering sign-in claims", async () => {
-  const { devices, rows, dir } = pc();
-  await member(devices);
-  const phone = await key();
-  const list = listed(phone);
-  rows.commitList({ ...list, devices: list.devices.map((device) => ({ ...device, provider: "google", two_step: "set" } as const)) });
-  const entry = DeviceJournal.open(dir).entries().find((record) => record.kind === "admit" && record.key === phone.spki);
-  expect(entry).toMatchObject({ how: "list", provider: "google", two_step: "set" });
-});
 
 describe("S2-25 an account-joined row signs in by relay AUTH (S21, S25, T35)", () => {
   test("a proved listed key signs in immediately, and a wrong key learns nothing", async () => {

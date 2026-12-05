@@ -31,16 +31,12 @@ const clock = { now: Date.UTC(2026, 0, 1) };
 function ports(dir: string, over: Partial<AccountRowPorts> = {}) {
   const events: string[] = [];
   const base: AccountRowPorts = {
-    admitListedRows: write => [...write()],
     journal: (entry) => { events.push(`journal ${entry.kind} ${nameOf(entry.key)} file=[${fileKeys(dir).join(",")}]`); },
     closeSessions: (rowId, reason) => { events.push(`close ${rowId} ${reason}`); },
     heldByDevicesJson: () => false,
-    hasNoticeSlot: () => true,
     admits: () => true,
-    publish: () => {},
     now: () => clock.now,
     admitOrigin: listOrigins(),
-    firstDevice: { othersEver: () => true, setOthersEver: () => {}, listKey: () => null, otherRows: () => false },
   };
   return { events, ports: { ...base, ...over } };
 }

@@ -17,16 +17,12 @@ function machine() {
   const events: string[] = [];
   const guard = { admits: true };
   const ports: AccountRowPorts = {
-    admitListedRows: write => [...write()],
     journal: (entry) => { events.push(`journal ${entry.kind} ${nameOf(entry.key)}${entry.reason ? ` ${entry.reason}` : ""}`); },
     closeSessions: (rowId, reason) => { events.push(`close ${rowId} ${reason}`); },
     heldByDevicesJson: () => false,
     admits: () => guard.admits,
-    hasNoticeSlot: () => true,
-    publish: (entry) => { events.push(`publish ${nameOf(entry.key)}`); },
     now: () => clock.now,
     admitOrigin: listOrigins(),
-    firstDevice: { othersEver: () => true, setOthersEver: () => {}, listKey: () => null, otherRows: () => false },
   };
   const store = new AccountDeviceStore(dir, SERVER, ports);
   const list = (names: readonly string[]) => snapshotList(names);
