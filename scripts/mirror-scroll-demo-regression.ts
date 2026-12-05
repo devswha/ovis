@@ -230,9 +230,12 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
         const handledEnds = () => terminal.evaluate((node) => Number(node.dataset["testHandledEnds"] ?? 0));
         await terminal.evaluate((node) => {
           node.addEventListener("click", () => { node.dataset["testClicks"] = String(Number(node.dataset["testClicks"] ?? 0) + 1); }, true);
-          document.addEventListener("touchend", (event) => {
-            if (event.defaultPrevented) node.dataset["testHandledEnds"] = String(Number(node.dataset["testHandledEnds"] ?? 0) + 1);
-          });
+          // a handled touchend counts even where a listener also stops it before it reaches the page
+          const prevent = TouchEvent.prototype.preventDefault;
+          TouchEvent.prototype.preventDefault = function (this: TouchEvent) {
+            if (this.type === "touchend") node.dataset["testHandledEnds"] = String(Number(node.dataset["testHandledEnds"] ?? 0) + 1);
+            prevent.call(this);
+          };
           (document.activeElement as HTMLElement | null)?.blur();
         });
         assert.ok(await glide(1), "a quick swipe on the mirror glides");
@@ -248,6 +251,12 @@ await withDemoBrowser({ tempPrefix: "herdr-mirror-scroll-demo-", afterTransport:
         // away) for every touchend a page handles: the stopping touch is taken at its start
         assert.equal(await handledEnds(), endsBefore, "the tap that stops a glide leaves its touchend to the browser");
         await waitForStep("stopped glide's writes settle", () => page.waitForFunction(() => !document.querySelector("[data-touch-fling]")));
+        // the next swipe started while the text still glides (scrolling on and on) is the browser's at its end too
+        assert.ok(await glide(-1), "a quick swipe back glides");
+        const endsBeforeSwipe = await handledEnds();
+        assert.ok(await glide(-1), "a swipe started mid-glide glides on");
+        assert.equal(await handledEnds(), endsBeforeSwipe, "a swipe started mid-glide leaves its touchend to the browser");
+        await waitForStep("swipe over a glide settles", () => page.waitForFunction(() => !document.querySelector("[data-touch-fling]")));
 
         // A page put away mid-glide, then shown again, does not glide on.
         assert.ok(await glide(-1), "a quick swipe back glides");
