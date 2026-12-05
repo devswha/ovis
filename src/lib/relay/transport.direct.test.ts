@@ -7,7 +7,7 @@ import { PcAccountState } from "../../../server/account/pc-binding.ts";
 import { createServer } from "../../../server/index.ts";
 import { RelayService } from "../../../server/relay/service.ts";
 import { bounded, deferred, TestClock } from "../../../server/relay/test-helpers.ts";
-import { openRelayChannel, RelayUnreachableError } from "./channel.ts";
+import { openRelayChannel, RelayOverCapError, RelayUnreachableError } from "./channel.ts";
 import { DirectCarrierUnusableError, probeDirect } from "../../../shared/relay-channel.ts";
 import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts";
 import type { RelayChannel, RelayChannelOptions } from "./channel.ts";
@@ -252,6 +252,27 @@ describe("racing the relay at the start", () => {
     const { code: _code, ...saved } = pc.offer;
     return { pc, store, saved };
   }
+
+  it("lets a direct attempt under way finish when the relay reports its byte cap", async () => {
+    const { pc, store, saved } = await paired();
+    const timers = new TestClock();
+    const directAsked = deferred<void>();
+    const letDirect = deferred<void>();
+    const relayRefused = deferred<void>();
+    const openChannel = async (channelOffer: RelayOffer, options?: RelayChannelOptions): Promise<RelayChannel> => {
+      if (options?.direct === undefined) { relayRefused.resolve(); throw new RelayOverCapError(); }
+      directAsked.resolve();
+      await letDirect.promise;
+      return pc.openChannel(channelOffer, options);
+    };
+    const opening = openRelayTransport(saved, { store, openChannel, directSocket: pc.directSocket, clock: timers });
+    opening.then((transport) => cleanup.push(() => transport.close()), () => {});
+    await bounded(directAsked.promise);
+    timers.advance(DIRECT_HEAD_START_MS);
+    await bounded(relayRefused.promise);
+    letDirect.resolve();
+    expect((await bounded(opening)).route).toBe("direct");
+  });
 
   it("opens the relay too while the saved direct carrier stays silent, before giving up on it", async () => {
     const silent = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request, server) => server.upgrade(request) ? undefined : new Response(null, { status: 426 }),

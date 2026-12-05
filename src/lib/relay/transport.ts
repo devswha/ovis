@@ -495,7 +495,9 @@ export class RelayTransport implements Transport {
         viaRelay(AbortSignal.any([options.signal, relayEnd.signal]), lost("relay")).then((result) => win("relay", result), (error: unknown) => {
           relayFailure = { error };
           if (directDone) fail(directFailure && !isFatalRelayError(error, this.options) ? directFailure.error : error);
-          else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error)) fail(error);
+          // the relay's byte cap is no word on the LAN: a direct attempt still under way goes on, and the cap is the
+          // answer only if it cannot open
+          else if (isFatalRelayError(error, this.options) && !codeRaceAuthFailed(error) && !(error instanceof RelayOverCapError)) fail(error);
         });
       };
       // a direct code pairing the PC holds for its screen: the relay is not raced against the person's approval
