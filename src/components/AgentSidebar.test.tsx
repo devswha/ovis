@@ -1063,6 +1063,36 @@ describe("AgentSidebar fold memory", () => {
     expect(drawnEntries()).toEqual(["w1D:p1", "w1E:p1", "w1F:p1", "w1C:p1"]);
   });
 
+  it("a resting row that starts to work while the pointer is in the list shows through the closed resting line, which no longer counts it as ready", async () => {
+    stored.set("ovis:settings", JSON.stringify({ agentOrder: "waiting" }));
+    const withStatuses = (overrides: Record<string, AgentStatus>) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : {
+        ...machine.snapshot,
+        panes: machine.snapshot.panes.map((pane) => overrides[pane.pane_id] ? { ...pane, agent_status: overrides[pane.pane_id] } : pane),
+      },
+    }));
+    const renderList = (machines: Machine[]) => <SettingsProvider>
+      <SidebarFilterProvider value={{ filter: inactive, reportBranches: () => {} }}>
+        <AgentSidebar machines={machines} selectedMachineId="local" selectedPaneId={paneId} stateWord={(machine) => machine.state} onSelect={() => {}} />
+      </SidebarFilterProvider>
+    </SettingsProvider>;
+    await page.render(renderList(roster()));
+    const section = () => one("section");
+    const drawnEntries = () => all('li[data-pane]:not([hidden]), li[class="agent-background-label agent-resting-label"]:not([hidden])')
+      .map((node) => node.getAttribute("data-pane") ?? "RESTING");
+    const restingLabel = () => label(one('[class="agent-background-label agent-resting-label"] span'));
+    expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING"]);
+    expect(restingLabel()).toBe("+2 ready");
+
+    await act(async () => { pointer(section(), "pointerover"); });
+    await page.render(renderList(withStatuses({ "w1E:p1": "working" })));
+    expect(drawnEntries()).toEqual(["w1D:p1", "w1C:p1", "RESTING", "w1E:p1"]);
+    expect(restingLabel()).toBe("+1 ready");
+    await act(async () => { pointer(section(), "pointerout"); });
+    expect(drawnEntries().indexOf("w1E:p1")).toBeLessThan(drawnEntries().indexOf("RESTING"));
+  });
+
   it("hands the resting line's focus to the row that takes its place when its last row starts to wait, so leaving the list still ends the hold (#3439)", async () => {
     stored.set("ovis:settings", JSON.stringify({ agentOrder: "waiting" }));
     const withStatuses = (overrides: Record<string, AgentStatus>) => roster().map((machine) => ({
