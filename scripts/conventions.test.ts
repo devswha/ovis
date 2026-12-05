@@ -380,7 +380,7 @@ describe("the tools typecheck", () => {
     expect(gitIn(repo, "ls-files", "scripts/*.tmp.ts").stdout.trim(), "A tracked scripts/*.tmp.ts is not typechecked: that name is for untracked probes, so give a script another name.").toBe("");
     // one glob per root: Bun.Glob reads no slash inside braces; the untracked probes are not checked
     const sources = ROOTS.flatMap((root) => files(`${root}/**/*.{ts,tsx}`)).filter((file) => !/^scripts\/[^/]+\.tmp\.ts$/.test(file));
-    expect(sources.length).toBeGreaterThan(300);
+    expect(sources.length).toBeGreaterThan(400);
     fail(hiddenSources(repo),
       "Rename these: tsc's folder include skips a hidden file or folder, so this file would never be typechecked.");
     fail(sources.filter((file) => file.endsWith(".tsx") && sources.includes(file.replace(/\.tsx$/, ".ts"))),
