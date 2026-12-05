@@ -53,6 +53,10 @@ export async function checkSplitView(browser: Browser, origin: string): Promise<
   const isActive = (page: Page, side: string) => page.waitForFunction((which) => document.querySelector(`.pane-slot[data-side="${which}"]`)?.classList.contains("is-active") === true, side);
   const splitRight = async (page: Page, pane: string, options: { newTargetAtDrop?: boolean } = {}): Promise<void> => {
     const area = page.locator(".pane-split");
+    // A chat pane draws an empty transcript list until its first answer, then swaps the list for the
+    // terminal text (these panes have no conversation). The swap removes the node the last dragover
+    // went to, and a drop sent there never reaches the app: drag only over the answered view.
+    await page.waitForFunction(() => document.querySelector(".pane-split .chat-transcript-virtual") === null);
     const source = page.locator(`.pane-select[title^="${pane} —"]`);
     await source.waitFor({ state: "visible" });
     await source.scrollIntoViewIfNeeded();
@@ -149,7 +153,7 @@ export async function checkSplitView(browser: Browser, origin: string): Promise<
       await page.waitForFunction(() => document.querySelectorAll(".pane-slot").length === 1);
       await block(otherPane);
       await card.waitFor({ state: "visible" });
-      assert.match((await card.getAttribute("aria-label")) ?? "", /\bINPUT\b/);
+      assert.match((await card.getAttribute("aria-label")) ?? "", /\bNeeds you\b/);
       await unblock(otherPane);
       console.log("PASS the other half's pane is spared alerts only while that half is drawn");
 

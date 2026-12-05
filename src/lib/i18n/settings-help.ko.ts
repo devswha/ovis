@@ -3,6 +3,11 @@
  * shows on demand. Register and fixed terms follow ../i18n.ko.ts; "this device" is 이 기기, "every device" 모든 기기.
  */
 export const SETTINGS_HELP_KO: Record<string, string> = {
+  "This device's speed": "이 기기의 응답 속도",
+  "No timings recorded yet.": "아직 측정 기록이 없습니다.",
+  "Recorded timings: {count}": "측정 기록 {count}건",
+  "First screen: {ms} ms median": "첫 화면: 중앙값 {ms}ms",
+  "Couldn't copy. Try again.": "복사하지 못했습니다. 다시 시도하세요.",
   "Posts each alert to one more place: ntfy, Slack, Discord, Telegram, or any address that takes JSON. The address is saved on this PC, never shown in full again, and used whichever device set it.": "알림을 ntfy, Slack, Discord, Telegram, 또는 JSON을 받는 주소 중 한 곳으로도 보냅니다. 주소는 이 PC에 저장되어 다시는 전체가 보이지 않으며, 어느 기기에서 정했든 똑같이 쓰입니다.",
   "Also sends there when an agent asks you something. Chosen apart from this device's own alerts.": "에이전트가 나에게 물을 때 그 앱으로도 보냅니다. 이 기기의 알림 선택과는 따로 정합니다.",
   "Also sends there when an agent asks before it runs a command or changes a file.": "에이전트가 명령 실행이나 파일 변경 전에 허락을 구할 때 그 앱으로도 보냅니다.",
@@ -21,7 +26,7 @@ export const SETTINGS_HELP_KO: Record<string, string> = {
   "On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.": "이 기기에서 촘촘은 글자를 한 단계 줄이고 행 높이를 낮춰 한 화면에 더 많이 보여 줍니다. 여유는 넉넉한 기본값입니다.",
   "The language of the app. System follows each browser's language; a language chosen here applies on every device.": "앱에 표시되는 언어입니다. 시스템은 브라우저마다 그 브라우저의 언어를 따르고, 여기서 언어를 고르면 모든 기기에 함께 적용됩니다.",
   "One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.": "한 줄은 사이드바의 워크스페이스와 에이전트를 이름 한 줄로 보여 주고, 두 줄은 한 줄을 더 보여 줍니다. 워크스페이스는 이름 아래에 패널에서 하고 있는 일을, 에이전트 목록의 에이전트는 하고 있는 일 아래에 워크스페이스 이름을 보여 줍니다. 이 선택은 모든 기기에 함께 적용됩니다.",
-  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the resting ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "에이전트 목록의 순서입니다. 응답 필요 먼저는 내 답을 기다리는 에이전트를 맨 위에 두고 쉬는 에이전트는 접으며, 워크스페이스순은 워크스페이스 순서 그대로, 활동순은 내 답을 기다리는 에이전트 다음에 가장 최근에 바뀐 순서로, 상태별은 하고 있는 일에 따라 묶어서 보여 줍니다.",
+  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the ready ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "에이전트 목록의 순서입니다. 응답 필요 먼저는 내 답을 기다리는 에이전트를 맨 위에 두고 준비된 에이전트는 접으며, 워크스페이스순은 워크스페이스 순서 그대로, 활동순은 내 답을 기다리는 에이전트 다음에 가장 최근에 바뀐 순서로, 상태별은 하고 있는 일에 따라 묶어서 보여 줍니다.",
   "The order inside each state's group: the longest wait first, the latest change first, or by name.": "상태별 묶음 안에서의 순서입니다. 가장 오래 기다린 순, 가장 최근에 바뀐 순, 이름순 중에서 고릅니다.",
   "On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.": "모든 기기에서, 번호만 있는 탭에 그 탭에서 처음 보낸 메시지의 앞 몇 단어를 이름으로 보여 줍니다. 직접 지은 탭 이름은 바꾸지 않습니다.",
   "Keeps a Filter field above the sidebar's lists on this device, to narrow the workspaces and agents by name. When off, Filter workspaces and agents in the command palette still opens it while you use it.": "이 기기에서 사이드바 목록 위에 필터 입력란을 항상 두어, 이름으로 워크스페이스와 에이전트를 추릴 수 있게 합니다. 꺼 두어도 명령 팔레트의 '워크스페이스와 에이전트 필터'로 쓰는 동안은 열립니다.",

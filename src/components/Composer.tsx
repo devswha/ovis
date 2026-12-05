@@ -81,9 +81,9 @@ import { OmpBtw } from "./OmpBtw.tsx";
 import { SideQuestions } from "./SideQuestions.tsx";
 import { sideQuestionOf, sideQuestions } from "../lib/sideQuestions.ts";
 import { BackgroundTasks } from "./BackgroundTasks.tsx";
-import { isTaskAgent } from "../../shared/task-agents.ts";
 import { MicButton, VoiceRecordingPill, useDictation } from "./VoiceInput.tsx";
 import { usePaneCommands } from "../lib/usePaneCommands.ts";
+import { isTaskAgent } from "../../shared/task-agents.ts";
 import { useT } from "../lib/i18n.ts";
 import { failureReason, offersRetry, uploadFailure, type UserFailure } from "../lib/userError.ts";
 import { AttachmentTooLargeError } from "../lib/api.ts";
@@ -100,6 +100,7 @@ export interface ComposerProps {
   agent: string | null;
   agentStatus?: AgentStatus;
   backgroundTasks?: number;
+  openTasksKey?: number;
   plan?: PlanSummary | null;
   backgroundWait?: boolean;
   metadata?: ConversationMetadata | null;
@@ -120,6 +121,9 @@ export interface ComposerProps {
   onClaim?: (delta: 1 | -1) => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
+  /** a masked prompt is on screen now, read at once: what the keyboard commits, a paste or a dictation then is not
+   * written to the draft, though React has not taken the composer away yet (src/AGENTS.md) */
+  secretUp?: () => boolean;
 }
 
 const UPLOADS_AT_ONCE = 3;
@@ -189,6 +193,7 @@ export function Composer({
   agent,
   agentStatus,
   backgroundTasks = 0,
+  openTasksKey = 0,
   plan = null,
   backgroundWait = false,
   metadata,
@@ -206,6 +211,7 @@ export function Composer({
   onClaim,
   onAbort,
   onUploadImage,
+  secretUp,
 }: ComposerProps) {
   const t = useT();
   const activeRef = useRef(active);
@@ -700,6 +706,7 @@ export function Composer({
     // a dictation that does not fit is refused whole: cutting would drop the draft after the caret
     maxLength: MAX_COMPOSER_CHARS,
     write: (value, at) => {
+      if (secretUp?.()) return;
       syncPlaces(textRef.current);
       movePlaces(editBetween(placesText.current, value, { caret: at }), value);
       textRef.current = value;
@@ -721,6 +728,8 @@ export function Composer({
     const { value, selectionStart, selectionEnd } = element;
     // a textarea reports CRLF and CR as LF: a draft that holds them (a pasted clipboard) is not edited by that
     if (viewOnly || value === fieldText(boxed(composerDrafts.read(draftKey).text))) return;
+    // the composer still shows while the masked field is not drawn: what was typed or committed there goes nowhere
+    if (secretUp?.()) { element.value = fieldText(boxed(composerDrafts.read(draftKey).text)); return; }
     barePick.current = null;
     syncPlaces(textRef.current);
     // The first actual input adopts the field's line endings. Translate the tracked ranges
@@ -1355,7 +1364,7 @@ export function Composer({
       if (clip.trim().length === 0) { setNote(t("Nothing to paste: the clipboard is empty.")); return; }
       if (clip.length > MAX_COMPOSER_CHARS) { setNote(t("The clipboard holds more than a message's {max} characters. Nothing was sent.", { max: formatChars(MAX_COMPOSER_CHARS) })); return; }
       if (!connectedRef.current || drops.current !== pressedOn || composingRef.current || textRef.current !== ""
-        || textEdits.current.count !== editsAt || attachmentsRef.current.length > 0) return;
+        || textEdits.current.count !== editsAt || attachmentsRef.current.length > 0 || secretUp?.()) return;
       composerDrafts.refresh(key);
       const stored = composerDrafts.read(key);
       if (stored.text !== "" || stored.sending) return;
@@ -1370,7 +1379,7 @@ export function Composer({
       pasteReadingRef.current = false;
       if (mounted.current) setPasteReading(false);
     });
-  }, [connected, draftKey, sending, t]);
+  }, [connected, draftKey, secretUp, sending, t]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1866,7 +1875,7 @@ export function Composer({
             </button>
           )}
           {dictation.shown && <MicButton dictation={dictation} disabled={viewOnly} />}
-          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode" || isTaskAgent(kind)} plan={plan} />
+          <BackgroundTasks paneId={paneId} count={backgroundTasks} omo={kind === "omo"} subagents={kind === "claude" || kind === "opencode" || isTaskAgent(kind)} plan={plan} openRequest={openTasksKey} />
           {agent === "claude" && <Artifacts paneId={paneId} status={agentStatus} />}
           {agent === "omp" && <OmpBtw paneId={paneId} />}
         </div>

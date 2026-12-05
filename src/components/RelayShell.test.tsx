@@ -7,7 +7,6 @@ import { endPairCodeComposition, typePairCode } from "../lib/pairCodeInput.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { signInLink } from "./ConnectPhoneDialog.tsx";
 import { keyIdGroups } from "./KeyId.tsx";
-import * as AccountJoinRequestsModule from "./AccountJoinRequests.tsx";
 import { ADD_PC_FROM_KEY } from "./MachineSidebar.tsx";
 import { leaveAddEntry, RelayShell, type RelayShellProps } from "./RelayShell.tsx";
 import * as UnconfirmedPcNoticesModule from "./UnconfirmedPcNotices.tsx";
@@ -49,6 +48,13 @@ describe("the front page's account part", () => {
   // each row of My PCs: where it leads and its words (name, way, state), its Forget left out
   const rowsOf = (html: string) => [...html.matchAll(/<a class="relay-add-saved-pc" href="([^"]+)">([\s\S]*?)<\/a>/g)].map(([, href, inner]) => [href, inner!.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, " ").trim().replace(/\s+/g, " ")]);
   const ways = (html: string) => [...html.matchAll(/<button type="button" class="relay-add-way" data-action="([\w-]+)"/g)].map(([, action]) => action);
+
+  it("says on Connect a PC that this browser cleared what Ovis saved here, and not over My PCs", () => {
+    const signedOut = { ...props({ kind: "empty", account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none };
+    expect(render({ ...signedOut, wiped: true })).toContain('<p class="relay-shell-wiped" role="status">This browser no longer has your Ovis sign-in or pairings');
+    expect(render(signedOut)).not.toContain("relay-shell-wiped");
+    expect(render({ ...props({ kind: "list", devices: [saved(EXPECTED, "Desk")], account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, wiped: true })).not.toContain("relay-shell-wiped");
+  });
 
   it("opens signed out with no PC saved here on Connect a PC: the three tabs, Ovis relay chosen, the sign-in inside it and no list", () => {
     const html = render({ ...props({ kind: "empty", account: { kind: "signed-out", error: null } }), scoped: false, onSignIn: none, accountProviders: ["github", "apple"] });
@@ -587,20 +593,17 @@ describe("the hosted front page", () => {
       expect(view()).toBe("my-pcs");
     });
 
-    it("tells of the account's news on My PCs (a join request, a PC to confirm), and not on Add PC's tabs", async () => {
-      // These components can mount without any current notice to draw. Mark their real output for this test.
-      const { AccountJoinRequests } = AccountJoinRequestsModule;
+    it("shows the notice for a PC to confirm on My PCs, and not on Add PC's tabs", async () => {
+      // The component can mount without a current notice to draw. Mark its output for this test.
       const { UnconfirmedPcNotices } = UnconfirmedPcNoticesModule;
-      await mock.module("./AccountJoinRequests.tsx", () => ({ AccountJoinRequests: () => <><span data-notice-probe="join-requests" /><AccountJoinRequests /></> }));
       await mock.module("./UnconfirmedPcNotices.tsx", () => ({ UnconfirmedPcNotices: (props: Parameters<typeof UnconfirmedPcNotices>[0]) => <><span data-notice-probe="unconfirmed-pc" /><UnconfirmedPcNotices {...props} /></> }));
       try {
         await mount(signedIn(four()));
-        const notices = () => ["join-requests", "unconfirmed-pc"].map((name) => all(`[data-notice-probe="${name}"]`).filter(shown).length);
-        expect(notices()).toEqual([1, 1]);
+        const notices = () => all('[data-notice-probe="unconfirmed-pc"]').filter(shown);
+        expect(notices()).toHaveLength(1);
         await openAdd();
-        expect(notices()).toEqual([0, 0]);
+        expect(notices()).toHaveLength(0);
       } finally {
-        await mock.module("./AccountJoinRequests.tsx", () => ({ AccountJoinRequests }));
         await mock.module("./UnconfirmedPcNotices.tsx", () => ({ UnconfirmedPcNotices }));
       }
     });

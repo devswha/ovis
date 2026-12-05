@@ -9,12 +9,11 @@ import { isAccountKeyEncoding } from "../../../shared/account-records.ts";
 import type { AccountLimits } from "../../../shared/protocol.ts";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import { isIsoTime, newRecordId, pcAddSigningBytes, registerSigningBytes, type AccountRecord, type BlockRecord, type RemoveRecord, type DeviceSafetyRecord, type PcAddPurpose } from "../../../shared/account-records.ts";
+import { isIsoTime, newRecordId, pcAddSigningBytes, registerSigningBytes, type AccountRecord, type BlockRecord, type RemoveRecord, type PcAddPurpose } from "../../../shared/account-records.ts";
 import { isWssOrigin } from "../../../shared/relay-offer.ts";
 import { toBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { GLOBAL_APP } from "../../../shared/relay-regions.ts";
 import { identityAnswer, type AccountIdentityList } from "./identityAnswers.ts";
-import { deviceSignins } from "./deviceSignins.ts";
 import { registeredDevices } from "./registeredDevices.ts";
 import type { PcProofFields } from "./pcProof.ts";
 import type { AccountKey, AccountLock, AccountProvider, AccountSession, AccountStore, Doorbell, LinkSignIn } from "./store.ts";
@@ -221,7 +220,7 @@ export interface DirectoryPc {
   readonly public_key: string | null;
   readonly relay: string | null;
   /**
-   * Until when a PC added in one press is new to the account (docs/account.md, "One press"): this device opens it only by
+   * Until when a PC added in one press is new to the account (docs/account.md#adding-a-pc): this device opens it only by
    * hand meanwhile. Null for any other PC, and once that time has passed.
    */
   readonly new_until: string | null;
@@ -229,8 +228,6 @@ export interface DirectoryPc {
   readonly new_until_unreadable?: true;
   /** when the PC was added in one press (kept after its 24 hours), or null */
   readonly admitted_at: string | null;
-  /** the PC was added in one press under the first-PC exemption before this device joined: nobody was told of it */
-  readonly admitted_before_you: boolean;
   /**
    * PCL-1: listed by a device code (a PC's own sign-in), which anyone can type for any PC, and not confirmed by an app's own
    * sign-in since: only `listUnconfirmedPcs` returns such a row, and nothing opens or lists it as the account's.
@@ -314,7 +311,7 @@ function parsePc(value: unknown): DirectoryPc | null {
   const completed_at = "completed_at" in value ? (isIsoTime(value.completed_at) ? value.completed_at : null) : undefined;
   const asking_until = "asking_until" in value ? (typeof value.asking_until === "string" && !Number.isNaN(Date.parse(value.asking_until)) ? value.asking_until : null) : undefined;
   const last_seen_at = isIsoTime(value.last_seen_at) ? value.last_seen_at : null;
-  return { server_id: value.server_id, label: value.label, added_at: value.added_at, last_seen_at, public_key, relay, new_until, admitted_at, admitted_before_you: admitted_at !== null && value.admitted_before_you === true,
+  return { server_id: value.server_id, label: value.label, added_at: value.added_at, last_seen_at, public_key, relay, new_until, admitted_at,
     ...(listing_id === undefined ? {} : { listing_id }), ...(completed_at === undefined ? {} : { completed_at }), ...(invited_at === undefined ? {} : { invited_at }),
     ...(value.new_until != null && new_until === null ? { new_until_unreadable: true as const } : {}),
     ...(value.unconfirmed === true ? { unconfirmed: true as const } : {}),
@@ -548,7 +545,6 @@ export class AccountService {
     const body = await this.call("GET", "/v1/pcs", undefined, signal, again);
     const pcs = isRecord(body) && Array.isArray(body.pcs) ? body.pcs : null;
     if (pcs === null) throw new AccountServiceError(502, "invalid_answer", "The account service sent no PC list");
-    if (isRecord(body) && body.approval_waiting === true && typeof window !== "undefined") window.dispatchEvent(new Event("ovis-account-approval-waiting"));
     // a row the service marks unconfirmed is never the account's here, whatever asked for it
     return pcs.map(parsePc).filter((pc): pc is DirectoryPc => pc !== null && pc.unconfirmed !== true);
   }
@@ -784,10 +780,7 @@ export class AccountService {
     });
   }
 
-  async deviceSignins(signal: AbortSignal) {
-    return deviceSignins(await this.call("GET", "/v1/admissions?include=device-signins", undefined, signal));
-  }
-
+  // Kept for the legacy server contract until its approval endpoints are removed.
   async askListedApproval(server_id: string, request: string, key: string, os: AccountOs | null): Promise<void> {
     await this.call("POST", "/v1/approval-requests", { server_id, request, key, os });
   }
@@ -972,14 +965,6 @@ export class AccountService {
     await this.call("DELETE", `/v1/identities/${provider}`);
   }
 
-  /**
-   * Not me: takes back a way in that the service added because it has the account's email, within its 24 hours, from
-   * another settled way in's own sign-in or from that way in's own sessions, which end with it; the provider is never
-   * added to the account by email again. Past the 24 hours the service answers 409 `settled` (removeIdentity then).
-   */
-  async notMe(provider: AccountProvider): Promise<void> {
-    await this.call("POST", `/v1/identities/${provider}/not-me`, undefined, undefined, undefined, 204);
-  }
 
   /**
    * Deletes the signed-in account and everything the service keeps under it, for good. Like a change
@@ -1046,26 +1031,6 @@ export class AccountService {
     return isRecord(body) && typeof body.queued === "number" ? body.queued : 0;
   }
 
-  /**
-   * Confirmed only by the committed receipt, a 200 naming the record's id: any other success (a 202 pending, say) is no
-   * confirmation and throws. `ready` runs right before each send, after any token refresh, and stops it by throwing.
-   */
-  async postSafetyRecord(record: DeviceSafetyRecord, ready?: () => void): Promise<void> {
-    const again: SendAgain | undefined = ready === undefined ? undefined : { sends: 2, before: async () => ready(), wait: async () => false };
-    const body = await this.call("POST", "/v1/safety-records", { record }, AbortSignal.timeout(5_000), again, 200);
-    if (!isRecord(body) || body.id !== record.id) throw new AccountServiceError(502, "invalid_answer", "The account service did not confirm this record");
-  }
-
-  /**
-   * `key`'s number in the account's order as the account service gives it (`GET /v1/devices`), the number it holds a
-   * block's `target_no` to; null when it names no such key. A PC numbers its own admissions apart from this.
-   */
-  async deviceNo(key: string, signal?: AbortSignal): Promise<number | null> {
-    const body = await this.call("GET", "/v1/devices", undefined, signal);
-    if (!isRecord(body) || !Array.isArray(body.devices)) throw new AccountServiceError(502, "invalid_answer", "The account service sent no devices");
-    const row = (body.devices as readonly unknown[]).find((device) => isRecord(device) && device.key === key);
-    return isRecord(row) && typeof row.no === "number" && Number.isSafeInteger(row.no) && row.no > 0 ? row.no : null;
-  }
 
   async registeredDevices(): Promise<ReturnType<typeof registeredDevices>> {
     try { return registeredDevices(await this.call("GET", "/v1/devices", undefined, AbortSignal.timeout(8_000))); }

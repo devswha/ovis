@@ -11,7 +11,6 @@ import type { SharedPreferences } from "../../shared/preferences.ts";
 import type { AgentInfo, HerdrPane, SessionSnapshot } from "../../shared/protocol.ts";
 import { expandMachineEvent, type WireMachineEvent } from "../../shared/compact-agents.ts";
 import type { MachineEvent } from "../../shared/machines.ts";
-import { LockSignal, untilLockFrom } from "../lock-boundary.ts";
 import { backlog, type Client, connectionData, connectionOf, createConnections, send, setMachineEvents } from "./connections.ts";
 import { withTempDir } from "../../shared/fs-test-helpers.ts";
 
@@ -88,11 +87,14 @@ it("offers blocking hook cards only to a connected driver watching that pane's C
   expect(h.chatConnected("p")).toBe(false);
 });
 
-it("T46/S24: a lock fired between the upgrade and opening prevents admission", () => {
+it("a refusal fired between the upgrade and opening prevents admission", () => {
   const opened = harness();
-  const signal = new LockSignal();
-  opened.client.data.untilLock = untilLockFrom(signal);
-  signal.fire();
+  let refused = false;
+  opened.client.data.untilLock = (close) => {
+    if (refused) close();
+    return () => {};
+  };
+  refused = true;
   expect(opened.admit(opened.client)).toBe(false);
 });
 
@@ -332,7 +334,7 @@ it("ends the machine-event subscription, never the terminal connection, rather t
   const preferences = (bytes: number) => ({ revision: 1, settings: { note: "x".repeat(bytes) } }) as unknown as SharedPreferences;
   let initial = 200;
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: () => () => {} },
+    manager: { subscribe: () => () => {}, list: () => [] },
     preferences: { get: () => preferences(initial), subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
   };
   const subscribe = (queued: number) => {
@@ -380,7 +382,7 @@ it("sends a roster that crosses 64 KiB over seven compact subscriptions while le
   const event: MachineEvent = { type: "machines", machines: [{ id: "local", name: "PC", kind: "local", enabled: true, state: "connected", error: null, snapshot }] };
   expect(Buffer.byteLength(JSON.stringify({ type: "machine-event", event }))).toBeGreaterThan(OUTPUT_LOW_BYTES);
   const listeners = new Set<(event: MachineEvent) => void>();
-  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => {
+  const machineEvents: MachineEventDocument = { manager: { list: () => [], subscribe: (listener) => {
     listeners.add(listener); listener(event); return () => { listeners.delete(listener); };
   } } };
   for (let index = 0; index < 7; index++) {
@@ -412,7 +414,7 @@ it("sends no client a PC's own agent_refs, so none restores a row or a value thi
     agent_refs: [{ pane_id: "pA", agent: "codex", agent_status: "done", tokens: { quota: "SECRET" } }] } as SessionSnapshot;
   const event: MachineEvent = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot }] };
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: (listener) => { listener(event); return () => {}; } },
+    manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] },
     herdrSidebar: { get: () => ({ rows: [{ name: "quota", rules: [{ equals: "SECRET", hide: true }] }], by_agent: {} }), subscribe: () => () => {} },
   };
   for (const compact of [true, false]) {
@@ -432,7 +434,7 @@ it("sends no client a PC's own agent_refs, so none restores a row or a value thi
 it("sends a PC's snapshot without agents to a compact client as it came, rather than nothing", () => {
   const { agents: _agents, ...partial }: SessionSnapshot = { version: "test", protocol: 22, workspaces: [], tabs: [], layouts: [], panes: [], agents: [] };
   const event = { type: "machines", machines: [{ id: "remote", name: "Away", kind: "ssh", enabled: true, state: "connected", error: null, snapshot: partial }] } as unknown as MachineEvent;
-  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { listener(event); return () => {}; } } };
+  const machineEvents: MachineEventDocument = { manager: { subscribe: (listener) => { listener(event); return () => {}; }, list: () => [] } };
   const { client } = harness({ machineEvents });
   const sent: string[] = [];
   Object.assign(client, { send: (raw: string) => { sent.push(raw); return raw.length; } });
@@ -442,7 +444,7 @@ it("sends a PC's snapshot without agents to a compact client as it came, rather 
 
 it("ends the machine-event subscription, never the terminal connection, when the socket refuses a machine event", () => {
   const machineEvents: MachineEventDocument = {
-    manager: { subscribe: () => () => {} },
+    manager: { subscribe: () => () => {}, list: () => [] },
     preferences: { get: () => ({ revision: 1, settings: {} }) as unknown as SharedPreferences, subscribe: () => () => {} },
   };
   const { client, log } = harness({ machineEvents });

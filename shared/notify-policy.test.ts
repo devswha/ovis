@@ -1,36 +1,33 @@
 import { describe, expect, it } from "bun:test";
-import { paneWindowName, withWindowName } from "./notify-policy.ts";
 
-const pane = { tab_id: "t2", workspace_id: "w1" };
+import { alertBodyIn, ENDED_NOTIFICATION_BODY, ERROR_NOTIFICATION_BODY, parseAlerts, PERMISSION_NOTIFICATION_BODY, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY, type AlertLanguage } from "./notify-policy.ts";
 
-describe("the window an alert names", () => {
-  it("is the name herdr was given for it, and nothing while herdr names it by its place", () => {
-    expect(paneWindowName(pane, [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }, { tab_id: "t2", workspace_id: "w1", label: " ship travel ", number: 2 }])).toBe("ship travel");
-    expect(paneWindowName(pane, [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 1 }, { tab_id: "t2", workspace_id: "w1", label: "2", number: 2 }])).toBeNull();
-    expect(paneWindowName(pane, [{ tab_id: "t2", workspace_id: "w1", label: "", number: 2 }])).toBeNull();
-    expect(paneWindowName(pane, [])).toBeNull();
+const BODIES = [statusNotificationBody("blocked"), statusNotificationBody("done"), PERMISSION_NOTIFICATION_BODY, ENDED_NOTIFICATION_BODY, ERROR_NOTIFICATION_BODY, TERMINALS_LOST_NOTIFICATION_BODY];
+
+describe("an alert's words", () => {
+  it.each(["ko", "ja", "zh"] as const)("are written in %s for every alert the server sends", (language) => {
+    const written = BODIES.map((body) => alertBodyIn(body, language));
+    for (const [index, body] of BODIES.entries()) expect(written[index]).not.toBe(body);
+    expect(new Set(written).size).toBe(BODIES.length);
   });
 
-  it("is judged by the tab's place in its workspace, which herdr relabels when a tab before it closes", () => {
-    // herdr 0.9.5: tabs 1, 2, 3; closing the first leaves { label: "1", number: 2 } and { label: "2", number: 3 }
-    expect(paneWindowName(pane, [{ tab_id: "t9", workspace_id: "w2", label: "1", number: 1 }, { tab_id: "t2", workspace_id: "w1", label: "1", number: 2 }])).toBeNull();
-    expect(paneWindowName(pane, [{ tab_id: "t1", workspace_id: "w1", label: "1", number: 2 }, { tab_id: "t2", workspace_id: "w1", label: "2", number: 3 }])).toBeNull();
+  it("stay as sent in English, for a device that names no language, and for a body this file does not name", () => {
+    for (const body of BODIES) {
+      expect(alertBodyIn(body, "en")).toBe(body);
+      expect(alertBodyIn(body, undefined)).toBe(body);
+    }
+    expect(alertBodyIn("A new device was paired", "ko")).toBe("A new device was paired");
   });
 
-  it("is none for herdr-core's Other terminals, whose tabs are named after their one terminal", () => {
-    expect(paneWindowName({ tab_id: "hc-other:t8", workspace_id: "hc-other" }, [{ tab_id: "hc-other:t8", workspace_id: "hc-other", label: "t8", number: 1 }])).toBeNull();
+  it("say a waiting agent and a finish in the words the Korean lists use", () => {
+    expect(alertBodyIn(statusNotificationBody("blocked"), "ko")).toBe("응답 필요");
+    expect(alertBodyIn(ERROR_NOTIFICATION_BODY, "ko")).toBe("오류로 멈춤");
   });
 
-  it("is cut at the length Ovis lets a tab name have", () => {
-    const named = paneWindowName({ tab_id: "t1", workspace_id: "w1" }, [{ tab_id: "t1", workspace_id: "w1", label: "漢".repeat(3_100), number: 1 }]);
-    expect([...named!]).toHaveLength(80);
-    expect(named!.endsWith("…")).toBe(true);
-  });
-
-  it("goes after the pane's own name, once, and never stands in for it", () => {
-    expect(withWindowName("distark_config", "ovis")).toBe("distark_config · ovis");
-    expect(withWindowName("ovis", "ovis")).toBe("ovis");
-    expect(withWindowName("ovis ", "ovis")).toBe("ovis");
-    expect(withWindowName("distark_config", null)).toBe("distark_config");
+  it("keep a device's language when it is one of the app's, and drop anything else", () => {
+    for (const language of ["en", "ko", "ja", "zh"] satisfies AlertLanguage[]) expect(parseAlerts({ language }).language).toBe(language);
+    expect(parseAlerts({ language: "fr" })).toEqual({ input: true, done: "long" });
+    expect(parseAlerts({ language: 7 })).toEqual({ input: true, done: "long" });
+    expect(parseAlerts({})).toEqual({ input: true, done: "long" });
   });
 });
