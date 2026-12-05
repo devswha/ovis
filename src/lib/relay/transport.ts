@@ -7,7 +7,7 @@ import type { RelayOffer } from "../../../shared/relay-offer.ts";
 import type { EventSourceLike, Transport, WebSocketLike } from "../transport.ts";
 import { CarrierDownError } from "../transport.ts";
 import { t } from "../i18n.ts";
-import { openRelayChannel, RelayNewSessionsRefusedError, RelayPcOfflineError, UnsafeRelayDestinationError } from "./channel.ts";
+import { openRelayChannel, RelayNewSessionsRefusedError, RelayOverCapError, RelayPcOfflineError, UnsafeRelayDestinationError } from "./channel.ts";
 import { AccountOpenUnsupportedError, DirectCarrierUnusableError, openRelayChannelWithFallback, pingRelays, probeDirect } from "../../../shared/relay-channel.ts";
 import { relayCandidates } from "../../../shared/relay-regions.ts";
 import { openRefusalOf } from "../account/openPc.ts";
@@ -102,8 +102,8 @@ function untilClosed(inner: RelaySocket, closed: () => void): RelaySocket {
 /** Whether to hand a refusal back to the shell rather than retry it on this transport. The shell retries account holds and temporary refusals with the same key. */
 export function isFatalRelayError(error: unknown, { accountOpensAll = false, handOffSavedRefusals = false }: Pick<RelayTransportOptions, "accountOpensAll" | "handOffSavedRefusals"> = {}): error is Error {
   if (error instanceof ServerIdentityChangedError || error instanceof UnsafeRelayDestinationError || error instanceof AccountOpenUnsupportedError) return true;
-  // the relay takes no new device for this PC while its account is past its limits: only a later try can differ
-  if (error instanceof RelayNewSessionsRefusedError) return true;
+  // the relay takes no new device for this PC while its account is past its limits, or closed metered traffic at its byte cap
+  if (error instanceof RelayNewSessionsRefusedError || error instanceof RelayOverCapError) return true;
   return error instanceof MuxProtocolError && (((accountOpensAll || handOffSavedRefusals) && openRefusalOf(error, accountOpensAll) !== null) || error.code === "auth_revoked" || error.code === "auth_failed"
     || error.code === "account_unreachable" || error.code === "account_readd_required"
     || error.code === "unsupported_version" || error.code === "unsupported_extension" || error.code === "unsupported_transport");

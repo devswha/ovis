@@ -17,7 +17,7 @@ import type { RelayOffer } from "./relay-offer.ts";
 import { relayFallback } from "./relay-regions.ts";
 import { getDevice, sign } from "./relay-device.ts";
 import { accountDeviceId } from "./account-records.ts";
-import { RELAY_NEW_SESSIONS_CLOSE } from "./relay-pass.ts";
+import { RELAY_NEW_SESSIONS_CLOSE, RELAY_OVER_CAP_CLOSE } from "./relay-pass.ts";
 import type { RelayDevice, RelayDeviceStore } from "./relay-device.ts";
 
 export class AccountOpenUnsupportedError extends Error {
@@ -74,6 +74,18 @@ export class RelayNewSessionsRefusedError extends Error {
   constructor() {
     super("The relay takes no new devices for this PC");
     this.name = "RelayNewSessionsRefusedError";
+  }
+}
+
+/**
+ * The relay closed this metered client session RELAY_OVER_CAP_CLOSE (4430) because the PC reached
+ * the relay's monthly byte cap; control-channel sessions (`?channel=control`) remain open.
+ */
+export class RelayOverCapError extends Error {
+  readonly code = "relay_over_cap";
+  constructor() {
+    super("The relay reached its data limit for this PC");
+    this.name = "RelayOverCapError";
   }
 }
 
@@ -181,6 +193,8 @@ export interface RelayChannelOptions {
   readonly race?: boolean;
   /** With `race`: the first candidate's head start, the others opened only if its pong is not back by then. */
   readonly raceHeadStartMs?: number;
+  /** Optional client channel (`control` stays open past a metered relay byte cap within its control bucket). */
+  readonly channel?: "control";
   /**
    * Told, before any Noise message, the relays this attempt could use and the one it goes through: null when a race
    * found none of them answering.
@@ -261,7 +275,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   // an abort between the race and the channel below would find no one listening: the socket that won closes with it
   if (options.signal?.aborted) { raced?.socket.close(4000, "relay race done"); options.signal.throwIfAborted(); }
   // the PC behind a direct carrier is the one it is: nothing to route, and nothing for the network to read
-  const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(relay, offer.server_id) : new URL("/v1/ws?v=1", direct).href);
+  const socket = raced?.socket ?? socketFor(direct === undefined ? clientUrl(relay, offer.server_id, options.channel) : new URL("/v1/ws?v=1", direct).href);
   socket.binaryType = "arraybuffer";
   return new Promise<RelayChannel>((resolve, reject) => {
     let phase: "assigned" | "handshake" | "welcome" | "pair" | "auth" | "ready" | "closed" = "assigned";
@@ -478,6 +492,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       // 4403 often means "forbidden") or to a sign-in is a lost socket like any other, so the race goes on to the relay
       const pairing = offer.code !== undefined || device.device_id === null;
       if (event.code === RELAY_NEW_SESSIONS_CLOSE && direct === undefined && pairing) stop(new RelayNewSessionsRefusedError());
+      if (event.code === RELAY_OVER_CAP_CLOSE && direct === undefined) stop(new RelayOverCapError());
       transport.onclose?.(event.code, event.reason);
       stop(phase !== "assigned" ? new MuxProtocolError("internal_error", "Relay socket closed")
         : direct === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code));
@@ -554,11 +569,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   });
 }
 
-function clientUrl(relay: string, serverId: string): string {
+function clientUrl(relay: string, serverId: string, channel?: "control"): string {
   const url = new URL("/v1/ws", relay);
   url.searchParams.set("server_id", serverId);
   url.searchParams.set("role", "client");
   url.searchParams.set("v", "1");
+  if (channel === "control") url.searchParams.set("channel", "control");
   return url.href;
 }
 
