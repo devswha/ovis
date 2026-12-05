@@ -1002,7 +1002,74 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 
 ## 5. Components
 
-Component-level implementation details live in `src/components/` and Git history (`git log -p DESIGN.md`); this document keeps the token tables, themes, spacing, motion, and depth contracts.
+Component-level implementation details live in `src/components/` and Git history (`git log -p DESIGN.md`); this document keeps the token tables, themes, spacing, motion, and depth contracts, and below, the owner's component decisions that the code alone does not say.
+
+### Tabs and panes
+
+- A phone (at most 640px wide) draws its tabs as Settings → Appearance → Tabs on a phone says (`phoneTabs`, #3375):
+  Under the header, the default, keeps the row as at every width, as herdr's own TUI keeps its tab bar on screen.
+- In the header keeps the 52px header of #3099 and draws the tabs in the title's place, one row that scrolls
+  sideways; a chevron after it opens the workspace's tabs as a bottom sheet.
+- A working tab's mark breathes as its sidebar row's dot does (owner, 2026-12-05): #860 took the turning arc out
+  of the sidebar, where several at once read as flicker.
+- Dragging a one-pane tab onto another workspace's sidebar row on the same PC moves it there, with Move to
+  workspace…'s guards, as VS Code, Zed and Chrome drag tabs across groups and windows (#4458).
+- The split view always takes rows and columns, up to four slots; the `splitGrid` setting that kept the two
+  halves of #861 and #1176 is gone.
+
+### Sidebar
+
+- Search lives in the command palette; the roster keeps only a label filter that narrows the lists in place by
+  the rows' words and holds no state, approved by the maintainer in #1043 against a palette-only design.
+- Longest wait, the default order within a state, puts the oldest `state_change_seq` first, as herdr's agent
+  view does (#2015).
+- Panes a launcher tags `role=background` stand under a folded Background agents heading at the list's end,
+  as the Codex app keeps background and subagent work in a box at the bottom of its sidebar (#1369); an
+  untagged pane stays where it is, and Background workspaces apart does the same for workspaces (#770).
+- Context left on agent rows (off by default, #1305) adds the composer's context ring to each agent row.
+- Agents under workspaces (off by default, #773) turns the PCs list into a PC > workspace > agent tree.
+
+### The list switch atop the sidebar
+
+- Settings → Appearance → List switch atop the sidebar (device-only, off by default, so the sidebar stays as it
+  is until someone asks) adds a switch (`.sidebar-lists`) of All, Workspaces or Agents, drawn as T3 Code and
+  Herdr Desktop's Better Sidebar mod draw theirs: text tabs, the chosen one filled, and a `+`
+  (`.sidebar-lists-new`) for a new tab with an agent. Hide the Agents list wins over it. Each tab is a finger's
+  width on a coarse pointer (#5131).
+
+### Dialogs and Settings
+
+- New workspace: Claude Code's dynamic workflows switch is one compact line, its sentence the switch's
+  description and title, not a three-line hint (the owner's review of #2266; @fivetaku's #2282).
+- A Settings page opens on its title and its rows, with no intro line (#4989, after the Codex and Claude apps'
+  settings: name and control, detail on demand).
+- The documents list stays read only inside Files, behind its setting, until a safe write route lands; editing,
+  creating and deleting follow on it (#1196).
+
+### Header
+
+- From 769px the selected chat's session totals (worked time, transcript size, the omo goal) follow the crumb as
+  their own item, so they wrap out of sight before the crumb does (#2017).
+
+### Chat
+
+- Quote and Comment on a selected reply are a pill on a layer over the transcript, never in the flow: a
+  selection in progress moves nothing (the composer row of #1845 shook the chat, #1922).
+- The grey prompt suggestion never takes a tap, which is how the box is focused to type one's own reply; an
+  explicit action (the Suggestion chip, Tab) takes it (#3807).
+
+### Markdown
+
+- A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app opens the
+  phone's sheet (`MarkdownLinkMenu.tsx`) with Copy link, Open link and, where the phone can share, Share link:
+  those WebViews draw no usable link menu of their own, so the sheet follows Android Chrome's, cut to three.
+
+### Terminal key bar
+
+- Show keyboard / Hide keyboard is pinned at the key bar's right end and moves the soft keyboard without changing
+  the input mode (#1046); the word a tap shows is kept apart from the measured keyboard, as gmux did (its #307).
+- Fold the key bar (touch screens, off by default, #1531) folds the row in Input line mode and gives the terminal
+  its height back; a Terminal keys button on the line opens it.
 
 ## 6. Motion & Interaction
 
