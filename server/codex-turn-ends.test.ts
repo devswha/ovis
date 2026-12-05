@@ -60,14 +60,16 @@ describe("how a Codex pane's turn ended", () => {
     const rollout = join(dir, "rollout.jsonl");
     writeFileSync(rollout, "{}\n");
     const read = Promise.withResolvers<CodexTurnEnd>();
-    const { turnEnds, told } = ends({ rollout, lastTurnEnd: () => read.promise });
+    const reading = Promise.withResolvers<void>();
+    const { turnEnds, told } = ends({ rollout, lastTurnEnd: () => { reading.resolve(); return read.promise; } });
     turnEnds.working("p", true);
     const look = turnEnds.rest("p");
+    // the next turn begins while the rollout is being read: what that read finds is the earlier turn's
+    await reading.promise;
     turnEnds.working("p", true);
     read.resolve("failed");
     await look;
-    await turnEnds.looks();
-    expect(told).toEqual([]);
+    expect([told, turnEnds.unsettled("p")]).toEqual([[], false]);
   }));
 
   it("gives a pane with no Codex rollout no second look", async () => {
