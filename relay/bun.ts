@@ -47,16 +47,28 @@ export function startBunRelay(options: BunRelayOptions = {}): BunRelay {
   const byAddress = new Map<string, number>();
   const allSockets = new Set<Socket>();
   const addressSockets = new Map<string, Set<Socket>>();
-  const totalQueued = (): number => {
+  /** sockets closed for backpressure: their queued bytes are on their way out, and no longer count against anyone */
+  const reclaiming = new Set<Socket>();
+  const queuedIn = (group: Iterable<Socket>): number => {
     let sum = 0;
-    for (const s of allSockets) sum += bufferedOf(s);
+    for (const s of group) if (!reclaiming.has(s)) sum += bufferedOf(s);
     return sum;
   };
-  const addressQueued = (address: string): number => {
-    let sum = 0;
-    const set = addressSockets.get(address);
-    if (set) for (const s of set) sum += bufferedOf(s);
-    return sum;
+  /** the socket of `group` holding the most queued bytes: a full shared budget is taken back from it */
+  const heaviest = (group: Iterable<Socket>): Socket | undefined => {
+    let top: Socket | undefined;
+    let most = -1;
+    for (const s of group) {
+      if (reclaiming.has(s)) continue;
+      const queued = bufferedOf(s);
+      if (queued > most) { most = queued; top = s; }
+    }
+    return top;
+  };
+  const stalled = (socket: Socket): void => {
+    if (reclaiming.has(socket)) return;
+    reclaiming.add(socket);
+    queueMicrotask(() => rooms.get(keyOf(socket.data.request))?.room.end(socket, CLOSE.TRY_AGAIN, "backpressure limit"));
   };
   const frameBytes = (frame: string | ArrayBuffer | Uint8Array): number => typeof frame === "string" ? Buffer.byteLength(frame) : frame.byteLength;
   const release = (address: string) => {
@@ -72,17 +84,20 @@ export function startBunRelay(options: BunRelayOptions = {}): BunRelay {
       const common = {
         sockets: () => sockets,
         send: (socket: Socket, frame: string | ArrayBuffer | Uint8Array) => {
+          if (reclaiming.has(socket)) return;
           const size = frameBytes(frame);
-          const ownQueued = bufferedOf(socket);
-          if (ownQueued + size > limits.maxBackpressureBytes
-            || addressQueued(socket.data.address) + size > limits.maxQueuedPerAddressBytes
-            || totalQueued() + size > limits.maxQueuedBytes) {
-            queueMicrotask(() => entry?.room.end(socket, CLOSE.TRY_AGAIN, "backpressure limit"));
-            return;
+          if (bufferedOf(socket) + size > limits.maxBackpressureBytes) { stalled(socket); return; }
+          // a full address or relay budget is taken back from the socket that holds the most of it, which is the
+          // stalled one: a recipient with nothing queued is not closed for another socket's bytes
+          const shared: [Iterable<Socket>, number][] = [[addressSockets.get(socket.data.address) ?? [socket], limits.maxQueuedPerAddressBytes], [allSockets, limits.maxQueuedBytes]];
+          for (const [group, budget] of shared) {
+            if (queuedIn(group) + size <= budget) continue;
+            const holder = heaviest(group) ?? socket;
+            stalled(holder);
+            if (holder === socket) return;
           }
-          if (socket.send(frame) === 0) {
-            queueMicrotask(() => entry?.room.end(socket, CLOSE.TRY_AGAIN, "backpressure limit"));
-          }
+          // Bun answers 0 for a dropped frame, and for an empty one it sent
+          if (socket.send(frame) === 0 && size > 0) stalled(socket);
         },
         close: (socket: Socket, code: number, reason: string) => { socket.close(code, reason); },
         now: () => Date.now(),
@@ -160,6 +175,7 @@ export function startBunRelay(options: BunRelayOptions = {}): BunRelay {
         const key = keyOf(socket.data.request);
         const entry = rooms.get(key);
         allSockets.delete(socket);
+        reclaiming.delete(socket);
         const group = addressSockets.get(socket.data.address);
         group?.delete(socket);
         if (group && group.size === 0) addressSockets.delete(socket.data.address);

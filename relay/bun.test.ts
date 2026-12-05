@@ -421,6 +421,44 @@ describe("Bun relay backpressure budgets and channel metering", () => {
     }
   });
 
+  test("takes a full address budget back from the stalled socket holding it, not from a recipient with nothing queued", async () => {
+    let stalledId: string | null = null;
+    const boundedRelay = startBunRelay({
+      port: 0,
+      limits: { perAddressPerMinute: 10_000, globalPerMinute: 10_000, maxBackpressureBytes: 16384, maxQueuedPerAddressBytes: 8192, maxQueuedBytes: 65536 },
+      // only the stalled pair's client holds bytes; every test socket shares the address 127.0.0.1
+      bufferedAmount: (socket) => {
+        const info = socket.data.info as { role?: string; connection_id?: string | null } | null;
+        return stalledId !== null && info?.role === "client" && info.connection_id === stalledId ? 8100 : 0;
+      },
+    });
+    try {
+      const server = newServer();
+      const stalledPair = await openPair(`ws://127.0.0.1:${boundedRelay.port}`, server);
+      const healthy = await openPair(`ws://127.0.0.1:${boundedRelay.port}`, server, stalledPair.control);
+      for (const pair of [stalledPair, healthy]) {
+        pair.data.socket.send("ok");
+        expect(await pair.client.next("before backpressure")).toBe("ok");
+      }
+      stalledId = stalledPair.connectionId;
+      healthy.data.socket.send("x".repeat(200));
+      expect(await healthy.client.next("healthy frame")).toBe("x".repeat(200));
+      expect(await stalledPair.client.closeCode("stalled close")).toBe(CLOSE.TRY_AGAIN);
+    } finally {
+      await boundedRelay.stop();
+    }
+  });
+
+  test("forwards an empty frame without reading it as a dropped one", async () => {
+    const { client, data } = await openPair(`ws://127.0.0.1:${relay.port}`, newServer());
+    data.socket.send("ok");
+    expect(await client.next("before")).toBe("ok");
+    data.socket.send("");
+    expect(await client.next("empty frame")).toBe("");
+    data.socket.send("after");
+    expect(await client.next("after the empty frame")).toBe("after");
+  });
+
   test("closes metered clients with 4430 at the PC byte cap while keeping PC control and ?channel=control clients alive", async () => {
     const meter = new RelayMeter({ maxBytesPerPc: 500, controlBurstBytes: 200, controlRateBytesPerSec: 10 });
     const meteredRelay = startBunRelay({
