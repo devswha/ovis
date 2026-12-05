@@ -266,7 +266,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
   const candidates = direct === undefined && options.race === true ? relayCandidates([first, offer.relay], stored.relays) : [first];
   let raced: RacedRelay | undefined;
   if (candidates.length > 1) {
-    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs); }
+    try { raced = await raceRelays(offer.server_id, candidates, socketFor, ASSIGNMENT_MS, options.signal, options.raceHeadStartMs, options.channel); }
     catch (error) { options.onRelay?.(null, candidates); throw error; }
   }
   // one relay left to go to is that one, though it is not the one asked for first (the PC no longer names that one)
@@ -597,9 +597,9 @@ export interface RacedRelay {
  * with the socket still open when the pong is back, and fails as opening a channel there would (a refusal before the
  * assignment, a close, an error). Nothing else is sent, so the PC behind the relay never hears a Noise message on it.
  */
-function pingRelay(serverId: string, relay: string, socketFor: (url: string) => RelaySocket, now: () => number = () => performance.now()): { readonly answer: Promise<RacedRelay>; close(): void } {
+function pingRelay(serverId: string, relay: string, socketFor: (url: string) => RelaySocket, now: () => number = () => performance.now(), channel?: "control"): { readonly answer: Promise<RacedRelay>; close(): void } {
   let socket: RelaySocket;
-  try { socket = socketFor(clientUrl(relay, serverId)); }
+  try { socket = socketFor(clientUrl(relay, serverId, channel)); }
   catch { return { answer: Promise.reject(new RelayUnreachableError(null)), close: () => {} }; }
   socket.binaryType = "arraybuffer";
   const answer = new Promise<RacedRelay>((resolve, reject) => {
@@ -634,7 +634,8 @@ function pingRelay(serverId: string, relay: string, socketFor: (url: string) => 
  * `headStartMs`, the others are opened only once `relays[0]` has had that long, or failed. Fails with `relays[0]`'s
  * failure when every one failed, as silent when none answered within `ms`, and as aborted with `signal`.
  */
-export function raceRelays(serverId: string, relays: readonly string[], socketFor: (url: string) => RelaySocket, ms: number, signal?: AbortSignal, headStartMs = 0): Promise<RacedRelay> {
+/** `channel`: the channel the winning socket goes on as the channel itself (it is not opened again). */
+export function raceRelays(serverId: string, relays: readonly string[], socketFor: (url: string) => RelaySocket, ms: number, signal?: AbortSignal, headStartMs = 0, channel?: "control"): Promise<RacedRelay> {
   if (signal?.aborted) return Promise.reject(new DOMException("Relay connection aborted", "AbortError"));
   const pings: ({ readonly answer: Promise<RacedRelay>; close(): void } | undefined)[] = relays.map(() => undefined);
   return new Promise<RacedRelay>((resolve, reject) => {
@@ -651,7 +652,7 @@ export function raceRelays(serverId: string, relays: readonly string[], socketFo
     };
     const start = (index: number): void => {
       if (settled || pings[index] !== undefined) return;
-      const ping = pingRelay(serverId, relays[index]!, socketFor);
+      const ping = pingRelay(serverId, relays[index]!, socketFor, undefined, channel);
       pings[index] = ping;
       ping.answer.then((raced) => finish(raced), (error: unknown) => {
         failures.set(index, error);
