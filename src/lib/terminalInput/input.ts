@@ -41,6 +41,8 @@ export interface TerminalInputHost {
   // The alternate screen always has no scrollback. A normal screen can opt out too.
   hasScrollback?(): boolean;
   screenReaderMode?(): boolean;
+  // Whether a masked prompt (a password's) is up now: nothing typed there is drawn after it is sent.
+  secretUp?(): boolean;
   hasSelection?(): boolean;
   selectionText?(): string;
   selectAll?(): void;
@@ -121,15 +123,20 @@ export class TerminalInput {
       top: "0", width: "0", height: "0", zIndex: "-5", whiteSpace: "nowrap", overflow: "hidden", resize: "none",
     });
 
-    const view = doc.createElement("div");
-    view.className = "composition-view";
-    Object.assign(view.style, {
+    const viewStyle = {
       background: "#000", color: "#fff", display: "none", position: "absolute", whiteSpace: "nowrap",
       zIndex: "1", justifyContent: "flex-end",
-    });
-    this._composition = new CompositionHelper(textarea, view, host, this.platform,
-      (text) => this.triggerData(text, true), () => this.disableStdin);
-    this.container.append(textarea, view);
+    };
+    const view = doc.createElement("div");
+    view.className = "composition-view";
+    Object.assign(view.style, viewStyle);
+    // a commit waiting for the pty's echo, drawn as it was composed (CompositionHelper.noteSent)
+    const echo = doc.createElement("div");
+    echo.className = "composition-echo";
+    Object.assign(echo.style, viewStyle);
+    this._composition = new CompositionHelper(textarea, view, echo, host, this.platform,
+      (text, committed) => this.triggerData(text, true, committed), () => this.disableStdin);
+    this.container.append(textarea, view, echo);
     host.screen.append(this.container);
     this.bindEvents();
     this.mouse = new TerminalMouse(host, this.platform, () => this.focus(), (ev, force) => this.cancel(ev, force),
@@ -181,6 +188,13 @@ export class TerminalInput {
     }
   }
 
+  // The host calls this once a frame is drawn: a commit whose echo it shows is no longer drawn here.
+  public drawn(): void {
+    if (this.listeners.signal.aborted) return;
+    this._composition.echoDrawn();
+    this.cursorMoved();
+  }
+
   public input(data: string, wasUserInput = true): void {
     this._composition.clearTextarea();
     this.triggerData(data, wasUserInput);
@@ -226,9 +240,10 @@ export class TerminalInput {
     for (const emitter of [this.dataEvent, this.binaryEvent, this.keyEvent, this.userInputEvent, this.focusEvent, this.blurEvent]) emitter.clear();
   }
 
-  private triggerData(data: string, wasUserInput = false): void {
+  private triggerData(data: string, wasUserInput = false, committed = false): void {
     if (this.disableStdin || this.listeners.signal.aborted) return;
     if (wasUserInput) {
+      this._composition.noteSent(data, committed);
       this.host.scrollOnUserInput?.();
       this.userInputEvent.fire();
     }
