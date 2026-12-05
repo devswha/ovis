@@ -829,6 +829,11 @@ Comfortable values are `:root`; the final column is the complete compact overrid
 | `--z-droplet` | `40` | In-app alert, over dialogs |
 
 ### In-app alert
+- A system notification (the page's own, and a push the server sends to a browser or the phone app) says its
+  state in the language the device shows the app in: 응답 필요, 권한 요청, 작업 완료, 터미널 종료됨, 오류로 멈춤 in
+  Korean, the same words the lists use. The device names its language with its alert choices
+  (`AlertPrefs.language`, shared/notify-policy.ts) and the server writes each device's push in it; a device
+  that names none, and the alert webhook, read English as before. The title stays the pane's own.
 
 One set for both themes: the card is island black wherever it shows. Values are generated in the
 Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
@@ -894,7 +899,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
 - From `769px` with a fine pointer (a touch screen keeps the room for its key bar) the pane column ends in a 28px status bar (`.status-bar`, after the Herdr app's
   workspace status line) on `--bg-panel` under a `--divider` rule: the PC › workspace (› folder)
   and the branch at its start, the session's worked time; at its end View only on a watching
-  device, a tinted "N waiting for you" button that opens the next session waiting, and the connection (Connected, or the word while it
+  device, a tinted "N waiting for you" button that opens the next session waiting (the count is the agents that go no further
+  until someone looks: the ones that ask and the ones whose turn failed; it also stands first in the page's title,
+  "(2) name · Ovis", and on the installed app's icon through the Badging API where the browser has it, as a mail client
+  shows unread on a tab that is not in front), and the connection (Connected, or the word while it
   is not live). The header draws no session counts and no connection route; More's first item
   still jumps to the next waiting session, with a waiting dot on its button on a phone. More's
   header keeps only the path where no status bar shows it, and an omo goal's line.
