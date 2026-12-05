@@ -150,6 +150,35 @@ test("a device-linked PC grants its cached keys offline only within its own list
   } finally { for (const fn of close.reverse()) fn(); }
 });
 
+test("a snapshot in flight cannot renew a listing after a newer direct check failed", async () => {
+  const close: (() => void)[] = [], clock = new TestClock();
+  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  try {
+    const { fixture, service } = await createListedPc(fn => close.push(fn), clock);
+    const { devices, accountMailbox } = fixture.app.context.services;
+    const binding = devices.linkBinding();
+    if (!binding) throw new Error("Missing linked binding");
+    clock.advance(LISTING_CONFIRMED_MS + 1);
+    const send = service.fetch.bind(service);
+    let unavailable = false;
+    const gate = spyOn(service, "fetch").mockImplementation(async (req, init) => {
+      const path = new URL(req instanceof Request ? req.url : String(req)).pathname;
+      if (path === "/v1/pc/snapshot") { reached.resolve(); await resume.promise; }
+      if (unavailable && path === "/v1/pc/mailbox") return new Response(null, { status: 503 });
+      return send(req, init);
+    });
+    try {
+      const reading = accountMailbox.readSnapshot();
+      await bounded(reached.promise);
+      unavailable = true;
+      expect(await accountMailbox.confirmsListing(binding)).toBe("unreachable");
+      resume.resolve();
+      expect(await reading).toMatchObject({ committed: true });
+      expect(accountMailbox.listingFresh(binding)).toBe(false);
+    } finally { resume.resolve(); gate.mockRestore(); }
+  } finally { for (const fn of close.reverse()) fn(); }
+});
+
 test("a linked PC can renew its own confirmation while the device snapshot is unavailable", async () => {
   const close: (() => void)[] = [];
   const clock = new TestClock();

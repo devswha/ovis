@@ -165,7 +165,7 @@ export const LISTING_CONFIRMED_MS = 60_000;
 export type ListingVerdict = "confirmed" | "unreachable" | "readd" | "refused";
 
 /** A mailbox answer's word on this PC's listing, with the binding and account it was asked for. */
-interface NamedListing { readonly binding: string; readonly account: string; readonly listing: string | null | undefined }
+interface NamedListing { readonly seq: number; readonly binding: string; readonly account: string; readonly listing: string | null | undefined }
 
 /** The listing a mailbox answer names for this PC: null for none the account confirms, undefined when it does not say. */
 function namedListing(mailbox: Record<string, unknown> | null): string | null | undefined {
@@ -354,7 +354,7 @@ export class AccountMailbox {
       const identity = this.options.identity();
       if (!identity) return undefined;
       // read as a pull reads it: an answer a pull would reject names nothing
-      return { binding, account, listing: (await this.page(identity, account, null)).listing };
+      return { binding, account, seq: ++this.listingChecks, listing: (await this.page(identity, account, null)).listing };
     } catch { return undefined; }
   }
 
@@ -565,7 +565,10 @@ export class AccountMailbox {
       else if (outcome.committed && linked !== null && devices.linkBinding() === linked) {
         if (typeof named === "string") devices.pinServiceListing(linked, named);
         const key = this.listingKey(linked);
-        if (key !== null) this.listingConfirmed = { key, at: askedAt, wallAt, seq: ++this.listingChecks };
+        if (key !== null && answer && !(this.listingFailed?.key === key && this.listingFailed.seq > answer.seq)
+          && !(this.listingConfirmed?.key === key && this.listingConfirmed.seq > answer.seq)) {
+          this.listingConfirmed = { key, at: askedAt, wallAt, seq: answer.seq };
+        }
       }
       return { outcome, adds: 0, whole: outcome.committed || step2Off || (switching && gone) };
     } catch (error) {
@@ -983,8 +986,9 @@ export class AccountMailbox {
       const admissions = new Map<string, number>();
       await retry();
       for (let page = 0; ; page++) {
+        const seq = page === 0 && linked !== null ? ++this.listingChecks : null;
         const { entries, waiting, listing } = await this.page(identity, account, ack);
-        if (page === 0 && linked !== null) this.drainedListing = { binding: linked, account, listing };
+        if (seq !== null && linked !== null) this.drainedListing = { binding: linked, account, listing, seq };
         for (const admission of waiting) admissions.set(scope(account, identity.server_id, admission.key), Date.parse(admission.at));
         if (entries.length === 0) { complete = true; break; }
         if (page === MAX_PAGES) break;
