@@ -21,7 +21,7 @@
 
 import { parsePairRequest, type PairSocketRequest } from "./pair-room.ts";
 import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../shared/relay-server-proof.ts";
-import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_OVER_CAP_CLOSE, RELAY_OVER_CAP_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S } from "../shared/relay-pass.ts";
+import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_OVER_CAP_CLOSE, RELAY_OVER_CAP_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL } from "../shared/relay-pass.ts";
 import { checkPass, passMayHold, passMode, passNotice, type PassPolicy, type PassResult, type PassState } from "./pass.ts";
 
 export const WIRE_VERSION = "1";
@@ -417,10 +417,10 @@ export class Room<S extends object> {
     const peers = this.peers();
     const clients = peers.filter((peer) => peer.info.role === "client");
     const answered = clients.filter((peer) => peer.info.answered).length;
-    if (answered >= MAX_CLIENTS) return this.end(socket, CLOSE.TRY_AGAIN, "too many clients for this server");
+    if (answered >= MAX_CLIENTS) return this.end(socket, CLOSE.TRY_AGAIN, RELAY_CLIENTS_FULL);
     // source-fair pending eviction: a noisy source displaces its own oldest waiting socket before anyone else's
     const waiting = clients.filter((peer) => !peer.info.answered).sort((a, b) => (a.info.arrived ?? a.info.seen) - (b.info.arrived ?? b.info.seen));
-    for (const peer of pendingVictims(waiting, MAX_PENDING, source)) this.end(peer.socket, CLOSE.TRY_AGAIN, "too many clients waiting for this server");
+    for (const peer of pendingVictims(waiting, MAX_PENDING, source)) this.end(peer.socket, CLOSE.TRY_AGAIN, RELAY_PENDING_FULL);
     const connectionId = randomHex();
     const info: SocketInfo = { role: "client", connection_id: connectionId, seen: now, buffered: false, arrived: now, server_id: serverId, usage: { since: now, up: 0, down: 0 }, ...(channel === "control" ? { channel } : {}), ...(source !== undefined ? { source } : {}) };
     this.host.setInfo(socket, info);
@@ -615,7 +615,7 @@ export class Room<S extends object> {
       const client = this.find("client", connectionId);
       if (!client) return;
       if (!client.info.answered) {
-        if (this.peers().filter((peer) => peer.info.role === "client" && peer.info.answered).length >= MAX_CLIENTS) return this.end(client.socket, CLOSE.TRY_AGAIN, "too many clients for this server");
+        if (this.peers().filter((peer) => peer.info.role === "client" && peer.info.answered).length >= MAX_CLIENTS) return this.end(client.socket, CLOSE.TRY_AGAIN, RELAY_CLIENTS_FULL);
         const { deadline: _deadline, source: _source, ...rest } = client.info;
         this.host.setInfo(client.socket, { ...rest, answered: true, usage: { since: now, up: rest.usage?.up ?? 0, down: 0 } });
       }
