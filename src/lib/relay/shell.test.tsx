@@ -5,6 +5,7 @@ import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts"
 import { encodeOffer } from "../../../shared/relay-offer.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
+import { shellAccountActions } from "../account/hostedSignIn.ts";
 import { beginSignIn } from "../account/signin.ts";
 import { memoryAccountStore, newKey, type AccountStore } from "../account/store.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
@@ -1114,6 +1115,32 @@ describe("the hosted shell's front page", () => {
       last().onForgetSaved!(b);
       await until(listed(0), "no PC left");
       expect([last().wiped, saved.calls.filter((call) => call === "drop")]).toEqual([false, ["drop"]]);
+    });
+
+    it("stops saying so once a PC is saved here, and not again when the person forgets it", async () => {
+      const devices: RelayDevice[] = [];
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore(devices), kept: cleared.kept }));
+      await until(() => rendered.length > 0 && last().wiped === true, "the cleared storage");
+      devices.push(...await pcs("a".repeat(32)));
+      last().onCancel();
+      await until(listed(1), "the PC saved since");
+      expect([last().wiped, cleared.calls]).toEqual([false, ["keep"]]);
+      last().onForgetSaved!("a".repeat(32));
+      await until(listed(0), "no PC left");
+      expect([last().wiped, cleared.calls]).toEqual([false, ["keep", "drop"]]);
+    });
+
+    it("drops the mark at a sign-out that leaves nothing saved, while the sign-in is still being removed", async () => {
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept, ...await registeredSignIn(), accountFetch: directoryOf([]) }));
+      await until(() => last().signedIn === true, "the sign-in");
+      await drain();
+      expect([last().wiped, cleared.calls.includes("keep")]).toEqual([false, true]);
+      shellAccountActions()!.signOut();
+      await until(() => last().signedIn === false, "the sign-out");
+      await drain();
+      expect([last().wiped, cleared.calls.includes("drop")]).toEqual([false, true]);
     });
   });
 

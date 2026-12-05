@@ -22,18 +22,28 @@ export interface KeptMark {
 
 export const hasKeptMark = (cookie: string): boolean => cookie.split(";").some((part) => part.trim() === `${KEPT_COOKIE}=1`);
 
+const EXPIRED = `${KEPT_COOKIE}=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
+
 export function browserKeptMark(): KeptMark {
-  let asked = false;
+  let asked = false, drops = 0;
+  const ask = async (): Promise<void> => {
+    const storage = navigator.storage as StorageManager | undefined;
+    if (asked || typeof storage?.persist !== "function") return;
+    asked = true;
+    // Chrome and Safari answer from what they know of the site (an installed app is kept); Firefox asks the person
+    try { if (!await storage.persisted()) await storage.persist(); } catch { /* the browser keeps the storage as it would */ }
+  };
+  const mark = async (): Promise<void> => {
+    if (hasKeptMark(document.cookie)) return;
+    const at = drops;
+    await fetch(KEPT_PATH, { cache: "no-store", credentials: "same-origin" }).then((response) => response.body?.cancel(), () => {});
+    // a Forget or a sign-out while the host's answer was on its way: the mark that answer set goes too
+    if (drops !== at) document.cookie = EXPIRED;
+  };
   return {
     before: () => hasKeptMark(document.cookie),
-    async keep() {
-      if (!hasKeptMark(document.cookie)) await fetch(KEPT_PATH, { cache: "no-store", credentials: "same-origin" }).then((response) => response.body?.cancel(), () => {});
-      const storage = navigator.storage as StorageManager | undefined;
-      if (asked || typeof storage?.persist !== "function") return;
-      asked = true;
-      // Chrome and Safari answer from what they know of the site (an installed app is kept); Firefox asks the person
-      try { if (!await storage.persisted()) await storage.persist(); } catch { /* the browser keeps the storage as it would */ }
-    },
-    drop() { document.cookie = `${KEPT_COOKIE}=; Path=/; Max-Age=0; Secure; SameSite=Lax`; },
+    // the ask never waits on the host, which may not answer
+    async keep() { await Promise.all([ask(), mark()]); },
+    drop() { drops++; document.cookie = EXPIRED; },
   };
 }

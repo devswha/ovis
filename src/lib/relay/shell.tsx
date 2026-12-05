@@ -305,12 +305,13 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   let signingIn = false;
   // the load whose PC's own page asks for a sign-in before it joins that PC (openUnpaired): its screen until then
   let unpaired: number | null = null;
-  // the person removed the last pairing or sign-in here (Forget, Sign out): the browser keeps no mark of it (keptStorage.ts)
-  const settleKept = async (): Promise<void> => { if (kept !== null && (await store.list()).length === 0 && await account.stored() === undefined) kept.drop(); };
+  // the person removed the last pairing or sign-in here (Forget, Sign out): the browser keeps no mark of it (keptStorage.ts).
+  // A sign-out's own sign-in is not counted: it is still being removed from the store when the page hears of it
+  const settleKept = async (signInCounts = true): Promise<void> => { if (kept !== null && (await store.list()).length === 0 && (!signInCounts || await account.stored() === undefined)) kept.drop(); };
   let signedInHere = false;
   const accountChanged = async (): Promise<void> => {
     if (account.state?.kind === "signed-in") signedInHere = true;
-    else if (signedInHere && account.state?.kind === "signed-out") { signedInHere = false; void settleKept(); }
+    else if (signedInHere && account.state?.kind === "signed-out") { signedInHere = false; void settleKept(false); }
     // a sign-in that finished on this page (the phone app's own sheet) goes on as the launch it interrupted, as a
     // browser's return to the page does
     const finished = signingIn && account.state?.kind === "signed-in";
@@ -359,10 +360,12 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
   const launchStays = (): boolean => navigatedSinceEntry() || account.ringing;
   // a browser that held a pairing or a sign-in here and now holds neither had the page's storage cleared: the front page
   // says so rather than greeting a new device (keptStorage.ts). Read as the page loads, before it saves anything itself
-  let wiped = false;
+  let wiped = false, savedHere = false;
+  // something is saved here now: the browser keeps it, and the front page no longer says it was cleared
+  const keepSaved = (): void => { savedHere = true; wiped = false; void kept?.keep(); };
   if (kept?.before() === true) {
     void Promise.all([store.list(), account.stored()]).then(([devices, signIn]) => {
-      if (devices.length > 0 || signIn !== undefined) return;
+      if (savedHere || devices.length > 0 || signIn !== undefined) return;
       wiped = true;
       if (shell !== null && app === null && shown !== null) show(shown);
     }, (error: unknown) => { console.warn("Ovis: this browser's saved pairings could not be read", error); });
@@ -467,7 +470,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     const before = shown;
     const devices = await store.list();
     if (shown !== before) return;
-    if (kept !== null && (devices.length > 0 || account.state?.kind === "signed-in")) void kept.keep();
+    if (devices.length > 0 || account.state?.kind === "signed-in") keepSaved();
     // the app opens on a PC: the first front page of a launch goes straight into the PC this device opened last, by its
     // saved pairing (a page scoped to it connects with the key it holds; nothing is paired here), or, when that one does
     // not answer, the first other saved PC that does. None answering: the front page says no PC is online
@@ -1038,7 +1041,7 @@ export async function mountRelayShell(mount: RelayShellMount): Promise<void> {
     setTransport(routedTransport(opened, others));
     shell?.unmount(); shell = null;
     app = mount.renderApp(); account.armRefresh();
-    void kept?.keep();
+    keepSaved();
     registerPending(attempt.offer.server_id);
     last = { ...attempt, fresh: false };
   };
