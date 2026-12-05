@@ -78,6 +78,7 @@ run_script scripts/mirror-scroll-demo-regression.ts
 run_script scripts/core-history-scroll-demo-regression.ts
 run_script scripts/core-kept-grid-demo-regression.ts
 run_script scripts/codex-drag-demo-regression.ts
+run_script scripts/terminal-tap-click-demo-regression.ts
 run_script scripts/terminal-images-demo-regression.ts
 run_script scripts/terminal-ghostty-demo-regression.ts
 run_script scripts/mirror-fold-demo-regression.ts
