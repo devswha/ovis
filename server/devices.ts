@@ -1473,10 +1473,11 @@ export class DeviceStore {
   /** The account's listed rows whose keys a whole snapshot names as removed go, their sessions closed: what a read that widens nothing still does. */
   dropListedRemoved(list: ListCommit): void {
     if (list.account !== this.account() || !list.removed.length) return;
-    const removed = new Map(list.removed.map(row => [row.key, `${list.account}:${row.no}`]));
+    const removed = new Map(list.removed.map(row => [row.key, row.no]));
+    const prefix = `${list.account}:`;
     const gone = this.devices.filter(row => {
       const marker = row.relay_public_key && removed.get(row.relay_public_key);
-      return marker && !(keepsPairingOnUnlist(row) && row.paired_over?.includes(marker));
+      return marker && !(keepsPairingOnUnlist(row) && row.paired_over?.some(id => id.startsWith(prefix) && Number(id.slice(prefix.length)) >= marker));
     });
     const ids = (this.joinedRows?.rows() ?? []).filter(row => removed.has(row.key)).map(row => row.id);
     this.keepOutNodesOfRecordDrop(gone);

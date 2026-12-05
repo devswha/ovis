@@ -51,6 +51,23 @@ test("an unreadable pending queue cannot replace the admitted cache or advance i
   } finally { for (const fn of close.reverse()) fn(); }
 });
 
+test("a re-pair after removal 12 survives replay of 9 and 12 but not removal 13", async () => {
+  const close: (() => void)[] = [];
+  try {
+    const { fixture, device } = await createListedPc(fn => close.push(fn));
+    const { devices } = fixture.app.context.services;
+    const removed = (no: number) => devices.dropListedRemoved({ account: ACCOUNT, snapshot: "a".repeat(32), version: 1, devices: [], removed: [{ key: device.publicKey, no }] });
+    removed(12);
+    const paired = devices.pairRelay(devices.startPairing().code, "Re-paired", device.publicKey);
+    if (!paired) throw new Error("Missing local pairing");
+    removed(9);
+    removed(12);
+    expect(devices.sessionRow(paired.device.id)?.key).toBe(device.publicKey);
+    removed(13);
+    expect(devices.sessionRow(paired.device.id)).toBeNull();
+  } finally { for (const fn of close.reverse()) fn(); }
+});
+
 test("a signed mailbox remove ends a live relay session before the pull is acknowledged", async () => {
   const close: (() => void)[] = [];
   try {
