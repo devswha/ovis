@@ -493,6 +493,10 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       const pairing = offer.code !== undefined || device.device_id === null;
       if (event.code === RELAY_NEW_SESSIONS_CLOSE && direct === undefined && pairing) stop(new RelayNewSessionsRefusedError());
       if (event.code === RELAY_OVER_CAP_CLOSE && direct === undefined) stop(new RelayOverCapError());
+      // a 1013 close after assigned, before the PC has ever answered (pending eviction or MAX_CLIENTS on the PC's first
+      // frame), is still the relay turning this device away: said before transport.onclose so the secure channel does not
+      // report a plain lost socket and suppress multi-relay fallback
+      if (event.code === 1013 && direct === undefined && phase !== "assigned" && !heardPc) stop(new RelayRefusedError(event.code));
       transport.onclose?.(event.code, event.reason);
       stop(phase !== "assigned" ? new MuxProtocolError("internal_error", "Relay socket closed")
         : direct === undefined && RELAY_REFUSALS.has(event.code) ? new RelayRefusedError(event.code) : new RelayUnreachableError(event.code));

@@ -19,7 +19,7 @@ import { withAccountDevice } from "../account/accountDevice.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
 import { ACCOUNT_OPENS_ALL_FEATURE } from "../../../shared/relay-mux.ts";
 import { pairFingerprint, verifyPairProof } from "../../../shared/pair-fingerprint.ts";
-import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
+import { ADMISSION_MS, ASSIGNMENT_MS, openRelayChannel, PC_ANSWER_MS, RelayAdmissionTimeoutError, RelayNewSessionsRefusedError, RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "./channel.ts";
 import { probePc } from "../../../shared/relay-channel.ts";
 import { isFatalRelayError } from "./transport.ts";
 import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED } from "../../../shared/relay-pass.ts";
@@ -415,6 +415,12 @@ it("names the relay's refusal of a new device (4403), on a code and on compared 
   expect(lost).toBeInstanceOf(MuxProtocolError);
   expect(failureOf(lost, { code: true, paired: false })).toBe("pc-offline");
   expect(isFatalRelayError(lost)).toBe(false);
+  // A 1013 close after assigned, before the PC has ever answered (e.g. pending-queue eviction or MAX_CLIENTS on first reply),
+  // is still a relay refusal so multi-relay fallback tries the next relay rather than reporting pc-offline.
+  const evicted = await run(1013);
+  expect(evicted).toBeInstanceOf(RelayRefusedError);
+  expect(failureOf(evicted, { code: false, paired: true })).toBe("relay-refused");
+  expect(isFatalRelayError(evicted)).toBe(false);
 });
 
 it("waits for the PC as long as pcAnswerMs says, for a reconnect behind the app", async () => {
