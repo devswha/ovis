@@ -73,11 +73,11 @@ async function rawAgent() {
   const socket = new WebSocket(`ws://127.0.0.1:${host.door.address}/devtools/browser/${token}`);
   await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
   const answers = new Map<number, (result: Record<string, unknown>) => void>();
-  type Event = { method: string; params: Record<string, unknown>; sessionId?: string };
-  const events: Event[] = [];
+  type CdpEvent = { method: string; params: Record<string, unknown>; sessionId?: string };
+  const events: CdpEvent[] = [];
   const watchers = new Set<() => void>();
   socket.onmessage = (event) => {
-    const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: unknown } & Partial<Event>;
+    const message = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: unknown } & Partial<CdpEvent>;
     if (message.id !== undefined) answers.get(message.id)?.(message.error === undefined ? message.result ?? {} : { error: message.error });
     else if (message.method !== undefined) {
       events.push({ method: message.method, params: message.params ?? {}, ...(message.sessionId ? { sessionId: message.sessionId } : {}) });
@@ -90,7 +90,7 @@ async function rawAgent() {
     socket.send(JSON.stringify({ id: next, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   /** an event heard since the connection opened, or the first to come */
-  const heard = (matches: (event: Event) => boolean) => new Promise<void>((found) => {
+  const heard = (matches: (event: CdpEvent) => boolean) => new Promise<void>((found) => {
     const look = () => { if (events.some(matches)) { watchers.delete(look); found(); } };
     watchers.add(look);
     look();
@@ -106,7 +106,9 @@ async function rawAgent() {
       const session = (await send("Target.attachToTarget", { targetId: tab, flatten: true }))["sessionId"] as string;
       await send("Page.enable", {}, session);
       await send("Page.setLifecycleEventsEnabled", { enabled: true }, session);
-      const { loaderId } = await send("Page.navigate", { url: `http://127.0.0.1:${site.port}${path}` }, session);
+      const navigated = await send("Page.navigate", { url: `http://127.0.0.1:${site.port}${path}` }, session);
+      const loaderId = navigated["loaderId"];
+      if (typeof loaderId !== "string" || navigated["errorText"]) throw new Error(`the tab could not open ${path}: ${JSON.stringify(navigated)}`);
       await heard((event) => event.sessionId === session && event.method === "Page.lifecycleEvent" && event.params["name"] === "load" && event.params["loaderId"] === loaderId);
       return { tab, session };
     },

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Request } from "playwright-core";
-import { herdrRpc } from "../server/herdr/client.ts";
+import { herdrRpc, tabCreate } from "../server/herdr/client.ts";
 import { PANE_DRAG_TYPE } from "../src/lib/split.ts";
 import { runMoreItem } from "./header-more.ts";
 import { withLiveBrowser } from "./live-browser-harness.ts";
@@ -258,7 +258,7 @@ await withLiveBrowser({
     // browser workers share one herdr session, and a workspace of theirs made between two of ours sat between A and B
     const created = await createWorkspace({ cwd: cwdA, label: "ovis-files-prompt" });
     const paneA = created.root_pane.pane_id;
-    const paneB = (await herdrRpc<{ root_pane: { pane_id: string } }>("tab.create", { workspace_id: created.workspace.workspace_id, cwd: cwdB, focus: false })).root_pane.pane_id;
+    const paneB = (await tabCreate({ workspaceId: created.workspace.workspace_id, cwd: cwdB })).root_pane.pane_id;
     const panes = [paneA, paneB];
     const storage = Object.fromEntries(panes.map((id) => [`ovis:view:${id}`, "chat"]));
     for (const [label, viewport, phone] of [["desktop", { width: 1280, height: 800 }, false], ["phone", { width: 390, height: 844 }, true]] as const) {
