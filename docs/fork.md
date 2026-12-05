@@ -1,6 +1,16 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `d3924b3107b32e94e8ef5b47f834d1bd9302d50c`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `7d1db29955250924dc2d55c4b3bffb65ddd59a3f`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to 7d1db2995
+
+| Conflicts | Resolution |
+| --- | --- |
+| `DESIGN.md` | Describe the shared state mark and retain the closable-only tab button and optional phone tab-sheet arrow. |
+| `src/components/Droplet.tsx` | Draw the shared state mark beside the fork's friend or office face. |
+| `src/components/Sidebar.tsx` | Use the shared state mark and keep fork avatar, pane-status and pull request hooks. |
+
+`7d1db2995` replaces the old upstream tab spinner and desktop toast dots. It does not replace any fork feature. The tab strip keeps its `TabFriends` and grouped-tab hooks; agent state and agent identity are separate marks.
 
 ## Upstream sync to d3924b310
 
