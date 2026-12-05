@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { newRecordId, signAccountRecord, signSafetyRecord } from "../../shared/account-records.ts";
 import { ACCOUNT_LISTING_ERRORS, ACCOUNT_OPENS_ALL_FEATURE } from "../../shared/relay-mux.ts";
@@ -24,6 +24,31 @@ test("a whole snapshot admits a proved eligible key immediately; its removal clo
     expect(await bounded(link.serverError)).toBe("auth_revoked");
     expect(fixture.app.context.services.devices.has(device.id)).toBe(false);
   } finally { clock.mockRestore(); for (const cleanup of close.reverse()) cleanup(); }
+});
+
+test("an unreadable pending queue cannot replace the admitted cache or advance its cursor", async () => {
+  const close: (() => void)[] = [];
+  try {
+    const { fixture, service, device } = await createListedPc(fn => close.push(fn));
+    await fixture.app.stop();
+    const path = join(fixture.stateDir, "account-pending.json");
+    const cache = join(fixture.stateDir, "account-devices.json");
+    const before = readFileSync(cache, "utf8");
+    writeFileSync(path, "invalid JSON", { mode: 0o600 });
+    const start = () => relayFixture(false, { stateDir: fixture.stateDir, accountService: { url: "https://account.test", fetch: service.fetch } });
+    const broken = start();
+    try {
+      await broken.app.context.services.accountMailbox.pull();
+      expect(await broken.app.context.services.accountMailbox.readSnapshot()).toEqual({ committed: false, reason: "unconfirmed" });
+      expect(readFileSync(cache, "utf8")).toBe(before);
+    } finally { await broken.app.stop(); }
+    writePrivateState(path, []);
+    const fixed = start();
+    try {
+      expect(await fixed.app.context.services.accountMailbox.readSnapshot()).toMatchObject({ committed: true });
+      expect(fixed.app.context.services.accountRows?.row(device.id)?.key).toBe(device.publicKey);
+    } finally { await fixed.app.stop(); }
+  } finally { for (const fn of close.reverse()) fn(); }
 });
 
 test("a signed mailbox remove ends a live relay session before the pull is acknowledged", async () => {
