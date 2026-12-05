@@ -5,12 +5,10 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { ACCOUNT_PCS_CHANGED_EVENT, isNewAccountPc, type MyPc, type MyPcState } from "../lib/account/myPcs.ts";
-import { closePcNotice, newPcNoticeKey, pcNoticeClosed } from "../lib/account/newPcNotice.ts";
 import { SignedOutError, type AccountService } from "../lib/account/service.ts";
 import type { AccountProvider, AccountSession } from "../lib/account/store.ts";
 import { useT } from "../lib/i18n.ts";
 import { lastSeen } from "../lib/lastSeen.ts";
-import { inDesktopApp } from "../lib/nativeApp.ts";
 import { nameTails } from "../lib/pcNames.ts";
 import type { PcStatus } from "../lib/relay/pcStatus.ts";
 import { serverScopePath } from "../lib/shellMode.ts";
@@ -179,40 +177,22 @@ export function NameTail({ tail }: { readonly tail: string | undefined }) {
 }
 
 /** The account's PCs in a PC's own Settings list, one row each; an offline one is removed in Manage account. `tails`: by relay ID. */
-export function AccountPcRows({ account, pcs, onChanged, now = Date.now(), tails }: { readonly account: string; readonly pcs: readonly MyPc[]; readonly onChanged: () => void; readonly now?: number; readonly tails?: ReadonlyMap<string, string> }) {
+export function AccountPcRows({ pcs, onChanged, now = Date.now(), tails }: { readonly pcs: readonly MyPc[]; readonly onChanged: () => void; readonly now?: number; readonly tails?: ReadonlyMap<string, string> }) {
   const t = useT();
-  const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
-  const [acknowledgeFailed, setAcknowledgeFailed] = useState<ReadonlySet<string>>(new Set());
   const refresh = useEffectEvent(onChanged);
   useEffect(() => {
     const changed = () => refresh();
     window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
     return () => window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, changed);
   }, []);
-  return pcs.map((pc) => {
-    const notice = pc.admitted_before_you === true
-      ? newPcNoticeKey(account, { server_id: pc.server_id, admitted_at: pc.admitted_at ?? null, new_until: pc.new_until ?? null }) : null;
-    const opens = inDesktopApp() && notice !== null && pc.join !== undefined && pc.accountOpen === true
-      && pc.last_seen_at !== null && !isNewAccountPc(pc, now) && !acknowledged.has(pc.server_id) && !pcNoticeClosed(notice);
-    return (
-      <li key={pc.server_id} className={pc.state === "paired" || pc.state === "needs-approval" ? "devices-row" : "devices-row is-away"} data-pc-state={pc.state}>
-        <div className="devices-name">
-          <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className="devices-kind">{isNewAccountPc(pc, now) ? t("New PC") : "PC"}</span></span>
-          <span className="settings-description">{listedPcStateText(pc, t)}</span>
-        </div>
-        {opens && <div className="devices-actions"><button type="button" className="btn" onClick={() => {
-          if (!closePcNotice(notice)) {
-            setAcknowledgeFailed((current) => new Set(current).add(pc.server_id));
-            return;
-          }
-          setAcknowledgeFailed((current) => { const next = new Set(current); next.delete(pc.server_id); return next; });
-          setAcknowledged((current) => new Set(current).add(pc.server_id));
-          window.dispatchEvent(new Event(ACCOUNT_PCS_CHANGED_EVENT));
-        }}>{t("Open")}</button></div>}
-        {acknowledgeFailed.has(pc.server_id) && <span className="settings-condition" role="alert">{t("Could not save it. Try again.")}</span>}
-      </li>
-    );
-  });
+  return pcs.map((pc) => (
+    <li key={pc.server_id} className={pc.state === "paired" || pc.state === "needs-approval" ? "devices-row" : "devices-row is-away"} data-pc-state={pc.state}>
+      <div className="devices-name">
+        <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className="devices-kind">{isNewAccountPc(pc, now) ? t("New PC") : "PC"}</span></span>
+        <span className="settings-description">{listedPcStateText(pc, t)}</span>
+      </div>
+    </li>
+  ));
 }
 
 export function NoAccountPcHint({ provider }: { readonly provider: AccountProvider }) {

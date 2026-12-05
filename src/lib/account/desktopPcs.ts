@@ -15,7 +15,7 @@ import { thisDeviceLabel } from "../phone.ts";
 import { usePageVisible } from "../visibility.ts";
 import { backoffDelay } from "../ws.ts";
 import { accountDevice } from "./accountDevice.ts";
-import { ACCOUNT_PCS_CHANGED_EVENT, myPcs } from "./myPcs.ts";
+import { myPcs } from "./myPcs.ts";
 import { AccountServiceError, indexedAccountService, SIGN_IN_AGAIN_CODES, type AccountService } from "./service.ts";
 import { signInKey } from "./signInKey.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type AccountStore } from "./store.ts";
@@ -154,13 +154,11 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       if (away) { away = false; again(); }
     };
     window.addEventListener(ACCOUNT_SESSION_EVENT, again);
-    window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, again);
     window.addEventListener("blur", left);
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
     return () => {
       window.removeEventListener(ACCOUNT_SESSION_EVENT, again);
-      window.removeEventListener(ACCOUNT_PCS_CHANGED_EVENT, again);
       window.removeEventListener("blur", left);
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
