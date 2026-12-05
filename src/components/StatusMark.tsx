@@ -7,7 +7,13 @@ import "./StatusMark.css";
 
 function alignBreath(event: AnimationEvent<HTMLSpanElement>) {
   if (event.animationName !== "sidebar-breathe") return;
-  for (const animation of event.currentTarget.getAnimations()) animation.startTime = 0;
+  const target = event.currentTarget;
+  if (typeof target.getAnimations !== "function") return;
+  for (const animation of target.getAnimations()) {
+    if (!("animationName" in animation) || (animation as CSSAnimation).animationName === "sidebar-breathe") {
+      animation.startTime = 0;
+    }
+  }
 }
 
 /**

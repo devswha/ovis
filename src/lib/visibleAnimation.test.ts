@@ -25,7 +25,6 @@ describe("visibleAnimation", () => {
   let page: Page;
   let visibilityState: DocumentVisibilityState;
   let reducedMotion: boolean;
-  let motionListeners: Set<() => void>;
   let savedIO: PropertyDescriptor | undefined;
 
   beforeEach(() => {
@@ -33,7 +32,6 @@ describe("visibleAnimation", () => {
     page = openPage();
     visibilityState = "visible";
     reducedMotion = false;
-    motionListeners = new Set();
     savedIO = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
 
     Object.defineProperty(page.window.document, "visibilityState", {
@@ -45,8 +43,8 @@ describe("visibleAnimation", () => {
       writable: true,
       value: () => ({
         get matches() { return reducedMotion; },
-        addEventListener: (_type: string, listener: () => void) => { motionListeners.add(listener); },
-        removeEventListener: (_type: string, listener: () => void) => { motionListeners.delete(listener); },
+        addEventListener: () => {},
+        removeEventListener: () => {},
       }),
     });
     Object.defineProperty(globalThis, "IntersectionObserver", {
@@ -95,7 +93,6 @@ describe("visibleAnimation", () => {
     stopB();
     expect(b.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("");
     expect(io.disconnected).toBe(true);
-    expect(motionListeners.size).toBe(0);
   });
 
   it("pauses all registered elements while the document is hidden and resumes only intersecting ones", () => {
@@ -120,18 +117,23 @@ describe("visibleAnimation", () => {
     stopB();
   });
 
-  it("pauses animations when prefers-reduced-motion matches and responds to media changes", () => {
+  it("keeps visible elements running under prefers-reduced-motion so opacity-only working dots do not freeze", () => {
     reducedMotion = true;
     const el = makeEl();
     const stop = observeVisibleAnimation(el);
-    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
+    const io = FakeIntersectionObserver.instances[0]!;
 
-    reducedMotion = false;
-    for (const listener of motionListeners) listener();
+    // Visible elements stay running (spatial motion is disabled in CSS; opacity-only working dots breathe).
     expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
 
-    reducedMotion = true;
-    for (const listener of motionListeners) listener();
+    // Off-screen and hidden tabs still pause cleanly.
+    io.emit([{ target: el, isIntersecting: false }]);
+    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
+    io.emit([{ target: el, isIntersecting: true }]);
+    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
+
+    visibilityState = "hidden";
+    page.window.document.dispatchEvent(new page.window.Event("visibilitychange"));
     expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
 
     stop();

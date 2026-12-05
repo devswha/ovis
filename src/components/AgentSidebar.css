@@ -130,7 +130,15 @@
 }
 
 .agent-named-group-dot[data-state="blocked"] { background: var(--status-blocked); }
-.agent-named-group-dot[data-state="working"] { background: var(--status-working); }
+.agent-named-group-dot[data-state="working"] {
+  background: var(--status-working);
+  animation: sidebar-breathe var(--dur-breathe) ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+[hidden] .agent-named-group-dot[data-state="working"] {
+  animation-play-state: paused;
+}
 
 @media (hover: hover) {
   .agent-named-group-toggle:hover:not(:disabled) { color: var(--text); }

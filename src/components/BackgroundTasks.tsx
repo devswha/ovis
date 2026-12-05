@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, CircleX, Layers, ListChecks, Workflow, type LucideProps } from "lucide-react";
 
 import "./BackgroundTasks.css";
@@ -9,10 +9,24 @@ import { clockOffsetMs, endedSummary, formatElapsed, runGoing, spanMs, taskElaps
 import { formatTokens } from "../lib/compose.ts";
 import { planWaves } from "../lib/plan.ts";
 import { useT } from "../lib/i18n.ts";
+import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
+import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import type { AgentStatus, OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../shared/protocol.ts";
 
 const POLL_MS = 3000;
+
+function LiveTaskElapsed({ startedAt, offsetMs }: { startedAt: string; offsetMs: number }) {
+  const parsed = Date.parse(startedAt);
+  const startMs = Number.isFinite(parsed) ? parsed - offsetMs : null;
+  const ref = useLiveElapsedRef<HTMLSpanElement>(startMs, (ms) => formatElapsed(Math.max(0, ms)));
+  return <span ref={ref} className="bg-task-elapsed" />;
+}
+
+function joinMeta(items: readonly ReactNode[]): ReactNode[] {
+  const shown = items.filter((item) => item !== null && item !== undefined && item !== "");
+  return shown.map((item, index) => <Fragment key={index}>{index > 0 ? " · " : null}{item}</Fragment>);
+}
 
 const ICONS: Record<OmoTask["status"], ComponentType<LucideProps>> = {
   running: CircleDot, completed: CircleCheck, failed: CircleX, cancelled: CircleSlash, lost: CircleAlert,
@@ -161,16 +175,20 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
 
   const row = (task: OmoTask) => {
     const Icon = ICONS[task.status];
-    const elapsed = taskElapsedMs(task, now + offset);
-    const meta = [
-      task.category, task.model, elapsed === null ? null : formatElapsed(elapsed),
+    const liveElapsed = task.status === "running" && task.started_at !== null && Number.isFinite(Date.parse(task.started_at));
+    const elapsed = liveElapsed ? null : taskElapsedMs(task, now + offset);
+    const metaItems = joinMeta([
+      task.status !== "running" && task.status !== "completed" ? words[task.status] : null,
+      task.category,
+      task.model,
+      liveElapsed ? <LiveTaskElapsed startedAt={task.started_at!} offsetMs={offset} /> : elapsed === null ? null : formatElapsed(elapsed),
       task.turns === null ? null : t(task.turns === 1 ? "{n} turn" : "{n} turns", { n: task.turns }),
       task.tool_calls === null ? null : t(task.tool_calls === 1 ? "{n} tool call" : "{n} tool calls", { n: task.tool_calls }),
       task.tokens === null ? null : t("{n} tokens", { n: formatTokens(task.tokens) }),
-    ].filter((item) => item !== null).join(" · ");
+    ]);
     const main = <span className="bg-task-main">
       <span className="bg-task-title">{task.title}<span className="sr-only"> ({words[task.status]})</span></span>
-      {(meta.length > 0 || (task.status !== "running" && task.status !== "completed")) && <span className="bg-task-meta">{[task.status !== "running" && task.status !== "completed" ? words[task.status] : null, meta || null].filter((item) => item !== null).join(" · ")}</span>}
+      {metaItems.length > 0 && <span className="bg-task-meta">{metaItems}</span>}
     </span>;
     if (task.status === "running") {
       return <li key={task.id} className={`bg-task is-${task.status} is-openable`}>
@@ -196,16 +214,17 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     const done = nodes.filter((node) => node.state === "completed").length;
     const runningNow = nodes.filter((node) => node.state === "running").length;
     const failedNodes = nodes.filter((node) => node.state === "failed");
-    const elapsed = spanMs(run.started_at, run.ended_at, runGoing(run), now + offset);
-    const meta = [
+    const liveElapsed = runGoing(run) && run.started_at !== null && Number.isFinite(Date.parse(run.started_at));
+    const elapsed = liveElapsed ? null : spanMs(run.started_at, run.ended_at, false, now + offset);
+    const metaItems = joinMeta([
       t("{done} of {total} done", { done, total: nodes.length }),
       runningNow > 0 ? t("{n} running", { n: runningNow }) : null,
       failedNodes.length > 0 ? t("{n} failed", { n: failedNodes.length }) : null,
       run.status === "cancelled" ? t("cancelled") : run.status === "paused" ? t("paused") : run.status === "pending" ? t("waiting") : null,
-      elapsed === null ? null : formatElapsed(elapsed),
-    ].filter((item) => item !== null).join(" · ");
+      liveElapsed ? <LiveTaskElapsed startedAt={run.started_at!} offsetMs={offset} /> : elapsed === null ? null : formatElapsed(elapsed),
+    ]);
     return <li key={run.id} className={`bg-run is-${run.status}`}>
-      <div className="bg-run-head"><Workflow className="bg-task-icon" aria-hidden="true" /><span className="bg-task-main"><span className="bg-task-title">{run.name}</span><span className="bg-task-meta">{meta}</span></span></div>
+      <div className="bg-run-head"><Workflow className="bg-task-icon" aria-hidden="true" /><span className="bg-task-main"><span className="bg-task-title">{run.name}</span><span className="bg-task-meta">{metaItems}</span></span></div>
       <ol className="bg-run-waves">{run.waves.map((wave, index) => <li key={index} className="bg-run-wave">
         {wave.map((node) => {
           const Icon = NODE_ICONS[node.state];
@@ -220,12 +239,6 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const endedRuns = runs.filter((run) => !runGoing(run));
   const summary = endedSummary(tasks ?? [], runs);
 
-  useEffect(() => { if (open && !planShown && !tasksShown) setOpen(false); }, [open, planShown, tasksShown]);
-  if (!planShown && !tasksShown) return null;
-  const tasksLabel = count === 0 ? t("Background tasks") : t(count === 1 ? "{n} background task" : "{n} background tasks", { n: count });
-  const planLabel = plan ? t("Plan: {done} of {total} done", { done: plan.done, total: plan.total }) : null;
-  const current = plan?.current ? plan.current : null;
-  const name = [planLabel, current, tasksShown ? tasksLabel : null].filter((part) => part !== null).join(" · ");
   const hasRunningBackground = count > 0 || backgroundWait;
   const hasIncompletePlan = plan !== null && plan.done < plan.total;
   const busy = hasRunningBackground || hasIncompletePlan;
@@ -236,17 +249,30 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     : hasRunningBackground ? "background"
     : hasIncompletePlan ? "working"
     : "idle";
+  const dotVisibleRef = useVisibleAnimation((planShown || tasksShown) && pillState === "working" && count > 0);
+
+  useEffect(() => { if (open && !planShown && !tasksShown) setOpen(false); }, [open, planShown, tasksShown]);
+  if (!planShown && !tasksShown) return null;
+  const tasksLabel = count === 0 ? t("Background tasks") : t(count === 1 ? "{n} background task" : "{n} background tasks", { n: count });
+  const planLabel = plan ? t("Plan: {done} of {total} done", { done: plan.done, total: plan.total }) : null;
+  const current = plan?.current ? plan.current : null;
+  const name = [planLabel, current, tasksShown ? tasksLabel : null].filter((part) => part !== null).join(" · ");
   const stepWords: Record<PlanStep["status"], string> = { pending: t("waiting"), in_progress: t("running"), completed: t("done") };
   const stepRow = (step: PlanStep) => {
     const Icon = STEP_ICONS[step.status];
-    const elapsed = spanMs(step.started_at, step.ended_at, step.status === "in_progress", now + offset);
-    const meta = [stepWords[step.status], elapsed === null ? null : formatElapsed(elapsed), step.owner].filter((part) => part !== null).join(" · ");
+    const liveElapsed = step.status === "in_progress" && step.started_at !== null && Number.isFinite(Date.parse(step.started_at));
+    const elapsed = liveElapsed ? null : spanMs(step.started_at, step.ended_at, false, now + offset);
+    const metaItems = joinMeta([
+      stepWords[step.status],
+      liveElapsed ? <LiveTaskElapsed startedAt={step.started_at!} offsetMs={offset} /> : elapsed === null ? null : formatElapsed(elapsed),
+      step.owner,
+    ]);
     return <li key={step.id} className={`bg-task bg-step is-${step.status}`}>
       <Icon className="bg-task-icon" aria-hidden="true" />
       <span className="bg-task-main">
         <span className="bg-task-title">{step.label}</span>
         {step.status === "in_progress" && step.active && step.active !== step.label && <span className="bg-step-active">{step.active}</span>}
-        <span className="bg-task-meta">{meta}</span>
+        <span className="bg-task-meta">{metaItems}</span>
       </span>
     </li>;
   };
@@ -254,7 +280,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     <button type="button" ref={toggle} className={`bg-tasks-toggle${busy ? "" : " is-idle"}`} data-state={pillState} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {plan && <><ListChecks aria-hidden="true" /><span className="bg-tasks-label">{t("Plan")}</span><span className="bg-tasks-plan" aria-hidden="true">{plan.done}/{plan.total}</span>{current && <span className="bg-tasks-current" aria-hidden="true">{current}</span>}</>}
       {plan && tasksShown && hasRunningBackground && <span className="bg-tasks-sep" aria-hidden="true" />}
-      {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span className="bg-tasks-dot" aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
+      {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span ref={pillState === "working" ? dotVisibleRef : undefined} className="bg-tasks-dot" aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
     </button>
     {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" aria-live="off" aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}>
       {planShown && <>

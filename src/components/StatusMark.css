@@ -1,5 +1,5 @@
 [data-status="working"] > .sidebar-status-dot {
-  animation: sidebar-breathe var(--dur-breathe) steps(6) infinite;
+  animation: sidebar-breathe var(--dur-breathe) ease-in-out infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
@@ -48,13 +48,15 @@
 [data-status="failed"] > .sidebar-status-glyph { color: var(--indicator-blocked); }
 
 [data-status="working"] > .sidebar-status-glyph {
-  animation: sidebar-breathe var(--dur-breathe) steps(6) infinite;
+  animation: sidebar-breathe var(--dur-breathe) ease-in-out infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-status="working"] > .sidebar-status-dot,
-  [data-status="working"] > .sidebar-status-glyph { animation: none; }
+/* Opacity-only working breath stays active at 2400ms under prefers-reduced-motion: reduce (styles.css --dur-breathe)
+   so running agents never look frozen; hidden containers still pause compositor work. */
+[hidden] [data-status="working"] > .sidebar-status-dot,
+[hidden] [data-status="working"] > .sidebar-status-glyph {
+  animation-play-state: paused;
 }
 
 [data-status="done"] > .sidebar-status-dot {
@@ -72,8 +74,6 @@
    still reads at 3:1 on the panel in both themes (G-028) */
 @keyframes sidebar-breathe {
   0%,
-  40% { opacity: 1; }
-  50%,
-  90% { opacity: var(--breathe-min-opacity); }
   100% { opacity: 1; }
+  50% { opacity: var(--breathe-min-opacity); }
 }

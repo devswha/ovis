@@ -14,12 +14,10 @@ const entries = new Map<HTMLElement, Entry>();
 let observer: IntersectionObserver | null = null;
 let observerCtor: typeof IntersectionObserver | null = null;
 let activeDoc: Document | null = null;
-let mediaQuery: MediaQueryList | null = null;
 let pageVisible = true;
-let reducedMotion = false;
 
 function applyState(element: HTMLElement, entry: Entry): void {
-  const next: PlayState = pageVisible && !reducedMotion && entry.intersecting ? "running" : "paused";
+  const next: PlayState = pageVisible && entry.intersecting ? "running" : "paused";
   if (entry.state === next) return;
   entry.state = next;
   element.style.setProperty(VISIBLE_ANIMATION_VAR, next);
@@ -31,11 +29,6 @@ function syncAll(): void {
 
 function onVisibilityChange(): void {
   pageVisible = activeDoc === null || activeDoc.visibilityState !== "hidden";
-  syncAll();
-}
-
-function onMotionChange(): void {
-  reducedMotion = mediaQuery?.matches === true;
   syncAll();
 }
 
@@ -55,15 +48,6 @@ function attachGlobals(doc: Document | null): void {
   doc?.addEventListener("visibilitychange", onVisibilityChange);
 
   const win = typeof window !== "undefined" ? window : doc?.defaultView ?? null;
-  if (win !== null && typeof win.matchMedia === "function") {
-    mediaQuery = win.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMotion = mediaQuery?.matches === true;
-    mediaQuery?.addEventListener?.("change", onMotionChange);
-  } else {
-    mediaQuery = null;
-    reducedMotion = false;
-  }
-
   const IO = typeof IntersectionObserver === "function"
     ? IntersectionObserver
     : (win as (Window & { IntersectionObserver?: typeof IntersectionObserver }) | null)?.IntersectionObserver;
@@ -82,16 +66,17 @@ function detachGlobals(): void {
   observerCtor = null;
   activeDoc?.removeEventListener("visibilitychange", onVisibilityChange);
   activeDoc = null;
-  mediaQuery?.removeEventListener?.("change", onMotionChange);
-  mediaQuery = null;
   pageVisible = true;
-  reducedMotion = false;
 }
 
 /**
- * Registers an element on a shared IntersectionObserver + visibilitychange + prefers-reduced-motion
- * tracker that sets `--visible-animation-state` to `running` or `paused`, so off-viewport and
+ * Registers an element on a shared IntersectionObserver + visibilitychange tracker
+ * that sets `--visible-animation-state` to `running` or `paused`, so off-viewport and
  * background-tab CSS animations draw zero compositor frames.
+ *
+ * Visible elements default to `running` and stay `running` under `prefers-reduced-motion: reduce`
+ * so calm opacity-only working indicators never freeze; spatial animations are disabled by CSS
+ * `@media (prefers-reduced-motion: reduce)`.
  */
 export function observeVisibleAnimation(element: HTMLElement): () => void {
   const existing = entries.get(element);

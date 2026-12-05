@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import { Brain, Check, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDot, CircleSlash, Copy, FilePenLine, FilePlus2, FileText, GitBranch, Globe, ListChecks, LoaderCircle, Search, SquareTerminal, Wrench, type LucideProps } from "lucide-react";
 
@@ -13,7 +13,7 @@ import type { GalleryImage } from "../lib/imageViewer.ts";
 import { imageMentionTokens, toolGalleryImage, userMessageImages } from "../lib/chatImages.ts";
 import { uploadedImagesChanged, uploadedImagesRevision } from "../lib/uploadedImages.ts";
 import { labelsUpload } from "../lib/imageLabels.ts";
-import { formatWorkDuration, todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
+import { todoGroups, visibleWorkParts, workFailed, workSummary, type TodoAttempt, type TodoGroup, type ToolPart as ToolPartType } from "../lib/workBlocks.ts";
 import { phaseRows, planRows, taskRows, todoRows, type ChecklistRow } from "../lib/checklist.ts";
 import { isTodoTool, parseTodoAnswer, todoCallSummary, todoSnapshot, type TodoItem, type TodoStatus } from "../lib/todos.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -35,7 +35,9 @@ import { sendUserFileCall } from "../lib/sendUserFile.ts";
 import { LINE_IMAGES_SHOWN, LINE_IMAGES_SHOWN_TOUCH, lineImages, linePictures, previewPlace, workImages, type WorkImage } from "../lib/workImages.ts";
 import type { ConversationPart } from "../../shared/protocol.ts";
 import { useT } from "../lib/i18n.ts";
+import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { useResourceUrl } from "../lib/useResourceUrl.ts";
+import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 
 export const ChatPaneContext = createContext<string | null>(null);
 export const ChatHistoryContext = createContext("");
@@ -464,7 +466,7 @@ function OutputCopyButton({ text }: { text: string }) {
   </button>;
 }
 
-function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"] }) {
+function WorkRow({ paneId, part, stateKey, state, inferredRunning = false }: { paneId: string; part: ToolPartType; stateKey: string; state?: TodoAttempt["state"]; inferredRunning?: boolean }) {
   const t = useT();
   const [chosen, setOpen] = useChatRowToggle(stateKey, false);
   const open = chosen === true;
@@ -487,7 +489,7 @@ function WorkRow({ paneId, part, stateKey, state }: { paneId: string; part: Tool
   const iconKind = useMemo(() => toolIconKind(part.name, part.input), [part.name, part.input]);
   const ToolIcon = TOOL_ICONS[iconKind];
   const diffStats = useMemo(() => toolDiffStats(part), [part.name, part.input, part.edits]);
-  const running = !attempt && part.state === "pending" && !part.error;
+  const running = !attempt && !part.error && (part.state === "pending" || (inferredRunning && part.state === undefined && part.output.length === 0 && !part.output_ref));
   const isPathSummary = !narration && (iconKind === "read" || iconKind === "edit" || iconKind === "write") && !summary.includes(" ");
   const hasOutput = output.length > 0 || (clippedEdit && canLoad);
   const unifiedCmd = !attempt && iconKind === "run";
@@ -568,9 +570,14 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
   </div>;
 }
 
-export function PendingWorkHead({ title, className = "", reserved = false }: { title: string; className?: string; reserved?: boolean }) {
-  return <div className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
-    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title">{title}</span></div>
+export function PendingWorkHead({ title, className = "", reserved = false, startedAt = null }: { title: string; className?: string; reserved?: boolean; startedAt?: string | null }) {
+  const visibleRef = useVisibleAnimation(!reserved);
+  return <div ref={!reserved ? visibleRef : undefined} className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
+    <div className="work-block-head">
+      <span className="work-row-caret" aria-hidden="true" />
+      <span className="work-block-title"><span className="work-block-title-text">{title}</span></span>
+      <ElapsedBadge startTs={startedAt} active={!reserved} fallbackNow />
+    </div>
   </div>;
 }
 
@@ -589,20 +596,35 @@ export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   };
 }
 
-function ElapsedBadge({ startTs }: { startTs: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (startTs === null) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [startTs]);
-  const elapsed = startTs === null ? null : formatWorkDuration(startTs, new Date(now).toISOString());
-  return elapsed !== null ? <span className="work-block-elapsed">· {elapsed}</span> : null;
+function formatLiveWorkElapsed(ms: number, t: ReturnType<typeof useT>): string | null {
+  if (!Number.isFinite(ms) || ms < 1000) return null;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `· ${t("{s}s", { s: seconds })}`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 60) return `· ${rest > 0 ? t("{m}m {s}s", { m: minutes, s: rest }) : t("{m}m", { m: minutes })}`;
+  return `· ${t("{h}h {m}m", { h: Math.floor(minutes / 60), m: minutes % 60 })}`;
+}
+
+export function ElapsedBadge({ startTs, active = true, fallbackNow = false }: { startTs: string | null; active?: boolean; fallbackNow?: boolean }) {
+  const t = useT();
+  const fallbackRef = useRef<number | null>(null);
+  const parsed = startTs === null ? NaN : Date.parse(startTs);
+  const hasValidTs = Number.isFinite(parsed);
+  if (!active || hasValidTs) {
+    fallbackRef.current = null;
+  } else if (fallbackNow && fallbackRef.current === null) {
+    fallbackRef.current = Date.now();
+  }
+  const startMs = !active ? null : hasValidTs ? parsed : (fallbackNow ? fallbackRef.current : null);
+  const ref = useLiveElapsedRef<HTMLSpanElement>(startMs, (ms) => formatLiveWorkElapsed(ms, t));
+  if (!active) return null;
+  return <span ref={ref} className="work-block-elapsed" />;
 }
 
 export function WorkBlockView({ paneId, parts, work, memoryKey, duration, startedAt = null, live, waiting, defaultOpen, showThinking, expandThinking, pendingHead }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; duration: string | null; startedAt?: string | null; live: boolean; waiting: boolean; defaultOpen: boolean; showThinking: boolean; expandThinking: boolean; pendingHead: boolean }) {
   const t = useT();
+  const visibleRef = useVisibleAnimation(live && !waiting);
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
   const open = chosenOpen ?? defaultOpen;
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
@@ -611,6 +633,13 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const { at, groups, grouped } = work;
   const toolKey = (part: ConversationPart) => `tool:${at.get(part)}`;
   const images = useMemo(() => linePictures(parts), [parts]);
+  const latestToolPart = useMemo(() => {
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      const part = parts[i]!;
+      if (part.kind === "tool" && !part.skill) return part;
+    }
+    return null;
+  }, [parts]);
   const activeStep = useMemo(() => (live && !waiting && !open ? activeWorkStep(parts) : null), [live, waiting, open, parts]);
   const activeStepText = useMemo(() => {
     if (activeStep === null) return "";
@@ -621,23 +650,26 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   }, [activeStep, t]);
   const activeStepKind = activeStep === null ? null : toolIconKind(activeStep.name, activeStep.input);
   const ActiveStepIcon = activeStepKind === null ? null : TOOL_ICONS[activeStepKind];
-  const activeStepRunning = activeStep !== null && activeStep.state === "pending" && !activeStep.error;
+  const activeStepSpinning = activeStep !== null && !activeStep.error
+    && (activeStep.state === "pending" || (activeStep.state === undefined && pendingHead && activeStep === latestToolPart && activeStep.output.length === 0 && !activeStep.output_ref));
+  const activeStepLive = activeStep !== null && !activeStep.error
+    && !activeStepSpinning && activeStep.state === undefined && pendingHead && activeStep === latestToolPart;
   const visible = visibleWorkParts(parts, showThinking);
-  if (visible.length === 0) return live && !waiting && pendingHead ? <PendingWorkHead title={t("Working…")} /> : null;
+  if (visible.length === 0) return live && !waiting && pendingHead ? <PendingWorkHead title={t("Working…")} startedAt={startedAt} /> : null;
   const summary = workSummary(parts);
   const failed = workFailed(parts);
   const title = waiting ? t("Needs you") : live ? t("Working…") : duration !== null ? t("Worked for {duration}", { duration }) : t("Worked");
-  return <section className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
+  return <section ref={live && !waiting ? visibleRef : undefined} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
     <div className="work-block-line">
       <button type="button" className="work-block-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span className="work-block-title">{title}</span>
+        <span className="work-block-title"><span className="work-block-title-text">{title}</span></span>
         {activeStepText.length > 0 && activeStepKind !== null && ActiveStepIcon !== null && <span className="work-block-active-step">
           <span className="work-block-sep" aria-hidden="true">·</span>
-          <span className={`work-block-active-icon is-${activeStepKind}`} aria-hidden="true">{activeStepRunning ? <LoaderCircle className="work-row-spinner" /> : <ActiveStepIcon />}</span>
+          <span className={`work-block-active-icon is-${activeStepKind}${activeStepSpinning ? " is-running" : activeStepLive ? " is-live-step" : ""}`} aria-hidden="true">{activeStepSpinning ? <LoaderCircle className="work-row-spinner" /> : <ActiveStepIcon />}</span>
           <span className="work-block-active-text">{activeStepText}</span>
         </span>}
-        <ElapsedBadge startTs={live && !waiting ? startedAt : null} />
+        <ElapsedBadge startTs={startedAt} active={live && !waiting} fallbackNow />
         {summary.length > 0 && <span className="work-block-summary">· {summary}</span>}
         {/* its own span: the counts before it are cut on a narrow screen, a failure never is */}
         {failed > 0 && <span className="work-block-failed">· {t("{n} failed", { n: failed })}</span>}
@@ -651,7 +683,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
         part.kind === "thinking" ? <ThinkingRow key={`thinking:${at.get(part)}`} stateKey={`thinking:${at.get(part)}`} text={part.text} defaultOpen={expandThinking} />
           : part.kind === "text" ? <div key={`text:${at.get(part)}`} className="work-narration"><Markdown>{part.text}</Markdown></div>
             : part.kind === "tool" ? groups.has(part) ? <TodoGroupRow key={groups.get(part)!.id} paneId={paneId} group={groups.get(part)!} stateKeyOf={toolKey} />
-              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} /> : null)}
+              : grouped.has(part) ? null : <WorkRow key={toolKey(part)} stateKey={toolKey(part)} paneId={paneId} part={part} inferredRunning={live && !waiting && pendingHead && part === latestToolPart} /> : null)}
       </div>
     </AnimatedHeight>
   </section>;

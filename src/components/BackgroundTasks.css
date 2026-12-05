@@ -33,6 +33,7 @@
   border-radius: var(--radius-pill);
   background: currentColor;
   animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
+  animation-play-state: var(--visible-animation-state, running);
 }
 
 .bg-tasks-toggle svg {
@@ -286,7 +287,10 @@ a.bg-task-open {
 }
 
 .bg-task.is-running .bg-task-icon,
-.bg-step.is-in_progress .bg-task-icon { color: var(--status-working); }
+.bg-step.is-in_progress .bg-task-icon {
+  color: var(--status-working);
+  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
+}
 .bg-step.is-completed .bg-task-icon { color: var(--status-done); }
 .bg-step.is-pending .bg-task-title { color: var(--text-dim); }
 
@@ -327,6 +331,10 @@ a.bg-task-open {
   color: var(--text-dim);
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
+}
+
+.bg-task-elapsed {
+  font-variant-numeric: var(--font-numeric);
 }
 
 .bg-run {
@@ -396,4 +404,24 @@ a.bg-task-open {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-tasks-toggle[data-state="working"] .bg-tasks-dot,
+  .bg-task.is-running .bg-task-icon,
+  .bg-step.is-in_progress .bg-task-icon {
+    animation: pulse var(--dur-breathe) ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, running);
+  }
+}
+
+[hidden] .bg-tasks-dot,
+[hidden] .bg-tasks-toggle[data-state="working"] .bg-tasks-dot,
+[hidden] .bg-task.is-running .bg-task-icon,
+[hidden] .bg-step.is-in_progress .bg-task-icon,
+.pane-frame.is-hidden .bg-tasks-dot,
+.pane-frame.is-hidden .bg-tasks-toggle[data-state="working"] .bg-tasks-dot,
+.pane-frame.is-hidden .bg-task.is-running .bg-task-icon,
+.pane-frame.is-hidden .bg-step.is-in_progress .bg-task-icon {
+  animation-play-state: paused;
 }

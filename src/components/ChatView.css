@@ -1245,7 +1245,12 @@ ol.markdown-list {
 }
 
 .work-row-spinner {
-  animation: chat-tool-spin var(--dur-spin) steps(8) infinite;
+  animation: chat-tool-spin var(--dur-spin) linear infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+.work-block.is-waiting .work-row-spinner {
+  animation: none;
 }
 
 @keyframes chat-tool-spin {
@@ -1286,6 +1291,10 @@ ol.markdown-list {
   white-space: nowrap;
 }
 
+.work-block-elapsed:empty {
+  display: none;
+}
+
 .work-block.is-live .work-block-title {
   display: inline-flex;
   align-items: center;
@@ -1300,7 +1309,28 @@ ol.markdown-list {
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
   background: var(--status-working);
-  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
+  animation: work-dot-breathe var(--dur-pulse) var(--ease-pulse) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+@keyframes work-dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-working) 24%, transparent);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-working) 0%, transparent);
+  }
+}
+
+@keyframes work-dot-breathe-reduced {
+  0%,
+  100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .work-block.is-live.is-waiting .work-block-title {
@@ -1309,6 +1339,7 @@ ol.markdown-list {
 
 .work-block.is-live.is-waiting .work-block-title::before {
   background: var(--status-blocked);
+  box-shadow: none;
   animation: none;
 }
 
@@ -1358,11 +1389,51 @@ ol.markdown-list {
 .work-block-active-icon.is-edit { color: var(--accent); }
 .work-block-active-icon.is-write { color: var(--status-done); }
 .work-block-active-icon.is-run { color: var(--status-working); }
+.work-block-active-icon.is-running { color: var(--status-working); }
+
+.work-block-active-icon.is-live-step {
+  animation: work-dot-breathe-reduced var(--dur-pulse) var(--ease-pulse) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
 
 .work-block-active-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@keyframes work-shimmer {
+  0% {
+    background-position: 100% 0;
+    animation-timing-function: ease-in-out;
+  }
+  65%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .work-block.is-live:not(.is-waiting) .work-block-title-text,
+  .work-block.is-live:not(.is-waiting) .work-block-active-text,
+  .chat-activity-line .chat-activity-text {
+    background-image: linear-gradient(
+      110deg,
+      color-mix(in srgb, var(--text-dim) 88%, var(--text)) 0%,
+      color-mix(in srgb, var(--text-dim) 88%, var(--text)) 36%,
+      color-mix(in srgb, var(--text-strong) 88%, var(--status-working)) 50%,
+      color-mix(in srgb, var(--text-dim) 88%, var(--text)) 64%,
+      color-mix(in srgb, var(--text-dim) 88%, var(--text)) 100%
+    );
+    background-size: 300% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    animation: work-shimmer var(--dur-shimmer) linear infinite;
+    animation-play-state: var(--visible-animation-state, running);
+  }
 }
 
 @media (max-width: 480px) {
@@ -2299,17 +2370,8 @@ button.chat-turn-file-btn:focus-visible {
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
   background: var(--status-working);
-  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
-}
-
-/* Kept-alive hidden panes keep DOM mounted; pause infinite animations so they draw zero compositor frames. */
-[hidden] .chat-activity-dot,
-[hidden] .work-row-spinner,
-[hidden] .work-block.is-live .work-block-title::before,
-.pane-frame.is-hidden .chat-activity-dot,
-.pane-frame.is-hidden .work-row-spinner,
-.pane-frame.is-hidden .work-block.is-live .work-block-title::before {
-  animation-play-state: paused;
+  animation: work-dot-breathe var(--dur-pulse) var(--ease-pulse) infinite;
+  animation-play-state: var(--visible-animation-state, running);
 }
 
 /* the Working head while herdr's status may still trail an answer: its place is kept, unseen */
@@ -2468,8 +2530,33 @@ button.chat-turn-file-btn:focus-visible {
   .work-row-head,
   .work-row-caret,
   .chat-turn-file-btn { transition: none; }
-  .work-block.is-live .work-block-title::before,
   .work-row-spinner { animation: none; }
+  .work-block.is-live:not(.is-waiting) .work-block-title::before,
+  .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
+  .chat-activity-dot {
+    box-shadow: none;
+    transform: none;
+    animation: work-dot-breathe-reduced var(--dur-breathe) ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, running);
+  }
+}
+
+/* Kept-alive hidden panes keep DOM mounted; pause infinite animations so they draw zero compositor frames. */
+[hidden] .chat-activity-dot,
+[hidden] .chat-activity-line .chat-activity-text,
+[hidden] .work-row-spinner,
+[hidden] .work-block.is-live:not(.is-waiting) .work-block-title::before,
+[hidden] .work-block.is-live:not(.is-waiting) .work-block-title-text,
+[hidden] .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
+[hidden] .work-block.is-live:not(.is-waiting) .work-block-active-text,
+.pane-frame.is-hidden .chat-activity-dot,
+.pane-frame.is-hidden .chat-activity-line .chat-activity-text,
+.pane-frame.is-hidden .work-row-spinner,
+.pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title::before,
+.pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title-text,
+.pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
+.pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-active-text {
+  animation-play-state: paused;
 }
 
 .todo-list ul {

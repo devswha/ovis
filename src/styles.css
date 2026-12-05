@@ -217,18 +217,17 @@
   /* motion: only real state changes move (drawer, dialogs, working/reconnecting pulse) */
   --dur-fast: 120ms;
   --dur-base: 180ms;
-  --dur-pulse: 1600ms;
-  /* one turn of a stepped spinner: it draws its steps and nothing else, so the step count is
-     the frame rate and this only sets how fast it looks */
-  --dur-spin: 1600ms;
-  /* one breath of the sidebar's working dot: held full, dimmed, held, back (Sidebar.css) */
-  --dur-breathe: 2000ms;
+  --dur-pulse: 1800ms;
+  /* one turn of an active spinner */
+  --dur-spin: 900ms;
+  /* one smooth breath of the sidebar's working dot, badge and group indicator (StatusMark.css) */
+  --dur-breathe: 1800ms;
+  /* one calm shimmer sweep + dwell cycle across live Working… and active-step text (ChatView.css) */
+  --dur-shimmer: 2600ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
-  /* the pulse jumps between its two looks: a smooth one has the browser draw a new frame at
-     every display refresh for as long as an agent works (60+ a second), which stutters a
-     video playing beside the app; two steps draw about one frame a second */
-  --ease-pulse: steps(2, jump-none);
+  /* smooth breathing curve for working and reconnecting dots (paused off-screen via visibleAnimation) */
+  --ease-pulse: ease-in-out;
   /* a phone's sheet rises on the spring and drops faster than it rose */
   --dur-sheet: 360ms;
   --dur-sheet-out: 240ms;
@@ -3205,23 +3204,26 @@ button {
 }
 
 /* RUN is the one state that moves: a dot breathes before the word, the word holds still. It breathes
-   as the sidebar's RUN dot does (StatusMark.css sidebar-breathe: the same cadence and steps), down to
-   the floor that keeps its darkest step at 3:1, so one state keeps one motion on every surface */
+   as the sidebar's RUN dot does (StatusMark.css sidebar-breathe: the same cadence), down to
+   the floor that keeps its darkest frame at 3:1, so one state keeps one motion on every surface */
 .badge-working::before {
   content: "";
   width: 5px;
   height: 5px;
   border-radius: var(--radius-pill);
   background: currentColor;
-  animation: badge-breathe var(--dur-breathe) steps(6) infinite;
+  animation: badge-breathe var(--dur-breathe) ease-in-out infinite;
 }
 
 @keyframes badge-breathe {
   0%,
-  40% { opacity: 1; }
-  50%,
-  90% { opacity: var(--breathe-min-opacity); }
   100% { opacity: 1; }
+  50% { opacity: var(--breathe-min-opacity); }
+}
+
+[hidden] .badge-working::before,
+.pane-frame.is-hidden .badge-working::before {
+  animation-play-state: paused;
 }
 
 .badge-blocked,
@@ -3971,7 +3973,8 @@ time {
     --dur-base: 0s;
     --dur-pulse: 0s;
     --dur-spin: 0s;
-    --dur-breathe: 0s;
+    --dur-shimmer: 0s;
+    --dur-breathe: 2400ms;
     --dur-sheet: 0s;
     --dur-sheet-out: 0s;
   }
@@ -3989,9 +3992,7 @@ time {
     animation: none;
   }
 
-  .badge-working::before,
-  .conn-reconnecting .conn-dot,
-  .sidebar .sidebar-status[data-status="working"] :is(.sidebar-status-dot, .sidebar-status-glyph) {
+  .conn-reconnecting .conn-dot {
     animation: none;
   }
 }

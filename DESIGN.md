@@ -1116,11 +1116,12 @@ The values are the ones in `src/styles.css`.
 |------|-------|-------|-------|
 | Micro | `--dur-fast` | `120ms` | Hover, active, toggle and control state |
 | Standard | `--dur-base` | `180ms` | Drawer slide; reserved dialog timing token |
-| Pulse | `--dur-pulse` | `1600ms` | Working and reconnecting dots (trough opacity 0.35; text never pulses) |
-| Spin | `--dur-spin` | `1600ms` | One turn of a stepped spinner (the command palette's busy arc); the step count sets the frame rate |
-| Breathe | `--dur-breathe` | `2000ms` | The working dot of a sidebar row and of its tab, and the status badge's Working dot with it (`badge-breathe`, down to `--breathe-min-opacity`): full for 40% of the cycle, six steps down to that opacity (`0.68`), held, six steps back; every dot shares the document clock's phase, so several runs breathe together. It replaced a spinning arc that read as flicker beside the rows |
+| Pulse | `--dur-pulse` | `1800ms` | Working and reconnecting dots (trough opacity 0.35; paused off-screen via `lib/visibleAnimation.ts`) |
+| Spin | `--dur-spin` | `900ms` | One turn of an active spinner (`.work-row-spinner`, `.boot-spinner`, palette busy arc) |
+| Breathe | `--dur-breathe` | `1800ms` | The working dot of a sidebar row and of its tab (`sidebar-breathe`), the named group dot, and the status badge's Working dot (`badge-breathe`), breathing smoothly down to `--breathe-min-opacity` (`0.68`); sidebar rows share the document clock's phase (`startTime = 0`), so several runs breathe together. Slows to `2400ms` under `prefers-reduced-motion: reduce` |
+| Shimmer | `--dur-shimmer` | `2600ms` | Calm highlight sweep and dwell rest across live `Working…` and active-step labels in chat (`prefers-reduced-motion: no-preference` and `forced-colors: none` only) |
 | Easing | `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Finite transitions |
-| Pulse easing | `--ease-pulse` | `steps(2, jump-none)` | Endless working and reconnecting dots; avoids drawing every display refresh |
+| Pulse easing | `--ease-pulse` | `ease-in-out` | Smooth breathing curve for working and reconnecting dots |
 | Spring easing | `--ease-spring` | `cubic-bezier(0.32, 0.72, 0, 1)` | Voice recording pill enter (180ms, scale 0.96->1 + opacity, from the mic button) and exit (120ms); a phone's sheet rising and springing back |
 | Sheet in | `--dur-sheet` | `360ms` | A phone's sheet rising, and springing back after a short drag |
 | Sheet out | `--dur-sheet-out` | `240ms` | A phone's sheet dropping, however it closed |
@@ -1134,10 +1135,14 @@ The values are the ones in `src/styles.css`.
 - The voice recording waveform is the one surface allowed to draw every frame: only while
   recording, driven by the live microphone level, transform-only (`scaleY` on 7 bars). The pill is
   a state change, not a dialog, so the snap rule above does not apply to it.
-- `prefers-reduced-motion: reduce` removes pulses, drawer/control transitions, sheet rise and drop,
-  smooth chat scrolling and settings toggle motion; a drag still follows the finger. State remains legible without animation.
-  One exception: the sidebar's working dot keeps its stepped breath, opacity only and nothing moving,
-  so a running agent does not look frozen.
+- `prefers-reduced-motion: reduce` removes all spatial motion — shimmer sweeps, spinner rotations,
+  scale/transform animations, drawer/control transitions, sheet rise and drop, smooth chat scrolling
+  and settings toggle motion; a drag still follows the finger. State remains legible without spatial
+  motion. One exception: working indicators (`.work-block-title::before`, `.chat-activity-dot`,
+  `.sidebar-status-dot`, `.sidebar-status-glyph`, `.badge-working::before`,
+  `.agent-named-group-dot`, and `.bg-tasks-dot`) keep a calm pure-opacity-only breath (`2400ms`,
+  zero `transform`), alongside live 1s elapsed counters (`lib/liveClock.ts`), so a running agent
+  never looks frozen.
 - Under reduced motion the voice pill swaps its bars for one level bar updated at 4 Hz and drops
   the ring and the morph; the **Recording** label and the timer stay.
 - Until the app's script runs, `index.html` draws one loading status in `#root` (`.boot`, #2329): a
