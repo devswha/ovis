@@ -667,7 +667,8 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
             <span className="agent-group-count">{groupRows.length}</span>
           </button>
         </li>,
-        ...groupRows.flatMap((row) => listItems([row], groupFolded && !isSelected(row), group)),
+        // a held row whose new state's group is open shows through the fold it is held under, as the resting line's rows do
+        ...groupRows.flatMap((row) => listItems([row], groupFolded && !isSelected(row) && !(heldPlaces !== null && !stateFolds.includes(agentGroup(rowStatus(row)))), group)),
       ];
     }) : underLine !== null ? [...listItems(underLine.active),
         ...!restingLine ? [] : [<li className="agent-background-label agent-resting-label" key="resting">

@@ -919,6 +919,23 @@ describe("AgentSidebar fold memory", () => {
     expect(drawn()).toEqual(["# blocked", paneId, "w1D:p1", "# idle", "w1E:p1", "w1F:p1"]);
   });
 
+  it("shows a held row through its folded group while its new state's group is open, so a wait that began during the hold is seen", async () => {
+    stored.set("ovis:agent-groups", "true");
+    const inState = (status: AgentStatus) => roster().map((machine) => ({
+      ...machine,
+      snapshot: machine.snapshot === null ? null : { ...machine.snapshot, panes: machine.snapshot.panes.map((pane) => pane.pane_id === "w1E:p1" ? { ...pane, agent_status: status } : pane) },
+    }));
+    await page.render(groupedList(inactive, inState("idle")));
+    expect(foldedRows()).toEqual(["w1E:p1", "w1F:p1"]);
+
+    await act(async () => { pointer(one("section"), "pointerover"); });
+    await page.render(groupedList(inactive, inState("blocked")));
+    expect(foldedRows()).toEqual(["w1F:p1"]);
+    expect(rowOf("w1E:p1").getAttribute("data-state-own")).toBe("");
+    await page.render(groupedList(inactive, inState("idle")));
+    expect(foldedRows()).toEqual(["w1E:p1", "w1F:p1"]);
+  });
+
   it("holds the rows of a named group in their order while the pointer is in the list, and orders them by state once it leaves", async () => {
     stored.set("ovis:agent-groups", "true");
     const panes = ["w1C:p1", "w1D:p1", "w1E:p1", "w1F:p1"];
