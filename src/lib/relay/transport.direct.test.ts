@@ -155,8 +155,10 @@ describe("direct carriers in the relay transport", () => {
     opening.then((transport) => cleanup.push(() => transport.close()), () => {});
     const prompt = await bounded(screen.asked);
     await bounded(shown.promise);
-    // the person takes longer than the direct race's whole budget to press Allow: that budget is what is under test
-    await Bun.sleep(DIRECT_BUDGET_MS + 300);
+    // the person takes longer than the direct race's whole budget to press Allow: the pairing is still waiting then
+    const outcome = await Promise.race([opening.then(() => "opened", () => "ended"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), DIRECT_BUDGET_MS + 300))]);
+    expect(outcome).toBe("waiting");
     screen.approve(prompt);
     const transport = await bounded(opening);
     expect(transport.route).toBe("direct");
