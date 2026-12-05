@@ -18,7 +18,10 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   account service. The service lists a key as eligible when it hasn't been removed and that device's
   own sign-in is still live.
 - **A PC follows the account's list.** A PC in an account reads the service's snapshot of the account's
-  devices and lets in every eligible key, on every PC of the account, with nothing to approve.
+  devices and lets in every eligible key, on every PC of the account, with nothing to approve. A device
+  still finishing a pairing by code is let in once its link arrives.
+- **A new device can also join with a code.** A device already in the account, or the PC itself, approves
+  it by the six digits the new device shows.
 - **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
   next snapshot drops it, and each PC of the account closes its sessions (`auth_revoked`).
 - **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
