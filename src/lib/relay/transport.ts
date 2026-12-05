@@ -199,7 +199,7 @@ export const RECONNECT_PC_ANSWER_MS = 25_000;
  * showing it reconnects at once (wake).
  */
 export const RETRY_FIRST_MS = 250;
-const RETRY_HIDDEN_FIRST_MS = 1_000;
+export const RETRY_HIDDEN_FIRST_MS = 1_000;
 export const RETRY_AT_ONCE_AFTER_MS = 10_000;
 const RETRY_JITTER_FROM_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
@@ -343,7 +343,9 @@ export class RelayTransport implements Transport {
     const wakeClock = this.options.wakeClock
       ?? (this.options.clock === undefined || this.options.now !== undefined ? (this.options.clock ?? clock) : undefined);
     if (!wakeClock) return;
-    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.sleptWake });
+    this.wakeDetector = startWakeDetector({ clock: wakeClock, wallNow: this.options.now ?? Date.now, onWake: this.sleptWake,
+      // a hidden page keeps its live channel; showing it again checks the carrier (wake)
+      timersThrottled: () => typeof document !== "undefined" && document.visibilityState === "hidden" });
   }
 
   connect(): Promise<void> {

@@ -20,6 +20,11 @@ export interface WakeDetectorOptions {
   readonly wallNow?: () => number;
   readonly checkMs?: number;
   readonly jumpMs?: number;
+  /**
+   * While true, a late timer alone is not a sleep: a hidden browser tab's chained timers may run only once a minute
+   * (Chrome's intensive wake-up throttling), which would read as a wake every minute. A wall-clock jump still is one.
+   */
+  readonly timersThrottled?: () => boolean;
   readonly onWake: () => void;
 }
 
@@ -52,7 +57,7 @@ export function startWakeDetector(options: WakeDetectorOptions): WakeDetector {
     lastMono = mono;
     lastWall = wall;
     const wallAhead = wallDelta > 0 && (wallDelta - monoDelta) > jumpMs;
-    const timerOverslept = monoDelta > checkMs + jumpMs;
+    const timerOverslept = monoDelta > checkMs + jumpMs && options.timersThrottled?.() !== true;
     arm();
     if (wallAhead || timerOverslept) onWake();
   };
