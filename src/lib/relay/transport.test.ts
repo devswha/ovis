@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { act, createElement, StrictMode } from "react";
 import { bounded, deferred, relayConnection, relayDevice, relayFixture, TestClock } from "../../../server/relay/test-helpers.ts";
 import type { RelaySessionOptions } from "../../../server/relay/session.ts";
@@ -12,7 +12,8 @@ import { RelayPcOfflineError, RelayUnreachableError } from "./channel.ts";
 import { GLOBAL_RELAY, REGIONAL_RELAYS } from "../../../shared/relay-regions.ts";
 import type { RelayChannelOptions, RelaySocket } from "./channel.ts";
 import type { RelayDevice, RelayDeviceStore } from "./device.ts";
-import { DIRECT_BUDGET_MS, isFatalRelayError, openRelayTransport, RECONNECT_PC_ANSWER_MS, RelayWebSocket, SSE_BUFFER_LIMIT } from "./transport.ts";
+import { DIRECT_BUDGET_MS, isFatalRelayError, openRelayTransport, RECONNECT_PC_ANSWER_MS, RelayWebSocket, RERACE_EVERY_MS, RETRY_AT_ONCE_AFTER_MS, RETRY_FIRST_MS, SSE_BUFFER_LIMIT } from "./transport.ts";
+import { PING, relayStubs } from "./relayRace.fixture.ts";
 import { LIMITS_V1, MuxProtocolError } from "../../../shared/relay-mux.ts";
 import { RelayResourceTooLargeError } from "./resources.ts";
 import { writeFileSync } from "node:fs";
@@ -30,8 +31,10 @@ afterEach(async () => {
   setTransport(nativeTransport);
 });
 
-async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "wss://relay.example", unreachable = 0 }: {
-  relay?: string; unreachable?: number;
+async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "wss://relay.example", unreachable = 0, named, socket, handOffSavedRefusals = false, carrierCloseError = new TypeError("Carrier dropped") }: {
+  /** `named`: the relays the PC names on admission; `socket`: what a re-race opens its pings with */
+  relay?: string; unreachable?: number; named?: readonly string[]; socket?: RelayChannelOptions["socket"]; handOffSavedRefusals?: boolean;
+  carrierCloseError?: Error;
 } = {}) {
   const app = relayFixture();
   cleanups.push(() => app.close());
@@ -41,7 +44,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
   const carriers: { open: boolean }[] = [];
   const callbacks: NonNullable<RelayChannelOptions["onClose"]>[] = [];
   const attempts = { count: 0, failures: 0, offline: 0, away: 0, unreachable, refusal: null as Error | null,
-    pcAnswerMs: [] as (number | undefined)[], relays: [] as string[], offered: [] as string[],
+    pcAnswerMs: [] as (number | undefined)[], relays: [] as string[], offered: [] as string[], headStarts: [] as (number | undefined)[],
     /** attempts whose socket stays CONNECTING until aborted or failed through `stuck` (a page frozen mid-connect) */
     hang: 0, stuck: [] as ((error: Error) => void)[],
     /** a hanging attempt's socket the relay took, waiting for the PC (the channel's `assigned`) */
@@ -50,13 +53,14 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
   const offer = { v: 1 as const, server_id: "0123456789abcdef0123456789abcdef",
     server_public_key: "", relay };
   const transport = await openRelayTransport(offer, {
-    clock,
+    clock, handOffSavedRefusals, ...(socket ? { socket } : {}),
     onFatal: (error) => fatal.push(error),
     onPcAway: () => { attempts.away++; },
     openChannel: async (channelOffer, config = {}) => {
       attempts.count++;
       attempts.pcAnswerMs.push(config.pcAnswerMs);
       attempts.relays.push(config.carrier ?? channelOffer.relay);
+      attempts.headStarts.push(config.raceHeadStartMs);
       attempts.offered.push(channelOffer.relay);
       if (attempts.hang > 0) {
         attempts.hang--;
@@ -76,7 +80,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
       await connection.auth(device);
       const notify = config.onClose ?? (() => {});
       callbacks.push(notify);
-      void connection.closed.then(() => notify(new TypeError("Carrier dropped")));
+      void connection.closed.then(() => notify(carrierCloseError));
       const carrier = { open: true };
       carriers.push(carrier);
       return {
@@ -84,7 +88,7 @@ async function fixture(options: Partial<RelaySessionOptions> = {}, { relay = "ws
         mux: connection.mux, role: "drive", connectionId: "ef".repeat(16), sessionId: "ab".repeat(16),
         server: { version: "0.4.20", relayProtocol: 1 },
         device: { server_id: offer.server_id, device_id: device.id, private_key: device.keys.privateKey,
-          public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay },
+          public_spki: device.publicKey, label: "Test", server_public_key: "", relay: offer.relay, ...(named ? { relays: named } : {}) },
         close: () => connection.stop(),
       };
     },
@@ -354,8 +358,8 @@ it("keeps a relay WS closing once its carrier is gone, even while a new carrier 
   await opened(socket);
   f.callbacks.at(-1)!(new TypeError("Carrier dropped"));
   expect(socket.readyState).toBe(socket.CLOSING);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   expect(f.connections).toHaveLength(2);
   expect(socket.readyState).toBe(socket.CLOSING);
@@ -373,8 +377,8 @@ it("reads a relay WS as closing once its carrier is, sends nothing into it, and 
   expect((await bounded(close, 2000)).code).toBe(1006);
   expect(received).toEqual([]);
   await bounded(f.connections.at(-1)!.closed);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   expect(f.connections).toHaveLength(2);
   expect(socket.readyState).toBe(socket.CLOSED);
@@ -523,11 +527,37 @@ it("fails every stream across repeated drops without HTTP retries or websocket r
   expect(requests).toBe(3);
 });
 
-it("reconnects only the carrier with backoff from one second capped at thirty seconds", async () => {
+/** each pause from the 2 s step on is drawn from step * (0.5 + random): at 0.5 it is the step itself */
+function steadyJitter(random = 0.5): void {
+  const spy = spyOn(Math, "random").mockReturnValue(random);
+  cleanups.push(() => spy.mockRestore());
+}
+
+it("spreads the pauses from two seconds on, but not the first ones, so a dropped carrier is back within a quarter second", async () => {
+  for (const [random, spread] of [[0, 0.5], [0.75, 1.25]] as const) {
+    steadyJitter(random);
+    const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
+    f.attempts.failures = 3;
+    await f.drop();
+    for (const delay of [250, 500, 1000]) {
+      expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([delay]);
+      f.clock.advance(delay);
+      await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
+    }
+    expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([2000 * spread]);
+    f.clock.advance(2000 * spread);
+    await f.transport.connect();
+    expect(f.attempts.count).toBe(5);
+    for (const close of cleanups.splice(0).reverse()) close();
+  }
+});
+
+it("reconnects only the carrier with backoff from a quarter second capped at thirty seconds", async () => {
+  steadyJitter();
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
-  f.attempts.failures = 7;
+  f.attempts.failures = 9;
   await f.drop();
-  for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+  for (const delay of [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
     expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([delay]);
     f.clock.advance(delay);
     await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
@@ -535,10 +565,56 @@ it("reconnects only the carrier with backoff from one second capped at thirty se
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([30000]);
   f.clock.advance(30000);
   await f.transport.connect();
-  expect(f.attempts.count).toBe(9);
+  expect(f.attempts.count).toBe(11);
   expect(await (await f.transport.fetch("/api/new")).json()).toEqual({ ok: true });
   expect(f.clock.tasks.size).toBe(0);
   await f.drop();
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+});
+
+it("reconnects a carrier that had been up a while at once, and one that dropped soon after opening after the usual pause", async () => {
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
+  f.clock.advance(RETRY_AT_ONCE_AFTER_MS);
+  await f.drop();
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([0]);
+  f.attempts.failures = 1;
+  f.clock.advance(0);
+  await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
+  await f.transport.connect();
+  f.clock.advance(RETRY_AT_ONCE_AFTER_MS - 1);
+  await f.drop();
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+});
+
+it("gives a move to a faster relay that fails its usual pause, though the carrier it left had been up a while", async () => {
+  const shown = page("visible");
+  const regional = REGIONAL_RELAYS[0]!;
+  const pings = relayStubs();
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(20);
+  first.regional.pong();
+  f.clock.advance(10);
+  first.global.pong();
+  await Promise.all([first.global.shut.promise, first.regional.shut.promise]);
+  await turns();
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY]);
+  f.clock.advance(Math.max(RERACE_EVERY_MS, RETRY_AT_ONCE_AFTER_MS));
+  f.attempts.offline = 1;
+  shown.hide();
+  shown.show();
+  const again = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([again.global.pinged.promise, again.regional.pinged.promise]);
+  f.clock.advance(4);
+  again.regional.pong();
+  f.clock.advance(136);
+  again.global.pong();
+  await bounded(f.connections[0]!.closed);
+  await expect(f.transport.connect()).rejects.toBeInstanceOf(RelayPcOfflineError);
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY, regional]);
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
 });
 
@@ -546,9 +622,9 @@ it("tries again a second after each attempt the relay held waiting for a PC that
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   f.attempts.offline = 6;
   await f.drop();
-  for (let attempt = 0; attempt < 6; attempt++) {
-    expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-    f.clock.advance(1000);
+  for (const delay of [RETRY_FIRST_MS, 1000, 1000, 1000, 1000, 1000]) {
+    expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([delay]);
+    f.clock.advance(delay);
     await expect(f.transport.connect()).rejects.toBeInstanceOf(RelayPcOfflineError);
   }
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
@@ -565,12 +641,12 @@ it("says what a reconnect has found so far: the relay waiting for a PC that is a
   expect(f.transport.unreached).toBeUndefined();
   f.attempts.failures = 1;
   await f.drop();
-  f.clock.advance(1000);
+  f.clock.advance(RETRY_FIRST_MS);
   await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
   expect(f.transport.unreached).toBe("relay");
   f.attempts.hang = 1;
   f.attempts.heldAtRelay = true;
-  f.clock.advance(2000);
+  f.clock.advance(2 * RETRY_FIRST_MS);
   const held = f.transport.connect();
   await bounded(f.attempts.held.promise);
   expect(f.transport.unreached).toBe("pc");
@@ -587,10 +663,10 @@ it("tells the shell each time a reconnect finds nobody for the PC at the relay, 
   f.attempts.failures = 1;
   f.attempts.offline = 2;
   await f.drop();
-  f.clock.advance(1000);
+  f.clock.advance(RETRY_FIRST_MS);
   await expect(f.transport.connect()).rejects.toBeInstanceOf(TypeError);
   expect(f.attempts.away).toBe(0);
-  for (const [delay, away] of [[2000, 1], [1000, 2]] as const) {
+  for (const [delay, away] of [[2 * RETRY_FIRST_MS, 1], [1000, 2]] as const) {
     f.clock.advance(delay);
     await expect(f.transport.connect()).rejects.toBeInstanceOf(RelayPcOfflineError);
     expect(f.attempts.away).toBe(away);
@@ -603,6 +679,7 @@ it("tells the shell each time a reconnect finds nobody for the PC at the relay, 
 
 it("keeps the growing pause after such waits while the page is hidden", async () => {
   page("hidden");
+  steadyJitter();
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   f.attempts.offline = 2;
   await f.drop();
@@ -614,15 +691,19 @@ it("keeps the growing pause after such waits while the page is hidden", async ()
   expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([4000]);
 });
 
-it("stops reconnecting once the PC refuses the device for good, and tells the shell", async () => {
-  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
-  const revoked = new MuxProtocolError("auth_revoked", "Device revoked");
-  f.attempts.refusal = revoked;
+it.each(["auth_revoked", "auth_failed"] as const)("stops a saved reconnect and tells the shell when the PC answers %s", async (code) => {
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, {
+    handOffSavedRefusals: true,
+    carrierCloseError: new MuxProtocolError("internal_error", "Relay socket closed"),
+  });
+  const refusal = new MuxProtocolError(code, code);
+  f.attempts.refusal = refusal;
   await f.drop();
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
-  await expect(f.transport.connect()).rejects.toBe(revoked);
-  expect(f.fatal).toEqual([revoked]);
+  expect(f.fatal).toEqual([]);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
+  await expect(f.transport.connect()).rejects.toBe(refusal);
+  expect(f.fatal).toEqual([refusal]);
   expect(f.clock.tasks.size).toBe(0);
   expect(f.attempts.count).toBe(2);
   await expect(f.transport.fetch("/api/after")).rejects.toBeInstanceOf(TypeError);
@@ -630,11 +711,29 @@ it("stops reconnecting once the PC refuses the device for good, and tells the sh
   expect(f.attempts.count).toBe(2);
 });
 
-it("tells a refusal that cannot change from a carrier that may come back", () => {
+it("hands a temporary refusal on saved-key reconnect to the shell, without a competing transport retry", async () => {
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, {
+    handOffSavedRefusals: true,
+    carrierCloseError: new MuxProtocolError("internal_error", "Relay socket closed"),
+  });
+  const refused = new MuxProtocolError("internal_error", "PC could not sign in this device yet");
+  f.attempts.refusal = refused;
+  await f.drop();
+  expect(f.fatal).toEqual([]);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
+  await expect(f.transport.connect()).rejects.toBe(refused);
+  expect(f.fatal).toEqual([refused]);
+  expect(f.clock.tasks.size).toBe(0);
+  f.clock.advance(60_000);
+  expect(f.attempts.count).toBe(2);
+});
+
+it("tells a refusal handled by the shell from one the transport retries", () => {
   for (const code of ["auth_revoked", "auth_failed", "unsupported_version", "unsupported_extension", "unsupported_transport"] as const) {
     expect(isFatalRelayError(new MuxProtocolError(code, code))).toBe(true);
   }
-  // the PC answered and refused: asking again by itself would only ask the account service again
+  // These were already handed back to the shell; it now owns their legacy retry.
   for (const code of ["account_unreachable", "account_readd_required"]) {
     expect(isFatalRelayError(Object.assign(new MuxProtocolError("protocol_error", code), { code }))).toBe(true);
   }
@@ -650,8 +749,8 @@ it("signs in again on renew, so a session proves the key the saved pairing holds
   if (!first) throw new Error("Missing relay connection");
   f.transport.renew();
   await bounded(first.closed);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   expect(f.attempts.count).toBe(2);
   expect(f.fatal).toEqual([]);
@@ -661,15 +760,15 @@ it("signs in again on renew, so a session proves the key the saved pairing holds
 it("settles a renew once the carrier that replaces it is up, not on one already on its way", async () => {
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) });
   await f.drop();
-  f.clock.advance(1000);
+  f.clock.advance(RETRY_FIRST_MS);
   const reconnecting = f.transport.connect();
   let up = false;
   const renewed = f.transport.renew().then(() => { up = true; });
   await reconnecting;
   await bounded(f.connections.at(-1)!.closed);
   expect(up).toBe(false);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   await bounded(renewed);
   expect(up).toBe(true);
@@ -685,8 +784,8 @@ it("reconnects after an authorization change without telling the shell to forget
   connection.stop();
   await bounded(connection.closed);
   expect(f.fatal).toEqual([]);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   expect(f.attempts.count).toBe(2);
   expect((await f.transport.fetch("/api/health")).status).toBe(200);
@@ -744,8 +843,8 @@ it("takes its carrier as gone when the page comes back from the back/forward cac
   // restored whole: the browser (or the phone app, at the navigation away) ended the socket under it with no close event
   browser.dispatchEvent(pageshow(true));
   await bounded(f.connections[0]!.closed);
-  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([1000]);
-  f.clock.advance(1000);
+  expect([...f.clock.tasks.values()].map((task) => task.at - f.clock.now())).toEqual([RETRY_FIRST_MS]);
+  f.clock.advance(RETRY_FIRST_MS);
   await f.transport.connect();
   expect(f.connections).toHaveLength(2);
   expect(f.fatal).toEqual([]);
@@ -793,7 +892,7 @@ it("does not fall back to the other relay when an attempt that began before the 
   const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, { relay: regional });
   f.attempts.hang = 1;
   await f.drop();
-  f.clock.advance(1000);
+  f.clock.advance(RETRY_FIRST_MS);
   shown.hide();
   // back on screen, the stale socket's error runs before the page's visibilitychange
   shown.setVisibility("visible");
@@ -1095,3 +1194,68 @@ it("uploads a JSON string body larger than the 3 MiB nonterminal queue over the 
   expect(await buffered.json()).toEqual({ length: payload.length, matches: true });
 }, 30_000);
 
+async function turns(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+it("races the relays a PC names on admission that its connection did not, and moves to one at most half as far once idle", async () => {
+  const regional = REGIONAL_RELAYS[0]!;
+  const pings = relayStubs();
+  const f = await fixture({ dispatch: async () => Response.json({ ok: true }) }, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(4);
+  first.regional.pong();
+  f.clock.advance(136);
+  first.global.pong();
+  await bounded(f.connections[0]!.closed);
+  await f.transport.connect();
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY, regional]);
+  // the relay it moved to is raced first with a head start, so the time to open a socket cannot send it straight back
+  expect(f.attempts.headStarts).toEqual([undefined, 300]);
+  expect([first.global.sent, first.regional.sent, first.global.closed, first.regional.closed]).toEqual([[PING], [PING], 4000, 4000]);
+  expect((await f.transport.fetch("/api/health")).status).toBe(200);
+  expect(f.fatal).toEqual([]);
+});
+
+it("stays on a relay another is not clearly faster than, and races again on showing the page at most once a minute", async () => {
+  const shown = page("visible");
+  const regional = REGIONAL_RELAYS[0]!;
+  const log: string[] = [];
+  const pings = relayStubs(log);
+  const f = await fixture({}, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(20);
+  first.regional.pong();
+  f.clock.advance(10);
+  first.global.pong();
+  await Promise.all([first.global.shut.promise, first.regional.shut.promise]);
+  await turns();
+  expect([f.attempts.relays, f.carriers[0]!.open]).toEqual([[GLOBAL_RELAY], true]);
+  const pinged = (): number => log.filter((entry) => entry.endsWith(" ping")).length;
+  shown.hide();
+  shown.show();
+  await turns();
+  expect(pinged()).toBe(2);
+  f.clock.advance(RERACE_EVERY_MS);
+  shown.hide();
+  shown.show();
+  await Promise.all([pings.at(GLOBAL_RELAY).pinged.promise, pings.at(regional).pinged.promise]);
+  expect(pinged()).toBe(4);
+  expect(f.attempts.relays).toEqual([GLOBAL_RELAY]);
+});
+
+it("moves nothing when the relay it is on did not answer its ping, though another one did", async () => {
+  const regional = REGIONAL_RELAYS[0]!;
+  const pings = relayStubs();
+  const f = await fixture({}, { relay: GLOBAL_RELAY, named: [regional, GLOBAL_RELAY], socket: pings.socket });
+  const first = { global: pings.at(GLOBAL_RELAY), regional: pings.at(regional) };
+  await Promise.all([first.global.pinged.promise, first.regional.pinged.promise]);
+  f.clock.advance(4);
+  first.regional.pong();
+  first.global.end(1006);
+  await Promise.all([first.global.shut.promise, first.regional.shut.promise]);
+  await turns();
+  expect([f.attempts.relays, f.carriers[0]!.open]).toEqual([[GLOBAL_RELAY], true]);
+});

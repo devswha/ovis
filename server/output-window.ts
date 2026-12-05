@@ -1,3 +1,5 @@
+import type { OutputZstd } from "./output-zstd.ts";
+
 // A fresh subscription id keeps delayed callbacks from acknowledging a later attach.
 export const OUTPUT_HIGH_BYTES = 256 * 1024;
 export const OUTPUT_LOW_BYTES = 64 * 1024;
@@ -16,22 +18,66 @@ export const OUTPUT_PAUSE_MAX_MS = 10_000;
 /**
  * The same bound for a client that is the pane's only viewer: holding the pty paused then slows
  * no one but itself, and a slow phone parsing a burst of wide text (Korean, emoji) still ACKs
- * well past 10 s. It stays a fixed bound, so a client acknowledging a byte at a time still ends.
+ * well past 10 s. Such a client is not stopped when its ACKs stand still either (a link that froze
+ * for a few seconds, a phone that went to the background): it is held until they move again. It
+ * stays a fixed bound, so a client acknowledging a byte at a time, or never again, still ends.
  */
 export const OUTPUT_PAUSE_ALONE_MAX_MS = 60_000;
 
 /**
+ * Measured crossover (UTF-16 units): below 128 the hand count beats serializing on escape-heavy and
+ * non-ASCII output (0.7-0.9x its time); from about 256 native is faster, 1.3-2.2x at 1-64 KB.
+ */
+const WIRE_BYTES_LOOP_BELOW = 128;
+
+/**
  * What a frame carrying `text` costs on the wire: JSON escapes every control byte, so an ESC
  * becomes six. Flow credit still counts payload bytes; this only sizes time budgets.
+ * Equals `Buffer.byteLength(JSON.stringify(text))`; short text is counted by hand, without allocating
+ * a serialized string.
  */
 export function wireBytes(text: string): number {
-  return Buffer.byteLength(JSON.stringify(text));
+  if (text.length >= WIRE_BYTES_LOOP_BELOW) return Buffer.byteLength(JSON.stringify(text));
+  let bytes = 2; // opening and closing quotes
+  const len = text.length;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      if (code >= 0x20) {
+        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      } else if (code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
+        bytes += 2;
+      } else {
+        bytes += 6; // \u00XX
+      }
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < len) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i += 1;
+          continue;
+        }
+      }
+      bytes += 6; // lone high surrogate -> \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 6; // lone low surrogate -> \udXXX
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 export type OutputVerdict = "flow" | "pause" | "stop";
 
 export class OutputWindow {
   readonly id = crypto.randomUUID();
+  /** `zstd`: this stream's compression context, when its attach offered it */
+  constructor(readonly zstd?: OutputZstd) {}
+
   sent = 0;
   acknowledged = 0;
   blocked = false;
@@ -88,7 +134,10 @@ export class OutputWindow {
    * nothing to acknowledge can make no ACK progress, so another pane's backlog must not pause
    * or stop it (that pane's own window answers for it). The deadline is OUTPUT_STALL_MS plus
    * the time the oldest unacknowledged frame needs to cross a slow link: its ACK cannot come
-   * before then. `alone`: no other client shares the pty, so a pause holds back no peer.
+   * before then. `alone`: no other client shares the pty, so a pause holds back no peer, and a
+   * stall is held rather than stopped, up to OUTPUT_PAUSE_ALONE_MAX_MS. The caller says alone only
+   * for a herdr-core attach: hc keeps the screen, drops what it queued past its own bound while the
+   * credit is held back, and paints the screen again, so nothing is lost to the held client's view.
    */
   check(buffered: number, now = Date.now(), large = 0, alone = false): OutputVerdict {
     const pauseMax = alone ? OUTPUT_PAUSE_ALONE_MAX_MS : OUTPUT_PAUSE_MAX_MS;
@@ -110,7 +159,7 @@ export class OutputWindow {
     }
     const oldest = this.inFlight[this.head];
     const deadline = OUTPUT_STALL_MS + (oldest ? Math.min(OUTPUT_JOIN_MAX_MS - OUTPUT_STALL_MS, crossingMs(oldest.wire)) : 0);
-    return now - this.stalledSince >= deadline || now - this.pausingSince >= pauseMax ? "stop" : "pause";
+    return (!alone && now - this.stalledSince >= deadline) || now - this.pausingSince >= pauseMax ? "stop" : "pause";
   }
 }
 

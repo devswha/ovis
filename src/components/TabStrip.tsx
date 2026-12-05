@@ -26,7 +26,9 @@ import { usePaneLocked } from "../lib/paneLocks.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useTabReorder } from "../lib/useTabReorder.ts";
-import { indicatorGlyph, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
+import { knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } from "../lib/status.ts";
+import { StatusMark } from "./StatusMark.tsx";
+import { useSidebarActivity } from "../lib/sidebarActivity.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { AgentMark } from "./AgentMark.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -81,6 +83,7 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
   const t = useT();
   const { settings } = useSettings();
   const machineId = useMachineId();
+  const activity = useSidebarActivity();
   // a tab holding a locked pinned agent (lib/paneLocks.ts) is closed from no button, key or click here
   const paneLocked = usePaneLocked(machineId);
   const pressPane = useContext(PanePressContext);
@@ -469,11 +472,11 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const pane = opens?.agent ? opens : panesOf(tab).find((candidate) => candidate.agent);
     return pane?.display_agent?.trim() || pane?.agent || null;
   };
-  const statusOf = (tab: HerdrTab): KnownStatus => rollupStatus(panesOf(tab).map((pane) => paneStatus(pane as HerdrPane)));
-  const statusMark = (status: KnownStatus): ReactNode => settings.statusIndicators === "classic"
-    ? <span className="tab-strip-dot" data-status={status} aria-hidden="true" />
-    : <span className="tab-strip-dot tab-strip-glyph" data-status={status} aria-hidden="true">{indicatorGlyph(status, settings.statusIndicators)}</span>;
-  const busyStatus = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting" || status === "done";
+  const statusOf = (tab: HerdrTab): KnownStatus => rollupStatus(panesOf(tab).map((pane) => activity.status(machineId, pane as HerdrPane)));
+  const statusMark = (status: KnownStatus): ReactNode => <span className={`tab-strip-dot${settings.statusIndicators === "classic" ? "" : " tab-strip-glyph"}`} data-status={status} aria-hidden="true">
+    <StatusMark status={status} indicators={settings.statusIndicators} />
+  </span>;
+  const busyStatus = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting" || status === "done" || status === "failed";
   const newTerminal = (): void => {
     setError(null);
     void onNewTerminal().catch((reason: unknown) => setError(t("New terminal failed: {reason}", { reason: said(reason) })));
@@ -530,7 +533,9 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
     const own = snapshot.panes.filter((pane) => pane.tab_id === tab.tab_id);
     const what = own.length === 1 && own[0] ? displayPaneTitle(own[0]) : t("{n} panes", { n: own.length });
     // a turn that waits on its background work would lose that work too
-    const busy = panesOf(tab).some((pane) => { const status = paneStatus(pane as HerdrPane); return status === "working" || status === "blocked" || status === "waiting"; });
+    // also one the strip draws at work while herdr still reads it at rest: the tab's own mark says it is
+    const atWork = (status: KnownStatus): boolean => status === "working" || status === "blocked" || status === "waiting";
+    const busy = panesOf(tab).some((pane) => atWork(paneStatus(pane as HerdrPane)) || atWork(knownStatus(activity.status(machineId, pane as HerdrPane))));
     if (tabs.length > 1 && !busy) {
       void close(tab).catch((reason: unknown) => setError(t("Close failed: {reason}", { reason: said(reason) })));
       return;
