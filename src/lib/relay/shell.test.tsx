@@ -75,6 +75,7 @@ export function createShellTestPage() {
       addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
     } });
     Object.defineProperty(globalThis, "document", { configurable: true, value: {
+      cookie: "",
       get visibilityState() { return visibility; },
       documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
       querySelector: () => null,
