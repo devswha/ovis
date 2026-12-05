@@ -67,6 +67,7 @@ await withDemoBrowser({ tempPrefix: "terminal-tap-click-demo-", afterTransport: 
         const pressed = /\x1b\[<0;(\d+);(\d+)M/.exec(await typed());
         assert.ok(told, `${name}: the terminal answered the size report (${JSON.stringify(await typed())})`);
         assert.ok(pressed, `${name}: a press (${JSON.stringify(await typed())})`);
+        assert.ok((await typed()).includes(`\x1b[<0;${pressed[1]};${pressed[2]}m`), `${name}: the tap's release follows its press at the same pixels (${JSON.stringify(await typed())})`);
         const [, cellHeight, cellPixels] = told.map(Number);
         assert.deepEqual([Math.floor(Number(pressed[1]) / cellPixels!), Math.floor(Number(pressed[2]) / cellHeight!)], [4, line],
           `${name}: the press's pixels name the tapped cell in the pixels the size report gave`);

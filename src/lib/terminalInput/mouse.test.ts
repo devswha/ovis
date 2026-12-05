@@ -40,7 +40,7 @@ for (const [protocol, encoding, bytes] of cases) {
     dispatch(element, "wheel", { ...point, deltaMode: 1, deltaY: 1 });
     expect(bin).toEqual(encoding === "default" ? [...bytes] : []);
     expect(e.sent).toEqual(encoding === "default" ? [] : [...bytes]);
-    expect(user).toHaveLength(e.sent.length);
+    expect(user).toHaveLength(bin.length + e.sent.length);
     expect(element.classList.contains("enable-mouse-events")).toBe(protocol !== "none");
   });
 }

@@ -235,8 +235,12 @@ export class TerminalInput {
     this.dataEvent.fire(data);
   }
 
+  // only mouse reports come this way: the person's own input, as an SGR report through triggerData is
   private triggerBinary(data: string): void {
-    if (!this.disableStdin && !this.listeners.signal.aborted) this.binaryEvent.fire(data);
+    if (this.disableStdin || this.listeners.signal.aborted) return;
+    this.host.scrollOnUserInput?.();
+    this.userInputEvent.fire();
+    this.binaryEvent.fire(data);
   }
 
   private bindEvents(): void {

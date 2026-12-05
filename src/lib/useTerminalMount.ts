@@ -1901,12 +1901,19 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         sendTyped(current, typed);
       };
       const onData = term.onData(typeData);
-      // a click a program asked for without SGR (mode 1000 alone) is reported in X10 bytes: within 95 columns
-      // and rows they are ASCII and go as typing does; past that they are no text the pane's input could carry
+      // a click a program asked for without SGR (mode 1000 alone) is reported in X10 bytes, which go as typing does
+      // while they are printable ASCII (within 94 columns and rows; 0x7f would read as Backspace). Past that they are
+      // no text the pane's input carries: a press or move there is dropped, and a release is kept at the last cell it
+      // can name, so a press that was sent always gets its release.
       const onBinary = term.onBinary((data) => {
-        if (!/^[\x00-\x7f]*$/.test(data)) return;
-        userTyped = true;
-        typeData(data);
+        const report = /^\x1b\[M([\s\S])([\s\S])([\s\S])$/.exec(data);
+        if (!report) return;
+        const [, button, col, row] = report as unknown as [string, string, string, string];
+        const code = button.charCodeAt(0) - 32;
+        const release = (code & 3) === 3 && (code & 96) === 0;
+        const within = (cell: string): string => (cell > "\x7e" ? "\x7e" : cell);
+        if (!release && (col > "\x7e" || row > "\x7e")) return;
+        typeData(`\x1b[M${button}${within(col)}${within(row)}`);
       });
 
       // Browsers expose dropped files as bytes, not local paths. Save them beside
