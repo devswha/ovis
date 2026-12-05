@@ -116,7 +116,7 @@ export function markdownFileNode(href: string, children: InlineNode[]): InlineNo
 }
 
 /** A bare URL without the punctuation that closes the sentence around it (GFM's autolink rule). */
-export function trimUrl(url: string): string {
+export function trimUrl(url: string, trailing = ".,:;!?'\"*_~"): string {
   let end = url.length;
   let opened = 0;
   let closed = 0;
@@ -126,7 +126,7 @@ export function trimUrl(url: string): string {
   }
   for (;;) {
     const last = url[end - 1];
-    if (last !== undefined && ".,:;!?'\"*_~".includes(last)) { end -= 1; continue; }
+    if (last !== undefined && trailing.includes(last)) { end -= 1; continue; }
     if (last === ")" && closed > opened) { end -= 1; closed -= 1; continue; }
     break;
   }
@@ -438,6 +438,23 @@ function parseList(lines: string[], start: number, visualizations = false): { bl
       if (reference !== null) {
         (block.items.at(-1)!.blocks ??= []).push({ type: "visualization", ...reference });
         index = ahead + 1;
+        continue;
+      }
+      // A fence indented to the item's content past what a top-level fence may be (3 spaces) is the item's
+      // own code block, as CommonMark reads a list item; read as a line it broke the list and drew the fence and its body
+      // as text. A fence indented 3 or less still ends the list and is drawn by parseMarkdown, as before.
+      const itemFence = ahead < lines.length && sibling === null && indent >= baseIndent + 2 && indent > 3 ? /^(\s*)```\s*([^\s`]*)/.exec(line) : null;
+      if (itemFence !== null) {
+        const pad = itemFence[1] ?? "";
+        const body: string[] = [];
+        let at = ahead + 1;
+        while (at < lines.length && !/^\s*```\s*$/.test(lineAt(lines, at))) {
+          const bodyLine = lineAt(lines, at++);
+          body.push(bodyLine.startsWith(pad) ? bodyLine.slice(pad.length) : bodyLine.trimStart());
+        }
+        if (at < lines.length) at += 1;
+        (block.items.at(-1)!.blocks ??= []).push({ type: "code", language: itemFence[2] ?? "", value: body.join("\n") });
+        index = at;
         continue;
       }
       if (ahead < lines.length && sibling === null && indent >= baseIndent + 2 && !/^\s*```/.test(line)) {
