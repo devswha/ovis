@@ -48,6 +48,8 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
   const errorRef = useRef(onError); errorRef.current = onError;
   const refreshRef = useRef<() => void>(() => {});
   const writeRef = useRef<(offset: number) => void>(() => {});
+  /** drops a swipe no read has applied yet, when something later supersedes it */
+  const dropTouchRef = useRef<() => void>(() => {});
   // Old bridges ignore unknown request fields and would scroll on an automatic search.
   // Only a new explicit result advertises the no-jump range response contract.
   const query = interactive && search && Array.isArray(search.result.matches) && search.result.scroll !== undefined ? search.query : "";
@@ -253,7 +255,9 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       const holdLines = () => {
         const now = Date.now();
         const live = heldLines && now - heldLines.at < HELD_PAGE_MS ? heldLines : null;
-        heldLines = { lines: (live?.lines ?? 0) + lines, touchLines: (live?.touchLines ?? 0) + (source === "touch" ? lines : 0), at: now };
+        // an expired hold keeps its swipe, which a late read still applies; only its other lines lapse
+        const touchLines = (heldLines?.touchLines ?? 0) + (source === "touch" ? lines : 0);
+        heldLines = { lines: (live?.lines ?? heldLines?.touchLines ?? 0) + lines, touchLines, at: now };
         dirty = true; idle = 0; schedule(0);
       };
       // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can.
@@ -312,14 +316,16 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     terminal.element?.addEventListener("wheel", gesture, { passive: true, capture: true });
     terminal.element?.addEventListener("touchmove", gesture, { passive: true, capture: true });
     const resized = terminal.onResize(() => { version++; noScroll = false; clearHits(); setScroll(null); wake(); paint(); });
+    const dropTouch = () => {
+      if (!heldLines?.touchLines) return;
+      const lines = heldLines.lines - heldLines.touchLines;
+      heldLines = lines === 0 ? null : { lines, touchLines: 0, at: heldLines.at };
+    };
+    dropTouchRef.current = dropTouch;
     const visibility = () => {
       if (document.visibilityState === "hidden") {
         if (timer !== null) clearTimeout(timer);
-        timer = null; clearHits();
-        if (heldLines?.touchLines) {
-          const lines = heldLines.lines - heldLines.touchLines;
-          heldLines = lines === 0 ? null : { lines, touchLines: 0, at: heldLines.at };
-        }
+        timer = null; clearHits(); dropTouch();
       } else wake();
     };
     const observer = new ResizeObserver(() => { paint(); wake(); });
@@ -341,7 +347,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       terminal.element?.removeEventListener("wheel", gesture, { capture: true });
       terminal.element?.removeEventListener("touchmove", gesture, { capture: true });
       document.removeEventListener("visibilitychange", visibility);
-      refreshRef.current = () => {}; writeRef.current = () => {};
+      refreshRef.current = () => {}; writeRef.current = () => {}; dropTouchRef.current = () => {};
     };
   }, [terminal, paneId, enabled, interactive, query, api, t, viewportIntent, pageScroll, lineScroll, onApplicationPage, onApplicationWheel]);
 
@@ -352,6 +358,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     {enabled && interactive && box && (localBack || (validScroll(scroll) && scroll.offset_from_bottom > 0)) && <button type="button" className="btn terminal-jump-bottom"
       aria-label={t("Jump to bottom")} title={t("Jump to bottom")} style={{ left: box.anchorX, top: box.anchorY }}
       onPointerDown={(event) => event.preventDefault()} onClick={() => {
+        dropTouchRef.current();
         // the browser's own history scrolls here; herdr's viewport (shared with its other clients) only when it is scrolled
         if (localBack) terminal?.scrollToBottom();
         if (validScroll(scroll) && scroll.offset_from_bottom > 0) writeRef.current(0);

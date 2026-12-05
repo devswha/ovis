@@ -394,6 +394,46 @@ describe("history scrolls by every wheel line while the view's own writes are sl
     });
   }
 
+  it("adds a second swipe to one held past the hold, so the late read applies both (#5318)", async () => {
+    const herdr = fakeHerdr(300);
+    const view = await mount(herdr);
+    await view.answerReads();
+    // Given: a read in flight that began before new output
+    await view.output();
+    await view.at(20);
+    await view.output();
+    // When: a swipe, and a second one more than a second later, both before that read answers
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 40);
+    await view.touch(3);
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 1200);
+    await view.touch(3);
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 2700);
+    await view.answerAll(4500);
+    // Then: the history moved by both swipes
+    expect(herdr.offset).toBe(6);
+  });
+
+  it("drops a held swipe that Jump to bottom supersedes, so a late read does not scroll away from the bottom (#5318)", async () => {
+    const herdr = fakeHerdr(300);
+    herdr.set({ offset: 10 });
+    const view = await mount(herdr);
+    await view.answerReads();
+    // Given: a read in flight that began before new output, and a swipe held on the stale metrics
+    await view.output();
+    await view.at(20);
+    await view.output();
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 40);
+    await view.touch(3);
+    // When: Jump to bottom, and the first read after the swipe starts over a second later
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 60);
+    await view.jumpToBottom();
+    await view.at(10 + SCROLL_POLL_BUSY_MS + 1540);
+    await view.answerAll(3000);
+    // Then: the view stays at the bottom
+    expect(herdr.targets).toEqual([0]);
+    expect(herdr.offset).toBe(0);
+  });
+
   /** a page's write out, then the program entering its alternate screen, then PageUp past the busy cadence */
   async function pageAfterSwitch(herdr: ReturnType<typeof fakeHerdr>) {
     const view = await mount(herdr);
