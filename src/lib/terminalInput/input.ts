@@ -123,14 +123,12 @@ export class TerminalInput {
       top: "0", width: "0", height: "0", zIndex: "-5", whiteSpace: "nowrap", overflow: "hidden", resize: "none",
     });
 
-    const viewStyle = {
-      background: "#000", color: "#fff", display: "none", position: "absolute", whiteSpace: "nowrap",
-      zIndex: "1", justifyContent: "flex-end",
-    };
+    const viewStyle = { display: "none", position: "absolute", whiteSpace: "nowrap", zIndex: "1", justifyContent: "flex-end" };
     const view = doc.createElement("div");
     view.className = "composition-view";
-    Object.assign(view.style, viewStyle);
-    // a commit waiting for the pty's echo, drawn as it was composed (CompositionHelper.noteSent)
+    Object.assign(view.style, { background: "#000", color: "#fff", ...viewStyle });
+    // a commit waiting for the pty's echo (CompositionHelper.noteSent), in the colours of the text its echo draws
+    // (PaneTerminal.css), so nothing changes on the screen when the echo takes its place
     const echo = doc.createElement("div");
     echo.className = "composition-echo";
     Object.assign(echo.style, viewStyle);
