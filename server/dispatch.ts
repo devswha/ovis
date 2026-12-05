@@ -37,7 +37,7 @@ import { terminalModelReason } from "./agent-tools/drivers/terminal-model.ts";
 import { paneTranscript } from "./conversation.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "./conversation-shared.ts";
 import type { ShellAgentLocator } from "./shell-agent.ts";
-import { handleAgentsRequest } from "./agents-routes.ts";
+import { findContinuesExecutable, handleAgentsRequest } from "./agents-routes.ts";
 import type { AgentDetector } from "./agent-catalog-detect.ts";
 import { handleAgentCatalogRequest } from "./agent-catalog-routes.ts";
 import { type AgentInstaller, INSTALL_PATH, SIGN_IN_PATH } from "./agent-catalog-install.ts";
@@ -88,7 +88,7 @@ import { discoverHerdrSessions } from "./herdr-discovery.ts";
 import { ACCOUNT_PC_OWNER_ONLY, accountRoster, handleMachineRequest, nonCanonicalPath, slowMachinePath, WINDOW_PC_PATH, windowPcOnly, type EventStreamBudget } from "./machine-api.ts";
 import { machinePairingEvents, remotePairingEvents } from "./machine-pairing-events.ts";
 import { handleJoinSeen, JOIN_SEEN_PATH, type JoinNotices, type JoinViewer } from "./join-notices.ts";
-import { handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
+import { handleSessionContinueRequest, handleSessionHistoryRequest, handleSessionResumeRequest, SESSION_CONTINUE_PATH, SESSION_HISTORY_PATH, SESSION_RESUME_PATH } from "./session-history-routes.ts";
 import type { PiSessionReader } from "./pi-session-metadata.ts";
 import type { HerdrSidebarConfig } from "./herdr-sidebar.ts";
 import { readHerdrUi } from "./herdr-ui.ts";
@@ -281,7 +281,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   // the same server runs the move to herdr-core here for the person on its side (docs/runtime-move.md,
   // "On another PC"); each move route still asks for the app's own header and no query (updateRequestAllowed)
   const bridgeMovePath = RUNTIME_MOVE_ROUTE.test(pathname);
-  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || (request.method === "GET" && (pathname.startsWith("/api/browser/tabs") || pathname.startsWith("/api/browser/results") || pathname === LIVE_PATH || pathname === BROWSER_STEPS || pathname === SERVER_BROWSER_OWN)) || ((request.method === "PUT" || request.method === "POST") && (SERVER_BROWSER_FILES.test(pathname) || SERVER_BROWSER_FRONT.test(pathname))) || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
+  const bridgePath = pathname === "/api/bridge" || pathname === "/api/session" || pathname === SESSION_HISTORY_PATH || pathname === SESSION_RESUME_PATH || pathname === SESSION_CONTINUE_PATH || pathname === "/api/agents" || pathname === "/api/agent-catalog" || pathname === INSTALL_PATH || pathname === SIGN_IN_PATH || pathname === "/api/agent/rename" || pathname === "/api/agent/commands" || pathname === "/api/integrations" || (pathname === "/api/system" && request.method === "GET") || pathname === "/api/usage/statusline" || pathname === "/api/plugins/actions" || pathname === "/api/plugin/action" || pathname.startsWith("/api/pane/") || pathname.startsWith("/api/workspace/") || pathname.startsWith("/api/worktree/") || pathname.startsWith("/api/tab/") || (request.method === "GET" && (pathname.startsWith("/api/browser/tabs") || pathname.startsWith("/api/browser/results") || pathname === LIVE_PATH || pathname === BROWSER_STEPS || pathname === SERVER_BROWSER_OWN)) || ((request.method === "PUT" || request.method === "POST") && (SERVER_BROWSER_FILES.test(pathname) || SERVER_BROWSER_FRONT.test(pathname))) || pathname === "/api/layout/ratio" || pathname.startsWith("/api/fs/") || pathname === "/ws" || bridgeUpdatePath || bridgeMovePath;
   const ip = relayPeer === undefined ? ctx.requestIP(request) : null;
   const loopback = ip !== null && isLoopbackAddress(ip.address);
   const forwarded = relayPeer === undefined && cameThroughProxy(request.headers);
@@ -1084,7 +1084,13 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
 
   // A PC proxy sends its full token for watchers too, with an opt-out from profile refresh.
   const checkAgentProfile = !readOnly && url.searchParams.get("profile-recheck") !== "0";
-  const agentsResponse = await handleAgentsRequest(request, pathname, shellAgents, (kind) => agentOffered(kind, checkAgentProfile));
+  const agentsResponse = await handleAgentsRequest(
+    request,
+    pathname,
+    shellAgents,
+    (kind) => agentOffered(kind, checkAgentProfile),
+    async () => (await findContinuesExecutable(agentDetector, checkAgentProfile)) !== null,
+  );
   if (agentsResponse) return agentsResponse;
 
   const installResponse = await agentInstaller.handle(request, pathname);
@@ -1191,6 +1197,18 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
     setRequestRoute(SESSION_RESUME_PATH);
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter
     return handleSessionResumeRequest(request, { readOnly, agentResume: personAgentResume, stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome }, holdOpen: (seconds) => ctx.timeout(request, seconds) });
+  }
+
+  if (pathname === SESSION_CONTINUE_PATH) {
+    setRequestRoute(SESSION_CONTINUE_PATH);
+    return handleSessionContinueRequest(request, {
+      readOnly,
+      stores: { codexHome: options.codexHome, opencodeDb: options.opencodeDb, hermesHome: options.hermesHome },
+      continuesExecutable: () => findContinuesExecutable(agentDetector),
+      paneTranscript: (paneId, codexHome, snapshot, devinDbPath, opencodeDb, hermesHome) =>
+        paneTranscript(paneId, codexHome, snapshot, devinDbPath ?? options.devinDbPath, opencodeDb, hermesHome, options.grokHome, options.museData),
+      holdOpen: (seconds) => ctx.timeout(request, seconds),
+    });
   }
 
   if (acp && (pathname === "/api/pane/turn/cancel" || pathname === "/api/pane/turn/release" || pathname === "/api/pane/turn/cancel-children")) {

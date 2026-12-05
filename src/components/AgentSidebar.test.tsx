@@ -3,7 +3,7 @@ import { act, useLayoutEffect, useState } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import type { Machine } from "../../shared/machines.ts";
-import type { AgentStatus } from "../../shared/protocol.ts";
+import type { AgentsResponse, AgentStatus } from "../../shared/protocol.ts";
 import machinesFixture from "../../site/demo/fixtures/machines.json";
 import { currentAgentRowTokens, setAgentRowTokens } from "../lib/agentRowTokens.ts";
 import { SettingsProvider } from "../lib/settings.ts";
@@ -15,6 +15,7 @@ import type { SidebarFilter } from "../lib/sidebarFilter.ts";
 import { SidebarFilterProvider } from "../lib/sidebarFilterContext.ts";
 import { setSidebarPins } from "../lib/sidebarPins.ts";
 import { AgentSidebar } from "./AgentSidebar.tsx";
+import type { ContinueInTarget } from "./ContinueInDialog.tsx";
 
 const fixture: Machine[] = JSON.parse(JSON.stringify(machinesFixture.machines));
 const paneId = "w1C:p1";
@@ -201,6 +202,85 @@ describe("AgentSidebar phone sheet live row", () => {
       await openRowMenu();
       expect(menuItems().map((item) => [item.dataset.item, item.getAttribute("aria-disabled")]).slice(-1)).toEqual([["new-agent-tab", "true"]]);
       expect(ids()).not.toContain("close-tab");
+    });
+
+    it("shows Continue in… in the row menu only when continues is available, driving, supported, and another target is installed", async () => {
+      const offers: AgentsResponse = {
+        continues: true,
+        agents: [
+          { kind: "claude", label: "Claude Code", installed: true },
+          { kind: "codex", label: "Codex", installed: true },
+          { kind: "gemini", label: "Gemini CLI", installed: false },
+        ],
+      };
+      const picked: ContinueInTarget[] = [];
+      const renderAgents = ({
+        watching = false,
+        viewOnlyMachine = false,
+        state = "connected" as Machine["state"],
+        continuesByMachine = new Map<string, AgentsResponse>([["local", offers]]),
+      } = {}) => <SettingsProvider>
+        <AgentSidebar
+          machines={roster().map((m) => ({ ...m, state, ...(viewOnlyMachine ? { view_only: true } : {}) }))}
+          selectedMachineId="local"
+          selectedPaneId={null}
+          watching={watching}
+          stateWord={(machine) => machine.state}
+          onSelect={() => {}}
+          appLayout={() => ({ rename: true, split: true, move: true, arrange: true, worktrees: true })}
+          tabActions={{
+            openNewTab: () => {},
+            renameTabOf: () => {},
+            closeTabOf: () => {},
+            moveTabToWorkspace: async () => {},
+          }}
+          continuesByMachine={continuesByMachine}
+          onContinueIn={(target) => picked.push(target)}
+        />
+      </SettingsProvider>;
+
+      await page.render(renderAgents());
+      await openRowMenu();
+      expect(ids()).toEqual(["pin", "continue-in", "move-workspace", "new-agent-tab", "rename-tab", "close-tab"]);
+      await act(async () => { menuItem("continue-in").click(); });
+      expect(picked).toEqual([{
+        machineId: "local",
+        workspaceId: "w1C",
+        paneId: "w1C:p1",
+        session: {
+          agent: "claude",
+          title: "Idempotent payments",
+          cwd: "/tmp/herdr-demo/checkout-api",
+        },
+      }]);
+
+      // Unsupported agent (gjc on w1E:p1)
+      await act(async () => { one('[data-machine="local"][data-pane="w1E:p1"] .row-menu-toggle').click(); });
+      expect(ids()).not.toContain("continue-in");
+      await act(async () => { one(".row-sheet-cancel").click(); });
+
+      // Missing continues flag
+      await page.render(renderAgents({ continuesByMachine: new Map([["local", { agents: offers.agents }]]) }));
+      await openRowMenu();
+      expect(ids()).not.toContain("continue-in");
+      await act(async () => { one(".row-sheet-cancel").click(); });
+
+      // Only the source agent is installed
+      await page.render(renderAgents({ continuesByMachine: new Map([["local", { continues: true, agents: [{ kind: "claude", label: "Claude Code", installed: true }] }]]) }));
+      await openRowMenu();
+      expect(ids()).not.toContain("continue-in");
+      await act(async () => { one(".row-sheet-cancel").click(); });
+
+      // Watching device
+      await page.render(renderAgents({ watching: true }));
+      await openRowMenu();
+      expect(ids()).not.toContain("continue-in");
+      await act(async () => { one(".row-sheet-cancel").click(); });
+
+      // Watch-only machine
+      await page.render(renderAgents({ viewOnlyMachine: true }));
+      await openRowMenu();
+      expect(ids()).not.toContain("continue-in");
     });
   });
 

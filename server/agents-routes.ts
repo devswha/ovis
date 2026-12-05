@@ -3,12 +3,42 @@
  * Oh My Pi and Claude Code on herdr, and the shell-started agents this server finds (shell-agent.ts).
  * The dispatcher in index.ts runs the access gate first.
  */
-import type { AgentKind } from "../shared/agents.ts";
+import { accessSync, constants, statSync } from "node:fs";
+import { join } from "node:path";
+import { catalogPlatform } from "../shared/agent-catalog.ts";
+import type { AgentKind, AgentsResponse } from "../shared/agents.ts";
+import type { AgentDetector } from "./agent-catalog-detect.ts";
 import { agentManifests } from "./herdr/client.ts";
 import { hcMachine } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { badRequest, errorResponse, jsonResponse, setRequestRoute } from "./http.ts";
 import { SHELL_AGENTS, type ShellAgentLocator } from "./shell-agent.ts";
+import { userHome } from "./user-home.ts";
+
+const isExecutableFile = (path: string): boolean => {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch { return false; }
+};
+
+export async function findContinuesExecutable(
+  agentDetector?: Pick<AgentDetector, "executable">,
+  checkProfile = true,
+): Promise<string | null> {
+  const platform = catalogPlatform(process.platform);
+  const dirs = platform === "macos" || platform === "linux" ? ["~/.local/bin"] : [];
+  if (agentDetector) {
+    return agentDetector.executable("continues", dirs, platform, checkProfile);
+  }
+  const onPath = Bun.which("continues", { PATH: process.env["PATH"] ?? "" });
+  if (onPath && isExecutableFile(onPath)) return onPath;
+  if (platform === "macos" || platform === "linux") {
+    const fallback = join(userHome(), ".local", "bin", "continues");
+    if (isExecutableFile(fallback)) return fallback;
+  }
+  return null;
+}
 
 export const AGENT_LABELS: Record<string, string> = {
   claude: "Claude Code",
@@ -34,7 +64,13 @@ export const AGENT_LABELS: Record<string, string> = {
   "dsh-tui": "DeepSeek Harness",
 };
 
-export async function handleAgentsRequest(request: Request, pathname: string, shellAgents: Pick<ShellAgentLocator, "executable">, has?: (kind: string) => Promise<boolean>): Promise<Response | null> {
+export async function handleAgentsRequest(
+  request: Request,
+  pathname: string,
+  shellAgents: Pick<ShellAgentLocator, "executable">,
+  has?: (kind: string) => Promise<boolean>,
+  continues?: () => Promise<boolean>,
+): Promise<Response | null> {
   if (pathname === "/api/agents") {
     setRequestRoute(pathname);
     if (request.method !== "GET") return badRequest("method_not_allowed", "use GET");
@@ -63,7 +99,8 @@ export async function handleAgentsRequest(request: Request, pathname: string, sh
         shellStarted.has(kind) || Bun.which(kind, { PATH: process.env["PATH"] ?? "" }) !== null || (has !== undefined && await has(kind));
       const agents: AgentKind[] = (await Promise.all([...kinds].map(async (kind) => ({ kind, label: AGENT_LABELS[kind] ?? kind, installed: await installed(kind) }))))
         .sort((left, right) => left.label.localeCompare(right.label) || left.kind.localeCompare(right.kind));
-      return jsonResponse({ agents });
+      const hasContinues = continues !== undefined && await continues();
+      return jsonResponse({ agents, ...(hasContinues ? { continues: true } : {}) } satisfies AgentsResponse);
     } catch (error) {
       return errorResponse(error);
     }

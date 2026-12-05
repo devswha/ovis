@@ -40,6 +40,29 @@ export type SessionResumeResponse =
   | { action: "created"; workspace_id: string; pane_id: string; agent_started: boolean; error?: { code: string; message: string } };
 
 /**
+ * POST /api/sessions/continue: hand off a pane's live session or a Session History row to a
+ * different agent via `continues`.
+ */
+export interface SessionContinueRequest {
+  workspace_id: string;
+  target: string;
+  pane_id?: string;
+  session?: {
+    agent: string;
+    id: string;
+    cwd?: string | null;
+  };
+}
+
+export type SessionContinueResponse = {
+  action: "created";
+  workspace_id: string;
+  pane_id: string;
+  agent_started: boolean;
+  error?: { code: string; message: string };
+};
+
+/**
  * Pi establishes all rows with bounded header reads before scanning labels. A label deadline keeps
  * every established row, with null unfinished labels or unchanged cached labels, even on label read
  * failures or file changes. Later listings resume unchanged files and unfinished headers. Header

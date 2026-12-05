@@ -339,6 +339,7 @@ const BASE: Record<string, string> = {
   "Open {path}": "{path} を開く",
 
   "Continue": "続行",
+  "Continue in…": "別のエージェントで続行…",
 
   "Reload app": "アプリを再読み込み",
   "Details": "詳細",

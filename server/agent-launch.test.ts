@@ -9,7 +9,7 @@ import * as runtime from "./herdr-core/runtime.ts";
 import * as served from "./runtime/capabilities.ts";
 import * as shellAgent from "./shell-agent.ts";
 import * as agentToolLaunch from "./agent-tools/launch.ts";
-import { agentLaunch, dshEffortArgs, readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
+import { agentLaunch, continueAgentLaunch, dshEffortArgs, readAgentAliases, readBrowserToolSetting, useApprovalHub } from "./agent-launch.ts";
 import { ApprovalHub, type ApprovalAdapter } from "./approvals/hub.ts";
 import { cmdApprovals } from "./approvals/cmd.ts";
 import type { CodexServers } from "./approvals/codex.ts";
@@ -477,5 +477,216 @@ describe("an agent start that failed in the bridge", () => {
       expect([plain, worded]).toEqual([{ agent_started: false, error: { code: "agent_start_failed", message: "a fault of the bridge's own" } },
         { agent_started: false, error: { code: "agent_start_failed", message: view().message } }]);
     } finally { start.mockRestore(); }
+  });
+});
+
+describe("continueAgentLaunch", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    useApprovalHub(null);
+    readBrowserToolSetting(() => ({}), join(tmpdir(), "unused-browser-tools"));
+    launchedAgents.forget(PANE);
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  it("runs CONTINUES_OVIS=1 continues resume in the pane's idle shell and forwards Ovis MCP/approval args after --", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-launch-")));
+    roots.push(dir);
+    readBrowserToolSetting(() => ({ codex: "playwright" }), join(dir, "browser-tools"));
+    const mark = spyOn(agentToolLaunch, "markLocalAgentLaunch").mockResolvedValue();
+    const npx = spyOn(agentToolLaunch, "npxFound").mockReturnValue(true);
+    const launchTool = spyOn(agentToolLaunch, "launchHarnessTool").mockReturnValue(null);
+    const typed: string[] = [];
+    let poll = 0;
+    const paneProcesses = async () => {
+      poll += 1;
+      if (poll === 1) return { shell_pid: 100, foreground_process_group_id: 100, foreground_processes: [{ pid: 100, argv: ["/bin/zsh", "-l"] }] };
+      if (poll === 2) return { shell_pid: 100, foreground_process_group_id: 200, foreground_processes: [{ pid: 200, name: "sh", argv: ["sh", "-m", "-c", "\"$@\"", "sh", "codex"] }] };
+      return { shell_pid: 100, foreground_process_group_id: 300, foreground_processes: [{ pid: 300, argv: ["codex"] }] };
+    };
+    try {
+      const result = await continueAgentLaunch(PANE, {
+        continuesExecutable: "/home/jimmy/.local/bin/continues",
+        sessionId: "abc-123",
+        targetKind: "codex",
+        continuesTarget: "codex",
+        cwd: dir,
+        platform: "linux",
+        paneProcesses,
+        sendText: async (_paneId, text) => { typed.push(text); },
+      });
+      expect(result).toEqual({ agent_started: true });
+      expect(poll).toBeGreaterThanOrEqual(3);
+      expect(typed).toHaveLength(1);
+      expect(typed[0]).toContain("/usr/bin/env");
+      expect(typed[0]).toContain("CONTINUES_OVIS=1");
+      expect(typed[0]).toContain("'/home/jimmy/.local/bin/continues' 'resume' 'abc-123' '--in' 'codex' '--no-tui' '--'");
+      expect(typed[0]).toContain("@playwright/mcp@0.0.86");
+      expect(typed[0]!.endsWith("\r")).toBe(true);
+    } finally {
+      mark.mockRestore();
+      npx.mockRestore();
+      launchTool.mockRestore();
+    }
+  });
+
+  it("waits past the sh -m wrapper until the pane's detected agent matches the target kind (e.g. claude-code -> claude)", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-shm-")));
+    roots.push(dir);
+    readBrowserToolSetting(() => ({}), join(dir, "browser-tools"));
+    const mark = spyOn(agentToolLaunch, "markLocalAgentLaunch").mockResolvedValue();
+    const launchTool = spyOn(agentToolLaunch, "launchHarnessTool").mockReturnValue(null);
+    let poll = 0;
+    const paneProcesses = async () => {
+      poll += 1;
+      if (poll === 1) return { shell_pid: 100, foreground_process_group_id: 100, foreground_processes: [{ pid: 100, argv: ["/bin/zsh"] }] };
+      return { shell_pid: 100, foreground_process_group_id: 200, foreground_processes: [{ pid: 200, name: "sh", argv: ["sh", "-m", "-c", "\"$@\"", "sh", "claude", "handoff"] }] };
+    };
+    const readPane = async () => (poll >= 4 ? { agent: "claude-code" } : undefined);
+    try {
+      const result = await continueAgentLaunch(PANE, {
+        continuesExecutable: "/home/jimmy/.local/bin/continues",
+        sessionId: "abc-123",
+        targetKind: "claude",
+        continuesTarget: "claude",
+        cwd: dir,
+        platform: "linux",
+        paneProcesses,
+        readPane,
+        sendText: async () => {},
+      });
+      expect(result).toEqual({ agent_started: true });
+      expect(poll).toBeGreaterThanOrEqual(4);
+    } finally {
+      mark.mockRestore();
+      launchTool.mockRestore();
+    }
+  });
+
+  it("returns agent_still_starting without cancelling tools when continues keeps running past startTimeoutMs", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-timeout-")));
+    roots.push(dir);
+    readBrowserToolSetting(() => ({}), join(dir, "browser-tools"));
+    const mark = spyOn(agentToolLaunch, "markLocalAgentLaunch").mockResolvedValue();
+    let cancelled = false;
+    const launchTool = spyOn(agentToolLaunch, "launchHarnessTool").mockReturnValue({
+      id: "run-still", args: ["--mcp-config", "/tmp/c.json"], cancel: () => { cancelled = true; }, socket: "/tmp/s.sock", tokenFile: "/tmp/t", confirmed: async () => {},
+    });
+    let poll = 0;
+    const paneProcesses = async () => {
+      poll += 1;
+      if (poll === 1) return { shell_pid: 100, foreground_process_group_id: 100, foreground_processes: [{ pid: 100, argv: ["/bin/bash"] }] };
+      return { shell_pid: 100, foreground_process_group_id: 200, foreground_processes: [{ pid: 200, name: "sh", argv: ["sh", "-m", "-c", "\"$@\"", "sh", "codex"] }] };
+    };
+    try {
+      const result = await continueAgentLaunch(PANE, {
+        continuesExecutable: "/home/jimmy/.local/bin/continues",
+        sessionId: "abc-123",
+        targetKind: "codex",
+        continuesTarget: "codex",
+        cwd: dir,
+        platform: "linux",
+        startTimeoutMs: 60,
+        paneProcesses,
+        readPane: async () => undefined,
+        sendText: async () => {},
+      });
+      expect(result).toEqual({
+        agent_started: false,
+        error: { code: "agent_still_starting", message: "codex is still starting in the new tab." },
+      });
+      expect(cancelled).toBe(false);
+    } finally {
+      mark.mockRestore();
+      launchTool.mockRestore();
+    }
+  });
+
+  it("returns agent_started: false when continues exits back to the shell without launching the target", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-fail-")));
+    roots.push(dir);
+    readBrowserToolSetting(() => ({}), join(dir, "browser-tools"));
+    const mark = spyOn(agentToolLaunch, "markLocalAgentLaunch").mockResolvedValue();
+    const cancel = () => { cancelled = true; };
+    let cancelled = false;
+    const launchTool = spyOn(agentToolLaunch, "launchHarnessTool").mockReturnValue({
+      id: "run-1", args: ["--mcp-config", "/tmp/c.json"], cancel, socket: "/tmp/s.sock", tokenFile: "/tmp/t", confirmed: async () => {},
+    });
+    let poll = 0;
+    const paneProcesses = async () => {
+      poll += 1;
+      if (poll === 1) return { shell_pid: 100, foreground_process_group_id: 100, foreground_processes: [{ pid: 100, argv: ["/bin/bash"] }] };
+      if (poll === 2) return { shell_pid: 100, foreground_process_group_id: 200, foreground_processes: [{ pid: 200, name: "sh", argv: ["sh", "-m", "-c", "\"$@\"", "sh", "claude"] }] };
+      return { shell_pid: 100, foreground_process_group_id: 100, foreground_processes: [{ pid: 100, argv: ["/bin/bash"] }] };
+    };
+    try {
+      const result = await continueAgentLaunch(PANE, {
+        continuesExecutable: "/home/jimmy/.local/bin/continues",
+        sessionId: "abc-123",
+        targetKind: "claude",
+        continuesTarget: "claude",
+        cwd: dir,
+        platform: "linux",
+        paneProcesses,
+        sendText: async () => {},
+      });
+      expect(result.agent_started).toBe(false);
+      expect(result.agent_started === false && result.error.code).toBe("agent_start_failed");
+      expect(cancelled).toBe(true);
+    } finally {
+      mark.mockRestore();
+      launchTool.mockRestore();
+    }
+  });
+
+  it("quotes Windows cmd.exe env assignments through cmdQuote and rejects values containing %", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "ovis-continue-win-")));
+    roots.push(dir);
+    readBrowserToolSetting(() => ({}), join(dir, "browser-tools"));
+    const mark = spyOn(agentToolLaunch, "markLocalAgentLaunch").mockResolvedValue();
+    let cancelled = false;
+    let socketValue = "C:\\Users\\jimmy\\agent.sock";
+    const launchTool = spyOn(agentToolLaunch, "launchHarnessTool").mockImplementation(() => ({
+      id: "run-win", args: ["--mcp-config", "C:\\tmp\\c.json"], cancel: () => { cancelled = true; }, socket: socketValue, tokenFile: "C:\\tmp\\t", confirmed: async () => {},
+    }));
+    const sent: string[] = [];
+    const keys: string[][] = [];
+    const cmdProcesses = async () => ({ shell_pid: 100, foreground_processes: [{ pid: 100, argv: ["C:\\Windows\\System32\\cmd.exe"] }] });
+    try {
+      const ok = await continueAgentLaunch(PANE, {
+        continuesExecutable: "C:\\bin\\continues.cmd",
+        sessionId: "abc-123",
+        targetKind: "claude",
+        continuesTarget: "claude",
+        cwd: dir,
+        platform: "win32",
+        paneProcesses: cmdProcesses,
+        sendText: async (_pane, text) => { sent.push(text); },
+        sendKeys: async (_pane, entered) => { keys.push(entered); },
+      });
+      expect(ok).toEqual({ agent_started: true });
+      expect(sent[0]).toContain('set "CONTINUES_OVIS=1"');
+      expect(sent[0]).toContain('set "OVIS_AGENT_SOCKET=C:\\Users\\jimmy\\agent.sock"');
+      expect(keys).toEqual([["Enter"]]);
+
+      socketValue = "C:\\Users\\%DEV%\\agent.sock";
+      const bad = await continueAgentLaunch(PANE, {
+        continuesExecutable: "C:\\bin\\continues.cmd",
+        sessionId: "abc-123",
+        targetKind: "claude",
+        continuesTarget: "claude",
+        cwd: dir,
+        platform: "win32",
+        paneProcesses: cmdProcesses,
+        sendText: async () => {},
+        sendKeys: async () => {},
+      });
+      expect(bad.agent_started).toBe(false);
+      expect(bad.agent_started === false && bad.error.code).toBe("agent_start_failed");
+      expect(cancelled).toBe(true);
+    } finally {
+      mark.mockRestore();
+      launchTool.mockRestore();
+    }
   });
 });

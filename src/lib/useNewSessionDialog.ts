@@ -6,6 +6,7 @@ import type { WorktreeRequest } from "../components/WorktreeDialog.tsx";
 import type { CreateDraft } from "./deepLink.ts";
 import { useRecentResumes } from "./useRecentResumes.ts";
 import { forgetSessionHistoryProbesOfPcsAway } from "./useSessionHistoryOffered.ts";
+import { forgetContinuesProbesOfPcsAway } from "./useContinuesOffered.ts";
 
 export function useNewSessionMachine() {
   const [newSessionMachineId, setNewSessionMachineId] = useState("local");
@@ -37,7 +38,10 @@ export function useSessionHistoryList({ machines, sessionHistory, setSessionHist
   const closeNewSession = useCallback(() => { setNewSessionOpen(false); setNewPrefill(null); setNewFields(null); }, []);
   const closeSessionHistory = useCallback(() => setSessionHistory(null), []);
   const { standing: recentResumes, remember: rememberResume } = useRecentResumes(machines);
-  useEffect(() => { forgetSessionHistoryProbesOfPcsAway(machines); }, [machines]);
+  useEffect(() => {
+    forgetSessionHistoryProbesOfPcsAway(machines);
+    forgetContinuesProbesOfPcsAway(machines);
+  }, [machines]);
   const sessionHistoryWorkspace = useMemo(() => {
     if (sessionHistory === null) return null;
     const roster = machines.find((m) => m.id === sessionHistory.machineId)?.snapshot;

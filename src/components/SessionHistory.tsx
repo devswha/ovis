@@ -10,7 +10,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import "./SessionHistory.css";
+import { canContinueAgent, filterContinueTargets } from "../../shared/continues.ts";
 import { AgentPicker } from "./AgentPicker.tsx";
+import { ContinueInDialog, type ContinueInTarget } from "./ContinueInDialog.tsx";
 import type { AgentKind, HerdrPane, SessionHistoryAgent, SessionHistoryResponse, SessionHistoryRow, TabCreated, WorkspaceInfo } from "../../shared/protocol.ts";
 import { ApiError, routeMissing } from "../lib/api.ts";
 import { useLocale, useT } from "../lib/i18n.ts";
@@ -33,21 +35,24 @@ interface Props {
   /** browser selection only: herdr's focus stays where it is */
   onSelectPane: (paneId: string) => void;
   onResumed: (opened: TabCreated, session: { agent: SessionHistoryAgent; id: string; store: string }) => void;
+  onContinued?: (paneId: string, targetKind: string) => void;
 }
 
 const said = (reason: unknown): string => reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason);
 
 const NO_RECENT: readonly RecentResume[] = [];
 
-export function SessionHistory({ workspace, machineName, panes, agent: firstAgent, sourcePaneId: firstSourcePaneId = null, askingPaneId = firstSourcePaneId, selectedPaneId = null, recent = NO_RECENT, onClose, onSelectPane, onResumed }: Props) {
+export function SessionHistory({ workspace, machineName, panes, agent: firstAgent, sourcePaneId: firstSourcePaneId = null, askingPaneId = firstSourcePaneId, selectedPaneId = null, recent = NO_RECENT, onClose, onSelectPane, onResumed, onContinued }: Props) {
   const t = useT();
   const locale = useLocale();
   const id = useId();
   const machineId = useMachineId();
-  const { createTab, fetchAgentKinds, fetchSessionHistory, resumeSession } = useMachineApi();
+  const { createTab, fetchAgents, fetchSessionHistory, resumeSession } = useMachineApi();
   const [agent, setAgent] = useState<SessionHistoryAgent>(firstAgent);
   const sourcePaneId = sessionHistorySourcePane(agent, panes, { workspaceId: workspace.workspace_id, askingPaneId, selectedPaneId });
   const [kinds, setKinds] = useState<AgentKind[]>([]);
+  const [continuesOffered, setContinuesOffered] = useState(false);
+  const [continuing, setContinuing] = useState<ContinueInTarget | null>(null);
   const [answer, setAnswer] = useState<SessionHistoryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyRetry, setBusyRetry] = useState(false);
@@ -72,8 +77,8 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
   const surface = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLButtonElement>(null);
-  useSheetSwipe(surface, pending ? null : onClose);
-  usePhoneSheetBack(() => { if (pending) return false; onClose(); });
+  useSheetSwipe(surface, pending || continuing !== null ? null : onClose);
+  usePhoneSheetBack(() => { if (pending || continuing !== null) return false; onClose(); });
   const opener = useRef<HTMLElement | null>(null);
   const placed = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -101,7 +106,7 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
   }, [answer]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || continuing !== null) return;
       const active = document.activeElement;
       if (active && active !== document.body && !surface.current?.contains(active)) return;
       if (picker.current?.getAttribute("aria-expanded") === "true") return;
@@ -111,12 +116,16 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, pending]);
+  }, [continuing, onClose, pending]);
   useEffect(() => {
     let cancelled = false;
-    fetchAgentKinds().then((next) => { if (!cancelled) setKinds(next); }, () => { /* the first agent alone is offered */ });
+    fetchAgents().then((next) => {
+      if (cancelled) return;
+      setKinds(next.agents);
+      setContinuesOffered(next.continues === true);
+    }, () => { /* the first agent alone is offered */ });
     return () => { cancelled = true; };
-  }, [fetchAgentKinds]);
+  }, [fetchAgents]);
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -141,6 +150,11 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
     return listed.some((option) => option.kind === firstAgent) ? listed : [{ kind: firstAgent, label: firstAgent }, ...listed];
   }, [firstAgent, kinds]);
   const agentLabel = options.find((option) => option.kind === agent)?.label ?? agent;
+  const continueTargets = useMemo(
+    () => (continuesOffered && canContinueAgent(agent) ? filterContinueTargets(kinds, agent) : []),
+    [agent, continuesOffered, kinds],
+  );
+  const canContinue = continueTargets.length > 0;
   const now = useMemo(() => Date.now(), [answer]);
   const failed = (row: SessionHistoryRow, reason: unknown): void => {
     setPending(null);
@@ -237,6 +251,22 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
                 const resumable = row.resume !== null && row.resume.argv.length > 0;
                 // a Claude row its bridge bound to no store: no Resume that could start it in another
                 const unbound = resumable && agent === "claude" && claudeResumeRequest(row, workspace.workspace_id) === null;
+                const continueButton = canContinue ? (
+                  <button
+                    type="button"
+                    className="btn session-action"
+                    disabled={pending !== null || relisting}
+                    aria-label={t("Continue {title} in…", { title })}
+                    onClick={() => setContinuing({
+                      machineId,
+                      workspaceId: workspace.workspace_id,
+                      paneId: sourcePaneId,
+                      session: { agent, id: row.id, title, cwd: answer?.cwd ?? null },
+                    })}
+                  >
+                    {t("Continue in…")}
+                  </button>
+                ) : null;
                 return (
                   <li key={key} data-session-id={row.id} className={`session-row${pending === key ? " is-pending" : ""}`} aria-label={when ? `${title} · ${when.label}` : title}>
                     <span className="session-copy">
@@ -249,11 +279,20 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
                         <span className="session-actions">
                           <span className="pill">{t("Already open")}</span>
                           <button type="button" className="btn session-action" disabled={pending !== null || relisting || shown === undefined} aria-label={t("Open the pane showing {title}", { title })} onClick={() => { if (shown) onSelectPane(shown.pane_id); }}>{t("Open")}</button>
+                          {continueButton}
                         </span>
                       ) : unbound ? (
-                        <span className="pill" title={t("This PC can't start this session in the store it was listed from")}>{t("Resume unavailable")}</span>
-                      ) : resumable && (
-                        <button type="button" className="btn session-action" disabled={pending !== null || relisting} aria-label={t("Resume {title}", { title })} onClick={() => resume(row)}>{t("Resume")}</button>
+                        <span className="session-actions">
+                          <span className="pill" title={t("This PC can't start this session in the store it was listed from")}>{t("Resume unavailable")}</span>
+                          {continueButton}
+                        </span>
+                      ) : resumable ? (
+                        <span className="session-actions">
+                          <button type="button" className="btn session-action" disabled={pending !== null || relisting} aria-label={t("Resume {title}", { title })} onClick={() => resume(row)}>{t("Resume")}</button>
+                          {continueButton}
+                        </span>
+                      ) : continueButton && (
+                        <span className="session-actions">{continueButton}</span>
                       )}
                     </span>
                   </li>
@@ -270,6 +309,18 @@ export function SessionHistory({ workspace, machineName, panes, agent: firstAgen
           <button type="button" className="btn btn-ghost" disabled={pending !== null} onClick={onClose}>{t("Cancel")}</button>
         </footer>
       </div>
+      {continuing && (
+        <ContinueInDialog
+          target={continuing}
+          availableAgents={kinds}
+          onClose={() => setContinuing(null)}
+          onContinued={(paneId, targetKind) => {
+            setContinuing(null);
+            if (onContinued) onContinued(paneId, targetKind);
+            else onSelectPane(paneId);
+          }}
+        />
+      )}
     </div>,
     document.body,
   );

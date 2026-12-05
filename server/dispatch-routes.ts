@@ -22,7 +22,7 @@ export const LOCAL_DRIVE_POSTS: readonly string[] = [
   "pane/turn/cancel", "pane/turn/release", "pane/turn/cancel-children", "pane/model", "fap",
   "workspace/move", "workspace/directories", "workspace/pr/merge", "worktree/create", "worktree/open",
   "worktree/remove", "tab/create", "tab/rename", "tab/close", "tab/move", "tab/move-to-workspace",
-  "agent/rename", "sessions/resume", "plugin/action", "seen", "connection-diagnostics",
+  "agent/rename", "sessions/resume", "sessions/continue", "plugin/action", "seen", "connection-diagnostics",
   "agent-catalog/install", "agent-catalog/sign-in", "usage/statusline", "usage/login", "usage/login/code",
   "usage/login/cancel", "usage/accounts", "cliproxy/login", "cliproxy/callback", "voice/transcribe", "telemetry",
 ].map(path => `/api/${path}`);
