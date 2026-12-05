@@ -2,15 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:te
 import { act, createElement } from "react";
 
 import { openPage, type Page } from "./page.fixture.ts";
-import { PROGRESSIVE_STEP_MS, useProgressiveText } from "./useProgressiveText.ts";
+import { PROGRESSIVE_STEP_MS, REVEAL_MAX_STEPS, useProgressiveText } from "./useProgressiveText.ts";
 
 let page: Page;
 let reducedMotion = false;
 let renderCount = 0;
 
-function Harness({ text, streaming }: { text: string; streaming: boolean }) {
+function Harness({ text, streaming, revealOnMount }: { text: string; streaming: boolean; revealOnMount?: boolean }) {
   renderCount += 1;
-  const displayed = useProgressiveText(text, streaming);
+  const displayed = useProgressiveText(text, streaming, revealOnMount === undefined ? undefined : { revealOnMount });
   return createElement("div", { "data-testid": "out" }, displayed);
 }
 
@@ -237,5 +237,50 @@ describe("useProgressiveText", () => {
     } finally {
       clearTimeoutSpy.mockRestore();
     }
+  });
+
+  it("smoothly reveals a freshly arrived one-shot answer when revealOnMount is true even if streaming is false", async () => {
+    const answer = "Terminal Claude Code wrote this complete answer in one JSONL entry, and it still reveals smoothly on word boundaries.";
+    await page.render(createElement(Harness, { text: answer, streaming: false, revealOnMount: true }));
+
+    // Frame 0 renders the first word chunk immediately (no empty bubble flash) and not the whole block yet.
+    const first = shown();
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.length).toBeLessThan(answer.length);
+    expect(answer.startsWith(first)).toBe(true);
+
+    const intermediate: string[] = [first];
+    let elapsed = 0;
+    const ceiling = REVEAL_MAX_STEPS * PROGRESSIVE_STEP_MS;
+    while (shown().length < answer.length && elapsed <= ceiling) {
+      await act(async () => { jest.advanceTimersByTime(PROGRESSIVE_STEP_MS); });
+      elapsed += PROGRESSIVE_STEP_MS;
+      const current = shown();
+      if (current.length < answer.length) intermediate.push(current);
+    }
+
+    expect(intermediate.length).toBeGreaterThanOrEqual(3);
+    for (const snap of intermediate) {
+      expect(answer.startsWith(snap)).toBe(true);
+      expect(/\s$/.test(snap)).toBe(true);
+    }
+    expect(shown()).toBe(answer);
+    expect(elapsed).toBeLessThanOrEqual(ceiling);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("disables revealOnMount under prefers-reduced-motion: reduce", async () => {
+    reducedMotion = true;
+    const answer = "Reduced motion shows newly arrived one-shot answers immediately without timers.";
+    await page.render(createElement(Harness, { text: answer, streaming: false, revealOnMount: true }));
+    expect(shown()).toBe(answer);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("shows short one-line answers (< 40 chars) immediately even when revealOnMount is true", async () => {
+    const brief = "There are forty books.";
+    await page.render(createElement(Harness, { text: brief, streaming: false, revealOnMount: true }));
+    expect(shown()).toBe(brief);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

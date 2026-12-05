@@ -670,49 +670,51 @@ const SettledMarkdownBlock = memo(function SettledMarkdownBlock({
 });
 
 /** `streaming`: the text is a reply still arriving, its last line drawn as it will read once whole (healStreamingMarkdown). */
-export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false, streaming = false }: {
+export const Markdown = memo(function Markdown({ children, className, html = false, skills = null, visualizations = false, streaming = false, reveal = false }: {
   children: string; className?: string; html?: boolean; skills?: SkillMatcher | null;
-  visualizations?: boolean; streaming?: boolean;
+  visualizations?: boolean; streaming?: boolean; reveal?: boolean;
 }) {
   const images = useContext(InlineImagesContext);
   const held = images !== null && images.text === children ? images : null;
-  const displayedText = useProgressiveText(children, streaming && held === null);
+  const displayedText = useProgressiveText(children, streaming && held === null, { revealOnMount: reveal && held === null });
+  const revealing = held === null && displayedText.length < children.length;
+  const activeStream = streaming || revealing;
 
   // If this mount starts on streaming text already rendered before (e.g. switching back to an
   // in-progress pane), suppress entry fade until new text arrives so existing blocks stay still.
   const mountSeenText = useRef<string | null | undefined>(undefined);
   if (mountSeenText.current === undefined) {
-    mountSeenText.current = streaming && children !== "" && seenStreamingText.has(children) ? children : null;
+    mountSeenText.current = streaming && !reveal && children !== "" && seenStreamingText.has(children) ? children : null;
   }
   if (mountSeenText.current !== null && children !== mountSeenText.current) {
     mountSeenText.current = null;
   }
   useEffect(() => {
-    if (streaming && children !== "") rememberSeenStreamingText(children);
-  }, [streaming, children]);
+    if (activeStream && children !== "") rememberSeenStreamingText(children);
+  }, [activeStream, children]);
 
-  // Once a mounted instance renders via block-splitting while streaming, keep that tree shape
-  // when `streaming` flips to false so settled text nodes never unmount and drop an active selection.
+  // Once a mounted instance renders via block-splitting while streaming or revealing, keep that tree shape
+  // when streaming/reveal finishes so settled text nodes never unmount and drop an active selection.
   const keepSplitTree = useRef(false);
   const splitBlocks = useMemo(
-    () => ((streaming || keepSplitTree.current) && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
-    [streaming, held, displayedText],
+    () => ((activeStream || keepSplitTree.current) && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
+    [activeStream, held, displayedText],
   );
-  const useIncremental = (streaming || keepSplitTree.current) && held === null && splitBlocks !== null && splitBlocks.length >= 1;
-  if (streaming && useIncremental) keepSplitTree.current = true;
+  const useIncremental = (activeStream || keepSplitTree.current) && held === null && splitBlocks !== null && splitBlocks.length >= 1;
+  if (activeStream && useIncremental) keepSplitTree.current = true;
   const blocks = useMemo(() => {
     if (useIncremental) return null;
     return held === null
-      ? (streaming
+      ? (activeStream
         ? parseMarkdown(healStreamingMarkdown(displayedText), 0, html, visualizations)
         : parseCachedMarkdown(children, html, visualizations))
       : imagesOutOfCode(streaming ? parseMarkdown(held.source, 0, html, visualizations) : parseCachedMarkdown(held.source, html, visualizations), held);
-  }, [useIncremental, children, displayedText, held, html, visualizations, streaming]);
+  }, [useIncremental, children, displayedText, held, html, visualizations, streaming, activeStream]);
   // always a provider, which passes on the names around it when it has none of its own: the pane's skill names
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot
   const around = useContext(SkillMatcherContext);
-  const animateStreaming = streaming && mountSeenText.current === null;
+  const animateStreaming = activeStream && mountSeenText.current === null;
   const wrapperClass = className === undefined ? "markdown" : `markdown ${className}`;
   return (
     <SkillMatcherContext.Provider value={skills ?? around}>
@@ -724,7 +726,7 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
               source={blockSource}
               html={html}
               visualizations={visualizations}
-              active={streaming && index === splitBlocks.length - 1}
+              active={activeStream && index === splitBlocks.length - 1}
             />
           ))
         ) : (

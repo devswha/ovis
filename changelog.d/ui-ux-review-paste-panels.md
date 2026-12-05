@@ -16,8 +16,12 @@
   softened Markdown tables and rules, and moved background-task status cleanly into the composer
   pill (color-coded by working, blocked, and quiet background states) instead of displaying a
   blocking-looking bar above the input box.
-- Streaming chat replies now split settled Markdown paragraphs into cached blocks with subtle fade-in
-  arrival, bounded progressive reveal for coarse block updates, and faster 250ms live refresh.
+- Streaming chat replies now push coalesced real-time `conversation-delta` WebSocket frames from
+  ACP sessions, Codex app-server threads, and OpenCode SSE streams into a zero-flicker live preview
+  overlay, smoothly reveal newly arrived one-shot transcript answers (e.g. terminal Claude Code) on
+  word boundaries while strictly skipping initial load, pane switches, history paging, and reduced
+  motion, split settled Markdown blocks with subtle fade-in arrival, and refresh live turns every
+  250ms.
 - Improved UI rendering and typing responsiveness by removing ancestor `:has()` layout thrash above
   the chat timeline, adding height-bucketed list types, pausing off-screen CSS animations, batching
   resize observers and pane-status bursts, scoping draft-store updates, caching KaTeX formulas, and

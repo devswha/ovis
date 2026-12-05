@@ -74,6 +74,17 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
     }
   }
 
+  function notifyConversationDelta(frame: Extract<ServerMessage, { type: "conversation-delta" }>): void {
+    for (const client of clients) {
+      if (!follows(client, frame.pane_id)) continue;
+      // Live deltas are best-effort previews; skip under backpressure so they never trip stall eviction,
+      // while still letting tiny reset frames through below the hard ceiling so overlays never stick.
+      const queued = backlog(client);
+      if (frame.reset === true ? queued >= OUTPUT_HARD_BYTES : queued >= OUTPUT_HIGH_BYTES) continue;
+      send(client, frame);
+    }
+  }
+
   const conversations = new ConversationMonitor((paneId, signature) => {
     transcriptChanged?.(paneId);
     notifyConversation(paneId, signature);
@@ -799,5 +810,5 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   };
 
   const views: ReadonlyMap<string, AttachmentView> = attachments;
-  return { attachments: views, conversations, notifyConversation, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames };
+  return { attachments: views, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachment, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames };
 }
