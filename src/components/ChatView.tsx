@@ -15,6 +15,7 @@ import { ImageLightbox } from "./ImageLightbox.tsx";
 import { PromptCard } from "./PromptCard.tsx";
 import { RenderBoundary } from "./RenderBoundary.tsx";
 import { ElapsedBadge, PendingWorkHead, ChatPaneContext, ChatHistoryContext, ImageViewerContext, ToolPathRootContext } from "./ChatWork.tsx";
+import { WorkingSpark } from "./WorkingSpark.tsx";
 import { userText, CopyButton, type OutcomeActions, OutcomeChip, OutcomeRow, Turn } from "./ChatTurn.tsx";
 import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTimelineLoader.ts";
 import { ChatMinimap } from "./ChatMinimap.tsx";
@@ -88,6 +89,7 @@ const SLOW_READS_BEFORE_ALARM = 3;
 function ChatActivityLine({ className, reserved, label, startedAt = null }: { className: string; reserved: boolean; label: string; startedAt?: string | null }) {
   const visibleRef = useVisibleAnimation(!reserved);
   return <p ref={!reserved ? visibleRef : undefined} className={`${className} chat-activity-line`} role="status" aria-hidden={reserved || undefined}>
+    <WorkingSpark className="chat-activity-spark" />
     <span className="chat-activity-dot" aria-hidden="true" />
     <span className="chat-activity-text">{label}</span>
     <ElapsedBadge startTs={startedAt} active={!reserved} fallbackNow />

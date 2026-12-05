@@ -1303,34 +1303,50 @@ ol.markdown-list {
   font-weight: var(--fw-medium);
 }
 
+/* Working indicator presets (Settings -> Appearance -> More -> Chat -> Working indicator,
+   data-working-style on <html>). Default is "spark"; "minimal" and "dot" override below. */
+.work-block-spark,
+.chat-activity-spark {
+  flex: none;
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  transform-origin: center;
+  animation: work-spark-orbit 2.6s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+@keyframes work-spark-orbit {
+  0% {
+    transform: rotate(0deg) scale(0.92);
+    opacity: 0.82;
+  }
+  50% {
+    transform: rotate(36deg) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(72deg) scale(0.92);
+    opacity: 0.82;
+  }
+}
+
 .work-block.is-live .work-block-title::before {
   content: "";
+  display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
   background: var(--status-working);
-  animation: work-dot-breathe var(--dur-pulse) var(--ease-pulse) infinite;
+  animation: work-dot-breathe-reduced var(--dur-pulse) var(--ease-pulse) infinite;
   animation-play-state: var(--visible-animation-state, running);
-}
-
-@keyframes work-dot-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-working) 24%, transparent);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.86);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-working) 0%, transparent);
-  }
 }
 
 @keyframes work-dot-breathe-reduced {
   0%,
   100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  50% { opacity: 0.42; }
 }
 
 .work-block.is-live.is-waiting .work-block-title {
@@ -1338,9 +1354,25 @@ ol.markdown-list {
 }
 
 .work-block.is-live.is-waiting .work-block-title::before {
+  display: inline-block;
   background: var(--status-blocked);
-  box-shadow: none;
   animation: none;
+}
+
+:root[data-working-style="minimal"] .work-block-spark,
+:root[data-working-style="minimal"] .chat-activity-spark,
+:root[data-working-style="dot"] .work-block-spark,
+:root[data-working-style="dot"] .chat-activity-spark {
+  display: none;
+}
+
+:root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-title::before,
+:root[data-working-style="dot"] .chat-activity-dot {
+  display: inline-block;
+}
+
+:root:not([data-working-style="dot"]) .work-block.is-live:not(.is-waiting) .work-block-summary {
+  display: none;
 }
 
 .work-block-summary {
@@ -1392,8 +1424,7 @@ ol.markdown-list {
 .work-block-active-icon.is-running { color: var(--status-working); }
 
 .work-block-active-icon.is-live-step {
-  animation: work-dot-breathe-reduced var(--dur-pulse) var(--ease-pulse) infinite;
-  animation-play-state: var(--visible-animation-state, running);
+  opacity: 0.78;
 }
 
 .work-block-active-text {
@@ -1413,12 +1444,58 @@ ol.markdown-list {
   }
 }
 
+@keyframes work-sheen-calm {
+  0% {
+    background-position: 110% 0;
+  }
+  58%,
+  100% {
+    background-position: -10% 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .work-block.is-live:not(.is-waiting) .work-block-title-text,
   .work-block.is-live:not(.is-waiting) .work-block-active-text,
   .chat-activity-line .chat-activity-text {
     background-image: linear-gradient(
-      110deg,
+      98deg,
+      color-mix(in srgb, var(--text-dim) 86%, var(--text)) 0%,
+      color-mix(in srgb, var(--text-dim) 86%, var(--text)) 36%,
+      color-mix(in srgb, var(--text-strong) 80%, var(--accent)) 50%,
+      color-mix(in srgb, var(--text-dim) 86%, var(--text)) 64%,
+      color-mix(in srgb, var(--text-dim) 86%, var(--text)) 100%
+    );
+    background-size: 280% 100%;
+    background-position: 100% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    animation: work-shimmer 2.8s ease-in-out infinite;
+    animation-play-state: var(--visible-animation-state, running);
+  }
+
+  :root[data-working-style="minimal"] .work-block.is-live:not(.is-waiting) .work-block-title-text,
+  :root[data-working-style="minimal"] .work-block.is-live:not(.is-waiting) .work-block-active-text,
+  :root[data-working-style="minimal"] .chat-activity-line .chat-activity-text {
+    background-image: linear-gradient(
+      100deg,
+      var(--text-dim) 0%,
+      var(--text-dim) 38%,
+      var(--text-strong) 50%,
+      var(--text-dim) 62%,
+      var(--text-dim) 100%
+    );
+    background-position: 110% 0;
+    animation: work-sheen-calm 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    animation-play-state: var(--visible-animation-state, running);
+  }
+
+  :root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-title-text,
+  :root[data-working-style="dot"] .chat-activity-line .chat-activity-text {
+    background-image: linear-gradient(
+      95deg,
       color-mix(in srgb, var(--text-dim) 88%, var(--text)) 0%,
       color-mix(in srgb, var(--text-dim) 88%, var(--text)) 36%,
       color-mix(in srgb, var(--text-strong) 88%, var(--status-working)) 50%,
@@ -1427,12 +1504,17 @@ ol.markdown-list {
     );
     background-size: 300% 100%;
     background-position: 100% 0;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
     animation: work-shimmer var(--dur-shimmer) linear infinite;
     animation-play-state: var(--visible-animation-state, running);
+  }
+
+  :root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-active-text {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--text);
+    animation: none;
   }
 }
 
@@ -2366,11 +2448,12 @@ button.chat-turn-file-btn:focus-visible {
 
 .chat-activity-dot {
   flex: none;
+  display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
   background: var(--status-working);
-  animation: work-dot-breathe var(--dur-pulse) var(--ease-pulse) infinite;
+  animation: work-dot-breathe-reduced var(--dur-pulse) var(--ease-pulse) infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
@@ -2531,30 +2614,37 @@ button.chat-turn-file-btn:focus-visible {
   .work-row-caret,
   .chat-turn-file-btn { transition: none; }
   .work-row-spinner { animation: none; }
+  .work-block-spark,
+  .chat-activity-spark,
   .work-block.is-live:not(.is-waiting) .work-block-title::before,
-  .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
   .chat-activity-dot {
-    box-shadow: none;
     transform: none;
     animation: work-dot-breathe-reduced var(--dur-breathe) ease-in-out infinite;
     animation-play-state: var(--visible-animation-state, running);
   }
+  :root[data-working-style="minimal"] .work-block.is-live:not(.is-waiting) .work-block-title::before,
+  :root[data-working-style="minimal"] .chat-activity-dot {
+    display: inline-block;
+    background: var(--text-dim);
+  }
 }
 
 /* Kept-alive hidden panes keep DOM mounted; pause infinite animations so they draw zero compositor frames. */
+[hidden] .chat-activity-spark,
 [hidden] .chat-activity-dot,
 [hidden] .chat-activity-line .chat-activity-text,
 [hidden] .work-row-spinner,
+[hidden] .work-block-spark,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title::before,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title-text,
-[hidden] .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-active-text,
+.pane-frame.is-hidden .chat-activity-spark,
 .pane-frame.is-hidden .chat-activity-dot,
 .pane-frame.is-hidden .chat-activity-line .chat-activity-text,
 .pane-frame.is-hidden .work-row-spinner,
+.pane-frame.is-hidden .work-block-spark,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title::before,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title-text,
-.pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-active-icon.is-live-step,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-active-text {
   animation-play-state: paused;
 }
