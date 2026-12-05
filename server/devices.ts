@@ -3553,7 +3553,10 @@ export class DeviceStore {
       this.assertAccountWritable();
       const matches = this.devices.filter(row => row.relay_public_key === key && (row.before_move?.account ?? row.account ?? this.account()) === account);
       const gone = matches.filter(row => !pairedAfterRemoval(row, record.issuedAt));
-      const listed = this.joinedRows?.account?.() === account ? this.joinedRows.rowsByKey(key) : [];
+      // A listed copy can share the exact credential ID of a newer local pairing. Its snapshot
+      // confirmation time alone is not pairing evidence; an unrelated listed credential still goes.
+      const listed = this.joinedRows?.account?.() === account ? this.joinedRows.rowsByKey(key)
+        .filter(row => !matches.some(pair => pair.id === row.id && pairedAfterRemoval(pair, record.issuedAt))) : [];
       if (matches.length && !gone.length && !listed.length) return false;
       const pending = readTombstones(this.pendingTombstonePath);
       if (pending === null) throw new Error("Cannot read pending device removals");

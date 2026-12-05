@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../devices.ts";
 import { privateStateFs } from "../private-state.ts";
+import { accountDeviceId } from "../../shared/account-records.ts";
+import { PcAccountState } from "./pc-binding.ts";
 import { migrateAccountState } from "./legacy-state.ts";
 import { JOIN_HOLD_MS } from "./join-hold.ts";
 import { ACCOUNT_DEVICES_FILE, AccountDeviceStore, type AccountRowPorts, accountRowsFor } from "./account-devices.ts";
@@ -98,6 +100,24 @@ describe("S2-25 account-joined rows in their own file (T34, T35, T44, T49)", () 
     const restarted = new AccountDeviceStore(dir, SERVER, p);
     expect(restarted.commitList(list(["present", "eligible"])).admitted).toEqual([keyOf("eligible")]);
     expect(JSON.parse(readFileSync(file, "utf8")).v).toBe(2);
+  });
+
+  test("remove replay preserves a listed twin of a later local pairing, but a newer remove drops both", () => {
+    const dir = stateDir(), key = keyOf("repaired"), account = "acct_1";
+    const devices = new DeviceStore(dir, null, null, { pc: PcAccountState.open(dir) });
+    devices.bindByService(account);
+    const id = accountDeviceId(SERVER, key), now = Date.now();
+    expect(devices.pairRelayApproved("Phone", key, { path: "code", id }, now)?.device.id).toBe(id);
+    const listed = new AccountDeviceStore(dir, SERVER, ports(dir).ports);
+    listed.commitList(list(["repaired"]));
+    devices.attachAccountRows(listed);
+    const remove = (time: number) => devices.removeAccountKey(key, account, { id: "a".repeat(32), issuedAt: new Date(time).toISOString() });
+    expect(remove(now - 1000)).toBe(false);
+    expect(listed.row(id)?.key).toBe(key);
+    expect(devices.sessionRow(id)?.key).toBe(key);
+    expect(remove(now + 1000)).toBe(true);
+    expect(listed.row(id)).toBeNull();
+    expect(devices.sessionRow(id)).toBeNull();
   });
 
   test("failure to replace the cache cannot restore a removed credential on restart", () => {
