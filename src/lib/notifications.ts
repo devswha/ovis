@@ -74,6 +74,41 @@ export async function requestNotificationPermission(): Promise<NotificationState
   return permission === "granted" ? "granted" : permission === "denied" ? "denied" : "default";
 }
 
+const openPageNotifications = new Map<string, Set<Notification>>();
+
+/**
+ * Whether a status transition means an earlier alert for this pane has been resolved elsewhere
+ * (a prompt answered or a new turn started from another device) and its OS notification should clear.
+ */
+export function shouldDismissNotification(previous: AgentStatus | undefined, next: AgentStatus): boolean {
+  if (previous === "blocked" && next !== "blocked") return true;
+  if ((previous === "done" || previous === "failed") && next === "working") return true;
+  return false;
+}
+
+/**
+ * Closes any open browser or service-worker OS notifications for `paneId` (including Web Push
+ * notifications shown by `public/sw.js`, which share `paneNotificationTag`).
+ */
+export async function dismissPaneNotifications(paneId: string, machineId = "local"): Promise<void> {
+  const tag = paneNotificationTag(paneId, machineId);
+  const direct = openPageNotifications.get(tag);
+  if (direct) {
+    openPageNotifications.delete(tag);
+    for (const notification of direct) {
+      try { notification.close(); } catch {}
+    }
+  }
+  try {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration?.getNotifications) return;
+    for (const notification of await registration.getNotifications({ tag })) {
+      try { notification.close(); } catch {}
+    }
+  } catch {}
+}
+
 /**
  * Shown through the service worker when there is one: Android Chrome has no
  * `new Notification()`, and the worker's notificationclick (public/sw.js) selects the
@@ -107,6 +142,16 @@ async function show(paneId: string | null, title: string, body: string, onClick?
       return;
     }
     const notification = new globalThis.Notification(title, options);
+    let active = openPageNotifications.get(tag);
+    if (!active) {
+      active = new Set();
+      openPageNotifications.set(tag, active);
+    }
+    active.add(notification);
+    notification.addEventListener?.("close", () => {
+      active?.delete(notification);
+      if (active?.size === 0) openPageNotifications.delete(tag);
+    });
     notification.addEventListener("click", () => {
       window.focus();
       onClick?.();

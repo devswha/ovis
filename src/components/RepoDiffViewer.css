@@ -159,6 +159,27 @@
   align-items: center;
 }
 
+.repo-diff-viewed {
+  flex: none;
+  gap: var(--space-1);
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--text-dim);
+}
+
+.repo-diff-viewed svg {
+  width: 14px;
+  height: 14px;
+}
+
+.repo-diff-viewed[data-viewed="true"] {
+  border-color: var(--status-done);
+  background: var(--status-done-tint);
+  color: var(--status-done);
+}
+
 .repo-diff-actions {
   flex: none;
   gap: var(--space-4);
@@ -293,6 +314,7 @@
   }
   .repo-diff-header .repo-diff-actions {
     grid-area: actions;
+    gap: var(--space-2);
     min-width: 0;
     max-width: 100%;
     overflow-x: auto;

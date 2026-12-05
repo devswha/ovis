@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { hideWindow, type HideableWindow } from "./windowClose.ts";
+import { closeWindowAction, hasLinuxTrayHost, hideWindow, type HideableWindow } from "./windowClose.ts";
 
 /** A window that records what was done to it; leaving full screen ends when `left()` is called, as macOS ends its animation. */
 function fakeWindow(fullScreen: boolean) {
@@ -49,5 +49,27 @@ describe("hideWindow", () => {
     const { window, calls } = fakeWindow(true);
     hideWindow(window, "linux");
     expect(calls).toEqual(["hide (full screen: true)"]);
+  });
+});
+
+describe("Linux tray host guard", () => {
+  it("reports true when either StatusNotifierWatcher is owned", () => {
+    expect(hasLinuxTrayHost((name) => name === "org.kde.StatusNotifierWatcher")).toBe(true);
+    expect(hasLinuxTrayHost((name) => name === "org.freedesktop.StatusNotifierWatcher")).toBe(true);
+  });
+
+  it("reports false when D-Bus explicitly reports no watcher owner", () => {
+    expect(hasLinuxTrayHost(() => false)).toBe(false);
+  });
+
+  it("fails safe to true when D-Bus CLI probes are unavailable", () => {
+    expect(hasLinuxTrayHost(() => null)).toBe(true);
+  });
+
+  it("quits on close on Linux when no tray host is present, and hides everywhere else", () => {
+    expect(closeWindowAction("linux", false)).toBe("quit");
+    expect(closeWindowAction("linux", true)).toBe("hide");
+    expect(closeWindowAction("darwin", false)).toBe("hide");
+    expect(closeWindowAction("win32", false)).toBe("hide");
   });
 });

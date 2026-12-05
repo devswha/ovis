@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { LOCAL_MACHINE } from "../../shared/machines.ts";
 import { openPresentation, type FilePresentation } from "./filePresentation.ts";
 import { sheetStep } from "./historyKeys.ts";
 import { backUnderCurrentEntry } from "./historyNavigation.ts";
+import type { RepoDiffTarget } from "./repoDiff.ts";
 import { useFocusReturn } from "./useFocusTrap.ts";
 import { useFileViewer } from "./useFileViewer.ts";
 import { useRepoDiffViewer } from "./useRepoDiffViewer.ts";
@@ -18,7 +20,25 @@ export interface FilePanelsParams {
 
 type Preview = Parameters<ReturnType<typeof useFileViewer>["openFile"]>[0];
 const LEFT_FILES_KEPT = 10;
+const CLOSED_PANELS_KEPT = 10;
 const paneKey = (machineId: string, paneId: string): string => `${machineId}\n${paneId}`;
+
+export type ClosedPanel =
+  | { readonly kind: "file"; readonly preview: Preview }
+  | { readonly kind: "diff"; readonly target: RepoDiffTarget }
+  | { readonly kind: "web"; readonly uri: string };
+
+function sameClosedPanel(a: ClosedPanel, b: ClosedPanel): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "web" && b.kind === "web") return a.uri === b.uri;
+  if (a.kind === "file" && b.kind === "file") {
+    return a.preview.machineId === b.preview.machineId && a.preview.paneId === b.preview.paneId && a.preview.path === b.preview.path;
+  }
+  if (a.kind === "diff" && b.kind === "diff") {
+    return a.target.machineId === b.target.machineId && a.target.paneId === b.target.paneId && a.target.scope === b.target.scope && a.target.path === b.target.path;
+  }
+  return false;
+}
 
 /**
  * The viewer's React key: a path is read from its pane's folder, so two panes' files of the same path
@@ -29,15 +49,38 @@ export const fileViewerKey = (preview: { machineId: string; paneId: string | nul
 
 export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, selectedMachineId }: FilePanelsParams) {
   const [filesOpen, setFilesOpen] = useState(false);
-  const { viewing, openFile: openPreview, closeFile, setPresentation, releaseFile, hideFile, fileFromPop } = useFileViewer();
-  const { viewing: diffViewing, openDiff, closeDiff, releaseDiff } = useRepoDiffViewer();
+  const [closedPanels, setClosedPanels] = useState<readonly ClosedPanel[]>([]);
+  const closedPanelsRef = useRef<readonly ClosedPanel[]>(closedPanels);
+  closedPanelsRef.current = closedPanels;
+  const pushClosedPanel = useCallback((entry: ClosedPanel) => {
+    setClosedPanels((current) => {
+      const top = current.at(-1);
+      if (top !== undefined && sameClosedPanel(top, entry)) return current;
+      const next = [...current, entry];
+      return next.length > CLOSED_PANELS_KEPT ? next.slice(next.length - CLOSED_PANELS_KEPT) : next;
+    });
+  }, []);
+  const { viewing, openFile: openPreview, closeFile: closePreview, setPresentation, releaseFile, hideFile, fileFromPop } = useFileViewer();
+  const { viewing: diffViewing, openDiff, closeDiff: closeRepoDiff, releaseDiff } = useRepoDiffViewer();
+  const closeFile = useCallback(() => {
+    if (viewing !== null) pushClosedPanel({ kind: "file", preview: viewing });
+    closePreview();
+  }, [viewing, pushClosedPanel, closePreview]);
+  const closeDiff = useCallback(() => {
+    if (diffViewing !== null) pushClosedPanel({ kind: "diff", target: diffViewing });
+    closeRepoDiff();
+  }, [diffViewing, pushClosedPanel, closeRepoDiff]);
   const presentation = viewing?.presentation ?? openPresentation(viewing?.path ?? "", settings.fileOpen);
   const fileDocked = filePanelAvailable && presentation === "panel";
   const filesDocked = filePanelAvailable && settings.filesPanel;
   useEffect(() => {
     if (viewing !== null && fileDocked && !filesDocked) setFilesOpen(false);
   }, [viewing, fileDocked, filesDocked]);
-  const { webPage, openWebPage: openWebPanel, closeWebPage, yieldEntry, holdsEntry } = useWebPanel({ settings, filePanelAvailable });
+  const { webPage, openWebPage: openWebPanel, closeWebPage: closeWebPanel, yieldEntry, holdsEntry } = useWebPanel({ settings, filePanelAvailable });
+  const closeWebPage = useCallback((replace = false) => {
+    if (!replace && webPage !== null) pushClosedPanel({ kind: "web", uri: webPage });
+    closeWebPanel(replace);
+  }, [webPage, pushClosedPanel, closeWebPanel]);
   const openWebPage = useCallback((uri: string, shiftKey: boolean, machineId: string) =>
     openWebPanel(uri, shiftKey, machineId, viewing !== null && fileDocked ? releaseFile : undefined),
   [openWebPanel, viewing, fileDocked, releaseFile]);
@@ -154,5 +197,24 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     if (!filesDocked && filePanelAvailable && openPresentation(path, settings.fileOpen) === "panel") setFilesOpen(false);
     openFile({ path, paneId: selectedPaneId, machineId: selectedMachineId });
   }, [openFile, selectedPaneId, selectedMachineId, filePanelAvailable, settings.fileOpen, filesDocked]);
-  return { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, viewing, openFile, closeFile, setPresentation, releaseFile, hideFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, collapsing, presentFile, openDiffFile, reportFileKind, toggleFilePresentation, viewFile };
+  const reopenClosedPanel = useCallback((): boolean => {
+    const stack = closedPanelsRef.current;
+    const entry = stack.at(-1);
+    if (entry === undefined) return false;
+    const remaining = stack.slice(0, -1);
+    closedPanelsRef.current = remaining;
+    setClosedPanels(remaining);
+    if (entry.kind === "file") {
+      if (!filesDocked && filePanelAvailable && (entry.preview.presentation ?? openPresentation(entry.preview.path, settings.fileOpen)) === "panel") setFilesOpen(false);
+      openFile(entry.preview);
+    } else if (entry.kind === "diff") {
+      openDiff(entry.target);
+    } else {
+      openWebPage(entry.uri, false, LOCAL_MACHINE);
+    }
+    return true;
+  }, [filesDocked, filePanelAvailable, settings.fileOpen, openFile, openDiff, openWebPage]);
+  const canReopenPanel = closedPanels.length > 0;
+  const lastClosedPanel = closedPanels.at(-1) ?? null;
+  return { filesOpen, setFilesOpen, filesDocked, filesCovered, revealFiles, viewing, openFile, closeFile, setPresentation, releaseFile, hideFile, leaveFile, restoreFile, fileFromPop, forgetLeftFiles, diffViewing, openDiff, closeDiff, releaseDiff, presentation, fileDocked, webPage, closeWebPage, openWebPage, collapsing, presentFile, openDiffFile, reportFileKind, toggleFilePresentation, viewFile, canReopenPanel, lastClosedPanel, reopenClosedPanel };
 }

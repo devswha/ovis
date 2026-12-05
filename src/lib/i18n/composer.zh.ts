@@ -313,4 +313,6 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Ask a follow-up…": "继续追问…",
   "Send follow-up": "发送追问",
   "This side conversation was closed. Ask again with /btw.": "这个旁支对话已关闭。请用 /btw 重新提问。",
+  "Attached {lines} lines ({chars} chars) as {name}.": "已将 {lines} 行（{chars} 个字符）作为 {name} 附加。",
+  "Paste as text": "改为粘贴文本",
 };

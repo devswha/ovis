@@ -14,7 +14,7 @@ import { appUpdateState, checkFeeds, checkForUpdates, debInstallCommand, downloa
 import { extractedAppDir, othersRunFrom } from "./appimage.ts";
 import { desktopLocale, desktopText } from "./text.ts";
 import { desktopIconPath, desktopIconTone, isTemplateTrayIcon, latestRefresh, parseWindowsSystemLightTheme, trayIconSize, type DesktopIconTone } from "./desktopIcon.ts";
-import { hideWindow } from "./windowClose.ts";
+import { closeWindowAction, hasLinuxTrayHost, hideWindow } from "./windowClose.ts";
 import { rendererGone } from "./rendererGone.ts";
 import { desktopRelays, onPcPage, widenedHeaders } from "./relayPages.ts";
 import { argvLinkQuery, LINK_SCHEME, openLinkQuery, tellsLink } from "./openLink.ts";
@@ -413,6 +413,12 @@ function createWindow(): void {
   window.once("ready-to-show", () => window?.show());
   window.on("close", (event) => {
     if (quitting) return;
+    // On Linux desktops without a StatusNotifier tray host (e.g., stock GNOME), hiding the window
+    // leaves no way to reopen it; quit cleanly instead of stranding the app in the background.
+    if (closeWindowAction(process.platform, tray !== null && hasLinuxTrayHost()) === "quit") {
+      app.quit();
+      return;
+    }
     event.preventDefault();
     cancelHide?.();
     cancelHide = window ? hideWindow(window, process.platform) : null;

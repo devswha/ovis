@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { AgentStatus } from "../../shared/protocol.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { alertKindAllowed, parseAlerts } from "../../shared/notify-policy.ts";
-import { alertPcAllowed, alertStatus, alertsAllow, paneAlertsMuted, shouldNotifyStatus, showPaneEndedNotification, showPaneStatusNotification } from "./notifications.ts";
+import { alertPcAllowed, alertStatus, alertsAllow, dismissPaneNotifications, paneAlertsMuted, shouldDismissNotification, shouldNotifyStatus, showPaneEndedNotification, showPaneStatusNotification } from "./notifications.ts";
 
 describe("alertStatus", () => {
   it("takes a pane at rest that waits on its turn's background work for working, and leaves the rest as they are", () => {
@@ -149,5 +149,30 @@ describe("tab alerts shown through the worker", () => {
     await showPaneStatusNotification("w1:p1", "Mac · codex", "blocked", undefined, "pc-2", "w1");
     await showPaneStatusNotification("w1:p1", "Mac · codex", "done", undefined, "local", "w1");
     expect(centre.delivered()).toEqual(["local w1:p2", "pc-2 w1:p1", "local w1:p1"]);
+  });
+
+  it("dismisses delivered SW notifications for a pane when resolved on another device, leaving other panes alone", async () => {
+    const centre = iosCentre();
+    await showPaneStatusNotification("w1:p1", "Mac · codex", "blocked", undefined, "local", "w1");
+    await showPaneStatusNotification("w1:p2", "Mac · codex", "blocked", undefined, "local", "w1");
+    await showPaneStatusNotification("w1:p1", "Mac · codex", "blocked", undefined, "pc-2", "w1");
+    await dismissPaneNotifications("w1:p1", "local");
+    expect(centre.delivered()).toEqual(["local w1:p2", "pc-2 w1:p1"]);
+    await dismissPaneNotifications("w1:p1", "pc-2");
+    expect(centre.delivered()).toEqual(["local w1:p2"]);
+  });
+});
+
+describe("shouldDismissNotification", () => {
+  it("dismisses when a blocked prompt resolves or a finished/failed agent resumes working", () => {
+    expect(shouldDismissNotification("blocked", "working")).toBe(true);
+    expect(shouldDismissNotification("blocked", "idle")).toBe(true);
+    expect(shouldDismissNotification("blocked", "done")).toBe(true);
+    expect(shouldDismissNotification("done", "working")).toBe(true);
+    expect(shouldDismissNotification("failed", "working")).toBe(true);
+    expect(shouldDismissNotification("working", "blocked")).toBe(false);
+    expect(shouldDismissNotification("working", "done")).toBe(false);
+    expect(shouldDismissNotification("blocked", "blocked")).toBe(false);
+    expect(shouldDismissNotification(undefined, "working")).toBe(false);
   });
 });

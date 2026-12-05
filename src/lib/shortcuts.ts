@@ -28,6 +28,7 @@ export const SHORTCUTS = [
   // no default key: ⌘W and Ctrl+W, a terminal app's close, are the browser's own tab close
   { id: "close-pane", label: "Close pane", keys: [] },
   { id: "close-tab", label: "Close tab", keys: [] },
+  { id: "reopen-panel", label: "Reopen closed panel", keys: ["Mod", "Shift", "T"] },
   { id: "previous-pane", label: "Previous pane", keys: ["Mod", "Shift", "ArrowUp"] },
   { id: "next-pane", label: "Next pane", keys: ["Mod", "Shift", "ArrowDown"] },
   { id: "previous-tab", label: "Previous tab", keys: ["Mod", "Shift", "["] },
@@ -72,6 +73,7 @@ const KEY_TO_ID: Readonly<Record<string, ShortcutId>> = {
   "[": "previous-tab",
   "]": "next-tab",
   ",": "settings",
+  t: "reopen-panel",
 };
 
 /**
@@ -89,7 +91,7 @@ export function shortcutKeys(id: ShortcutId, overrides: ShortcutOverrides, setti
   return id === "settings" && settingsComma ? [...keys, "meta+,"] : keys;
 }
 
-const NEWER_DEFAULTS: ReadonlySet<ShortcutId> = new Set(["quote-chat", "previous-tab", "next-tab"]);
+const NEWER_DEFAULTS: ReadonlySet<ShortcutId> = new Set(["quote-chat", "previous-tab", "next-tab", "reopen-panel"]);
 
 export function shortcutDisplayKeys(id: ShortcutId, overrides: ShortcutOverrides): string[] {
   const shortcut = SHORTCUTS.find((candidate) => candidate.id === id)!;
@@ -294,7 +296,7 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
       const closeStep = shortcut === "close-pane" || shortcut === "close-tab" ? closePaneKeyStep(event, modalOpenBesides(null)) : null;
       if (closeStep === "pass") return;
       event.preventDefault();
-      if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "zoom-pane")) return;
+      if (event.repeat && (shortcut === "new-tab" || shortcut === "rename-tab" || shortcut === "split-right" || shortcut === "split-down" || shortcut === "zoom-pane" || shortcut === "reopen-panel")) return;
       if (closeStep === "ignore") return;
       const counted = SHORTCUT_ACTIONS[shortcut];
       if (counted) tally(() => actions.counted?.(counted, "shortcut"));
@@ -364,6 +366,9 @@ export function useShortcuts(actions: AppActions, enabled: boolean): void {
           break;
         case "settings":
           actions.openSettings();
+          break;
+        case "reopen-panel":
+          actions.reopenPanel?.();
           break;
       }
     };

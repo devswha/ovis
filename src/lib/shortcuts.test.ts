@@ -341,7 +341,7 @@ describe("new tab and split pane", () => {
       expect(shortcutKeys(id, {})).toEqual([]);
       expect(shortcutDisplayKeys(id, {})).toEqual([]);
     }
-    expect(matchShortcut(keyEvent("t", { ctrlKey: true }), false)).toBeNull();
+    expect(matchShortcut(keyEvent("y", { ctrlKey: true }), false)).toBeNull();
     const overrides = sanitizeShortcutOverrides({ "new-tab": "y", "rename-tab": "r", "split-right": "l", "split-down": "h", "zoom-pane": "ctrl+alt+z" });
     expect(overrides).toEqual({ "new-tab": "y", "rename-tab": "r", "split-right": "l", "split-down": "h", "zoom-pane": "ctrl+alt+z" });
     expect(matchShortcut(keyEvent("z", { ctrlKey: true, altKey: true, shiftKey: false, code: "KeyZ" }), false, overrides)).toBe("zoom-pane");

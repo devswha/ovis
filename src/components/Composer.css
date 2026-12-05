@@ -978,6 +978,15 @@ button.composer-context:not(.is-low):is(:active, [aria-expanded="true"]) {
   color: var(--status-blocked);
 }
 
+.composer-note.is-info {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+}
+
+.composer-note.is-info .composer-note-icon {
+  color: var(--accent);
+}
+
 .composer-note-text {
   flex: 1 1 12rem;
   min-width: 0;

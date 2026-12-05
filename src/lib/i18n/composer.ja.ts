@@ -313,4 +313,6 @@ export const COMPOSER_JA: Record<string, string> = {
   "Ask a follow-up…": "続けて質問…",
   "Send follow-up": "続けて質問を送信",
   "This side conversation was closed. Ask again with /btw.": "このサイド会話は閉じられました。/btw でもう一度質問してください。",
+  "Attached {lines} lines ({chars} chars) as {name}.": "{lines} 行（{chars} 文字）を {name} として添付しました。",
+  "Paste as text": "テキストとして貼り付け",
 };

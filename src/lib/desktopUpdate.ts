@@ -1,4 +1,46 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+/** Brief settle delay once all agents go idle so rapid turn transitions do not trigger an update mid-work. */
+export const IDLE_INSTALL_SETTLE_MS = 1_500;
+
+interface IdleInstallState {
+  readonly scheduledVersion: string | null;
+  readonly agentsBusy: boolean;
+}
+
+let idleState: IdleInstallState = { scheduledVersion: null, agentsBusy: false };
+const idleListeners = new Set<() => void>();
+
+function emitIdleState(next: IdleInstallState): void {
+  if (next.scheduledVersion === idleState.scheduledVersion && next.agentsBusy === idleState.agentsBusy) return;
+  idleState = next;
+  for (const listener of idleListeners) listener();
+}
+
+function subscribeIdleState(listener: () => void): () => void {
+  idleListeners.add(listener);
+  return () => { idleListeners.delete(listener); };
+}
+
+function getIdleState(): IdleInstallState {
+  return idleState;
+}
+
+export function reportAgentsBusy(busy: boolean): void {
+  emitIdleState({ ...idleState, agentsBusy: busy });
+}
+
+export function scheduleDesktopInstallWhenIdle(version: string): void {
+  emitIdleState({ ...idleState, scheduledVersion: version });
+}
+
+export function cancelDesktopInstallWhenIdle(): void {
+  emitIdleState({ ...idleState, scheduledVersion: null });
+}
+
+export function resetDesktopIdleInstallForTests(): void {
+  emitIdleState({ scheduledVersion: null, agentsBusy: false });
+}
 
 export interface DesktopUpdate {
   readonly version: string;
@@ -85,6 +127,10 @@ export interface DesktopUpdateLine {
   installing: boolean;
   install(): void;
   close(): void;
+  agentsBusy?: boolean;
+  installWhenIdle?: boolean;
+  scheduleInstallWhenIdle?: () => void;
+  cancelInstallWhenIdle?: () => void;
 }
 
 /** Restart to Update, pressed once: held until Ovis answers that it keeps running (a .deb's password prompt cancelled) */
@@ -93,6 +139,7 @@ function useInstall(bridge: DesktopUpdateBridge | null): { installing: boolean; 
   const asked = useRef(false);
   const install = useCallback(() => {
     if (!bridge || asked.current) return;
+    cancelDesktopInstallWhenIdle();
     asked.current = true;
     setInstalling(true);
     const over = () => { asked.current = false; setInstalling(false); };
@@ -101,14 +148,44 @@ function useInstall(bridge: DesktopUpdateBridge | null): { installing: boolean; 
   return { installing, install };
 }
 
-export function useDesktopUpdate(): DesktopUpdateLine | null {
+export function useDesktopUpdate(settleMs = IDLE_INSTALL_SETTLE_MS): DesktopUpdateLine | null {
   const [bridge] = useState(desktopUpdateBridge);
   const [update, setUpdate] = useState<DesktopUpdate | null>(null);
   const { installing, install } = useInstall(bridge);
+  const idle = useSyncExternalStore(subscribeIdleState, getIdleState, getIdleState);
   useEffect(() => bridge ? watchDesktopUpdate(bridge, setUpdate) : undefined, [bridge]);
   const version = update?.version ?? null;
-  const close = useCallback(() => { if (version !== null) bridge?.close(version); }, [bridge, version]);
-  return bridge && update && !update.closed ? { version: update.version, installing, install, close } : null;
+  const installWhenIdle = version !== null && idle.scheduledVersion === version;
+
+  useEffect(() => {
+    if (!installWhenIdle || idle.agentsBusy || installing) return;
+    const timer = globalThis.setTimeout(() => {
+      if (getIdleState().scheduledVersion === version && !getIdleState().agentsBusy) install();
+    }, settleMs);
+    return () => { globalThis.clearTimeout(timer); };
+  }, [installWhenIdle, idle.agentsBusy, installing, version, install, settleMs]);
+
+  const close = useCallback(() => {
+    if (version !== null) {
+      if (getIdleState().scheduledVersion === version) cancelDesktopInstallWhenIdle();
+      bridge?.close(version);
+    }
+  }, [bridge, version]);
+  const schedule = useCallback(() => {
+    if (version !== null) scheduleDesktopInstallWhenIdle(version);
+  }, [version]);
+  return bridge && update && !update.closed
+    ? {
+        version: update.version,
+        installing,
+        install,
+        close,
+        agentsBusy: idle.agentsBusy,
+        installWhenIdle,
+        scheduleInstallWhenIdle: schedule,
+        cancelInstallWhenIdle: cancelDesktopInstallWhenIdle,
+      }
+    : null;
 }
 
 export interface DesktopAppUpdate {
@@ -116,6 +193,10 @@ export interface DesktopAppUpdate {
   installing: boolean;
   check(): void;
   install(): void;
+  agentsBusy?: boolean;
+  installWhenIdle?: boolean;
+  scheduleInstallWhenIdle?: () => void;
+  cancelInstallWhenIdle?: () => void;
 }
 
 /** Settings → About's row for the app itself: null in a browser, and until the app has answered */
@@ -123,7 +204,24 @@ export function useDesktopAppUpdate(): DesktopAppUpdate | null {
   const [bridge] = useState(appUpdateBridge);
   const [state, setState] = useState<AppUpdate | null>(null);
   const { installing, install } = useInstall(bridge);
+  const idle = useSyncExternalStore(subscribeIdleState, getIdleState, getIdleState);
   useEffect(() => bridge ? watchAppUpdate(bridge, setState) : undefined, [bridge]);
   const check = useCallback(() => { void bridge?.check().catch(() => {}); }, [bridge]);
-  return bridge && state ? { state, installing, check, install } : null;
+  const readyVersion = state?.phase === "ready" ? state.update : null;
+  const installWhenIdle = readyVersion !== null && idle.scheduledVersion === readyVersion;
+  const schedule = useCallback(() => {
+    if (readyVersion !== null) scheduleDesktopInstallWhenIdle(readyVersion);
+  }, [readyVersion]);
+  return bridge && state
+    ? {
+        state,
+        installing,
+        check,
+        install,
+        agentsBusy: idle.agentsBusy,
+        installWhenIdle,
+        scheduleInstallWhenIdle: schedule,
+        cancelInstallWhenIdle: cancelDesktopInstallWhenIdle,
+      }
+    : null;
 }

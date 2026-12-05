@@ -6,10 +6,10 @@ import { keyedAlertPcs, readAlertFilters, updateAlertFilters } from "./alertFilt
 import { alertPaneTitle } from "../components/Sidebar.tsx";
 import type { Settings } from "./settings.ts";
 import type { SelectionMark } from "./selectionMark.ts";
-import { alertPcAllowed, shouldNotifyStatus, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
+import { alertPcAllowed, dismissPaneNotifications, shouldDismissNotification, shouldNotifyStatus, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
 import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
-import { dropletAllows, endedTurn, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
+import { dismissDroplet, dropletAllows, endedTurn, seedStatuses, showDroplet, trackTurn, type DropletKind } from "./droplet.ts";
 import { canPlayAlertSound, playAlertSound, recheckAlertSounds, unlockAlertSound, type AlertSoundKind } from "./alertSound.ts";
 import { createAlertTurnPlayer } from "./alertTurns.ts";
 import { splitShows, type SplitState } from "./split.ts";
@@ -96,13 +96,28 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
     const { pcsOff } = readAlertFilters();
     const keyed = keyedAlertPcs(pcsOff, machines);
     if (keyed !== pcsOff) updateAlertFilters({ pcsOff: keyed });
-    seedStatuses(statusRef.current, alerting(machines), { started: turnStartRef.current, lasted: lastTurnRef.current });
+    const next = alerting(machines);
+    for (const machine of next) {
+      for (const pane of machine.snapshot?.panes ?? []) {
+        const key = paneStorageId(machine.id, pane.pane_id);
+        const previous = statusRef.current.get(key);
+        if (shouldDismissNotification(previous, pane.agent_status)) {
+          void dismissPaneNotifications(pane.pane_id, machine.id);
+          dismissDroplet(machine.id, pane.pane_id);
+        }
+      }
+    }
+    seedStatuses(statusRef.current, next, { started: turnStartRef.current, lasted: lastTurnRef.current });
   }, []);
   const onPaneStatus = useCallback((machine: Machine, message: PaneStatusMessage, takeNotificationTargetRef: TakeNotificationTargetRef) => {
     const key = paneStorageId(machine.id, message.pane_id);
     const previous = statusRef.current.get(key);
     const status = alertStatus(message.agent_status, message.background_wait);
     statusRef.current.set(key, status);
+    if (shouldDismissNotification(previous, status)) {
+      void dismissPaneNotifications(message.pane_id, machine.id);
+      dismissDroplet(machine.id, message.pane_id);
+    }
     const pane = machine.snapshot?.panes.find((p) => p.pane_id === message.pane_id);
     const worked = trackTurn(turnStartRef.current, key, previous, status, Date.now());
     if (worked !== null) lastTurnRef.current.set(key, worked);
