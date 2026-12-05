@@ -19,7 +19,7 @@ interface Props {
   terminal: GhosttyTerminal | null;
   paneId: string;
   pageScroll?: { current: ((direction: -1 | 1) => void) | null };
-  lineScroll?: { current: ((lines: number) => void) | null };
+  lineScroll?: { current: ((lines: number, source?: "touch") => void) | null };
   onApplicationPage?: (direction: -1 | 1) => void;
   /** A wheel over a screen herdr keeps no history for; true when the program took it. */
   onApplicationWheel?: (lines: number) => boolean;
@@ -78,7 +78,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     let programWheelAt = -Infinity, foreignOutput = -1;
     let gestureUntil = 0;
     let heldPage: { steps: number; at: number; strict: boolean } | null = null;
-    let heldLines: { lines: number; at: number } | null = null;
+    let heldLines: { lines: number; touchLines: number; at: number } | null = null;
     let data: PaneFindResponse | null = null;
     let lastKey = "";
     const showing = () => document.visibilityState !== "hidden" && !!terminal.element?.getClientRects().length
@@ -167,7 +167,9 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         }
         if (heldLines && validScroll(metrics) && (output === outputVersion || heldLines.at <= startedAt)) {
           const held = heldLines; heldLines = null;
-          if (startedAt - held.at < HELD_PAGE_MS) scrollLines(held.lines, true);
+          if (startedAt - held.at < HELD_PAGE_MS) scrollLines(held.lines, "read");
+          // A lagging read can still finish a swipe through history, but not send stale input to a program.
+          else if (held.touchLines !== 0 && metrics.max_offset_from_bottom > 0) scrollLines(held.touchLines, "read");
         }
       } catch {
         noScroll = false;
@@ -243,12 +245,15 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       else { dirty = true; idle = 0; schedule(0); }
     };
     if (pageScroll) pageScroll.current = scrollPage;
-    const scrollLines = (lines: number, fresh = false) => {
+    const scrollLines = (lines: number, source?: "touch" | "read") => {
       if (!interactive || !alive || viewportIntent.isSearching() || !showing()) return;
       const metrics = scrollRef.current;
+      const fresh = source === "read";
       const stale = !fresh && metricsOutput !== outputVersion && Date.now() - metricsAt > SCROLL_POLL_BUSY_MS;
       const holdLines = () => {
-        heldLines = { lines: (heldLines && Date.now() - heldLines.at < HELD_PAGE_MS ? heldLines.lines : 0) + lines, at: Date.now() };
+        const now = Date.now();
+        const live = heldLines && now - heldLines.at < HELD_PAGE_MS ? heldLines : null;
+        heldLines = { lines: (live?.lines ?? 0) + lines, touchLines: (live?.touchLines ?? 0) + (source === "touch" ? lines : 0), at: now };
         dirty = true; idle = 0; schedule(0);
       };
       // no history to move (a full-screen program on a mirror): the program scrolls its own screen, if it says it can.
@@ -271,7 +276,7 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
         if (heldLines && !heldPage && !writing && heldLines.lines * lines >= 0 && Date.now() - heldLines.at < HELD_PAGE_MS
           && from + heldLines.lines <= top && from + heldLines.lines + lines <= top) {
           held = heldLines.lines;
-          heldLines = { lines: 0, at: heldLines.at };
+          heldLines = { lines: 0, touchLines: 0, at: heldLines.at };
         }
         writeRef.current((held ? Math.max(0, from + held) : from) + lines);
       } else holdLines();
@@ -308,8 +313,14 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
     terminal.element?.addEventListener("touchmove", gesture, { passive: true, capture: true });
     const resized = terminal.onResize(() => { version++; noScroll = false; clearHits(); setScroll(null); wake(); paint(); });
     const visibility = () => {
-      if (document.visibilityState === "hidden") { if (timer !== null) clearTimeout(timer); timer = null; clearHits(); }
-      else wake();
+      if (document.visibilityState === "hidden") {
+        if (timer !== null) clearTimeout(timer);
+        timer = null; clearHits();
+        if (heldLines?.touchLines) {
+          const lines = heldLines.lines - heldLines.touchLines;
+          heldLines = lines === 0 ? null : { lines, touchLines: 0, at: heldLines.at };
+        }
+      } else wake();
     };
     const observer = new ResizeObserver(() => { paint(); wake(); });
     if (layer.current?.parentElement) observer.observe(layer.current.parentElement);
