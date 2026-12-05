@@ -1010,8 +1010,10 @@ Component-level implementation details live in `src/components/` and Git history
   Under the header, the default, keeps the row as at every width, as herdr's own TUI keeps its tab bar on screen.
 - In the header keeps the 52px header of #3099 and draws the tabs in the title's place, one row that scrolls
   sideways; a chevron after it opens the workspace's tabs as a bottom sheet.
-- A working tab's mark breathes as its sidebar row's dot does (owner, 2026-12-05): #860 took the turning arc out
-  of the sidebar, where several at once read as flicker.
+- A working tab's mark breathes as its sidebar row's dot does: the owner chose the dot over a ring with a gap
+  (2026-12-05), as #860 took the turning arc out of the sidebar, where several at once read as flicker.
+- An agent resting on a failed turn draws a warning triangle on its row, tab and alert, where it read as ready
+  (#5340): the Claude app shows the error in the chat and T3 Code a banner, but Ovis has many agents in one list.
 - Dragging a one-pane tab onto another workspace's sidebar row on the same PC moves it there, with Move to
   workspace…'s guards, as VS Code, Zed and Chrome drag tabs across groups and windows (#4458).
 - The split view always takes rows and columns, up to four slots; the `splitGrid` setting that kept the two
@@ -1028,6 +1030,12 @@ Component-level implementation details live in `src/components/` and Git history
   untagged pane stays where it is, and Background workspaces apart does the same for workspaces (#770).
 - Context left on agent rows (off by default, #1305) adds the composer's context ring to each agent row.
 - Agents under workspaces (off by default, #773) turns the PCs list into a PC > workspace > agent tree.
+- A selected row is the `--bg-hover` fill alone: #1618's leading stroke read as a bracket on a rounded row, so
+  the fill stays under the 3:1 it asked for, a trade-off the owner chose (`scripts/sidebar-selection-contrast-demo-regression.ts`).
+- A state is said in one word wherever it is named; Korean says 작업 중 and 준비됨 (owner, 2026-12-04, over
+  실행, 대기 and 쉬는 중).
+- On a phone, Add PC's sidebar lists every PC of the account, so a phone is never sent to a list of PCs to pick
+  from (owner, 2026-12-03, as the Codex app and T3 Code keep every project in the sidebar).
 
 ### The list switch atop the sidebar
 
@@ -1045,6 +1053,14 @@ Component-level implementation details live in `src/components/` and Git history
   settings: name and control, detail on demand).
 - The documents list stays read only inside Files, behind its setting, until a safe write route lands; editing,
   creating and deleting follow on it (#1196).
+- Add a connection's Tailscale tab has no field of its own: a PC not in its list is typed in the SSH tab
+  (owner, 2026-11-28: no input in two tabs).
+- The six-digit code and the QR code stand in one tab each; the Tailscale tab keeps only the step that gives
+  this PC an address (`.connect-tailscale-step`; owner, 2026-11-28).
+- Where Add PC over SSH adds a PC to the account, the tab puts its phone part first (owner, 2026-11-23): the QR
+  code and Pair with a code, whose digits are made only on a press, since a code drawn at once admits whoever sees it.
+- An absent Windows herdr waits for the desktop sign-in; the PC's notice offers **Review startup options**, whose
+  **Start without Windows sign-in** authorizes one start and keeps no preference (VS Code Workspace Trust's explicit override).
 
 ### Header
 
@@ -1057,12 +1073,18 @@ Component-level implementation details live in `src/components/` and Git history
   selection in progress moves nothing (the composer row of #1845 shook the chat, #1922).
 - The grey prompt suggestion never takes a tap, which is how the box is focused to type one's own reply; an
   explicit action (the Suggestion chip, Tab) takes it (#3807).
+- A phone has no Tab key: the Suggestion chip is off by default, and a one-finger swipe forward across the empty
+  box accepts the suggestion, starting 24px from either screen edge so Android's back gesture stays the system's.
 
 ### Markdown
 
 - A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app opens the
   phone's sheet (`MarkdownLinkMenu.tsx`) with Copy link, Open link and, where the phone can share, Share link:
   those WebViews draw no usable link menu of their own, so the sheet follows Android Chrome's, cut to three.
+- A local `![alt](path)` in an answer shows the image in place, as the Codex app does, through the file viewer's
+  image component; images above 20 MiB offer a download, and external URLs stay links.
+- Web links open in a new tab by default; **In the app** opens only pages this PC serves, in the web panel, and
+  other hosts keep the new tab, as T3 Code keeps external page links in the browser.
 
 ### Terminal key bar
 
@@ -1139,3 +1161,20 @@ keep their raised step at the panel (amber, charcoal and codex), and six of the 
 step above the panel at all: their `--bg-input` and `--bg-elevated` sit below it. A lighter inner
 step would be a new palette colour in every light theme block, an owner's palette call, not a remap;
 until then the card's hairline is its edge in light.
+
+## 8. Accessibility
+
+- Global shortcuts default to **Mod+Shift+key** (Mod is Command on Apple platforms, Ctrl elsewhere), so a plain
+  Ctrl+key still reaches the terminal.
+- Close pane (#3286) and Close tab (#3751) have no default key: ⌘W and Ctrl+W close the browser tab, and Record
+  refuses them.
+- A Markdown task box (`.markdown-task-box`) is a read-only indicator, not a control: the agent's text owns the
+  task, so the box is exempt from the target-size floors and a design-gate `target` hit on it is allowlisted.
+- On a touch screen the app's chrome is not selectable and opens no link callout, while the transcript, code,
+  files and fields stay selectable.
+
+### Accepted debt
+
+| Item | Location | Why accepted | Exit |
+|------|----------|--------------|------|
+| Terminal content accessibility relies on xterm defaults | `PaneTerminal.tsx` | Screen-reader mode changes terminal DOM and input behavior | Decide with herdr TUI owners |
