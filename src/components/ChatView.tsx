@@ -887,6 +887,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [conversationPushes, state.source, conversationRefresh, agent]);
 
   useEffect(() => {
+    conversationRefresh.setLive(visible && (workStatus === "working" || activity !== "idle"));
+  }, [visible, workStatus, activity, conversationRefresh]);
+
+  useEffect(() => {
     if ((state.source !== "scrollback" && !screenRead && !stale) || !visible || onTerminalOutput === undefined) return;
     onTerminalOutput(() => conversationRefresh.invalidate());
     return () => onTerminalOutput(null);
