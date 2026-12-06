@@ -73,11 +73,11 @@ export function opencodeSessionOnScreen(pane: Pick<HerdrPane, "agent_session">):
 }
 
 /**
- * Whether OpenCode 2's TUI keeps its session tabs on in an hc terminal: only `tabs.mode: "on"` (or the older
- * `tabs.enabled: true`) in its `cli.json`, with `OPENCODE_CLI_CONFIG_CONTENT` laid over it, does; its default `auto`
- * turns them off there (2.4.5). A part OpenCode cannot parse leaves its defaults, so it does here too.
+ * Whether OpenCode 2's TUI keeps its session tabs on, run with this environment: `tabs.mode` in its `cli.json`, with
+ * `OPENCODE_CLI_CONFIG_CONTENT` laid over it, is "on", or its default "auto" outside herdr and hc (no `HERDR_ENV=1`,
+ * no `HC_TERMINAL_ID`), as 2.4.5 decides it. A part OpenCode cannot parse leaves its defaults, so it does here too.
  */
-export function opencodeTabsAlwaysOn(env: Record<string, string | undefined> = process.env, home = env["HOME"] || homedir()): boolean {
+export function opencodeTabsOn(env: Record<string, string | undefined> = process.env, home = env["HOME"] || homedir()): boolean {
   // each layer's older `enabled` is read as its `mode` before the layers merge, as OpenCode's config does
   const modeOf = (read: () => string): unknown => {
     try {
@@ -89,7 +89,7 @@ export function opencodeTabsAlwaysOn(env: Record<string, string | undefined> = p
   const mode = (overlay === undefined ? undefined : modeOf(() => overlay))
     ?? modeOf(() => readConfigText(join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "opencode", "cli.json"), 65_536))
     ?? "auto";
-  return mode === "on";
+  return mode === "on" || (mode === "auto" && env["HERDR_ENV"] !== "1" && !env["HC_TERMINAL_ID"]);
 }
 
 /** Flags an OpenCode TUI may be started with and still open no session; any other (`-c`, `-s`, `--prompt`, `--server`) may open one. */

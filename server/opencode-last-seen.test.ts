@@ -10,7 +10,7 @@ import { paneTranscript } from "./conversation.ts";
 import * as herdr from "./herdr/client.ts";
 import { closeOpenCodeNative } from "./opencode-native.ts";
 import { forgetOpenCodeService, openCodeServiceOptions } from "./opencode-service.ts";
-import { opencodeTabsAlwaysOn } from "./opencode.ts";
+import { opencodeTabsOn } from "./opencode.ts";
 
 // An untitled OpenCode 2.4.5 session at rest is only the one last seen on the pane's screen (herdr-core): Chat reads it,
 // but not over OpenCode's home screen, and nothing is sent to it, as the TUI may show another by now (#5423)
@@ -56,23 +56,25 @@ it("reads the session last seen in an OpenCode pane, but not while the pane show
   await expect(transcript()).rejects.toThrow("no_session_id");
 });
 
-// OpenCode lays OPENCODE_CLI_CONFIG_CONTENT over its cli.json: tabs set on in either stay on unless the other turns them off
-it("reads OpenCode's tabs setting from its cli.json with the environment's config laid over it", () => {
+// OpenCode lays OPENCODE_CLI_CONFIG_CONTENT over its cli.json, and its default "auto" keeps tabs off only inside herdr or hc
+it("reads OpenCode's tabs setting from its cli.json with the environment's config laid over it, as the OpenCode in front runs", () => {
   const config = mkdtempSync(join(tmpdir(), "opencode-tabs-"));
   try {
-    const env = (overlay?: string) => ({ XDG_CONFIG_HOME: config, ...(overlay === undefined ? {} : { OPENCODE_CLI_CONFIG_CONTENT: overlay }) });
-    expect(opencodeTabsAlwaysOn(env())).toBe(false);
+    const env = (overlay?: string, terminal: Record<string, string> = { HC_TERMINAL_ID: "term_1" }) =>
+      ({ XDG_CONFIG_HOME: config, ...terminal, ...(overlay === undefined ? {} : { OPENCODE_CLI_CONFIG_CONTENT: overlay }) });
+    expect([opencodeTabsOn(env()), opencodeTabsOn(env(undefined, { HERDR_ENV: "1" })), opencodeTabsOn(env(undefined, {}))]).toEqual([false, false, true]);
     mkdirSync(join(config, "opencode"), { recursive: true });
     writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "mode": "on" }, }`);
-    expect([env(), env("{}"), env(`{"theme":"x"}`)].map((each) => opencodeTabsAlwaysOn(each))).toEqual([true, true, true]);
-    expect(opencodeTabsAlwaysOn(env(`{"tabs":{"mode":"auto"}}`))).toBe(false);
+    expect([env(), env("{}"), env(`{"theme":"x"}`)].map((each) => opencodeTabsOn(each))).toEqual([true, true, true]);
+    expect([opencodeTabsOn(env(`{"tabs":{"mode":"auto"}}`)), opencodeTabsOn(env(`{"tabs":{"mode":"auto"}}`, {}))]).toEqual([false, true]);
     writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "enabled": false } }`);
-    expect([opencodeTabsAlwaysOn(env()), opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true}}`))]).toEqual([false, true]);
+    expect([opencodeTabsOn(env()), opencodeTabsOn(env(`{"tabs":{"enabled":true}}`))]).toEqual([false, true]);
     // each layer's `enabled` stands for its own `mode` before they merge: the overlay's `enabled` beats the file's `mode`
     writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "mode": "off" } }`);
-    expect([opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true}}`)), opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true,"mode":"auto"}}`))]).toEqual([true, false]);
+    expect([opencodeTabsOn(env(`{"tabs":{"enabled":true}}`)), opencodeTabsOn(env(`{"tabs":{"enabled":true,"mode":"auto"}}`))]).toEqual([true, false]);
+    expect(opencodeTabsOn(env(undefined, {}))).toBe(false);
     writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "enabled": true } }`);
-    expect([opencodeTabsAlwaysOn(env()), opencodeTabsAlwaysOn(env(`{"tabs":{"mode":"off"}}`))]).toEqual([true, false]);
+    expect([opencodeTabsOn(env()), opencodeTabsOn(env(`{"tabs":{"mode":"off"}}`))]).toEqual([true, false]);
   } finally { rmSync(config, { recursive: true, force: true }); }
 });
 
