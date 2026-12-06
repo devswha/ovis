@@ -1,7 +1,7 @@
 import { LOCAL_MACHINE, type Machine } from "../../shared/machines.ts";
 import type { HerdrPane } from "../../shared/protocol.ts";
 import { looksLikeKey } from "../../shared/secret-prompt.ts";
-import { restoreDraft } from "./draft.ts";
+import { HELD_RECORD_VERSION, restoreDraft } from "./draft.ts";
 import { serverIdOfPath } from "./shellMode.ts";
 
 /**
@@ -47,8 +47,6 @@ export const PAGE_LEAVING_EVENT = "ovis-page-leaving";
 /** the pane state a replaced page kept in memory, by key (carry); a relay PC's shares the hosted shell's origin, so it is its own */
 const CARRIED_PREFIX = "ovis:pane-carried:";
 const carriedKey = (): string => `${CARRIED_PREFIX}${typeof location === "undefined" ? "" : serverIdOfPath(location.pathname) ?? ""}`;
-/** set once this browser profile's held input from before the masked-prompt fix was taken out of storage (forgetHeldInput) */
-const HELD_FORGOTTEN_KEY = "ovis:held-input-forgotten";
 type PaneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function paneStateKey(key: string): { machineId: string; paneId: string; kind: UnsentKind | null } | null {
@@ -418,7 +416,8 @@ export class PaneLifetimes {
         ...(agentOnly ? { agent_only: true as const } : {}),
         ...(msgId ? { message_id: msgId } : {}),
       };
-      const { id, ...stored } = record;
+      const { id, ...kept } = record;
+      const stored = kind === "held" ? { ...kept, v: HELD_RECORD_VERSION } : kept;
       try {
         if (storage === null) throw new Error("no storage");
         storage.setItem(UNSENT_PREFIX + id, JSON.stringify(stored));
@@ -449,14 +448,20 @@ export class PaneLifetimes {
   }
 
   /**
-   * Held terminal input an earlier release kept: a password typed at a masked prompt on a tab watching its pane while
-   * idle could be held as text, and nothing stored tells it from other held input. Once per browser profile all of it
-   * goes, its recovery records and what a replaced page carried too; input held since then stays.
+   * Held terminal input written without HELD_RECORD_VERSION (lib/draft.ts) comes from a release that could hold a password
+   * typed at a masked prompt on a tab watching its pane while idle, and nothing in it tells a password from other text:
+   * on every load it goes, its Recover unsent records and what a replaced page carried too. Every load, not once: a tab
+   * still open on such a release can write it back.
    */
-  forgetHeldInput(): void {
+  forgetUncheckedHeldInput(): void {
+    const unchecked = (raw: string): boolean => {
+      try {
+        const value: unknown = JSON.parse(raw);
+        return typeof value !== "object" || value === null || (value as { v?: unknown }).v !== HELD_RECORD_VERSION;
+      } catch { return true; }
+    };
     try {
       const storage = this.storage();
-      if (storage.getItem(HELD_FORGOTTEN_KEY) !== null) return;
       const keys: string[] = [];
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index);
@@ -465,15 +470,14 @@ export class PaneLifetimes {
       for (const key of keys) {
         const value = storage.getItem(key) ?? "";
         if (key.startsWith(UNSENT_PREFIX)) {
-          if (parseUnsent(key.slice(UNSENT_PREFIX.length), value)?.kind === "held") storage.removeItem(key);
+          if (parseUnsent(key.slice(UNSENT_PREFIX.length), value)?.kind === "held" && unchecked(value)) storage.removeItem(key);
         } else if (key.startsWith(CARRIED_PREFIX)) {
           const carried = Object.entries(readCarried(value));
-          const kept = carried.filter(([entry]) => paneStateKey(entry)?.kind !== "held");
+          const kept = carried.filter(([entry, held]) => paneStateKey(entry)?.kind !== "held" || !unchecked(held));
           if (kept.length === 0) storage.removeItem(key);
           else if (kept.length < carried.length) storage.setItem(key, JSON.stringify(Object.fromEntries(kept)));
-        } else if (paneStateKey(key)?.kind === "held") storage.removeItem(key);
+        } else if (paneStateKey(key)?.kind === "held" && unchecked(value)) storage.removeItem(key);
       }
-      storage.setItem(HELD_FORGOTTEN_KEY, "1");
     } catch {}
     this.notify();
   }

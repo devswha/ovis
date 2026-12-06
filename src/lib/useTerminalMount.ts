@@ -1081,11 +1081,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // a frame drew a masked prompt but before that read, or take the pane back first, when the read no longer runs:
       // while a watched frame is unread, whatever judges a key reads the screen as it is now, only ever to find a
       // prompt there, so a password is never taken for text to hold
-      let unreadWatched: { pane: string; frames: number } | null = null;
+      let unreadWatched: { pane: string; owner: number; frames: number } | null = null;
       const readPromptNow = (): void => {
         promptReads.now();
         const pane = paneRef.current;
-        if (secretRef.current === null && pane !== null && unreadWatched?.pane === pane) secretRef.current = secretScreen.read(pane);
+        if (secretRef.current === null && pane !== null && unreadWatched?.pane === pane && unreadWatched.owner === outputOwner) secretRef.current = secretScreen.peek();
       };
       secretNowRef.current = () => { readPromptNow(); return secretRef.current; };
       // What the field shows: the prompt, and whether its answer is typed unchecked (HerdrSocket.typesSecret). That
@@ -1502,9 +1502,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           }
           const owner = message.pane_id;
           // a masked prompt drawn while the tab only watches: what is typed to take the pane back is not kept for it
-          unreadWatched = unreadWatched?.pane === owner ? { pane: owner, frames: unreadWatched.frames + 1 } : { pane: owner, frames: 1 };
+          const stream = outputOwner;
+          unreadWatched = unreadWatched?.pane === owner && unreadWatched.owner === stream ? { ...unreadWatched, frames: unreadWatched.frames + 1 } : { pane: owner, owner: stream, frames: 1 };
           writeOutput(message.data, false, () => {
-            if (unreadWatched?.pane === owner) unreadWatched = unreadWatched.frames > 1 ? { pane: owner, frames: unreadWatched.frames - 1 } : null;
+            if (unreadWatched?.pane === owner && unreadWatched.owner === stream) unreadWatched = unreadWatched.frames > 1 ? { ...unreadWatched, frames: unreadWatched.frames - 1 } : null;
             if (!disposed && paneRef.current === owner && releasedRef.current) secretRef.current = secretScreen.read(owner);
           });
         } else if (message.type === "watch-end") {
@@ -1636,8 +1637,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         setConversationPushes(socket.conversationPushes());
       });
       const offDisconnect = session.onDisconnect(() => {
-        // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost
-        promptReads.now();
+        // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost,
+        // read before retireOutput forgets which watched frames were unread
+        readPromptNow();
         cancelTouchRef.current();
         rereadHerdrUi = true;
         clearModifiers();

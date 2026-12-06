@@ -23,7 +23,14 @@ const MAX_DRAFT_CHARS = 1024;
  */
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
-interface StoredDraft extends InputDraft { at: number }
+/**
+ * Held input written since the masked-prompt fix carries this stamp (its storage record, and its Recover unsent record):
+ * a record without it may hold a password typed at a masked prompt, and is taken out of storage on load
+ * (paneLifetime.ts forgetUncheckedHeldInput).
+ */
+export const HELD_RECORD_VERSION = 2;
+
+interface StoredDraft extends InputDraft { at: number; v?: number }
 
 /**
  * The draft a stored record restores, or the empty one: malformed and expired records read as

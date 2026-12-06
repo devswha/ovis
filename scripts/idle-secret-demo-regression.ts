@@ -83,6 +83,7 @@ await withDemoBrowser({ tempPrefix: "ovis-idle-secret-", prefix: "/", afterTrans
     assert.ok(await drawn(), "the masked prompt is on the watched screen");
 
     const attaches = await sentOf("attach");
+    const typedFrom = await page.evaluate(() => window.idleQa.sent.length);
     await page.locator(".pane-frame.is-current .xterm-helper-textarea").focus();
     await page.keyboard.type(SECRET);
     await page.waitForFunction((before) => window.idleQa.sent.filter((frame) => frame.type === "attach").length > before, attaches);
@@ -97,8 +98,8 @@ await withDemoBrowser({ tempPrefix: "ovis-idle-secret-", prefix: "/", afterTrans
     assert.equal(await page.evaluate((secret) => document.body.innerText.includes(secret), SECRET), false, "the password is nowhere on screen");
     assert.deepEqual(await page.evaluate((secret) => Object.keys(localStorage).filter((key) => (localStorage.getItem(key) ?? "").includes(secret)), SECRET), [],
       "the password is in no stored record");
-    assert.equal(await page.evaluate((secret) => window.idleQa.sent.some((frame) => JSON.stringify(frame).includes(secret)), SECRET), false,
-      "the password went to no pane the attach did not get");
+    assert.deepEqual(await page.evaluate((from) => window.idleQa.sent.slice(from).filter((frame) => frame.type === "input" || frame.type === "keys" || frame.type === "secret").map((frame) => frame.type), typedFrom), [],
+      "no key of the password went out: the attach that would take it never took input");
     await holdParsed(false);
     assert.deepEqual(errors, []);
     console.log("PASS a password typed at a masked prompt on an idle tab, while its frame's callback is pending, is never held or stored");
