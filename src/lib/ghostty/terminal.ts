@@ -469,6 +469,8 @@ export class GhosttyTerminal {
       rows: () => this.rows,
       cell: () => this.dims?.cell ?? { width: 0, height: 0 },
       screenRows: () => this.buffer.active,
+      // a native scroll comes to rest wherever the finger left it: a tap opens the link drawn under it
+      rowOffset: () => this.nativeScrollOn ? this.subRow : 0,
     });
     this.linkifier = linkifier;
     for (const early of this.earlyLinks) early.registered = linkifier.registerLinkProvider(early.provider);
