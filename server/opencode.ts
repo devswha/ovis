@@ -77,16 +77,18 @@ export function opencodeSessionOnScreen(pane: Pick<HerdrPane, "agent_session">):
  * `tabs.enabled: true`) in its `cli.json`, with `OPENCODE_CLI_CONFIG_CONTENT` laid over it, does; its default `auto`
  * turns them off there (2.4.5). A part OpenCode cannot parse leaves its defaults, so it does here too.
  */
-export function opencodeTabsAlwaysOn(env: Record<string, string | undefined> = process.env, home = homedir()): boolean {
-  const tabsOf = (read: () => string): Row => {
-    try { return record(record(parseJsonc(read())).tabs); } catch { return {}; }
+export function opencodeTabsAlwaysOn(env: Record<string, string | undefined> = process.env, home = env["HOME"] || homedir()): boolean {
+  // each layer's older `enabled` is read as its `mode` before the layers merge, as OpenCode's config does
+  const modeOf = (read: () => string): unknown => {
+    try {
+      const tabs = record(record(parseJsonc(read())).tabs);
+      return tabs.mode ?? (tabs.enabled === undefined ? undefined : tabs.enabled ? "on" : "off");
+    } catch { return undefined; }
   };
   const overlay = env["OPENCODE_CLI_CONFIG_CONTENT"];
-  const tabs = {
-    ...tabsOf(() => readConfigText(join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "opencode", "cli.json"), 65_536)),
-    ...(overlay === undefined ? {} : tabsOf(() => overlay)),
-  };
-  const mode = tabs.mode ?? (tabs.enabled === undefined ? "auto" : tabs.enabled ? "on" : "off");
+  const mode = (overlay === undefined ? undefined : modeOf(() => overlay))
+    ?? modeOf(() => readConfigText(join(env["XDG_CONFIG_HOME"] || join(home, ".config"), "opencode", "cli.json"), 65_536))
+    ?? "auto";
   return mode === "on";
 }
 

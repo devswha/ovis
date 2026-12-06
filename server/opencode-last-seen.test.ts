@@ -68,6 +68,11 @@ it("reads OpenCode's tabs setting from its cli.json with the environment's confi
     expect(opencodeTabsAlwaysOn(env(`{"tabs":{"mode":"auto"}}`))).toBe(false);
     writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "enabled": false } }`);
     expect([opencodeTabsAlwaysOn(env()), opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true}}`))]).toEqual([false, true]);
+    // each layer's `enabled` stands for its own `mode` before they merge: the overlay's `enabled` beats the file's `mode`
+    writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "mode": "off" } }`);
+    expect([opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true}}`)), opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true,"mode":"auto"}}`))]).toEqual([true, false]);
+    writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "enabled": true } }`);
+    expect([opencodeTabsAlwaysOn(env()), opencodeTabsAlwaysOn(env(`{"tabs":{"mode":"off"}}`))]).toEqual([true, false]);
   } finally { rmSync(config, { recursive: true, force: true }); }
 });
 

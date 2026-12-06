@@ -99,8 +99,11 @@ export interface AdapterOptions {
   otherMachine?: boolean;
   /** the OpenCode sessions whose terminal title this is (opencode.ts `opencodeSessionsTitled`); unset, no OpenCode pane shows a session */
   opencodeTitled?: (terminalTitle: string) => readonly string[];
-  /** of these OpenCode sessions, the store's top-level ones in this order, each with whether it has no title (opencode.ts `opencodeRootSessions`) */
-  opencodeRoots?: (ids: readonly string[]) => readonly { id: string; untitled: boolean }[];
+  /**
+   * of these OpenCode sessions, the store's top-level ones in this order, each with whether it has no title (opencode.ts
+   * `opencodeRootSessions`); none while the OpenCode in front (`pid`, when hc names it) keeps its tabs on
+   */
+  opencodeRoots?: (ids: readonly string[], pid: number | null) => readonly { id: string; untitled: boolean }[];
   /** the PC this server runs on; a test names another */
   platform?: NodeJS.Platform;
   /** this PC's process table, read afresh within `timeoutMs` each time; a test stands in for it */
@@ -212,7 +215,7 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   const sessionOf: SessionOf = (terminal) => {
     const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);
     const titled = named.length === 0 || !terminal.title || !options.opencodeTitled ? [] : options.opencodeTitled(terminal.title);
-    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots || severalNamed.has(terminal.address) ? undefined : options.opencodeRoots(named);
+    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots || severalNamed.has(terminal.address) ? undefined : options.opencodeRoots(named, terminal.foreground?.pid ?? null);
     return paneSession(agentOfStatus(terminal.status), { named, titled, pending: opencodeRecords(terminal.records), ...(untitledShown ? { untitledShown } : {}) });
   };
   const forgetTurns = (live: ReadonlySet<string>) => {
