@@ -8,10 +8,10 @@
 
 .fork-workspace-list > .sidebar-shell { flex: 1; height: auto; background: var(--bg-nav); }
 
-.fork-place-buttons {
-  display: flex;
-  gap: var(--space-1);
-  padding-inline: var(--space-3);
+.sidebar-footer-row > .fork-place-button {
+  flex: 0 0 auto;
+  width: var(--side-box);
+  padding: 0;
 }
 
 .app:has(.sidebar > .fork-rail) {

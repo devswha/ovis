@@ -51,6 +51,7 @@ await withDemoBrowser({
     await open(session, landscape, theme, `?pane=${encodeURIComponent(panes.api)}`, async (page) => {
       const rail = ".sidebar > .fork-rail";
       await page.locator(rail).waitFor();
+      assert.equal(await page.locator(".sidebar-footer-row").getByRole("button", { name: /^(Notes|Pull requests)$/ }).count(), 0);
       const top = await railTop(page, rail);
       assert.ok(top.corner, `${theme}: the rail reaches the window's top, not the header's at ${top.top}px`);
       assert.ok(top.button > SAFE_TOP, `${theme}: the first button clears the safe area`);
@@ -78,8 +79,10 @@ await withDemoBrowser({
       assert.equal(await page.locator(".fork-rail").count(), 0, `${theme}: a phone draws no rail`);
       await drawer.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
       if (shots) await page.screenshot({ path: join(shots, `rail-phone-drawer-${theme}.png`) });
+      const footer = drawer.locator(".sidebar-footer-row");
+      assert.deepEqual(await footer.locator("button").evaluateAll((buttons) => buttons.slice(0, 3).map((button) => button.getAttribute("aria-label"))), ["Settings", "Pull requests", "Notes"]);
       for (const name of ["Notes", "Pull requests"]) {
-        await drawer.getByRole("button", { name, exact: true }).click();
+        await footer.getByRole("button", { name, exact: true }).click();
         await drawer.getByRole("region", { name, exact: true }).waitFor();
         await page.goBack();
         await drawer.locator(".machine-group").first().waitFor();

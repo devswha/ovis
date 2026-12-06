@@ -1,14 +1,2 @@
-.fork-hidden-agents {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: var(--space-2) var(--space-3);
-  color: var(--text-dim);
-  font-size: var(--fs-sm);
-}
-
-.fork-hidden-agents summary { cursor: pointer; }
-.fork-hidden-agents ul { list-style: none; margin: 0; padding: 0; }
-.fork-hidden-agents li { display: flex; align-items: center; }
-.fork-hidden-agents .btn { flex: 1; min-width: 0; justify-content: space-between; }
-.fork-hidden-agents .btn > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+/* Unhide is always visible, so it takes its own space instead of overlaying the title. */
+.agents-sidebar .agent-list.fork-hidden-agents .agent-item { padding-inline-end: 0; }

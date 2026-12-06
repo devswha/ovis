@@ -171,7 +171,7 @@ import { useSplitLayout, useSplitRecheck, useSplitState } from "./lib/useSplitVi
 import { linkSelects, useLinkLanding, useMachineGone, useNotificationTargets, useOpenWhenListed, useSelectedLayout, useSelectedMachine, useSelectedPane, useSelectionMark, useSelectionState, useSelectPane, useSelectTarget } from "./lib/useSelection.ts";
 import { useAddressBar } from "./lib/useAddressBar.ts";
 import { ForkPlacePane, ForkPlaceSection } from "./fork/navigation/Places.tsx";
-import { ForkWorkspaceRail } from "./fork/navigation/Rail.tsx";
+import { ForkPlaceButtons, ForkWorkspaceRail } from "./fork/navigation/Rail.tsx";
 import { closePlace } from "./fork/navigation/place.ts";
 import { HiddenAgents } from "./fork/hidden/HiddenAgents.tsx";
 import { catchTypeAhead } from "./lib/typeAhead.ts";
@@ -1158,7 +1158,9 @@ export function App() {
             <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={screenMachineId ?? selectedMachineId} selectedPaneId={screenMachineId === null ? selectedPaneId : null} screenMachineId={screenMachineId} onScreen={(id) => { setScreenMachineId((open) => open === id ? null : id); setDrawerOpen(false); }} activity={activity} actions={actions} onSelect={selectTarget} closeDrawer={() => setDrawerOpen(false)} onUsageLogin={(paneId) => { selectTarget("local", paneId, "terminal"); void load(); }} onSetup={(machine, update = false) => { setUpdateRemote(update); setMachineDialog(machine); }} onNew={openNewOn}
               desktopKeyPcs={desktop ? desktopKeyPcs : undefined} carrierLost={carrierLost === null ? null : { at: carrierLost, retry: () => void load() }}
               afterPcs={browserTabs !== null && filePanelAvailable ? <BrowserTabsGroup tabs={browserTabs} selected={browserTab} onSelect={openBrowserTab} /> : undefined}
-              footerStart={<>{setupRow}<HiddenAgents machines={allMachines} shown={sidebarMachines} watching={auth?.role === "watch"} onSelect={selectTarget} /></>} /></ReorderContext.Provider>
+              footerAfterSettings={<ForkPlaceButtons footer wide={wideScreen} />}
+              agentsEnd={<HiddenAgents machines={allMachines} shown={sidebarMachines} watching={auth?.role === "watch"} onSelect={selectTarget} />}
+              footerStart={setupRow} /></ReorderContext.Provider>
           </RenderBoundary>
           </ForkPlaceSection>
           </div>

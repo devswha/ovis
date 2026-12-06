@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { BellOff, ChevronDown, ChevronRight, Ellipsis, Lock, Pin, Terminal } from "lucide-react";
 
 import type { Machine } from "../../shared/machines.ts";
@@ -152,6 +152,7 @@ export interface AgentSidebarProps {
   watching?: boolean;
   foldRequest?: { folded: boolean; seq: number } | null;
   listId?: string;
+  listEnd?: ReactNode;
   onSelect(machineId: string, paneId: string): void;
   /** the row menu's tab items (agentTabMenu.ts); without them the menu holds the agent's own items only */
   tabActions?: Pick<AppActions, "openNewTab" | "renameTabOf" | "closeTabOf" | "moveTabToWorkspace">;
@@ -271,7 +272,7 @@ function initialFold(): boolean {
 /** `workspaces`: Move to workspace… turned the menu into its second level, the workspaces the tab can go to */
 interface PinMenu { key: string; anchor: HTMLElement; point?: { x: number; y: number }; previousFocus?: HTMLElement | null; workspaces?: boolean }
 
-export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stateWord, watching = false, foldRequest = null, listId: givenListId, onSelect, tabActions, appLayout, alone = false }: AgentSidebarProps) {
+export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stateWord, watching = false, foldRequest = null, listId: givenListId, listEnd, onSelect, tabActions, appLayout, alone = false }: AgentSidebarProps) {
   const t = useT();
   const [now, setNow] = useState(() => Date.now());
   const ownListId = useId();
@@ -799,6 +800,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
           ]]}
         </ul>}
       </ForkAgentsOffice>}
+      {listEnd}
     </div>
     {ownMenu.stopError !== null && <p className="sidebar-inline-error" role="alert">{ownMenu.stopError}</p>}
     {menu?.workspaces && menuRow && tabActions && <RowMenu key="workspaces" anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={t("Move {tab} to", { tab: describe(menuRow).title })} onClose={closeMenu}

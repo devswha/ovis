@@ -112,7 +112,8 @@ function useBox(): [(node: HTMLDivElement | null) => void, OfficeBox, { current:
     const below = node.closest(".agents-sidebar")?.nextElementSibling;
     const foot = below?.matches(".sidebar-footer") ? below : null;
     const read = () => setBox((was) => {
-      const width = node.clientWidth, height = node.clientHeight, under = foot === null ? 0 : Math.ceil(foot.getBoundingClientRect().height);
+      const width = node.clientWidth, height = node.clientHeight;
+      const under = foot !== null && getComputedStyle(foot).position === "absolute" ? Math.ceil(foot.getBoundingClientRect().height) : 0;
       if (width === 0) return was;
       const shows = scroller.clientHeight - under - node.offsetTop;
       // it follows a list that overflows or grows, and keeps still while the section shrinks to the desks it fits
