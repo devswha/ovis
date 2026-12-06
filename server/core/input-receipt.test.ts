@@ -26,7 +26,8 @@ function lane(ready = true, pty: unknown = "pty", acp?: Pick<AcpChildren, "forPa
   const told: Told[] = [];
   const phone = connection(told);
   const other = connection([]);
-  const facts = { attached: true, origin: true, sameAttachment: true, samePty: true, sameClaim: true, claimed: true, member: true, ready, held: false, currentHeld: false, mirror: false, cols: 80 };
+  const attached = pty !== null;
+  const facts = { attached, origin: attached, sameAttachment: true, samePty: true, sameClaim: true, claimed: attached, member: attached, ready: attached && ready, held: false, currentHeld: false, mirror: false, cols: 80 };
   const sighting = { origin: "attach", pty, claim: "claim", facts: () => facts, write: (data: string) => { typed.push(`pty ${data}`); return true; } };
   let started!: () => void;
   const keyStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -39,13 +40,27 @@ function lane(ready = true, pty: unknown = "pty", acp?: Pick<AcpChildren, "forPa
   });
   spyOn(client, "paneSendText").mockImplementation(async (_pane, text) => { typed.push(`text ${text}`); });
   const clients = new Set([phone, other]);
-  const { inputFrames, typedInto, serialize } = createInputLane({
+  const { inputFrames, typedInto, serialize, lastTyped } = createInputLane({
     TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, sight: () => sighting, poke: () => {},
-    terminalAttach: async () => false, terminalAttachKnown: () => true, mayType: () => true, authorizeSocket: () => {},
+    terminalAttach: async () => false, terminalAttachKnown: () => attached, mayType: () => true, authorizeSocket: () => {},
   });
   const results = () => told.filter((frame) => frame.type === "input-result");
-  return { typed, results, clients, phone, other, inputFrames, typedInto, serialize, keyStarted, answer };
+  return { typed, results, clients, phone, other, inputFrames, typedInto, serialize, lastTyped, keyStarted, answer };
 }
+
+it.each([false, true])("records an ESC written through herdr without a terminal attachment, Stop: %s", async (stop) => {
+  const pane = "w:p1";
+  const live = lane(true, null);
+  const write = Promise.withResolvers<void>();
+  spyOn(client, "paneSendText").mockReturnValue(write.promise);
+  live.inputFrames.input(live.phone, { type: "input", pane_id: pane, text: "\x1b", ...(stop ? { stop: true } : {}), id: 1 });
+  expect(live.lastTyped.has(pane)).toBe(false);
+  const beforeWrite = Date.now();
+  write.resolve();
+  await live.serialize(pane, () => {});
+  expect(live.results()).toMatchObject([{ id: 1, ok: true }]);
+  expect(live.lastTyped.get(pane)).toBeGreaterThanOrEqual(beforeWrite);
+});
 
 it("brackets a fitted Windows agent's multiline paste before sending the following Enter", async () => {
   const pane = "w:p1";
