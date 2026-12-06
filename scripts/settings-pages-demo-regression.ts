@@ -278,7 +278,9 @@ try {
               const model = body.locator("#settings-claude-launch-model");
               const effort = body.getByLabel(`Claude Code · ${label("Effort")}`, { exact: true });
               const launchDefaults = () => page.evaluate(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"); return [stored.claudeLaunchModel ?? "", stored.claudeLaunchEffort ?? ""]; });
-              // Claude Code lists no models of its own here: its row picks one of the aliases its launch takes, or Other model… to type one
+              // Claude Code lists no models of its own here: its row picks one of the aliases its launch takes, or Other model… to type one.
+              // Until the row's model list is read (GET /api/agents/models) it is a box to type in; the list makes it a select
+              await body.locator("select#settings-claude-launch-model").waitFor();
               await model.selectOption("opus");
               await effort.selectOption("high");
               await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "opus" && stored.claudeLaunchEffort === "high"; });
