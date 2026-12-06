@@ -406,7 +406,9 @@ export const SCENARIOS: readonly Scenario[] = [
       try {
         await send(context, "Write two short sentences about the sea, then end your reply with the word MATRIXSEA. Do not use any tools.");
         const where = await reply(context, "MATRIXSEA");
-        await until(async () => { const value = await status(context); return value === "idle" || value === "done" ? value : null; }, 60_000);
+        const rested = await until(async () => { const value = await status(context); return value === "idle" || value === "done" ? value : null; }, 60_000);
+        // the rest this wait saw is the sequence's end, whether or not the sampler read it before it stops
+        if (rested && seen.at(-1) !== rested) seen.push(rested);
         const ok = where !== null && seen.includes("working") && ["idle", "done"].includes(seen.at(-1) ?? "");
         return ok ? pass(`status sequence ${seen.join(" -> ")}`) : fail(`reply ${where ?? "missing"}; status sequence ${seen.join(" -> ")}`);
       } finally {
