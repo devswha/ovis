@@ -209,6 +209,11 @@ export class TailnetNodes {
     return this.nodes.some((node) => node.id === id && node.blocked);
   }
 
+  /** When the newest saved block was made, in ms; -Infinity when none is. A row paired here is stamped after it. */
+  latestBlockAt(): number {
+    return Math.max(-Infinity, ...this.nodes.filter((node) => node.blocked).map((node) => time(node.changed_at)).filter(Number.isFinite));
+  }
+
   /** When `id`'s saved block was made, null for a node not blocked or a list that cannot be read. */
   blockedAt(id: string): string | null {
     if (this.problem !== null) return null;
@@ -240,8 +245,9 @@ export class TailnetNodes {
    * Blocks the nodes named, in one durable write; one that cannot be written throws, and nothing is blocked. After an
    * earlier write failed (fail closed for this run) a block is still written, so a retried removal can stand.
    */
-  block(nodes: readonly { readonly id: string; readonly hostname?: string }[]): string[] {
-    const changedAt = new Date(this.now()).toISOString();
+  block(nodes: readonly { readonly id: string; readonly hostname?: string }[], after = -Infinity): string[] {
+    // `after`: a block is stamped no earlier, so a row paired before it never shares its millisecond (tailnetNodeGate)
+    const changedAt = new Date(Math.max(this.now(), after)).toISOString();
     if (this.unreadable) {
       // the list is never written over: the blocks stand as denials beside it, for the start that can read it again
       if (nodes.length === 0) return [];

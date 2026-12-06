@@ -351,6 +351,26 @@ describe("the tailnet node list", () => {
     expect([failing.nodes.isBlocked("nPhone1CNTRL"), failing.nodes.prompt()?.id]).toEqual([true, "nPhone1CNTRL"]);
   });
 
+  it("keeps out a row paired before its node's block in the same millisecond, and lets in one paired after it (#5022)", async () => {
+    const dir = stateDir("same-ms");
+    // one millisecond for every step: a pairing, a removal and a pairing again can all land in one on a fast PC
+    const at = Date.now();
+    const store = new DeviceStore(dir);
+    const nodes = new TailnetNodes(dir, null, () => at);
+    store.attachTailnetNodes(nodes);
+    const pair = () => store.match(store.pair(store.startPairing().code, "Phone", "drive", at, [], false)!.token)!;
+    const gate = (row: ReturnType<typeof pair>) => tailnetNodeGate({ level: "full", via: "device", role: "drive", device: row }, {
+      address: "100.64.0.9", owner: OWNER, nodes, rows: store, whois: async (address) => parseWhois(whoisJson(address)),
+    }).then(({ access }) => access);
+    const removed = pair();
+    const earlier = pair();
+    for (const row of [removed, earlier]) store.noteTailnetNode(row.id, "nPhone1CNTRL");
+    expect(store.revoke(removed.id)).toBe(true);
+    expect(await gate(earlier)).toEqual({ level: "none", reason: "tailnet_blocked" });
+    const again = pair();
+    expect([(await gate(again)).level, nodes.isBlocked("nPhone1CNTRL")]).toEqual(["full", false]);
+  });
+
   it("blocks a removal's node before the row goes, and an Allow lets it back in", () => {
     const dir = stateDir("journal");
     const store = new DeviceStore(dir);
