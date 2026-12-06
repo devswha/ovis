@@ -7,7 +7,6 @@ import { KEY_BAR_OWN_STORAGE_KEY, KEY_BAR_STORAGE_KEY, loadSettings, sanitizeSet
 import { SETTINGS_STORAGE_KEY } from "../lib/themeBoot.ts";
 import { KEY_BAR_OWN_MAX, KEY_PALETTE_BASIC, KEY_PALETTE_FUNCTION, ownKeys } from "../lib/keyBarEdit.ts";
 import { KeyBarEditor } from "./KeyBarEditor.tsx";
-import { KeyBarLayouts } from "./KeyBarSettings.tsx";
 import { TerminalPage } from "./SettingsTerminalPage.tsx";
 
 const ESC: KeyBarItem = { type: "key", key: "Escape" };
@@ -514,6 +513,8 @@ describe("the Settings key bar layout chooser", () => {
 
   const activeOwn: KeyBarItem = { type: "text", text: "active own", enter: true };
   const asideOwn: KeyBarItem = { type: "text", text: "aside own", enter: true };
+  /** Settings → Terminal, whose Key bar layout row is the chooser */
+  const open = () => page.render(<SettingsProvider><TerminalPage keyBarButtonRef={{ current: null }} onEditKeyBar={() => {}} picturesByDefault={false} picturesArrive={false} herdrTui={false} /></SettingsProvider>);
   const press = (button: HTMLElement) => act(async () => button.click());
   const layoutButton = (name: "Lean" | "Basic" | "Custom") =>
     [...page.container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Key bar layout"] button')]
@@ -527,7 +528,7 @@ describe("the Settings key bar layout chooser", () => {
 
   it("keeps own keys from both the active custom bar and the displaced set-aside custom bar when switching layouts", async () => {
     saveSettings(sanitizeSettings({ keyBarItems: [ESC, activeOwn], keyBarCustomItems: [F5, asideOwn], keyBarOwnKeys: [] }));
-    await page.render(<SettingsProvider><KeyBarLayouts onEdit={() => {}} /></SettingsProvider>);
+    await open();
     await press(layoutButton("Basic"));
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_FULL_ITEMS);
     expect(loadSettings().keyBarCustomItems).toEqual([ESC, activeOwn]);
@@ -537,7 +538,7 @@ describe("the Settings key bar layout chooser", () => {
   it("deduplicates a bar-only own key shared between active and set-aside custom bars when one My keys slot remains", async () => {
     const nearFull: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX - 1 }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     saveSettings(sanitizeSettings({ keyBarItems: [ESC, STATUS], keyBarCustomItems: [F5, STATUS], keyBarOwnKeys: nearFull }));
-    await page.render(<SettingsProvider><KeyBarLayouts onEdit={() => {}} /></SettingsProvider>);
+    await open();
     await press(layoutButton("Lean"));
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_LEAN_ITEMS);
     expect(loadSettings().keyBarOwnKeys).toHaveLength(KEY_BAR_OWN_MAX);
@@ -548,7 +549,7 @@ describe("the Settings key bar layout chooser", () => {
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     const editedLean = KEY_BAR_LEAN_ITEMS.slice(1);
     saveSettings(sanitizeSettings({ keyBarItems: editedLean, keyBarCustomItems: [ESC, asideOwn], keyBarOwnKeys: full }));
-    await page.render(<SettingsProvider><KeyBarLayouts onEdit={() => {}} /></SettingsProvider>);
+    await open();
 
     await press(layoutButton("Basic"));
     expect(page.one('[role="status"]').textContent).toBe("My keys is full. Delete one first.");
@@ -568,7 +569,7 @@ describe("the Settings key bar layout chooser", () => {
   it("still switches between Lean, Basic and Custom when My keys is full and no custom bar is displaced", async () => {
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     saveSettings(sanitizeSettings({ keyBarItems: KEY_BAR_LEAN_ITEMS, keyBarCustomItems: [ESC, asideOwn], keyBarOwnKeys: full }));
-    await page.render(<SettingsProvider><KeyBarLayouts onEdit={() => {}} /></SettingsProvider>);
+    await open();
 
     await press(layoutButton("Basic"));
     expect(loadSettings().keyBarItems).toEqual(KEY_BAR_FULL_ITEMS);
@@ -583,8 +584,7 @@ describe("the Settings key bar layout chooser", () => {
   it("also protects own keys and reports a full My keys status line from TerminalPage's Key bar layout restore button", async () => {
     const full: KeyBarItem[] = Array.from({ length: KEY_BAR_OWN_MAX }, (_, index) => ({ type: "text", text: `line ${index}`, enter: false }));
     saveSettings(sanitizeSettings({ keyBarItems: [ESC, activeOwn], keyBarCustomItems: [F5, asideOwn], keyBarOwnKeys: full }));
-    const buttonRef = { current: null };
-    await page.render(<SettingsProvider><TerminalPage keyBarButtonRef={buttonRef} onEditKeyBar={() => {}} picturesByDefault={false} picturesArrive={false} herdrTui={false} /></SettingsProvider>);
+    await open();
 
     await press(page.one<HTMLButtonElement>('button[aria-label="Restore defaults: Key bar layout"]'));
     expect(page.one('[role="status"]').textContent).toBe("My keys is full. Delete one first.");

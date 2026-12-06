@@ -96,19 +96,15 @@ export function useKeyBarLayoutChooser(onEdit: () => void): { choose: (layout: K
 }
 
 /** Settings → Terminal's key bar layouts: Lean, Basic, or the custom bar the editor holds */
-export function KeyBarLayouts({ onEdit, choose }: { onEdit: () => void; choose?: (layout: KeyBarLayout) => void }) {
+export function KeyBarLayouts({ choose }: { choose: (layout: KeyBarLayout) => void }) {
   const t = useT();
   const { settings } = useSettings();
-  const ownChooser = useKeyBarLayoutChooser(onEdit);
   const current = keyBarLayoutOf(settings.keyBarItems);
-  return <>
-    <Segmented<KeyBarLayout> label={t("Key bar layout")} value={current} onChange={choose ?? ownChooser.choose} options={[
-      { value: "lean", label: t("Lean|key bar layout") },
-      { value: "full", label: t("Basic|key bar layout") },
-      { value: "custom", label: t("Custom|key bar layout") },
-    ]} />
-    {choose === undefined && ownChooser.note !== null && <p className="settings-row-under settings-condition" role="status">{ownChooser.note}</p>}
-  </>;
+  return <Segmented<KeyBarLayout> label={t("Key bar layout")} value={current} onChange={choose} options={[
+    { value: "lean", label: t("Lean|key bar layout") },
+    { value: "full", label: t("Basic|key bar layout") },
+    { value: "custom", label: t("Custom|key bar layout") },
+  ]} />;
 }
 
 /** the chosen layout on the bottom of a phone, near its real size, under Settings → Terminal's layout row */
