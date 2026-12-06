@@ -150,7 +150,7 @@ export const MACHINES_ZH: Record<string, string> = {
   "Memory {value}": "内存 {value}",
   "Disk {value}": "磁盘 {value}",
   "PC load in the status bar": "在状态栏显示 PC 负载",
-  "The selected PC's CPU, memory and fullest disk in the status bar, on this device only.": "在状态栏显示所选 PC 的 CPU、内存和占用最高的磁盘，仅对此设备生效。",
+  "The selected PC's CPU, memory and fullest disk in the status bar, or in the drawer on a phone, on this device only.": "在状态栏（手机端为抽屉）中显示所选 PC 的 CPU、内存和占用最高的磁盘，仅对此设备生效。",
   "Add it to my account": "添加到我的账号",
   "Adding it to your account…": "正在添加到你的账号…",
   "Added to your account.": "已添加到你的账号。",

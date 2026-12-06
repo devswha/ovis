@@ -150,7 +150,7 @@ export const MACHINES_JA: Record<string, string> = {
   "Memory {value}": "メモリ {value}",
   "Disk {value}": "ディスク {value}",
   "PC load in the status bar": "ステータスバーに PC の負荷を表示",
-  "The selected PC's CPU, memory and fullest disk in the status bar, on this device only.": "選択中の PC の CPU、メモリ、最も使用率の高いディスクをステータスバーに表示します。この端末だけに適用されます。",
+  "The selected PC's CPU, memory and fullest disk in the status bar, or in the drawer on a phone, on this device only.": "選択中の PC の CPU、メモリ、最も使用率の高いディスクをステータスバー（スマートフォンではドロワー）に表示します。この端末だけに適用されます。",
   "Add it to my account": "自分のアカウントに追加",
   "Adding it to your account…": "アカウントに追加しています…",
   "Added to your account.": "アカウントに追加しました。",

@@ -1067,10 +1067,6 @@ button.sidebar-section-label:focus-visible { outline-offset: calc(var(--ring-off
   }
 }
 
-@media (min-width: 769px) {
-  .app:not(.sidebar-collapsed) .header-side .palette-button:not(:only-child) { display: none; }
-}
-
 @media (hover: hover) and (pointer: fine) {
   .machine-workspaces:not(.is-two-line) .workspace-header:not(:hover, :focus-within):not(:has(> .workspace-actions [aria-expanded="true"])) .workspace-branch-tail { visibility: hidden; }
 }

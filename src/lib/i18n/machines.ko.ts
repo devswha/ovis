@@ -150,7 +150,7 @@ export const MACHINES_KO: Record<string, string> = {
   "Memory {value}": "메모리 {value}",
   "Disk {value}": "디스크 {value}",
   "PC load in the status bar": "상태 표시줄에 PC 부하 표시",
-  "The selected PC's CPU, memory and fullest disk in the status bar, on this device only.": "선택한 PC의 CPU, 메모리, 가장 찬 디스크를 상태 표시줄에 보여 줍니다. 이 기기에서만 적용됩니다.",
+  "The selected PC's CPU, memory and fullest disk in the status bar, or in the drawer on a phone, on this device only.": "선택한 PC의 CPU, 메모리, 가장 찬 디스크를 상태 표시줄(휴대전화에서는 서랍)에 보여 줍니다. 이 기기에서만 적용됩니다.",
   "Add it to my account": "내 계정에 추가",
   "Adding it to your account…": "계정에 추가하는 중…",
   "Added to your account.": "계정에 추가했습니다.",
