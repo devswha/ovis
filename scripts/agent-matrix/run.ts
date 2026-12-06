@@ -209,6 +209,7 @@ async function teardown(): Promise<void> {
   try { await browser?.close(); cleanup.push("browser closed"); } catch (error) { cleanup.push(`browser close failed: ${error}`); }
   try { await stopServer(); cleanup.push("server stopped"); } catch (error) { cleanup.push(`server stop failed: ${error}`); }
   try { cleanup.push(await stopCore()); } catch (error) { cleanup.push(`core stop failed: ${error}`); }
+  try { cleanup.push(await stopStragglers()); } catch (error) { cleanup.push(`straggler stop failed: ${error}`); }
   for (const { name, pid } of started) {
     let alive = false;
     try { process.kill(pid, 0); alive = true; } catch {}
@@ -232,6 +233,23 @@ async function teardown(): Promise<void> {
   };
   write("results.json", JSON.stringify(summary, null, 2));
   console.log(`[agent-matrix] ${kind}: ${results.filter((r) => r.verdict === "PASS").length} pass, ${results.filter((r) => r.verdict === "FAIL").length} fail; ${cleanup.join("; ")}`);
+}
+
+/**
+ * What an agent left running after its core stopped (Prime Agent's daemon, a keyring daemon an agent started): the
+ * processes whose HOME is this run's own, a folder no other run has, each stopped by the pid read here.
+ */
+async function stopStragglers(): Promise<string> {
+  const ours = (): number[] => readdirSync("/proc").filter((name) => /^\d+$/.test(name)).map(Number).filter((pid) => {
+    try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`HOME=${dirs.home}`); } catch { return false; }
+  });
+  const found = ours();
+  for (const pid of found) { try { process.kill(pid, "SIGTERM"); } catch {} }
+  const deadline = Date.now() + 10_000;
+  while (ours().length > 0 && Date.now() < deadline) await Bun.sleep(250);
+  const left = ours();
+  for (const pid of left) { try { process.kill(pid, "SIGKILL"); } catch {} }
+  return found.length === 0 ? "no stragglers" : `stragglers ${found.join(" ")} stopped${left.length ? ` (${left.join(" ")} killed)` : ""}`;
 }
 
 async function runIn(command: string[], options: { cwd?: string; timeoutMs?: number } = {}): Promise<{ code: number; out: string }> {
