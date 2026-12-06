@@ -1,6 +1,7 @@
 ### Fixed
-- Saving a reply comment now clears its draft across open browser windows and closes any other
-  still-open split form for the same quote, preventing stale drafts and duplicate comments.
+- Saving a reply comment now clears its draft across open browser windows and closes another
+  still-open form for the same quote that holds a copy of it, preventing stale drafts and duplicate
+  comments; a form with other words typed in it stays open.
 - High-contrast mode (`prefers-contrast: more`) now strengthens borders across all built-in themes
   and palettes instead of only Amber.
 - Hovering or pressing an inactive Chat/Terminal switch option on narrow viewports (768px and

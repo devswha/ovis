@@ -89,7 +89,7 @@ interface Placed { quote: string; left: number; top: number }
 const REPLY_COMMENT_DRAFT_PREFIX = "ovis:reply-comment-draft:";
 const replyCommentDrafts = new Map<string, string>();
 const unsavedReplyCommentDrafts = new Set<string>();
-const replyCommentDraftCleared = new Set<(key: string) => void>();
+const replyCommentDraftCleared = new Set<(key: string, saved: string) => void>();
 
 function replyCommentDraftKey(storageKey: string, quote: string): string {
   return `${storageKey}\n${quote}`;
@@ -107,9 +107,9 @@ function storedCommentsRaw(storageKey: string): string | null {
   }
 }
 
-function savedCommentIds(storageKey: string, quote: string, raw?: string | null): Set<string> {
-  const ids = new Set<string>();
-  for (const item of replyComments.read(storageKey)) if (item.quote === quote) ids.add(item.id);
+function savedCommentsOn(storageKey: string, quote: string, raw?: string | null): Map<string, string> {
+  const saved = new Map<string, string>();
+  for (const item of replyComments.read(storageKey)) if (item.quote === quote) saved.set(item.id, item.comment);
   if (typeof raw === "string") {
     try {
       const parsed: unknown = JSON.parse(raw);
@@ -117,13 +117,14 @@ function savedCommentIds(storageKey: string, quote: string, raw?: string | null)
         for (const item of parsed) {
           if (typeof item === "object" && item !== null && typeof (item as { id?: unknown }).id === "string"
             && (item as { quote?: unknown }).quote === quote) {
-            ids.add((item as { id: string }).id);
+            const words = (item as { comment?: unknown }).comment;
+            saved.set((item as { id: string }).id, typeof words === "string" ? words : "");
           }
         }
       }
     } catch {}
   }
-  return ids;
+  return saved;
 }
 
 function readReplyCommentDraft(storageKey: string, quote: string): string {
@@ -157,10 +158,10 @@ function writeReplyCommentDraft(storageKey: string, quote: string, text: string)
   else unsavedReplyCommentDrafts.add(key);
 }
 
-function clearSavedReplyCommentDraft(storageKey: string, quote: string): void {
+function clearSavedReplyCommentDraft(storageKey: string, quote: string, saved: string): void {
   const key = replyCommentDraftKey(storageKey, quote);
   writeReplyCommentDraft(storageKey, quote, "");
-  for (const listener of replyCommentDraftCleared) listener(key);
+  for (const listener of replyCommentDraftCleared) listener(key, saved);
 }
 
 export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller: RefObject<HTMLDivElement | null>; storageKey: string; paneKey: string | null }) {
@@ -180,6 +181,11 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   formOpen.current = form !== null;
   const currentForm = useRef<(Placed & { docked: boolean }) | null>(null);
   currentForm.current = form;
+  const currentComment = useRef("");
+  currentComment.current = comment;
+  const typedHere = useRef(false);
+  // the shared draft as another form last left it: what this form opened with, then what another window wrote
+  const draftElsewhere = useRef<string | null>(null);
   const openedCommentIds = useRef<ReadonlySet<string>>(new Set());
   const dismissForm = useCallback(() => {
     formOpen.current = false;
@@ -246,12 +252,20 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   }, [scroller, place]);
 
   useEffect(() => {
-    const onCleared = (clearedKey: string) => {
+    // words typed in this form that are not the ones saved or cleared elsewhere are a comment of their own: the form keeps
+    // them, and they are the draft again
+    const ownWords = (elsewhere: string | null): boolean => {
+      const words = currentComment.current.trim();
+      return typedHere.current && words !== "" && words !== (elsewhere ?? "").trim();
+    };
+    const onCleared = (clearedKey: string, saved: string) => {
       const openForm = currentForm.current;
-      if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === clearedKey) dismissForm();
+      if (openForm === null || replyCommentDraftKey(storageKey, openForm.quote) !== clearedKey) return;
+      if (ownWords(saved)) writeReplyCommentDraft(storageKey, openForm.quote, currentComment.current);
+      else dismissForm();
     };
     const hasNewSaved = (quote: string, raw?: string | null): boolean => {
-      for (const id of savedCommentIds(storageKey, quote, raw)) if (!openedCommentIds.current.has(id)) return true;
+      for (const [id, saved] of savedCommentsOn(storageKey, quote, raw)) if (!openedCommentIds.current.has(id) && !ownWords(saved)) return true;
       return false;
     };
     const onStorage = (event: StorageEvent) => {
@@ -259,7 +273,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
       if (event.key === null) {
         replyCommentDrafts.clear();
         unsavedReplyCommentDrafts.clear();
-        if (openForm === null) return;
+        if (openForm === null || ownWords(null)) return;
         if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
         else setComment("");
         return;
@@ -268,9 +282,16 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
         const changedKey = event.key.slice(REPLY_COMMENT_DRAFT_PREFIX.length);
         replyCommentDrafts.delete(changedKey);
         unsavedReplyCommentDrafts.delete(changedKey);
-        if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === changedKey && event.newValue === null) {
-          if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
-          else setComment("");
+        if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === changedKey) {
+          if (event.newValue !== null) draftElsewhere.current = event.newValue;
+          else {
+            // the draft went with another form's words, or with this form's own when no other form wrote any
+            const cleared = draftElsewhere.current ?? event.oldValue;
+            draftElsewhere.current = null;
+            if (ownWords(cleared)) writeReplyCommentDraft(storageKey, openForm.quote, currentComment.current);
+            else if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
+            else setComment("");
+          }
         }
         return;
       }
@@ -312,9 +333,12 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     const height = host?.clientHeight ?? 0;
     const docked = width < DOCK_BELOW;
     const left = docked ? EDGE : Math.min(placed.left, Math.max(width - FORM_W - EDGE, EDGE));
-    openedCommentIds.current = savedCommentIds(storageKey, placed.quote, storedCommentsRaw(storageKey));
+    openedCommentIds.current = new Set(savedCommentsOn(storageKey, placed.quote, storedCommentsRaw(storageKey)).keys());
+    typedHere.current = false;
+    const draft = readReplyCommentDraft(storageKey, placed.quote);
+    draftElsewhere.current = draft === "" ? null : draft;
     setOffer(null);
-    setComment(readReplyCommentDraft(storageKey, placed.quote));
+    setComment(draft);
     setForm({ ...placed, left, top: Math.min(placed.top, Math.max(height - 220, EDGE)), docked });
   };
   const quote = useCallback((placed: Placed) => {
@@ -344,6 +368,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [fits, offer, quote, scroller, settings.shortcutOverrides]);
   const updateComment = (value: string) => {
+    typedHere.current = true;
     setComment(value);
     if (form !== null) writeReplyCommentDraft(storageKey, form.quote, value);
   };
@@ -361,7 +386,7 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     const { quote: savedQuote } = form;
     if (!replyComments.add(storageKey, savedQuote, comment)) return;
     dismissForm();
-    clearSavedReplyCommentDraft(storageKey, savedQuote);
+    clearSavedReplyCommentDraft(storageKey, savedQuote, comment);
     getSelection()?.removeAllRanges();
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

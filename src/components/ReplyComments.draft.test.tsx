@@ -142,4 +142,72 @@ describe("reply comment drafts in two split slots of one pane", () => {
     expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value ?? "").toBe("");
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
   });
+
+  it("saving in one slot leaves the other slot's form open when other words were typed in it (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /><Slot name="b" /></SettingsProvider>);
+    const a = await openForm("a");
+    const b = await openForm("b");
+    await page.type(a, "the first comment");
+    await page.type(b, "another comment on the same words");
+    await press("a", "Save");
+    expect(replyComments.read(KEY).map((c) => c.comment)).toEqual(["the first comment"]);
+    expect(slot("b").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("another comment on the same words");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("another comment on the same words");
+  });
+
+  it("a letter another window typed and deleted leaves the words typed in this window's form (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    const field = await openForm("a");
+    await page.type(field, "words typed in this window");
+    // another window's form for the quote takes a letter, this window goes on typing, and the other deletes its letter:
+    // the shared draft that goes is this window's own by then
+    localStorage.setItem(DRAFT_KEY, "x");
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window", newValue: "x" }));
+    });
+    await page.type(field, "words typed in this window, and more");
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window, and more" }));
+    });
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("words typed in this window, and more");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("words typed in this window, and more");
+  });
+
+  it("a comment another window saved leaves this window's form open when other words were typed in it (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    const field = await openForm("a");
+    localStorage.setItem(DRAFT_KEY, "the other window's comment");
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, newValue: "the other window's comment" }));
+    });
+    await page.type(field, "words typed in this window");
+    // the other window saves its own words: the list takes them, and the shared draft, this window's by now, goes
+    const savedList = JSON.stringify([{ id: "other-win-2", quote: QUOTE, comment: "the other window's comment" }]);
+    localStorage.setItem(KEY, savedList);
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: KEY, newValue: savedList }));
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window" }));
+    });
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("words typed in this window");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("words typed in this window");
+  });
+
+  it("words typed over a draft another window left stay when that window saves its own (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    // another window's form holds the draft this window's form opens with
+    localStorage.setItem(DRAFT_KEY, "the other window's comment");
+    const field = await openForm("a");
+    expect(field.value).toBe("the other window's comment");
+    await page.type(field, "words typed in this window");
+    const savedList = JSON.stringify([{ id: "other-win-3", quote: QUOTE, comment: "the other window's comment" }]);
+    localStorage.setItem(KEY, savedList);
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: KEY, newValue: savedList }));
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window" }));
+    });
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("words typed in this window");
+  });
 });
