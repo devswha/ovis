@@ -103,6 +103,7 @@
 
 .chat-turn {
   width: 100%;
+  contain: layout style;
 }
 
 .chat-terminal-fallback {
@@ -2255,6 +2256,16 @@ button.chat-turn-file-btn:focus-visible {
   animation-play-state: var(--visible-animation-state, running);
 }
 
+/* Kept-alive hidden panes keep their DOM mounted. */
+[hidden] .chat-activity-dot,
+[hidden] .work-row-spinner,
+[hidden] .work-block.is-live .work-block-title::before,
+.pane-frame.is-hidden .chat-activity-dot,
+.pane-frame.is-hidden .work-row-spinner,
+.pane-frame.is-hidden .work-block.is-live .work-block-title::before {
+  animation-play-state: paused;
+}
+
 .chat-activity-text {
   min-width: 0;
   overflow: hidden;
@@ -3293,9 +3304,3 @@ button.markdown-image-chip {
 .chat-abandoned { margin: var(--space-2) 0; }
 .chat-abandoned > summary { font-style: italic; }
 .chat-abandoned-note { margin: var(--space-2) 0 0; color: var(--text-dim); }
-
-.pane-frame.is-hidden .chat-activity-dot,
-.pane-frame.is-hidden .work-row-spinner,
-.pane-frame.is-hidden .work-block.is-live .work-block-title::before {
-  animation-play-state: paused;
-}
