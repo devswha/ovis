@@ -196,7 +196,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
         }
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: at + 0.1 });
       };
-      await input.evaluate((node) => node.blur());
+      await input.evaluate((node) => node.focus());
       await swipe();
       const lifted = await scrollTop();
       await page.waitForFunction((from) => (document.querySelector(".pane-frame.is-current .pane-terminal[data-native-scroll] .ghostty-text") as HTMLElement).scrollTop !== from, lifted, { timeout: 5000 });
@@ -211,7 +211,7 @@ await withDemoBrowser({ tempPrefix: "herdr-core-history-demo-", afterTransport: 
       const touchedAt = await restsAgain;
       const second = touchedAt - await scrollTop();
       assert.ok(second > 150, `a swipe during the last one's glide scrolls the history (it moved ${second}px from ${touchedAt})`);
-      assert.equal(await input.evaluate((node) => document.activeElement === node), false, "neither swipe focuses the input");
+      assert.equal(await input.evaluate((node) => document.activeElement === node), true, "a swipe that stops a glide keeps the input's focus (a hardware keyboard types on)");
       console.log(`PASS a second swipe during a glide scrolls ${second}px`);
     } finally {
       await context.close();

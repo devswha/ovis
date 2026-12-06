@@ -235,16 +235,19 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
   // A touch that lands while the history still moves (a fling, or the finger's last scroll a moment ago)
   // stops it and is never claimed: Chrome scrolls no stroke whose touchstart was prevented, so the second
   // swipe of a quick series did nothing. Should it end as a tap, the tap only stops the history, as on a
-  // native scroll view. Chromium shows the keyboard of the focused field for any tap
-  // (WebFrameWidgetImpl::DidHandleGestureEvent), and Back puts the keyboard away with the terminal's
-  // input still focused: with the keyboard down that field lets go of focus, and the tap's compatibility
-  // mouse events never reach the terminal, whose press would focus it again or open a link.
+  // native scroll view. Chromium shows the keyboard of the focused field for the tap it makes after the
+  // touchend (WebFrameWidgetImpl::DidHandleGestureEvent), and Back puts the keyboard away with the
+  // terminal's input still focused: with the keyboard down that field lets go of focus at the touchend,
+  // and the tap's compatibility mouse events never reach the terminal, whose press would focus it again
+  // or open a link. A stroke that moved is a scroll and keeps the focus (a hardware keyboard types on).
   let stoppingTap = false;
   const startTouch = (): void => {
     stoppingTap = userScrolling || performance.now() - lastUserScroll <= FLING_STOPPED_MS;
+    cancelPinOnGesture();
+  };
+  const endTouch = (): void => {
     const field = stoppingTap ? document.activeElement : null;
     if (field && keyboardTypingField(field) && !keyboardUp()) (field as HTMLElement).blur();
-    cancelPinOnGesture();
   };
   // a moved stroke is a scroll, never a tap; a pointer goes down before its touch starts
   const leaveTap = (): void => { stoppingTap = false; };
@@ -373,6 +376,7 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     container.addEventListener("scrollend", scrollEnded, { passive: true });
     container.addEventListener("touchstart", startTouch, { passive: true });
     container.addEventListener("touchmove", leaveTap, { passive: true });
+    container.addEventListener("touchend", endTouch, { passive: true });
     container.addEventListener("pointerdown", pointerDown, { passive: true });
     for (const type of TAP_MOUSE_EVENTS) container.addEventListener(type, swallowTap, { capture: true });
     container.addEventListener("wheel", cancelPinOnGesture, { passive: true });
@@ -541,6 +545,7 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
         container.removeEventListener("scrollend", scrollEnded);
         container.removeEventListener("touchstart", startTouch);
         container.removeEventListener("touchmove", leaveTap);
+        container.removeEventListener("touchend", endTouch);
         container.removeEventListener("pointerdown", pointerDown);
         for (const type of TAP_MOUSE_EVENTS) container.removeEventListener(type, swallowTap, { capture: true });
         container.removeEventListener("wheel", cancelPinOnGesture);
