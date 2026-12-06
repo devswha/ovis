@@ -44,6 +44,10 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* the office's footer is transparent, so its rows take no hover fill either */
+@media (hover: hover) {
+  .fork-office + .fork-hidden-dock .agent-item:has(> .agent-row:enabled):hover { --row-fill: transparent; background: transparent; }
+}
 .fork-office + .fork-hidden-dock .agent-background-label {
   position: sticky;
   top: 0;

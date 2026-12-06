@@ -1,2 +1,7 @@
 /* Unhide is always visible, so it takes its own space instead of overlaying the title. */
 .agents-sidebar .agent-list.fork-hidden-agents .agent-item { padding-inline-end: 0; }
+
+/* the eye brightens and takes a faint fill under the pointer */
+@media (hover: hover) {
+  .agents-sidebar .agent-list.fork-hidden-agents .sidebar-row-action:hover:not(:disabled) { background: var(--side-hover); }
+}
