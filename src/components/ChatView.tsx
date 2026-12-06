@@ -1778,7 +1778,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
           in. One Working at a time, so none before the first read: its rows may hold the running
           turn's own head. None seen under an answer while the status may still be catching up with it. */}
       {showActivity && activity !== "idle" && (activity === "thinking" || !workBlockLive) && (workBlockLive
-        ? <ChatActivityLine className={activityClass} reserved={activityReserved} label={t("Thinking…")} elapsed startedAt={lastShownTurn?.ts ?? null} />
+        ? <ChatActivityLine className={activityClass} reserved={activityReserved} label={t("Thinking…")} />
         : answerOnlyLive
           ? <ChatActivityLine className={activityClass} reserved={activityReserved} label={activity === "thinking" ? t("Thinking…") : t("Working…")} elapsed startedAt={lastShownTurn?.ts ?? null} />
           : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}

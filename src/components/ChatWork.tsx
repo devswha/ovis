@@ -589,7 +589,7 @@ export function turnWork(parts: ConversationPart[], rowKey: string): TurnWork {
   };
 }
 
-const liveElapsedLabel = (ms: number): string => ms < 1000 ? "" : `· ${formatWorkElapsed(Math.floor(ms / 1000))}`;
+const liveElapsedLabel = (ms: number): string => ms < 1000 ? "" : `· ${formatWorkElapsed(Math.round(ms / 1000))}`;
 
 export function ElapsedBadge({ startTs }: { startTs: string | null }) {
   const [mountedAt] = useState(Date.now);

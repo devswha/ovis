@@ -18,7 +18,7 @@ const POLL_MS = 3000;
 
 function LiveTaskElapsed({ startMs }: { startMs: number }) {
   const ref = useLiveElapsedRef(startMs, formatElapsed);
-  return <span ref={ref} aria-hidden="true" />;
+  return <span ref={ref} />;
 }
 
 function elapsedMeta(startedAt: string | null, endedAt: string | null, running: boolean, offset: number): ReactNode {
