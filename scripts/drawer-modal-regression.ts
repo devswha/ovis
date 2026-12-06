@@ -303,6 +303,9 @@ try {
     assert.equal(await page.locator(".chat-view").evaluate((node) => node.scrollTop), before, "bending upward after 56px cannot scroll behind the held drawer");
     assert.equal(await drawer.getAttribute("aria-modal"), "true", "the held drawer does not disappear under the finger");
     await cdp.send("Input.dispatchTouchEvent", { type: ending, touchPoints: [] });
+    // The drawer's touchend/touchcancel listener is passive, so the browser can answer the dispatch before the
+    // page has run it: wait for the stroke's lock to be released, then compare what it restored.
+    await page.waitForFunction(() => (document.querySelector(".chat-view") as HTMLElement).style.getPropertyValue("overflow-y") !== "hidden");
     assert.deepEqual(await page.locator(".chat-view").evaluate((node) => {
       const style = (node as HTMLElement).style;
       return ["overflow-x", "overflow-y"].map((property) => [style.getPropertyValue(property), style.getPropertyPriority(property)]);
