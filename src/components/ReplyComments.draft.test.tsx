@@ -131,16 +131,30 @@ describe("reply comment drafts in two split slots of one pane", () => {
     expect((await openForm("a")).value).toBe("");
   });
 
-  it("clearing the shared draft in another window empties this window's open form even without a saved-list event (#3466 item 2)", async () => {
+  it("a draft cleared in another window empties this window's form when nothing was typed in it (#3466 item 2)", async () => {
     await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    // the draft another window's form holds, which this window's form only shows
+    localStorage.setItem(DRAFT_KEY, "a draft typed in another window");
     const field = await openForm("a");
-    await page.type(field, "in-progress draft");
+    expect(field.value).toBe("a draft typed in another window");
+    localStorage.removeItem(DRAFT_KEY);
+    await act(async () => {
+      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "a draft typed in another window" }));
+    });
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("");
+    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  });
+
+  it("a draft cleared in another window leaves the words typed in this window's form (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
+    await page.type(await openForm("a"), "in-progress draft");
+    // another window's form, which showed these words, is emptied: the shared draft goes, and no comment was saved
     localStorage.removeItem(DRAFT_KEY);
     await act(async () => {
       page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "in-progress draft" }));
     });
-    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value ?? "").toBe("");
-    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("in-progress draft");
+    expect(localStorage.getItem(DRAFT_KEY)).toBe("in-progress draft");
   });
 
   it("saving in one slot leaves the other slot's form open when other words were typed in it (#3466 item 2)", async () => {
@@ -153,25 +167,6 @@ describe("reply comment drafts in two split slots of one pane", () => {
     expect(replyComments.read(KEY).map((c) => c.comment)).toEqual(["the first comment"]);
     expect(slot("b").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("another comment on the same words");
     expect(localStorage.getItem(DRAFT_KEY)).toBe("another comment on the same words");
-  });
-
-  it("a letter another window typed and deleted leaves the words typed in this window's form (#3466 item 2)", async () => {
-    await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
-    const field = await openForm("a");
-    await page.type(field, "words typed in this window");
-    // another window's form for the quote takes a letter, this window goes on typing, and the other deletes its letter:
-    // the shared draft that goes is this window's own by then
-    localStorage.setItem(DRAFT_KEY, "x");
-    await act(async () => {
-      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window", newValue: "x" }));
-    });
-    await page.type(field, "words typed in this window, and more");
-    localStorage.removeItem(DRAFT_KEY);
-    await act(async () => {
-      page.window.dispatchEvent(new page.window.StorageEvent("storage", { key: DRAFT_KEY, oldValue: "words typed in this window, and more" }));
-    });
-    expect(slot("a").querySelector<HTMLTextAreaElement>(".reply-comment-field")?.value).toBe("words typed in this window, and more");
-    expect(localStorage.getItem(DRAFT_KEY)).toBe("words typed in this window, and more");
   });
 
   it("a comment another window saved leaves this window's form open when other words were typed in it (#3466 item 2)", async () => {

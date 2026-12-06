@@ -184,8 +184,6 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   const currentComment = useRef("");
   currentComment.current = comment;
   const typedHere = useRef(false);
-  // the shared draft as another form last left it: what this form opened with, then what another window wrote
-  const draftElsewhere = useRef<string | null>(null);
   const openedCommentIds = useRef<ReadonlySet<string>>(new Set());
   const dismissForm = useCallback(() => {
     formOpen.current = false;
@@ -252,11 +250,11 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
   }, [scroller, place]);
 
   useEffect(() => {
-    // words typed in this form that are not the ones saved or cleared elsewhere are a comment of their own: the form keeps
-    // them, and they are the draft again
-    const ownWords = (elsewhere: string | null): boolean => {
+    // words typed in this form are a comment of their own, unless they are the ones another form saved: the form keeps
+    // them, and they are the draft again. A form nothing was typed in only shows the draft, and goes with it
+    const ownWords = (saved: string | null): boolean => {
       const words = currentComment.current.trim();
-      return typedHere.current && words !== "" && words !== (elsewhere ?? "").trim();
+      return typedHere.current && words !== "" && words !== (saved ?? "").trim();
     };
     const onCleared = (clearedKey: string, saved: string) => {
       const openForm = currentForm.current;
@@ -282,16 +280,11 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
         const changedKey = event.key.slice(REPLY_COMMENT_DRAFT_PREFIX.length);
         replyCommentDrafts.delete(changedKey);
         unsavedReplyCommentDrafts.delete(changedKey);
-        if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === changedKey) {
-          if (event.newValue !== null) draftElsewhere.current = event.newValue;
-          else {
-            // the draft went with another form's words, or with this form's own when no other form wrote any
-            const cleared = draftElsewhere.current ?? event.oldValue;
-            draftElsewhere.current = null;
-            if (ownWords(cleared)) writeReplyCommentDraft(storageKey, openForm.quote, currentComment.current);
-            else if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
-            else setComment("");
-          }
+        if (openForm !== null && replyCommentDraftKey(storageKey, openForm.quote) === changedKey && event.newValue === null) {
+          // a save elsewhere changes the list first: a draft that went without one (its field was emptied) takes no typed words
+          if (hasNewSaved(openForm.quote, storedCommentsRaw(storageKey))) dismissForm();
+          else if (ownWords(null)) writeReplyCommentDraft(storageKey, openForm.quote, currentComment.current);
+          else setComment("");
         }
         return;
       }
@@ -335,10 +328,8 @@ export function ReplyCommentAction({ scroller, storageKey, paneKey }: { scroller
     const left = docked ? EDGE : Math.min(placed.left, Math.max(width - FORM_W - EDGE, EDGE));
     openedCommentIds.current = new Set(savedCommentsOn(storageKey, placed.quote, storedCommentsRaw(storageKey)).keys());
     typedHere.current = false;
-    const draft = readReplyCommentDraft(storageKey, placed.quote);
-    draftElsewhere.current = draft === "" ? null : draft;
     setOffer(null);
-    setComment(draft);
+    setComment(readReplyCommentDraft(storageKey, placed.quote));
     setForm({ ...placed, left, top: Math.min(placed.top, Math.max(height - 220, EDGE)), docked });
   };
   const quote = useCallback((placed: Placed) => {
