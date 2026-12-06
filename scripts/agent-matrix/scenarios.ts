@@ -587,9 +587,17 @@ export const SCENARIOS: readonly Scenario[] = [
       await send(context, "Write a numbered list of 40 fruits, one per line. Do not use any tools.");
       const working = await until(async () => (await status(context)) === "working", 120_000, 500);
       if (!working) return fail(`never read as working (status ${await status(context)})`);
-      // a message sent during a turn reaches the agent only after it: no delivery check here, the reply decides
-      await send(context, "Now reply with exactly MATRIXQUEUED and nothing else.", false);
-      const where = await reply(context, "MATRIXQUEUED", 300_000);
+      // a message sent during a turn waits in the page for the turn's end, so the page stays open, as a person's tab
+      // does, until the reply comes; a closed page would take the waiting message with it
+      const where = await withPage(context, { width: 1280, height: 860 }, "chat", async (page) => {
+        const box = page.locator(COMPOSER).last();
+        await box.waitFor({ timeout: 30_000 });
+        await box.fill("Now reply with exactly MATRIXQUEUED and nothing else.");
+        const button = page.getByRole("button", { name: "Send message" });
+        if (await button.isEnabled().catch(() => false)) await button.click();
+        else await box.press("Enter");
+        return reply(context, "MATRIXQUEUED", 300_000);
+      });
       await settle(context);
       return where === "conversation" ? pass("queued message answered in the chat") : fail(`queued message: ${where ?? "never answered"}`);
     },
