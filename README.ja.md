@@ -51,7 +51,7 @@ Windows では PowerShell で：
 irm https://ovis.sh/install.ps1 | iex
 ```
 
-**スマートフォンで：** iPhone アプリは [App Store](https://apps.apple.com/app/id6824664162)、Android アプリは [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) にあります。アプリは **PC を接続** 画面から始まります。[スマートフォンの設定 →](docs/guide.md#on-your-phone)
+**スマートフォンで：** iPhone アプリは [App Store](https://apps.apple.com/app/id6824664162)、Android アプリは [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app) にあります（署名済み [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play) も利用できます）。アプリは **PC を接続** 画面から始まります。[スマートフォンの設定 →](docs/guide.md#on-your-phone)
 
 <a href="https://apps.apple.com/app/id6824664162"><img src="ovis-site/assets/app-store/badge-ja.svg" alt="App Store からダウンロード" height="48"></a> <a href="https://play.google.com/store/apps/details?id=sh.ovis.app"><img src="ovis-site/assets/google-play/badge-ja.svg" alt="Google Play で手に入れよう" height="48"></a>
 
@@ -61,7 +61,7 @@ GitHub、Google、Apple のいずれかで Ovis アカウントにサインイ�
 
 - **コンピューターを追加。** そのコンピューターで **設定 → PCとデバイス → 接続を追加 → Ovis リレー** を開き、サインインして **このPCをアカウントに追加** を選びます（リレーも一緒にオンになります）。
 - **スマートフォンやほかのデバイスを追加。** そのデバイスで同じアカウントにサインインし、コンピューターを開きます。承認は不要で、サインインがそのまま鍵になります。なくしたデバイスは **設定 → PCとデバイス → アカウント管理 → デバイス → 切断** で、すべてのコンピューターから外せます。
-- **アカウントなしで。** Tailscale、同じ Wi-Fi、SSH でも使えます。スマートフォンでは **PC を接続** の **Tailscale** または **SSH** タブ、デスクトップでは **接続を追加 → Tailscale** または **直接接続** を選びます。Android アプリは SSH でコンピューターに直接つなぎ、そこに Ovis をインストールすることもできます。[リモート PC →](docs/remote-pcs.md)
+- **アカウントなしで。** Tailscale、同じ Wi-Fi、SSH でも使えます。スマートフォンでは **PC を接続** の **Tailscale** または **SSH** タブ、デスクトップでは **接続を追加 → Tailscale** または **SSH** を選びます。Android アプリは SSH でコンピューターに直接つなぎ、そこに Ovis をインストールすることもできます。[リモート PC →](docs/remote-pcs.md)
 
 ## 機能
 

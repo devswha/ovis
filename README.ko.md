@@ -51,7 +51,7 @@ Windows에서는 PowerShell에서:
 irm https://ovis.sh/install.ps1 | iex
 ```
 
-**휴대폰에서:** iPhone 앱은 [App Store](https://apps.apple.com/app/id6824664162)에, Android 앱은 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app)에 있습니다. 앱을 열면 **PC 연결** 화면이 나옵니다. [휴대폰 설정 →](docs/guide.md#on-your-phone)
+**휴대폰에서:** iPhone 앱은 [App Store](https://apps.apple.com/app/id6824664162)에, Android 앱은 [Google Play](https://play.google.com/store/apps/details?id=sh.ovis.app)에 있습니다(또는 서명된 [GitHub APK / Obtainium](docs/guide.md#android-apk-without-google-play)). 앱을 열면 **PC 연결** 화면이 나옵니다. [휴대폰 설정 →](docs/guide.md#on-your-phone)
 
 <a href="https://apps.apple.com/app/id6824664162"><img src="ovis-site/assets/app-store/badge-ko.svg" alt="App Store에서 다운로드하기" height="48"></a> <a href="https://play.google.com/store/apps/details?id=sh.ovis.app"><img src="ovis-site/assets/google-play/badge-ko.svg" alt="Google Play에서 다운로드" height="48"></a>
 
@@ -61,7 +61,7 @@ GitHub, Google, Apple 중 하나로 Ovis 계정에 로그인하세요(처음 로
 
 - **컴퓨터 추가.** 그 컴퓨터에서 **설정 → PC와 기기 → 연결 추가 → Ovis 릴레이**를 열어 로그인하고 **이 PC를 내 계정에 추가**를 고르세요(릴레이도 함께 켜집니다).
 - **휴대폰이나 다른 기기 추가.** 그 기기에서 같은 계정으로 로그인하고 컴퓨터를 여세요. 승인할 것은 없습니다. 로그인이 곧 열쇠입니다. 잃어버린 기기는 **설정 → PC와 기기 → 계정 관리 → 기기 → 연결 끊기**로 모든 컴퓨터에서 빼냅니다.
-- **계정 없이.** Tailscale, 같은 Wi-Fi, SSH로도 됩니다. 휴대폰에서는 **PC 연결**의 **Tailscale** 또는 **SSH** 탭, 데스크톱에서는 **연결 추가 → Tailscale** 또는 **직접 연결**을 고르세요. Android 앱은 SSH로 컴퓨터에 직접 접속하고, 그 컴퓨터에 Ovis를 설치할 수도 있습니다. [원격 PC →](docs/remote-pcs.md)
+- **계정 없이.** Tailscale, 같은 Wi-Fi, SSH로도 됩니다. 휴대폰에서는 **PC 연결**의 **Tailscale** 또는 **SSH** 탭, 데스크톱에서는 **연결 추가 → Tailscale** 또는 **SSH**를 고르세요. Android 앱은 SSH로 컴퓨터에 직접 접속하고, 그 컴퓨터에 Ovis를 설치할 수도 있습니다. [원격 PC →](docs/remote-pcs.md)
 
 ## 기능
 
