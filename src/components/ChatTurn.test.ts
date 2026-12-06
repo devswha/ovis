@@ -18,19 +18,24 @@ describe("live elapsed time", () => {
   it("counts in the pending work header without adding the ticks to its live announcement", async () => {
     const page = openPage();
     jest.useFakeTimers();
+    let now = 0;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
     try {
       await page.render(createElement(SettingsProvider, { children: createElement(PendingWorkHead, { title: "Working…" }) }));
       const status = page.one('[role="status"]');
-      await act(async () => { jest.advanceTimersByTime(2000); });
+      now = 2000;
+      await act(async () => { jest.advanceTimersByTime(1000); });
       const elapsed = status.querySelector(".work-block-elapsed");
       expect(elapsed?.textContent).toBe("· 2s");
       expect(elapsed?.getAttribute("aria-hidden")).toBe("true");
       expect(status.querySelector(".work-block-title")?.textContent).toBe("Working…");
+      now = 3000;
       await act(async () => { jest.advanceTimersByTime(1000); });
       expect(elapsed?.textContent).toBe("· 3s");
     } finally {
-      await page.close();
+      clock.mockRestore();
       jest.useRealTimers();
+      await page.close();
     }
   });
 });
