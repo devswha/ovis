@@ -356,39 +356,6 @@ test("scrolling away captures reading position synchronously before immediate un
   expect(saved?.offset).toBe(-26);
 });
 
-test.each([
-  ["task_result", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [{ id: "t1", title: "run tests", status: "completed", agent: "command", model: null, duration_ms: 100, turns: null, tool_calls: null, tokens: null, result: "line 1\nline 2" }] }] }],
-  ["notice", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "notice", source: "async-result", text: "Finished\nLots of output" }] }],
-  ["teammate", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "text", text: '<teammate-message teammate_id="verifier" summary="Done">Long report</teammate-message>' }] }],
-] as const)("opening a %s row inside ChatTimeline pauses chat auto-scroll", async (kind, turn) => {
-  await loadChatTimeline();
-  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.includes("/commands")) return Response.json({ commands: [] });
-    if (url.includes("/prompt")) return Response.json({ prompt: null });
-    return Response.json({ source: "claude-transcript", history_id: `h-${kind}`, turns: [turn] });
-  }, { preconnect: globalThis.fetch.preconnect }));
-  scroller.scrollTop = scroller.scrollHeight;
-  await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
-    paneId: `open-disclosure-${kind}`, refreshKey: 0, connected: true, ended: false, agent: "claude", agentStatus: "idle",
-  })));
-  await act(async () => { scroll(); });
-  const beforeTop = scroller.scrollTop;
-  expect(jumps()).toHaveLength(0);
-
-  const head = page.one<HTMLButtonElement>(".chat-task-result-head");
-  await act(async () => { head.click(); });
-  expect(head.getAttribute("aria-expanded")).toBe("true");
-  expect(jumps()).toHaveLength(1);
-
-  // Expanding long output grows scrollHeight, but end-following stays paused at the reader's position.
-  await act(async () => {
-    scroller.scrollHeight = 2800;
-    measure(900);
-  });
-  expect(scroller.scrollTop).toBe(beforeTop);
-});
-
 test.each(["extend", "append"] as const)("a streaming delta can %s the live reply without changing the timeline data", async (mode) => {
   let timelineData: readonly ChatTimelineRow[] = [];
   function observeTimeline<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {

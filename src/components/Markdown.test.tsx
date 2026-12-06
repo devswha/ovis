@@ -135,26 +135,27 @@ test("streamed, settled, and remounted code blocks render identical contents wit
     children: createElement(Markdown, { children: doc, streaming: true }),
   }));
   const streamedCode = page.container.querySelector("pre code")?.textContent;
-  const streamedParas = page.container.querySelectorAll("p").length;
+  const streamedParas = [...page.container.querySelectorAll("p")].map((node) => node.textContent);
 
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: doc, streaming: false }),
   }));
   const settledCode = page.container.querySelector("pre code")?.textContent;
-  const settledParas = page.container.querySelectorAll("p").length;
+  const settledParas = [...page.container.querySelectorAll("p")].map((node) => node.textContent);
 
   await page.render(null);
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: doc, streaming: false }),
   }));
   const remountedCode = page.container.querySelector("pre code")?.textContent;
-  const remountedParas = page.container.querySelectorAll("p").length;
+  const remountedParas = [...page.container.querySelectorAll("p")].map((node) => node.textContent);
 
   expect(streamedCode).toBe(remountedCode);
   expect(settledCode).toBe(remountedCode);
-  expect(streamedParas).toBe(remountedParas);
-  expect(settledParas).toBe(remountedParas);
-  expect(remountedCode).toContain("Following paragraph.");
+  expect(streamedParas).toEqual(remountedParas);
+  expect(settledParas).toEqual(remountedParas);
+  expect(remountedCode?.trim()).toBe("example");
+  expect(remountedParas).toContain("Following paragraph.");
 });
 
 test("a live snapshot paints its entire new paragraph in the same commit", async () => {
