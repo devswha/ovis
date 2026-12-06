@@ -293,6 +293,8 @@ describe("the herdr socket", () => {
       expect(conflict.err).toContain(`http://127.0.0.1:${port}`);
       expect(conflict.err).toContain(`${aliceSocket} (session alice)`);
       expect(conflict.err).toContain(`${defaultSocket} (default session)`);
+      // Windows' start runs in a hidden console and shows server.log's tail when it fails (scripts/plugin.ps1)
+      expect(readFileSync(join(scratch, "state", "server.log"), "utf8")).toContain(`${aliceSocket} (session alice)`);
 
       // Same session's hook stays idempotent.
       const same = await run("start", { ...baseEnv, HERDR_SOCKET_PATH: aliceSocket });

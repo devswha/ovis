@@ -530,8 +530,9 @@ function socketConflict(runtime: string | null | undefined): string | null {
 function reportAlreadyRunning(running: AppHealth | null): number {
   const conflict = socketConflict(running?.herdrRuntime);
   if (conflict !== null) {
-    process.stderr.write(`${conflict}\n`);
-    return 1;
+    // in server.log too: on Windows the start runs in a hidden console, and scripts/plugin.ps1 shows that log's tail
+    mkdirSync(STATE_DIR, { recursive: true });
+    return failStart(conflict);
   }
   process.stdout.write(`Ovis already running at ${origin}\n`);
   return 0;
