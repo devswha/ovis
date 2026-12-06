@@ -1636,10 +1636,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         setConversationPushes(socket.conversationPushes());
       });
       const offDisconnect = session.onDisconnect(() => {
-        // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost,
-        // asked before retireOutput forgets which watched frames were unread
+        // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost and
+        // of what is typed while it is down. A watched prompt is asked for before retireOutput forgets which watched
+        // frames were unread, and kept as the screen's prompt until the next connection's output is read
         promptReads.now();
         const watchedSecret = watchedPrompt(paneRef.current);
+        if (watchedSecret) secretRef.current = secretScreen.peek();
         cancelTouchRef.current();
         rereadHerdrUi = true;
         clearModifiers();
@@ -1669,7 +1671,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           setInputError(t("A key may not have reached the terminal: the connection ended before it was confirmed."));
         }
         promptReads.now();
-        if (current !== null && secretRef.current === null && !watchedSecret && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
+        if (current !== null && secretRef.current === null && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
           const samePane = draftPaneRef.current === current;
           draftPaneRef.current = current;
           setDraft((prev) => holdBefore(lost, samePane ? prev : EMPTY_DRAFT));
