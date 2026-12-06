@@ -102,17 +102,26 @@ function family(pid: number): { parent: number; group: number } {
  * herdr-core names only the launcher, the job's first process. The child counts only when it is that one child, ours,
  * in the launcher's group, and runs with the arguments the launcher was given after its script (#5431).
  */
-async function launchedRuntime(pid: number, argv: readonly string[]): Promise<number | null> {
-  const children = readdirSync(`/proc/${pid}/task`)
-    .flatMap((task) => readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(" ").filter(Boolean));
+async function launchedRuntime(pid: number, argv: readonly string[]): Promise<{ pid: number; birth: string } | null> {
+  const children = readdirSync(`/proc/${pid}/task`).flatMap((task) => {
+    // a thread that ended meanwhile is skipped: npm's launcher starts its child from its main thread, which outlives it
+    try { return readFileSync(`/proc/${pid}/task/${task}/children`, "utf8").split(" ").filter(Boolean); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  });
   const child = Number(children[0]);
-  if (children.length !== 1 || !Number.isSafeInteger(child)) return null;
+  const own = argv.slice(2);
+  if (children.length !== 1 || !Number.isSafeInteger(child) || own.length === 0) return null;
+  // the birth first: the checks below then hold for this very process, not one that took its pid meanwhile
+  const birth = ours(child);
   const launcher = family(pid);
   const runtime = family(child);
   if (runtime.parent !== pid || runtime.group !== launcher.group) return null;
-  const own = argv.slice(2);
   const run = await commandLine(child);
-  return run.length > own.length && run.slice(-own.length).every((arg, index) => arg === own[index]) ? child : null;
+  return run.length > own.length && run.slice(-own.length).every((arg, index) => arg === own[index]) && ours(child) === birth
+    ? { pid: child, birth } : null;
 }
 
 async function owner(pid: number): Promise<Owner> {
@@ -125,8 +134,8 @@ async function owner(pid: number): Promise<Owner> {
   if (sockets.length === 0) {
     const runtime = await launchedRuntime(pid, argv);
     if (runtime !== null) {
-      listener = { pid: runtime, birth: ours(runtime) };
-      sockets = await listening(runtime);
+      listener = runtime;
+      sockets = await listening(runtime.pid);
     }
   }
   const endpoint = sockets[0];
