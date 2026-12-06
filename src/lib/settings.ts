@@ -57,7 +57,7 @@ function legacyDictationLanguage(language: DictationLanguage): TelemetrySettings
 }
 
 export type DefaultView = "auto" | "chat" | "terminal";
-export const WORKING_STYLES = ["spark", "minimal", "dot"] as const;
+export const WORKING_STYLES = ["wool", "spark", "minimal", "dot"] as const;
 export type WorkingStyle = (typeof WORKING_STYLES)[number];
 export interface FileFontBase { size: number; chat: number; ui: number }
 import { sanitizeShortcutOverrides, type ShortcutOverrides } from "./shortcutBindings.ts";
@@ -433,7 +433,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentGroupNames: [],
   agentGroupOf: {},
   statusIndicators: "classic",
-  workingStyle: "spark",
+  workingStyle: "wool",
   palette: DEFAULT_THEME,
   paletteLight: DEFAULT_THEME,
   paletteDark: DEFAULT_THEME,

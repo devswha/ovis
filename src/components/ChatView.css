@@ -1304,11 +1304,60 @@ ol.markdown-list {
 }
 
 /* Working indicator presets (Settings -> Appearance -> More -> Chat -> Working indicator,
-   data-working-style on <html>). Default is "spark"; "minimal" and "dot" override below. */
+   data-working-style on <html>). Default is "wool"; "spark", "minimal" and "dot" override below. */
+.work-block-wool,
+.chat-activity-wool {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.work-wool-front {
+  transform-origin: 12px 12px;
+  animation: work-wool-front 3.2s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+.work-wool-back {
+  transform-origin: 12px 12px;
+  opacity: 0.38;
+  animation: work-wool-back 3.2s ease-in-out infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+@keyframes work-wool-front {
+  0% {
+    transform: rotate(0deg) scale(0.93);
+  }
+  50% {
+    transform: rotate(30deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(60deg) scale(0.93);
+  }
+}
+
+@keyframes work-wool-back {
+  0% {
+    transform: rotate(0deg) scale(1.07);
+    opacity: 0.42;
+  }
+  50% {
+    transform: rotate(-30deg) scale(0.92);
+    opacity: 0.28;
+  }
+  100% {
+    transform: rotate(-60deg) scale(1.07);
+    opacity: 0.42;
+  }
+}
+
 .work-block-spark,
 .chat-activity-spark {
   flex: none;
-  display: inline-block;
+  display: none;
   width: 15px;
   height: 15px;
   color: var(--accent);
@@ -1359,11 +1408,18 @@ ol.markdown-list {
   animation: none;
 }
 
-:root[data-working-style="minimal"] .work-block-spark,
-:root[data-working-style="minimal"] .chat-activity-spark,
-:root[data-working-style="dot"] .work-block-spark,
-:root[data-working-style="dot"] .chat-activity-spark {
+:root[data-working-style="spark"] .work-block-wool,
+:root[data-working-style="spark"] .chat-activity-wool,
+:root[data-working-style="minimal"] .work-block-wool,
+:root[data-working-style="minimal"] .chat-activity-wool,
+:root[data-working-style="dot"] .work-block-wool,
+:root[data-working-style="dot"] .chat-activity-wool {
   display: none;
+}
+
+:root[data-working-style="spark"] .work-block-spark,
+:root[data-working-style="spark"] .chat-activity-spark {
+  display: inline-block;
 }
 
 :root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-title::before,
@@ -2614,6 +2670,13 @@ button.chat-turn-file-btn:focus-visible {
   .work-row-caret,
   .chat-turn-file-btn { transition: none; }
   .work-row-spinner { animation: none; }
+  .work-wool-front,
+  .work-wool-back {
+    transform: none;
+    animation: none;
+  }
+  .work-block-wool,
+  .chat-activity-wool,
   .work-block-spark,
   .chat-activity-spark,
   .work-block.is-live:not(.is-waiting) .work-block-title::before,
@@ -2630,18 +2693,26 @@ button.chat-turn-file-btn:focus-visible {
 }
 
 /* Kept-alive hidden panes keep DOM mounted; pause infinite animations so they draw zero compositor frames. */
+[hidden] .chat-activity-wool,
 [hidden] .chat-activity-spark,
 [hidden] .chat-activity-dot,
 [hidden] .chat-activity-line .chat-activity-text,
 [hidden] .work-row-spinner,
+[hidden] .work-block-wool,
+[hidden] .work-wool-front,
+[hidden] .work-wool-back,
 [hidden] .work-block-spark,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title::before,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title-text,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-active-text,
+.pane-frame.is-hidden .chat-activity-wool,
 .pane-frame.is-hidden .chat-activity-spark,
 .pane-frame.is-hidden .chat-activity-dot,
 .pane-frame.is-hidden .chat-activity-line .chat-activity-text,
 .pane-frame.is-hidden .work-row-spinner,
+.pane-frame.is-hidden .work-block-wool,
+.pane-frame.is-hidden .work-wool-front,
+.pane-frame.is-hidden .work-wool-back,
 .pane-frame.is-hidden .work-block-spark,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title::before,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title-text,

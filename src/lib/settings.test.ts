@@ -1788,14 +1788,14 @@ describe("shared settings", () => {
     }
   });
 
-  it("defaults workingStyle to spark, sanitizes unknown values, and keeps it per-device in its own storage key", () => {
-    expect(DEFAULT_SETTINGS.workingStyle).toBe("spark");
+  it("defaults workingStyle to wool, sanitizes unknown values, and keeps it per-device in its own storage key", () => {
+    expect(DEFAULT_SETTINGS.workingStyle).toBe("wool");
     expect(SETTING_SCOPE.workingStyle).toBe("device");
     for (const style of WORKING_STYLES) {
       expect(sanitizeSettings({ workingStyle: style }).workingStyle).toBe(style);
     }
-    for (const bad of [null, "", "Spark", "pulse", 1]) {
-      expect(sanitizeSettings({ workingStyle: bad }).workingStyle).toBe("spark");
+    for (const bad of [null, "", "Wool", "pulse", 1]) {
+      expect(sanitizeSettings({ workingStyle: bad }).workingStyle).toBe("wool");
     }
     const records = new Map<string, string>();
     const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -1811,11 +1811,11 @@ describe("shared settings", () => {
       },
     });
     try {
-      expect(loadSettings().workingStyle).toBe("spark");
-      saveSettings(sanitizeSettings({ workingStyle: "minimal" }));
+      expect(loadSettings().workingStyle).toBe("wool");
+      saveSettings(sanitizeSettings({ workingStyle: "spark" }));
       expect(JSON.parse(records.get("ovis:settings") ?? "{}")).not.toHaveProperty("workingStyle");
-      expect(JSON.parse(records.get(WORKING_STYLE_STORAGE_KEY) ?? "null")).toBe("minimal");
-      expect(loadSettings().workingStyle).toBe("minimal");
+      expect(JSON.parse(records.get(WORKING_STYLE_STORAGE_KEY) ?? "null")).toBe("spark");
+      expect(loadSettings().workingStyle).toBe("spark");
     } finally {
       if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
       else Reflect.deleteProperty(globalThis, "window");

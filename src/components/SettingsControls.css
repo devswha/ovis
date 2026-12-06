@@ -513,6 +513,13 @@
   background: var(--bg);
 }
 
+.working-style-preview-wool {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+
 .working-style-preview-spark {
   flex: none;
   width: 12px;
@@ -539,6 +546,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .working-style-preview.is-wool .working-style-preview-bar,
   .working-style-preview.is-spark .working-style-preview-bar,
   .working-style-preview.is-minimal .working-style-preview-bar {
     opacity: 1;
@@ -556,6 +564,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .working-style-preview-wool,
   .working-style-preview-spark {
     transform: none;
     animation: work-dot-breathe-reduced var(--dur-breathe) ease-in-out infinite;
