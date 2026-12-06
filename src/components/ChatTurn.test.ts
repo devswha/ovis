@@ -60,7 +60,7 @@ const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boo
   }
 };
 
-const titles = (html: string) => [...html.matchAll(/class="work-block-title">([^<]*)</g)].map((match) => match[1]);
+const titles = (html: string) => [...html.matchAll(/class="work-block-title">(?:<svg[^>]*>.*?<\/svg>)*(?:<span class="work-block-title-text">)?([^<]*)</g)].map((match) => match[1]);
 const expanded = (html: string) => [...html.matchAll(/class="work-block-head" aria-expanded="(true|false)"/g)].map((match) => match[1] === "true");
 const thoughtsOpen = (html: string) => [...html.matchAll(/class="work-row work-row-thinking"><button type="button" class="work-row-head" aria-expanded="(true|false)"/g)].map((match) => match[1] === "true");
 const reasoning: ConversationPart = { kind: "thinking", text: "Weighing it." };
@@ -91,6 +91,8 @@ describe("an agent turn's work blocks", () => {
     for (const parts of [[], [text("\n\n")]]) {
       const html = render(parts, { live: true });
       expect(html).toContain("work-block is-live is-pending");
+      expect(html).toContain('class="work-block-wool"');
+      expect(html).toContain('class="work-block-spark"');
       expect(titles(html)).toEqual(["Working…"]);
       expect(titles(render(parts, { live: false }))).toEqual([]);
     }

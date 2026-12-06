@@ -38,6 +38,7 @@ import { useT } from "../lib/i18n.ts";
 import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { useResourceUrl } from "../lib/useResourceUrl.ts";
+import { WorkingMark } from "./WorkingSpark.tsx";
 
 export const ChatPaneContext = createContext<string | null>(null);
 export const ChatHistoryContext = createContext("");
@@ -568,7 +569,7 @@ function ThinkingRow({ text, stateKey, defaultOpen }: { text: string; stateKey: 
 export function PendingWorkHead({ title, className = "", reserved = false, startedAt = null }: { title: string; className?: string; reserved?: boolean; startedAt?: string | null }) {
   const visibleRef = useVisibleAnimation(!reserved);
   return <div ref={visibleRef} className={`work-block is-live is-pending ${className}`} role="status" aria-hidden={reserved || undefined}>
-    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title">{title}</span>
+    <div className="work-block-head"><span className="work-row-caret" aria-hidden="true" /><span className="work-block-title"><WorkingMark prefix="work-block" /><span className="work-block-title-text">{title}</span></span>
       {!reserved && <ElapsedBadge startTs={startedAt} />}
     </div>
   </div>;
@@ -601,7 +602,7 @@ export function ElapsedBadge({ startTs }: { startTs: string | null }) {
 
 export function WorkBlockView({ paneId, parts, work, memoryKey, duration, startedAt = null, live, waiting, defaultOpen, showThinking, expandThinking, pendingHead }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; duration: string | null; startedAt?: string | null; live: boolean; waiting: boolean; defaultOpen: boolean; showThinking: boolean; expandThinking: boolean; pendingHead: boolean }) {
   const t = useT();
-  const visibleRef = useVisibleAnimation();
+  const visibleRef = useVisibleAnimation(live && !waiting);
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
   const open = chosenOpen ?? defaultOpen;
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
@@ -626,11 +627,11 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const summary = workSummary(parts);
   const failed = workFailed(parts);
   const title = waiting ? t("Needs you") : live ? t("Working…") : duration !== null ? t("Worked for {duration}", { duration }) : t("Worked");
-  return <section ref={visibleRef} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
+  return <section ref={live && !waiting ? visibleRef : undefined} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
     <div className="work-block-line">
       <button type="button" className="work-block-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>
-        <span className="work-block-title">{title}</span>
+        <span className="work-block-title">{live && !waiting && <WorkingMark prefix="work-block" />}<span className="work-block-title-text">{title}</span></span>
         {activeStepText.length > 0 && activeStepKind !== null && ActiveStepIcon !== null && <span className="work-block-active-step">
           <span className="work-block-sep" aria-hidden="true">·</span>
           <span className={`work-block-active-icon is-${activeStepKind}`} aria-hidden="true">{activeStepRunning ? <LoaderCircle className="work-row-spinner" /> : <ActiveStepIcon />}</span>

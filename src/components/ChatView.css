@@ -1296,8 +1296,85 @@ ol.markdown-list {
   font-weight: var(--fw-medium);
 }
 
+/* Working indicator presets (Settings -> Appearance -> More -> Chat -> Working indicator,
+   data-working-style on <html>). Default is "wool"; "spark", "minimal" and "dot" override below.
+   Stepped timing matches DESIGN.md's endless-motion rule so active indicators avoid 60Hz repaints. */
+.work-block-wool,
+.chat-activity-wool {
+  flex: none;
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  color: var(--accent);
+}
+
+.work-wool-p1,
+.work-wool-p2,
+.work-wool-p3,
+.work-wool-p4 {
+  animation: work-wool-billow 1.8s steps(6, end) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+.work-wool-p1 {
+  transform-origin: 6.4px 14.6px;
+}
+
+.work-wool-p2 {
+  transform-origin: 9.6px 10.2px;
+  animation-delay: -0.45s;
+}
+
+.work-wool-p3 {
+  transform-origin: 14.8px 10.5px;
+  animation-delay: -0.9s;
+}
+
+.work-wool-p4 {
+  transform-origin: 17.8px 14.5px;
+  animation-delay: -1.35s;
+}
+
+@keyframes work-wool-billow {
+  0%,
+  100% {
+    transform: translateY(0.5px) scale(0.86);
+  }
+  50% {
+    transform: translateY(-1.4px) scale(1.16);
+  }
+}
+
+.work-block-spark,
+.chat-activity-spark {
+  flex: none;
+  display: none;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  transform-origin: center;
+  animation: work-spark-orbit 2.4s steps(8, end) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+@keyframes work-spark-orbit {
+  0% {
+    transform: rotate(0deg) scale(0.92);
+    opacity: 0.84;
+  }
+  50% {
+    transform: rotate(36deg) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(72deg) scale(0.92);
+    opacity: 0.84;
+  }
+}
+
 .work-block.is-live .work-block-title::before {
   content: "";
+  display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
@@ -1311,8 +1388,38 @@ ol.markdown-list {
 }
 
 .work-block.is-live.is-waiting .work-block-title::before {
+  display: inline-block;
   background: var(--status-blocked);
   animation: none;
+}
+
+:root[data-working-style="spark"] .work-block-wool,
+:root[data-working-style="spark"] .chat-activity-wool,
+:root[data-working-style="minimal"] .work-block-wool,
+:root[data-working-style="minimal"] .chat-activity-wool,
+:root[data-working-style="dot"] .work-block-wool,
+:root[data-working-style="dot"] .chat-activity-wool {
+  display: none;
+}
+
+:root[data-working-style="spark"] .work-block-spark,
+:root[data-working-style="spark"] .chat-activity-spark {
+  display: inline-block;
+}
+
+:root[data-working-style="minimal"] .work-block.is-live:not(.is-waiting) .work-block-title-text,
+:root[data-working-style="minimal"] .chat-activity-line .chat-activity-text {
+  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+}
+
+:root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-title::before,
+:root[data-working-style="dot"] .chat-activity-dot {
+  display: inline-block;
+}
+
+:root:not([data-working-style="dot"]) .work-block.is-live:not(.is-waiting) .work-block-summary {
+  display: none;
 }
 
 .work-block-summary {
@@ -2248,6 +2355,7 @@ button.chat-turn-file-btn:focus-visible {
 
 .chat-activity-dot {
   flex: none;
+  display: none;
   width: var(--dot-size-sm);
   height: var(--dot-size-sm);
   border-radius: var(--radius-pill);
@@ -2260,9 +2368,25 @@ button.chat-turn-file-btn:focus-visible {
 [hidden] .chat-activity-dot,
 [hidden] .work-row-spinner,
 [hidden] .work-block.is-live .work-block-title::before,
+[hidden] .work-wool-p1,
+[hidden] .work-wool-p2,
+[hidden] .work-wool-p3,
+[hidden] .work-wool-p4,
+[hidden] .work-block-spark,
+[hidden] .chat-activity-spark,
+[hidden] .work-block-title-text,
+[hidden] .chat-activity-text,
 .pane-frame.is-hidden .chat-activity-dot,
 .pane-frame.is-hidden .work-row-spinner,
-.pane-frame.is-hidden .work-block.is-live .work-block-title::before {
+.pane-frame.is-hidden .work-block.is-live .work-block-title::before,
+.pane-frame.is-hidden .work-wool-p1,
+.pane-frame.is-hidden .work-wool-p2,
+.pane-frame.is-hidden .work-wool-p3,
+.pane-frame.is-hidden .work-wool-p4,
+.pane-frame.is-hidden .work-block-spark,
+.pane-frame.is-hidden .chat-activity-spark,
+.pane-frame.is-hidden .work-block-title-text,
+.pane-frame.is-hidden .chat-activity-text {
   animation-play-state: paused;
 }
 
@@ -2454,6 +2578,15 @@ button.chat-turn-file-btn:focus-visible {
   .work-row-caret,
   .chat-turn-file-btn { transition: none; }
   .work-block.is-live .work-block-title::before,
+  .chat-activity-dot,
+  .work-wool-p1,
+  .work-wool-p2,
+  .work-wool-p3,
+  .work-wool-p4,
+  .work-block-spark,
+  .chat-activity-spark,
+  .work-block-title-text,
+  .chat-activity-text,
   .work-row-spinner { animation: none; }
 }
 
