@@ -207,8 +207,7 @@ try {
   // A merge queue run timed out on one of the native scrolling waits below once (#5454), and ~150 runs under
   // load did not repeat it: a timed-out wait says which one it was and what the page held then.
   const named = (label: string) => async (error: unknown): Promise<never> => {
-    // bounded by Playwright's own timeout: a page that no longer answers still lets the original failure through
-    const state = await page.waitForFunction(() => {
+    const snapshot = page.evaluate(() => {
       const view = document.querySelector<HTMLElement>(".chat-view");
       const sheet = document.getElementById("workspace-drawer");
       const box = sheet?.getBoundingClientRect();
@@ -223,8 +222,10 @@ try {
         hitAt170x240: at(170, 240), hitAt170x330: at(170, 330),
         moves: summary(seen.drawerTouchMoves), lastStroke: summary(seen.drawerLastStroke),
       };
-    }, undefined, { timeout: 5_000 }).then((handle) => handle.jsonValue()).catch((reason: unknown) => String(reason));
-    throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`);
+    }).catch((reason: unknown) => String(reason));
+    // a page that no longer answers still lets the original failure through
+    const state = await Promise.race([snapshot, Bun.sleep(5_000).then(() => "the page did not answer within 5 s")]);
+    throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`, { cause: error });
   };
   await swipe(170, 370);
   await page.locator("#workspace-drawer.is-open[aria-modal='true']").waitFor().catch(named("a mid-screen swipe opens the drawer"));
