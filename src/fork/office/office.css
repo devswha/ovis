@@ -43,13 +43,10 @@
   max-block-size: min(12rem, var(--fork-office-overlay-room, 35dvh));
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--bg-panel);
-  border-radius: var(--radius-md);
 }
 .fork-office + .fork-hidden-dock .agent-background-label {
   position: sticky;
   top: 0;
-  background: inherit;
 }
 
 /* a thin wash of the theme's background over the whole office, pets and labels too, so Pixel HQ's bright props and pets
