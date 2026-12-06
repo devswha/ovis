@@ -470,7 +470,8 @@ const primeAgent: AgentSpec = {
     put(join(dir, "models.json"), JSON.stringify({
       providers: { "agent-matrix": { baseUrl: openai(context), apiKey: "DEEPSEEK_API_KEY", api: "openai-completions", authHeader: true, models: [{ id: model(context), name: "DeepSeek Flash (gateway)", input: ["text"], contextWindow: 128000, maxTokens: 8192 }] } },
     }, null, 2));
-    return { version, launchEnv: { DEEPSEEK_API_KEY: key(context), PRIME_AGENT_CODING_AGENT_DIR: dir }, launchArgs: ["--model", `agent-matrix/${model(context)}`] };
+    // its first start asks whether to share traces: Down then Enter picks "Not now"
+    return { version, launchEnv: { DEEPSEEK_API_KEY: key(context), PRIME_AGENT_CODING_AGENT_DIR: dir }, launchArgs: ["--model", `agent-matrix/${model(context)}`], startKeys: [{ when: "Trace sharing", keys: ["Down", "Enter"] }] };
   },
 };
 
