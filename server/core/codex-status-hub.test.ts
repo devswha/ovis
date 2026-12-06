@@ -79,8 +79,8 @@ describe("a Codex pane whose turn ended in an error", () => {
 
   // herdr-core passes on only what a program reports, and reads a Codex whose turn failed `unknown`, not DONE (#5419)
   it("reads the failure of a turn herdr-core leaves at codex/unknown, and lets the queue go", async () => {
-    serveRuntime(HERDR_CORE);
     const h = codexHub(streamFailed);
+    serveRuntime(HERDR_CORE);
     try {
       h.herdrSays(pane("working"));
       handlers.onStatus("w1:p1", "working", "codex");
