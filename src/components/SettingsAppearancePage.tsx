@@ -411,7 +411,7 @@ export function AppearancePage() {
         <FileTextSizeRow />
       </SettingsGroup>
       <SettingsGroup title={t("Chat")} section="chat-more">
-        <SettingsRow icon={Sparkles} preview={<WorkingStylePreview style={settings.workingStyle} />} label={t("Working indicator")} description={t("How an active turn shows it is working in Chat, on this device. Wool uses a soft tumbling fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.")} keywords={t("working indicator animation shimmer wool fleece spark minimal dot progress motion")} wide reset={["workingStyle"]}>
+        <SettingsRow icon={Sparkles} preview={<WorkingStylePreview style={settings.workingStyle} />} label={t("Working indicator")} description={t("How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.")} keywords={t("working indicator animation shimmer wool fleece spark minimal dot progress motion")} wide reset={["workingStyle"]}>
           <Segmented label={t("Working indicator")} value={settings.workingStyle} onChange={(workingStyle) => update({ workingStyle })} options={WORKING_STYLES.map((style) => ({ value: style, label: workingStyleName(t, style) }))} />
         </SettingsRow>
       </SettingsGroup>

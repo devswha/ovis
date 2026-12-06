@@ -106,7 +106,7 @@ export const SETTINGS_JA: Record<string, string> = {
   "Dots": "ドット",
   "Symbols": "記号",
   "Working indicator": "作業中インジケーター",
-  "How an active turn shows it is working in Chat, on this device. Wool uses a soft tumbling fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.": "このデバイスのチャットで実行中ターンの作業表示を切り替えます。ウールはふわふわ動く羊毛、スパークは回転するサンバースト、ミニマルはテキストの光沢のみ、ドットは青い点と件数表示を保ちます。",
+  "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.": "このデバイスのチャットで実行中ターンの作業表示を切り替えます。ウールは雲のように弾む羊毛、スパークは回転するサンバースト、ミニマルはテキストの光沢のみ、ドットは青い点と件数表示を保ちます。",
   "working indicator animation shimmer wool fleece spark minimal dot progress motion": "作業中 インジケーター アニメーション シマー ウール 羊毛 スパーク ミニマル ドット 進行 モーション",
   "Wool": "ウール",
   "Spark": "スパーク",

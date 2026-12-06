@@ -106,7 +106,7 @@ export const SETTINGS_ZH: Record<string, string> = {
   "Dots": "圆点",
   "Symbols": "符号",
   "Working indicator": "工作中指示器",
-  "How an active turn shows it is working in Chat, on this device. Wool uses a soft tumbling fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.": "此设备上聊天中正在运行回合的工作状态样式。羊毛使用蓬松转动的羊毛团；星芒使用旋转星芒；极简仅扫过文字光泽；圆点保留蓝色呼吸点与完整统计。",
+  "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal sweeps only the text; Dot keeps a quiet blue pulse with full counts.": "此设备上聊天中正在运行回合的工作状态样式。羊毛使用如云朵般轻弹的羊毛团；星芒使用旋转星芒；极简仅扫过文字光泽；圆点保留蓝色呼吸点与完整统计。",
   "working indicator animation shimmer wool fleece spark minimal dot progress motion": "工作中 指示器 动画 光泽 羊毛 星芒 极简 圆点 进度 动效",
   "Wool": "羊毛",
   "Spark": "星芒",

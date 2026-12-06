@@ -1309,47 +1309,45 @@ ol.markdown-list {
 .chat-activity-wool {
   flex: none;
   display: inline-block;
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   color: var(--accent);
 }
 
 .work-wool-front {
-  transform-origin: 12px 12px;
-  animation: work-wool-front 3.2s ease-in-out infinite;
+  transform-origin: 12px 13px;
+  animation: work-wool-front 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
 .work-wool-back {
-  transform-origin: 12px 12px;
-  opacity: 0.38;
-  animation: work-wool-back 3.2s ease-in-out infinite;
+  transform-origin: 12px 13px;
+  opacity: 0.34;
+  animation: work-wool-back 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) -0.24s infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
 @keyframes work-wool-front {
-  0% {
-    transform: rotate(0deg) scale(0.93);
-  }
-  50% {
-    transform: rotate(30deg) scale(1.06);
-  }
+  0%,
   100% {
-    transform: rotate(60deg) scale(0.93);
+    transform: translateY(0.9px) scale(1.06, 0.92) rotate(-2.5deg);
+  }
+  42% {
+    transform: translateY(-1.6px) scale(0.94, 1.08) rotate(2.5deg);
+  }
+  72% {
+    transform: translateY(0.25px) scale(1.02, 0.97) rotate(-0.8deg);
   }
 }
 
 @keyframes work-wool-back {
-  0% {
-    transform: rotate(0deg) scale(1.07);
-    opacity: 0.42;
-  }
-  50% {
-    transform: rotate(-30deg) scale(0.92);
+  0%,
+  100% {
+    transform: translateY(0.7px) scale(1.04, 0.95) rotate(2deg);
     opacity: 0.28;
   }
-  100% {
-    transform: rotate(-60deg) scale(1.07);
+  45% {
+    transform: translateY(-2px) scale(0.96, 1.08) rotate(-2.8deg);
     opacity: 0.42;
   }
 }
