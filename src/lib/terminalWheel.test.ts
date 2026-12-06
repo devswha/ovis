@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { attachTerminalWheel, canPanTerminalGrid } from "./terminalWheel.ts";
+import { attachTerminalWheel, canPanTerminalGrid, canPanTerminalGridX } from "./terminalWheel.ts";
 
 function fixture(mirrored = true, adopted = true, omoQuestion = false, drag = false, pan = false) {
   let handle!: (event: WheelEvent) => boolean;
@@ -36,6 +36,18 @@ describe("fixed grid local pan", () => {
     expect(canPanTerminalGrid({ ...view, scrollTop: 399.5 }, 120)).toBe(false);
     expect(canPanTerminalGrid({ ...view, scrollTop: 0.5 }, -120)).toBe(false);
     expect(canPanTerminalGrid({ ...view, scrollTop: 0, clientHeight: 600 }, 120)).toBe(false);
+  });
+
+  test("checks horizontal pan room on wide unfolded grids", () => {
+    const view = { scrollLeft: 50, scrollWidth: 960, clientWidth: 390 };
+    expect(canPanTerminalGridX(view, -120)).toBe(true);
+    expect(canPanTerminalGridX(view, 120)).toBe(true);
+    expect(canPanTerminalGridX(view, 0)).toBe(false);
+    expect(canPanTerminalGridX({ ...view, scrollLeft: 0 }, -120)).toBe(false);
+    expect(canPanTerminalGridX({ ...view, scrollLeft: 570 }, 120)).toBe(false);
+    expect(canPanTerminalGridX({ ...view, scrollLeft: 569.5 }, 120)).toBe(false);
+    expect(canPanTerminalGridX({ ...view, scrollLeft: 0.5 }, -120)).toBe(false);
+    expect(canPanTerminalGridX({ ...view, scrollLeft: 0, scrollWidth: 390 }, 120)).toBe(false);
   });
 });
 

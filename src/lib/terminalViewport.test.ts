@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { SCROLL_POLL_BUSY_MS, SCROLL_POLL_FOLLOW_MS, SCROLL_POLL_IDLE_MAX_MS, adoptPaneGrid, idleScrollPollDelay, scrollPollDelay, validScroll, visibleFindRects, visibleTerminalInputBounds, type CellReader } from "./terminalViewport.ts";
+import { SCROLL_POLL_BUSY_MS, SCROLL_POLL_FOLLOW_MS, SCROLL_POLL_IDLE_MAX_MS, adoptPaneGrid, followCursorLeft, idleScrollPollDelay, scrollPollDelay, validScroll, visibleFindRects, visibleTerminalInputBounds, type CellReader } from "./terminalViewport.ts";
 const scroll = { max_offset_from_bottom: 100, offset_from_bottom: 20, viewport_rows: 2 };
 const cells = (lines: string[]): CellReader => (row, col) => ({ chars: lines[row]?.[col] ?? " ", width: 1 });
 
@@ -31,6 +31,49 @@ describe("terminal input viewport bounds", () => {
       { left: 140, top: 120, right: 180, bottom: 160, width: 40, height: 40 },
       { left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 },
     )).toEqual({ left: 100, top: 100, right: 100, bottom: 100 });
+  });
+});
+
+describe("horizontal follow-cursor scrollLeft", () => {
+  const base = { scrollLeft: 0, scrollWidth: 976, clientWidth: 390, screenLeft: 8, screenWidth: 960, cols: 120 };
+
+  it("returns 0 when the grid fits horizontally or the cursor fits from column 0", () => {
+    expect(followCursorLeft({ ...base, scrollWidth: 390, scrollLeft: 40, cursorX: 80 })).toBe(0);
+    expect(followCursorLeft({ ...base, scrollLeft: 0, cursorX: 0 })).toBe(0);
+    expect(followCursorLeft({ ...base, scrollLeft: 300, cursorX: 2 })).toBe(0);
+    expect(followCursorLeft({ ...base, scrollLeft: 200, cursorX: 46 })).toBe(0);
+  });
+
+  it("scrolls right with a small margin when typing past the right edge and clamps to max scrollLeft", () => {
+    // col 47 -> cursorLeft 384, cursorRight 392 > 390 -> margin 16 -> 392 + 16 - 390 = 18
+    const at47 = followCursorLeft({ ...base, scrollLeft: 0, cursorX: 47 });
+    expect(at47).toBe(18);
+    // col 48..49 stay inside [18, 408] with no redundant scroll
+    expect(followCursorLeft({ ...base, scrollLeft: at47, cursorX: 48 })).toBe(at47);
+    expect(followCursorLeft({ ...base, scrollLeft: at47, cursorX: 49 })).toBe(at47);
+    // col 50 exceeds 408 and advances again
+    expect(followCursorLeft({ ...base, scrollLeft: at47, cursorX: 50 })).toBe(42);
+    // last column and pending-wrap column (cursorX === cols) clamp cleanly to max (976 - 390 = 586)
+    expect(followCursorLeft({ ...base, scrollLeft: 400, cursorX: 119 })).toBe(586);
+    expect(followCursorLeft({ ...base, scrollLeft: 400, cursorX: 120 })).toBe(586);
+  });
+
+  it("holds scrollLeft steady while moving left inside the visible slice and scrolls left past the left edge", () => {
+    // viewport [586, 976]: col 95 is [768, 776], well inside
+    expect(followCursorLeft({ ...base, scrollLeft: 586, cursorX: 95 })).toBe(586);
+    // col 70 is [568, 576], left of 586 -> scrolls left with 16px margin to 552
+    expect(followCursorLeft({ ...base, scrollLeft: 586, cursorX: 70 })).toBe(552);
+    // col 69..68 stay inside [552, 942]
+    expect(followCursorLeft({ ...base, scrollLeft: 552, cursorX: 69 })).toBe(552);
+    expect(followCursorLeft({ ...base, scrollLeft: 552, cursorX: 68 })).toBe(552);
+    // col 67 crosses left edge -> advances left again
+    expect(followCursorLeft({ ...base, scrollLeft: 552, cursorX: 67 })).toBe(528);
+  });
+
+  it("handles degenerate dimensions and viewports narrower than one cell safely", () => {
+    expect(followCursorLeft({ ...base, cols: 0, scrollLeft: 120, cursorX: 10 })).toBe(120);
+    expect(followCursorLeft({ ...base, screenWidth: 0, scrollLeft: 120, cursorX: 10 })).toBe(120);
+    expect(followCursorLeft({ scrollLeft: 0, scrollWidth: 96, clientWidth: 4, screenLeft: 8, screenWidth: 80, cols: 10, cursorX: 5 })).toBe(48);
   });
 });
 
