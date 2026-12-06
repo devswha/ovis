@@ -45,13 +45,13 @@ const tool = (command: string): ConversationPart => ({ kind: "tool", name: "Bash
 
 type Folds = { showThinking?: boolean; expandThinking?: boolean; foldWork?: boolean; requestDetails?: boolean };
 
-const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boolean }, role: ConversationTurn["role"] = "assistant", folds: Folds = {}, memory?: ChatRowMemory): string => {
+const render = (parts: ConversationPart[], state: { live: boolean; waiting?: boolean; fresh?: boolean }, role: ConversationTurn["role"] = "assistant", folds: Folds = {}, memory?: ChatRowMemory): string => {
   const turn: ConversationTurn = { role, ts: "2026-01-01T12:00:00Z", end_ts: "2026-01-01T12:01:00Z", parts };
   const languages = Object.getOwnPropertyDescriptor(navigator, "languages");
   Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
   try {
     const chat = createElement(SettingsProvider, { children: createElement(Turn, {
-      paneId: "w1:p1", turn, rowKey: "turn:1", live: state.live, waiting: state.waiting ?? false, showThinking: false, ...folds,
+      paneId: "w1:p1", turn, rowKey: "turn:1", live: state.live, waiting: state.waiting ?? false, fresh: state.fresh ?? false, showThinking: false, ...folds,
     }) });
     return renderToStaticMarkup(memory === undefined ? chat : createElement(ChatRowMemoryContext.Provider, { value: memory, children: chat }));
   } finally {
@@ -642,5 +642,12 @@ describe("turn changed-files summary and patch stats", () => {
     const css = readFileSync(new URL("./ChatView.css", import.meta.url), "utf8");
     const coarseBlocks = [...css.matchAll(/@media\s*\(pointer:\s*coarse\)\s*\{([\s\S]*?\n)\}/g)].map((m) => m[1]!);
     expect(coarseBlocks.some((block) => /\.chat-turn-files-head\b[^}]*min-height:\s*var\(--touch-target\)/.test(block))).toBe(true);
+  });
+
+  it("marks newly arrived settled turns with data-fresh only when requested", () => {
+    const staleHtml = render([text("Done.")], { live: false });
+    const freshHtml = render([text("Done.")], { live: false, fresh: true });
+    expect(staleHtml).not.toContain('data-fresh="true"');
+    expect(freshHtml).toContain('data-fresh="true"');
   });
 });

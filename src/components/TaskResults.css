@@ -340,6 +340,16 @@
   overflow-wrap: anywhere;
 }
 
+:is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"] {
+  animation: chat-task-result-arrive var(--dur-base) var(--ease-out) backwards;
+}
+
+@keyframes chat-task-result-arrive {
+  from {
+    opacity: 0;
+  }
+}
+
 @media (pointer: coarse) {
   .chat-task-result-head,
   .chat-task-result-copy,
@@ -354,6 +364,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"] {
+    animation: none;
+  }
+
   .chat-task-result-head,
   .chat-task-result-caret {
     transition: none;

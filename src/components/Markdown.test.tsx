@@ -9,12 +9,13 @@ import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { loadKatex, Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
+import { clearSeenStreamingText, loadKatex, Markdown, ProgressiveMarkdown, seenStreamingRetentionForTest } from "./Markdown.tsx";
 
 let page: Page;
 
 beforeEach(() => {
   page = openPage();
+  clearSeenStreamingText();
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
   jest.useFakeTimers();
 });
@@ -265,4 +266,35 @@ test("code block headers show fence titles alongside the language token", async 
     { primary: "notes.txt", lang: null },
     { primary: "ts", lang: null },
   ]);
+});
+
+test("streaming Markdown marks fresh streams with data-streaming, suppresses re-fade on revisit, and bounds seen-streaming memory", async () => {
+  const base = "a".repeat(65_000);
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${base} rev-1`, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
+
+  for (let i = 2; i <= 64; i += 1) {
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: `${base} rev-${i}`, streaming: true }),
+    }));
+  }
+  await page.render(null);
+
+  const retention = seenStreamingRetentionForTest();
+  expect(retention.entries).toBe(1);
+  expect(retention.chars).toBeLessThan(100);
+
+  // Revisiting the latest streaming revision suppresses entry fade until new text arrives.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${base} rev-64`, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+
+  // New text arriving on the revisited mount re-enables streaming fade.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${base} rev-65`, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
 });
