@@ -47,6 +47,8 @@
 .fork-github .inbox-foot { padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px)); }
 .fork-github .inbox-search { display: flex; align-items: center; position: relative; flex: 1; min-width: 0; }
 .fork-github .inbox-search-input { width: 100%; min-width: 0; padding-inline-end: var(--control-h); }
+/* the clear button takes room only while there is text to clear */
+.fork-github .inbox-search-input:placeholder-shown { padding-inline-end: var(--space-3); }
 .fork-github .inbox-search-input::-webkit-search-cancel-button { display: none; }
 .fork-github .inbox-search-glass,
 .fork-github .inbox-search-clear { position: absolute; color: var(--text-dim); }
