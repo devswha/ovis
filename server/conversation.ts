@@ -2206,8 +2206,13 @@ async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?: strin
     if (agent === "opencode") {
       const session = opencodeSessionId(pane);
       if (session === null) throw new ConversationUnavailable("no_session_id");
-      // the session only last seen there, while the pane shows OpenCode's home screen (`/new` at rest): none (#5423)
-      if (pane.agent_session?.source === OPENCODE_LAST_SEEN_SOURCE && opencodeStartScreenUnused(await bottomViewport(pane.pane_id))) throw new ConversationUnavailable("no_session_id");
+      // the session only last seen there, while the pane shows OpenCode's home screen (`/new` at rest): none (#5423). The
+      // visible screen is read as it is: herdr-core reports no scroll geometry, and history scrolled into view never ends
+      // in the home screen's empty composer
+      if (pane.agent_session?.source === OPENCODE_LAST_SEEN_SOURCE) {
+        const screen = await paneRead({ paneId: pane.pane_id, source: "visible", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "");
+        if (opencodeStartScreenUnused(screen)) throw new ConversationUnavailable("no_session_id");
+      }
       const path = opencodeDb ?? opencodeDatabasePath();
       if (path === null) throw new ConversationUnavailable("no_session_path");
       return { source: "opencode-transcript", path, session };

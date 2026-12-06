@@ -95,12 +95,14 @@ describe("which agent a pane runs", () => {
     expect(paneSession("opencode", { named: ["ses_a"], titled: ["ses_c"] })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a"] })).toBeNull();
     expect(paneSession("claude", { named: ["ses_a"], titled: ["ses_a"] })).toBeNull();
-    // under the plain "OpenCode" title: the newest named top-level session, while it has no title of its own; on screen
-    // while its record names it now, only the one last seen there at rest; nobody while several records name sessions (#5423)
+    // under the plain "OpenCode" title: the newest named top-level session, while it has no title of its own, and only as
+    // the one last seen there, at work or at rest (a record names the family shown); nobody while several records name
+    // sessions (#5423)
     const shown = (untitled: [string, boolean][]) => untitled.map(([id, flag]) => ({ id, untitled: flag }));
     const both = shown([["ses_a", true], ["ses_b", true]]);
-    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both, pending: ["ses_b"] })).toEqual({ agent: "opencode", source: "herdr:opencode", kind: "id", value: "ses_b" });
-    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both })).toEqual({ agent: "opencode", source: OPENCODE_LAST_SEEN_SOURCE, kind: "id", value: "ses_b" });
+    const lastSeen = { agent: "opencode", source: OPENCODE_LAST_SEEN_SOURCE, kind: "id", value: "ses_b" };
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both, pending: ["ses_b"] })).toEqual(lastSeen);
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both })).toEqual(lastSeen);
     expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both, pending: ["ses_a", "ses_b"] })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: shown([["ses_a", true], ["ses_b", false]]) })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a"], untitledShown: [] })).toBeNull();

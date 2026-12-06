@@ -1,5 +1,5 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,7 @@ import { paneTranscript } from "./conversation.ts";
 import * as herdr from "./herdr/client.ts";
 import { closeOpenCodeNative } from "./opencode-native.ts";
 import { forgetOpenCodeService, openCodeServiceOptions } from "./opencode-service.ts";
+import { opencodeTabsAlwaysOn } from "./opencode.ts";
 
 // An untitled OpenCode 2.4.5 session at rest is only the one last seen on the pane's screen (herdr-core): Chat reads it,
 // but not over OpenCode's home screen, and nothing is sent to it, as the TUI may show another by now (#5423)
@@ -30,7 +31,8 @@ forgetOpenCodeService();
 let live: HerdrPane;
 let screen = "";
 const rpc = spyOn(herdr, "herdrRpc").mockImplementation((async (method: string) => {
-  if (method === "pane.get") return { pane: { ...live, scroll: { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 40 } } };
+  // as herdr-core's adapter answers: no scroll geometry
+  if (method === "pane.get") return { pane: live };
   if (method === "pane.read") return { read: { text: screen } };
   return { process_info: { foreground_processes: [] } };
 }) as never);
@@ -52,6 +54,21 @@ it("reads the session last seen in an OpenCode pane, but not while the pane show
   expect(await transcript()).toMatchObject({ source: "opencode-transcript", session });
   screen = recorded("opencode-home-2.4.5");
   await expect(transcript()).rejects.toThrow("no_session_id");
+});
+
+// OpenCode lays OPENCODE_CLI_CONFIG_CONTENT over its cli.json: tabs set on in either stay on unless the other turns them off
+it("reads OpenCode's tabs setting from its cli.json with the environment's config laid over it", () => {
+  const config = mkdtempSync(join(tmpdir(), "opencode-tabs-"));
+  try {
+    const env = (overlay?: string) => ({ XDG_CONFIG_HOME: config, ...(overlay === undefined ? {} : { OPENCODE_CLI_CONFIG_CONTENT: overlay }) });
+    expect(opencodeTabsAlwaysOn(env())).toBe(false);
+    mkdirSync(join(config, "opencode"), { recursive: true });
+    writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "mode": "on" }, }`);
+    expect([env(), env("{}"), env(`{"theme":"x"}`)].map((each) => opencodeTabsAlwaysOn(each))).toEqual([true, true, true]);
+    expect(opencodeTabsAlwaysOn(env(`{"tabs":{"mode":"auto"}}`))).toBe(false);
+    writeFileSync(join(config, "opencode", "cli.json"), `{ "tabs": { "enabled": false } }`);
+    expect([opencodeTabsAlwaysOn(env()), opencodeTabsAlwaysOn(env(`{"tabs":{"enabled":true}}`))]).toEqual([false, true]);
+  } finally { rmSync(config, { recursive: true, force: true }); }
 });
 
 it.skipIf(process.platform === "win32")("sends /compact to an OpenCode session only while the pane shows it, never to one only last seen there", async () => {

@@ -159,7 +159,7 @@ export interface ChatViewProps {
   backgroundTasks?: number;
   onOpenBackgroundTasks?: () => void;
   agentSession?: string | null;
-  /** the session is only the one last seen on the pane's screen (shared/opencode-session.ts): said above its end */
+  /** the session is only the one last seen on the pane's screen (shared/opencode-session.ts): said at its end between turns */
   agentSessionLastSeen?: boolean;
   onMetadata?: (paneId: string, metadata: ConversationMetadata | null) => void;
   onRead?: (paneId: string, read: ChatRead | null) => void;
@@ -1782,7 +1782,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         <p className={`${activityClass} chat-activity-line`} role="status" aria-hidden={activityReserved || undefined}><span className="chat-activity-dot" aria-hidden="true" />{t("Waiting for background tasks…")}</p>
       ))}
       {loaded && empty && error === null && prompt === null && activity === "idle" && !showBackgroundWait && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
-      {agentSessionLastSeen && loaded && !empty && !ended && <p className="chat-inline-state chat-last-seen" role="status">
+      {agentSessionLastSeen && agentStatus !== "working" && agentStatus !== "blocked" && loaded && !empty && !ended && <p className="chat-inline-state chat-last-seen" role="status">
         {t("Showing the last session seen in this pane; OpenCode may show another one now.")}
         {openTerminal && <> <button type="button" className="chat-outcome-action" onClick={openTerminal}>{t("Open Terminal to confirm")}</button></>}
       </p>}

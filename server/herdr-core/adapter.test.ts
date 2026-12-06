@@ -900,30 +900,28 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     };
     const show = (state: HcTerminal) => { t1.title = state.title; t1.status = state.status; t1.records = state.records ?? {}; };
     const busy = { app: "opencode", state: "working" };
-    // its record names it now: on screen (tabs are off under hc); at rest it is only the session last seen there
-    expect(await session()).toBe(`${first} herdr:opencode`);
-    for (const [state, source] of [[resting, OPENCODE_LAST_SEEN_SOURCE], [asking, "herdr:opencode"], [answered, OPENCODE_LAST_SEEN_SOURCE]] as const) {
+    // nothing proves an untitled session is the one on screen (a record names the family shown; at rest there is none):
+    // it is only the session last seen there, through work, rest, a permission ask and its answer. Chat reads the home
+    // screen over it, and no command is sent to it (opencode-last-seen.test.ts)
+    for (const state of [working, resting, asking, answered]) {
       show(state);
-      expect(await session()).toBe(`${first} ${source}`);
+      expect(await session()).toBe(`${first} ${OPENCODE_LAST_SEEN_SOURCE}`);
     }
-    // home after `/new` looks the same here (no record, plain title): still only last seen; Chat reads the home screen
-    // (conversation.ts) and nothing is sent to it (opencode-last-seen.test.ts)
-    expect(await session()).toBe(`${first} ${OPENCODE_LAST_SEEN_SOURCE}`);
     // a second session in the same pane, untitled like every 2.4.5 session, while its first turn runs
     row("ses_second", "New session - 2026-12-06T00:30:00.000Z");
     t1.records = { ses_second: busy };
-    expect(await session()).toBe("ses_second herdr:opencode");
-    // a subagent's session is never the parent on screen: the parent shows only as the one last seen
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // a subagent's session is never bound: the newest top-level one stays
     row("ses_child", null, "ses_second");
     t1.records = { ses_child: busy };
     expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
-    // several records at once (OpenCode's tabs on) place none on screen, at work and at rest, until one alone is named again
+    // several records at once (OpenCode's tabs on) bind none, at work and at rest, until one alone is named again
     t1.records = { [first]: busy, ses_second: busy };
     expect(await session()).toBeNull();
     t1.records = {};
     expect(await session()).toBeNull();
     t1.records = { ses_second: busy };
-    expect(await session()).toBe("ses_second herdr:opencode");
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
     // the newest one has a title of its own: were it on screen its title would show, so the plain title shows none of them
     row("ses_titled", "Fix the build");
     t1.records = { ses_titled: busy };
