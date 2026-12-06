@@ -469,8 +469,19 @@ describe("a user message's images", () => {
 
 describe("work log disclosure", () => {
   let page: Page;
-  beforeEach(() => { page = openPage(); });
-  afterEach(async () => { await page.close(); });
+  let resizeObserver: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    page = openPage();
+    resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: page.window.ResizeObserver });
+  });
+  afterEach(async () => {
+    try { await page.close(); }
+    finally {
+      if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+      else Reflect.deleteProperty(globalThis, "ResizeObserver");
+    }
+  });
 
   const notice: ConversationTurn = { role: "assistant", ts: null, parts: [{ kind: "notice", source: "async-result", text: "The build completed.\nSee the full output." }] };
   const draw = (turn: ConversationTurn = notice) => page.render(createElement(SettingsProvider, { children: createElement("section", null,
