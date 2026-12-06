@@ -183,7 +183,9 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     const firstSurviving = renderedEnd >= renderedStart
       ? byLine.get(Math.max(wantStart, renderedStart))?.el ?? null
       : null;
-    const prependLimit = firstSurviving ? Math.min(wantEnd + 1, renderedStart) : wantStart;
+    // A window that moved down prepends nothing: appending from the old first line would mount the rows just let
+    // go above it again, and the next move up would then mount a second row over each of them.
+    const prependLimit = firstSurviving ? Math.max(wantStart, Math.min(wantEnd + 1, renderedStart)) : wantStart;
     for (let line = wantStart; line < prependLimit; line++) {
       const entry = acquireRow(firstSurviving);
       entry.line = line;

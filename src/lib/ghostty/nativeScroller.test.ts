@@ -519,3 +519,39 @@ test("refreshes overscan history rows across real Ghostty page eviction even whe
     vt.dispose();
   }
 });
+
+test("a window that moves down and back up keeps one row per line, in line order, with none mounted outside it", () => {
+  const { scroller, container, lines, userScrolls } = setup({ clientHeight: 320, totalLines: 520 });
+  scroller.activate();
+  scroller.sync({
+    baseY: 500,
+    hidden: 0,
+    rows: 20,
+    cellH: 16,
+    fromBottom: 300,
+    subRow: 0,
+    hadOutput: true,
+    selection: () => null,
+    syncScrollTop: true,
+  });
+  // The scroll event of that programmatic move is ignored.
+  container.dispatch("scroll");
+  const mounted = () => container.children.filter((c) => c.className !== "ghostty-scroll-spacer" && c.style["display"] !== "none");
+  const lineOf = (el: FakeEl) => Number.parseFloat(el.style["top"] ?? "0") / 16;
+  const scrollToLine = (topLine: number) => {
+    container.scrollTop = topLine * 16;
+    container.dispatch("scroll");
+  };
+
+  // Down 30 rows, past the refill margin: the window moves from lines 164..255 to 194..285.
+  scrollToLine(230);
+  expect(userScrolls.at(-1)).toEqual({ fromBottom: 270, subRow: 0 });
+  expect(mounted().map(lineOf)).toEqual(Array.from({ length: 92 }, (_, i) => 194 + i));
+
+  // Back up 30 rows: lines 164..255 again, each mounted once.
+  scrollToLine(200);
+  const rows = mounted();
+  expect(rows.map(lineOf)).toEqual(Array.from({ length: 92 }, (_, i) => 164 + i));
+  expect(rows.map((el) => el.innerHTML)).toEqual(Array.from({ length: 92 }, (_, i) => lines[164 + i]!));
+  scroller.dispose();
+});
