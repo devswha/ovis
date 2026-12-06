@@ -72,7 +72,7 @@ if (!nodeBin) throw new Error("no node on PATH or in ~/.nvm");
 
 /** The environment of everything this run starts: none of the caller's HOME, XDG, HC_* or herdr variables. */
 const env: Record<string, string> = {
-  PATH: [join(dirs.prefix, "bin"), join(dirs.home, ".local", "bin"), remote, local, dirname(nodeBin), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
+  PATH: [join(dirs.prefix, "bin"), join(dirs.home, ".local", "bin"), remote, local, dirname(process.execPath), dirname(nodeBin), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
   HOME: dirs.home,
   USER: process.env["USER"] ?? "ubuntu",
   LANG: "en_US.UTF-8",

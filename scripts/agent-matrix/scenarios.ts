@@ -576,6 +576,8 @@ export const SCENARIOS: readonly Scenario[] = [
       // interrupted once the list has begun, so the Escape lands mid-reply
       await until(async () => /\b[1-3]\.\s/.test(await screen(context)), 60_000, 500);
       await keys(context, ["Escape"]);
+      // OpenCode 2.4 asks for a second Escape ("esc again to interrupt"), as a person presses it
+      if (await until(async () => /esc again to interrupt/i.test(await screen(context)), 3000, 250)) await keys(context, ["Escape"]);
       const stopped = await until(async () => (await status(context)) !== "working", 30_000, 500);
       const after = await status(context);
       await settle(context);
