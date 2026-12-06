@@ -9,13 +9,12 @@ import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { clearSeenStreamingText, loadKatex, Markdown, ProgressiveMarkdown, seenStreamingRetentionForTest } from "./Markdown.tsx";
+import { loadKatex, Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
 
 let page: Page;
 
 beforeEach(() => {
   page = openPage();
-  clearSeenStreamingText();
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
   jest.useFakeTimers();
 });
@@ -268,46 +267,19 @@ test("code block headers show fence titles alongside the language token", async 
   ]);
 });
 
-test("streaming Markdown marks fresh streams with data-streaming, suppresses re-fade on revisit, and bounds seen-streaming memory", async () => {
-  const base = "a".repeat(65_000);
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${base} rev-1`, streaming: true }),
+test("streaming Markdown marks its blocks to fade in as they are drawn, except the ones a reader has already seen", async () => {
+  const render = (text: string, seen: boolean) => page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: text, streaming: true, seen }),
   }));
+  await render("A reply that just began.", false);
   expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
-
-  for (let i = 2; i <= 64; i += 1) {
-    await page.render(createElement(SettingsProvider, {
-      children: createElement(Markdown, { children: `${base} rev-${i}`, streaming: true }),
-    }));
-  }
   await page.render(null);
 
-  const retention = seenStreamingRetentionForTest();
-  expect(retention.entries).toBe(1);
-  expect(retention.chars).toBeLessThan(100);
-
-  // Revisiting the latest streaming revision suppresses entry fade until new text arrives.
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${base} rev-64`, streaming: true }),
-  }));
+  // a chat opened mid-reply, or a row the list draws again: what it mounts with stays still
+  await render("Read before.", true);
   expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
-
-  // New text arriving on the revisited mount re-enables streaming fade.
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${base} rev-65`, streaming: true }),
-  }));
+  const first = page.container.querySelector("p");
+  await render("Read before.\n\nNew since.", true);
   expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
-});
-
-test("the seen-streaming memory keeps the 64 replies seen last and forgets the oldest", async () => {
-  const mount = async (text: string) => {
-    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: text, streaming: true }) }));
-    const marked = page.one(".markdown").getAttribute("data-streaming");
-    await page.render(null);
-    return marked;
-  };
-  for (let i = 1; i <= 65; i += 1) expect(await mount(`reply ${i}`)).toBe("true");
-  expect(seenStreamingRetentionForTest().entries).toBe(64);
-  expect(await mount("reply 65")).toBeNull();
-  expect(await mount("reply 1")).toBe("true");
+  expect(page.container.querySelector("p")).toBe(first);
 });

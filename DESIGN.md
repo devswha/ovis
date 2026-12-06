@@ -1172,9 +1172,10 @@ The values are the ones in `src/styles.css`.
 - What arrives while a chat is open fades in once: a block of a reply as it streams, and an answer,
   a task result, a notice or a teammate's message that lands whole. Opacity only over `--dur-base`
   (`--ease-out`), in the room the content already takes, so nothing moves and the chat stays at its
-  end. Only an element drawn for the first time fades (`@starting-style`): a reply that ends fades
-  nothing, a settled row the list draws again as the reader scrolls back stays still, and a browser
-  without `@starting-style` shows the content at once.
+  end. Only what is new to the reader fades, as it is first drawn (`@starting-style`): a reply that
+  ends fades nothing, and what was there when the chat opened, a pane switched to and a row the
+  list draws again as the reader scrolls back stay still. A browser without `@starting-style` shows
+  the content at once.
 - From `641px` dialogs and their scrims snap open and closed; they have no entrance or exit
   animation. At `<=640px` they are bottom sheets and move as an iPhone's do (Modal, above): what a
   finger drags follows the finger, and the rest rises and drops.
