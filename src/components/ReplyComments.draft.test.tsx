@@ -169,6 +169,16 @@ describe("reply comment drafts in two split slots of one pane", () => {
     expect(localStorage.getItem(DRAFT_KEY)).toBe("another comment on the same words");
   });
 
+  it("saving in one slot leaves the other words a form in the other slot put away (#3466 item 2)", async () => {
+    await page.render(<SettingsProvider><Slot name="a" /><Slot name="b" /></SettingsProvider>);
+    await page.type(await openForm("a"), "the first comment");
+    await page.type(await openForm("b"), "other words, put away for later");
+    await press("b", "Cancel");
+    await press("a", "Save");
+    expect(replyComments.read(KEY).map((c) => c.comment)).toEqual(["the first comment"]);
+    expect((await openForm("b")).value).toBe("other words, put away for later");
+  });
+
   it("a comment another window saved leaves this window's form open when other words were typed in it (#3466 item 2)", async () => {
     await page.render(<SettingsProvider><Slot name="a" /></SettingsProvider>);
     const field = await openForm("a");

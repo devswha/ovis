@@ -160,7 +160,8 @@ function writeReplyCommentDraft(storageKey: string, quote: string, text: string)
 
 function clearSavedReplyCommentDraft(storageKey: string, quote: string, saved: string): void {
   const key = replyCommentDraftKey(storageKey, quote);
-  writeReplyCommentDraft(storageKey, quote, "");
+  // other words there are a draft still, of a form that wrote later, open or put away
+  if (readReplyCommentDraft(storageKey, quote).trim() === saved.trim()) writeReplyCommentDraft(storageKey, quote, "");
   for (const listener of replyCommentDraftCleared) listener(key, saved);
 }
 
