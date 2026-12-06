@@ -218,4 +218,3 @@ export function formatCompactCount(value: number): string {
   const m = value / 1_000_000;
   return `${m < 10 ? m.toFixed(1).replace(/\.0$/, "") : Math.round(m)}m`;
 }
-

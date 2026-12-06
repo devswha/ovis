@@ -92,4 +92,3 @@ describe("activeWorkStep", () => {
     expect(activeWorkStep([first, later])).toBe(later);
   });
 });
-
