@@ -1231,7 +1231,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     const beforeSave = loadSettings();
     const toSave = sanitizeSettings({ ...beforeSave, ...changed });
     const written = writeSettings(toSave);
-    const keyBarUpdated = !sameKeyBarContent(beforeSave, toSave) || (!written.saved && !sameKeyBarContent(current, next));
+    // a save storage refused carries every change it has refused so far: only this change of the tab's own bar counts then
+    const keyBarUpdated = written.saved ? !sameKeyBarContent(beforeSave, toSave) : !sameKeyBarContent(current, next);
     const finalNext = keyBarUpdated
       ? { ...next, keyBarRevision: written.saved ? written.keyBarRevision : Math.max(current.keyBarRevision, next.keyBarRevision) + 1 }
       : next;

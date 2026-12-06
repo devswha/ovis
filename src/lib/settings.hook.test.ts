@@ -304,6 +304,18 @@ describe("settings across tabs", () => {
     expect(writes).toBe(0);
   });
 
+  it("keeps keyBarRevision on a change of another setting while storage refuses every write", async () => {
+    full = true;
+    await open();
+    await act(async () => { update(() => ({ keyBarOwnKeys: [{ type: "text", text: "git status", enter: true }] })); });
+    expect(settings.keyBarRevision).toBe(1);
+
+    await act(async () => { update({ keyBarHaptics: !settings.keyBarHaptics }); });
+
+    expect(settings.keyBarOwnKeys).toEqual([{ type: "text", text: "git status", enter: true }]);
+    expect(settings.keyBarRevision).toBe(1);
+  });
+
   it("writes what a function patch sets over a newer value in storage this tab has not heard of", async () => {
     writeRecord(SETTINGS_STORAGE_KEY, JSON.stringify({}));
     await open();
