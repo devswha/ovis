@@ -403,6 +403,7 @@ On the cloud VM runners (`ovis-vm`) `CI_FAST_SELF_HOSTED_LABELS` keeps its own r
 herdr-core live contract runs GitHub-hosted by default: it finished there faster (about 310 s) than on the self-hosted
 PCs (about 330 s) and took a pool slot in every run. `gh variable set CI_HC_LIVE_LABELS --body '["self-hosted","self-hosted-ovis"]'`
 moves it back to the pool (a fork's run stays hosted whatever it says); `gh variable delete CI_HC_LIVE_LABELS` returns it.
+Without that variable, `CI_VM_FIRST` (Cloud VM runners, below) sends it to a free VM instead of GitHub-hosted.
 
 ### The Rust PTY host job
 
@@ -602,7 +603,7 @@ heartbeat, as the Rust runners' (`rust-heartbeat.sh` with the VM label and varia
 [Service]
 Type=oneshot
 ExecStart=/bin/bash -c 'for h in pen-cc-01 pen-cc-02 pen-cc-03 pen-cc-04 pen-cc-05 pen-cc-06 pen-cc-07 pen-cc-08 pen-cc-09 pen-cc-10; do timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=15 "$h" "~/vm-runner.sh ensure" >/dev/null 2>&1 & done; wait; true'
-ExecStart=/usr/bin/env RUST_RUNNER_LABEL=ovis-vm HEARTBEAT_VARIABLE=CI_VM_RUNNER_SEEN /bin/bash %h/.local/share/ovis-ci-runner/rust-heartbeat.sh
+ExecStart=/usr/bin/env RUST_RUNNER_LABEL=ovis-vm HEARTBEAT_VARIABLE=CI_VM_RUNNER_SEEN COUNT_VARIABLE=CI_VM_RUNNERS /bin/bash %h/.local/share/ovis-ci-runner/rust-heartbeat.sh
 ```
 
 The same VMs serve `dori heavy` (a run of `ovis-remote-run`, one at a time under the flock `~/ovis-remote/locks/slot.1`).
@@ -634,6 +635,22 @@ share the VM, the heavy run under `nice`.
   `CONFIG_UNIX_DIAG`, so `ss` there names no Unix socket's peer, and their Codex app server cases
   (`server/codex-processes.test.ts`, `server/tmux-terminal.contract.test.ts`) fail there (run 47041123480). Forks,
   pushes and manual runs never go there by it. `gh variable delete CI_VM_LABELS` stops it.
+- VMs first: with `CI_VM_LABELS` set, `gh variable set CI_VM_FIRST --body true` sends those browser jobs to the VMs
+  whenever they fit, busy pool or not, and herdr-core live contract too instead of GitHub-hosted. They fit while enough
+  VM runners can take them and two more stay free for `dori heavy` (whose probe skips a VM with a job and runs on the
+  maintainer PC when none is free): eight free for the six browser jobs, three for the live contract. Free is the
+  heartbeat's `CI_VM_RUNNERS` (`<epoch> <online> <idle>`, written by `rust-heartbeat.sh` with `COUNT_VARIABLE` beside
+  `CI_VM_RUNNER_SEEN`, since the workflow token cannot list runners): at most its idle runners and its online ones less
+  the VM jobs running now, less the VM jobs queued now. A VM that a remote check holds offers no runner, and a job sent
+  to more VMs than listen is never taken. Without a fresh, whole `CI_VM_RUNNERS` nothing goes there. Browser jobs that do not fit, or find the VMs
+  not ready (the freshness and queue checks above), go GitHub-hosted and never to the pool, whose host is the
+  maintainer's PC; so a busy pool no longer overflows to the VMs beyond that limit.
+  The limit is read once per run at Detect changes: two runs routed within seconds of each other can both see room and
+  send twelve jobs; the extra ones wait for a VM. Lower `vm_max` in `scripts/ci-runner-route.sh` if that happens often.
+  The browser parts take about 300 s on a VM against 480 s on the P620 or hosted. A merge queue run counts as a pull
+  request when `CI_QUEUE_SELF_HOSTED` is `true`. Fast checks and Integration
+  tests stay on the pool (`CONFIG_UNIX_DIAG`, above; Integration tests take about 17 minutes on 4 vCPUs).
+  `gh variable delete CI_VM_FIRST` returns to the rule above.
 - Routing everything: `gh variable set CI_LINUX_SELF_HOSTED_LABELS --body '["self-hosted","ovis-vm"]'` moves ci.yml's Linux jobs
   of pull requests and branch pushes to them (main keeps `CI_MAIN_SELF_HOSTED_LABELS`; tag pushes, manual runs and
   relay-deploy's call to ci.yml keep `CI_SELF_HOSTED_LABELS`; pages.yml's and release-validate's calls are always hosted). With `ovis-vm` the browser scripts run as five jobs. A manual run takes

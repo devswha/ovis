@@ -2883,6 +2883,20 @@ export class MachineManager {
     this.push.gone([], new Set(), id);
   }
 
+  /** closes one PC the window opened (or is still opening); idempotent when already gone */
+  closeAccountPc(serverId: string): void {
+    const opening = this.openingWindowPcs.get(serverId);
+    if (opening) {
+      opening.abort.abort();
+      this.openingWindowPcs.delete(serverId);
+    }
+    const runtime = this.machines.get(windowPcId(serverId));
+    if (runtime?.windowKey) {
+      this.dropWindowPc(runtime);
+      this.emit();
+    }
+  }
+
   async openAccountPc(pc: unknown, publicKey: unknown): Promise<Machine> {
     if (this.stopped) throw new WindowPcError("machine_unavailable", "Server stopping");
     const { offer, name } = this.accountPcOffer(pc);
@@ -2903,6 +2917,7 @@ export class MachineManager {
       let key: WindowRelayPcKey;
       try { key = await WindowRelayPcKey.open(offer, publicKey, direct); }
       catch { throw new WindowPcError("invalid_body", "Expected the window's public sign-in key."); }
+      if (abort.signal.aborted) throw new WindowPcError("machine_unavailable", "The desktop window disconnected.");
       // by that PC's verified id: a reopen after the window was away keeps its fold state and links
       const runtime = this.runtime({
         id: windowPcId(serverId), name, kind: "relay", relay: { server_id: serverId, relay: offer.relay },
