@@ -47,41 +47,11 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  * keeps (Claude Code's task list, Codex's checklist: `plan`, read again while open) and its
  * background tasks. A Claude Code, OpenCode, pi or agy pane's tasks are its subagents or background tasks (`subagents`).
  */
-export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false, openRequest = 0 }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus; backgroundWait?: boolean; openRequest?: number }) {
+export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus; backgroundWait?: boolean }) {
   const t = useT();
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
   const [open, setOpen] = useState(false);
-  const lastOpenRequest = useRef(openRequest);
-  const focusPending = useRef(false);
-  const returnFocusTo = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (openRequest !== lastOpenRequest.current) {
-      lastOpenRequest.current = openRequest;
-      if (openRequest > 0) {
-        focusPending.current = true;
-        const active = document.activeElement;
-        returnFocusTo.current = active instanceof HTMLElement && !root.current?.contains(active) ? active : null;
-        if (open) {
-          focusPending.current = false;
-          menu.current?.focus();
-        } else {
-          setOpen(true);
-        }
-      }
-    }
-  }, [openRequest, open]);
-  useLayoutEffect(() => {
-    if (!open) {
-      focusPending.current = false;
-      returnFocusTo.current = null;
-      return;
-    }
-    if (focusPending.current && menu.current !== null) {
-      focusPending.current = false;
-      menu.current.focus();
-    }
-  }, [open]);
   const [detail, setDetail] = useState<OmoTask | null>(null);
   const detailUp = useRef(false);
   detailUp.current = detail !== null;
@@ -167,11 +137,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     const outside = (event: PointerEvent): void => { if (!detailUp.current && !root.current?.contains(event.target as Node)) setOpen(false); };
     const escape = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || detailUp.current) return;
-      if (root.current?.contains(document.activeElement)) {
-        const origin = returnFocusTo.current;
-        if (origin !== null && origin.isConnected) origin.focus();
-        else toggle.current?.focus();
-      }
+      if (root.current?.contains(document.activeElement)) toggle.current?.focus();
       setOpen(false);
     };
     // no relatedTarget: a press on a row, or a browser that does not focus a pressed button (Safari,
@@ -302,7 +268,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
       {plan && tasksShown && hasRunningBackground && <span className="bg-tasks-sep" aria-hidden="true" />}
       {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span ref={pillState === "working" ? dotRef : undefined} className="bg-tasks-dot" aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
     </button>
-    {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" tabIndex={-1} aria-live="off" aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}>
+    {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" aria-live="off" aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}>
       {planShown && <>
         <div className="menu-heading">{t("Plan")}{plan && <span className="bg-plan-progress">{t("{done} of {total} done", { done: plan.done, total: plan.total })}</span>}</div>
         {steps === undefined && !planFailed && <p className="bg-tasks-note">{t("Reading the plan…")}</p>}

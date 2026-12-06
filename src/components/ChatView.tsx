@@ -168,8 +168,8 @@ export interface ChatViewProps {
   agent: string | null;
   agentStatus?: AgentStatus;
   backgroundWait?: boolean;
-  backgroundTasks?: number;
-  onOpenBackgroundTasks?: () => void;
+  /** no composer stands under this chat (an observer's view, a secret prompt): its tasks chip cannot say that the turn waits on background work, so the transcript's last line does */
+  backgroundWaitLine?: boolean;
   agentSession?: string | null;
   /** the session is only the one last seen on the pane's screen (shared/opencode-session.ts): said at its end between turns */
   agentSessionLastSeen?: boolean;
@@ -453,7 +453,7 @@ function TerminalFallback({ paneId, visible, explained = false }: { paneId: stri
   </details>;
 }
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundWaitLine = false, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -1233,13 +1233,15 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const liveStreamActive = liveStream !== null && (liveStream.text !== "" || liveStream.thinking !== "");
   const blank = !ended && chatIsBlank({ loaded, failed: error !== null, transcript: state.source === "conversation", turns: turns.length, older: typeof olderCursor === "string", abandoned: abandoned?.count ?? 0, prompt: prompt !== null, agent });
   const showActivity = connected && loaded && !ended && !blocked && prompt === null && !(greeted && blank);
+  const showBackgroundWait = showActivity && settledBackgroundWait && backgroundWaitLine;
+  const fallbackWaitVisible = state.source !== "conversation" && showBackgroundWait;
   useLayoutEffect(() => {
     const node = scroller.current;
     if (node !== null && stickToBottom.current && !selecting.current) {
       if (state.source === "conversation") timeline.current?.scrollToEnd({ animated: false, layoutScroll: true });
       else layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     }
-  }, [state, liveStreamActive, prompt, agentStatus, connected, ended]);
+  }, [state, liveStreamActive, prompt, agentStatus, connected, ended, fallbackWaitVisible]);
 
   // A resized composer, a raised keyboard or a narrower window shrinks the view
   // without a scroll event; a reader at the end stays at the end, at once. So does a
@@ -1907,7 +1909,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         : answerOnlyLive
           ? <ChatActivityLine className={activityClass} reserved={activityReserved} label={activity === "thinking" ? t("Thinking…") : t("Working…")} elapsed startedAt={lastShownTurn?.ts ?? null} />
           : <PendingWorkHead className={activityClass} reserved={activityReserved} title={activity === "thinking" ? t("Thinking…") : t("Working…")} />)}
-      {loaded && empty && error === null && prompt === null && activity === "idle" && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
+      {showBackgroundWait && <ChatActivityLine className={activityClass} reserved={activityReserved} label={t("Waiting for background tasks…")} />}
+      {loaded && empty && error === null && prompt === null && activity === "idle" && !showBackgroundWait && !(greeted && blank) && sentWaiting.length === 0 && <div className="chat-empty"><AgentMark agent={agent ?? "agent"} size={32} /><p>{t("No conversation yet — say something below")}</p></div>}
       {agentSessionLastSeen && agentStatus !== "working" && agentStatus !== "blocked" && loaded && !empty && !ended && <p className="chat-inline-state chat-last-seen" role="status">
         {t("Showing the last session seen in this pane; OpenCode may show another one now.")}
         {openTerminal && <> <button type="button" className="chat-outcome-action" onClick={openTerminal}>{t("Open Terminal to confirm")}</button></>}
@@ -1915,7 +1918,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       {ended && <p className="chat-endcap">{t("terminal ended")}</p>}
   </>, [waitWords, sentWaiting, state.source, state.unavailable, waitKey, agent, workStatus, openTerminal, error,
     waiting, errorStatus, retryRead, loaded, stale, showActivity, activity, workBlockLive, activityClass,
-    activityReserved, answerOnlyLive, empty, prompt, greeted, blank,
+    activityReserved, answerOnlyLive, showBackgroundWait, empty, prompt, greeted, blank,
     ended, agentSessionLastSeen, agentStatus, t]);
   const transcript = useMemo(() => ChatTimeline === null ? null : <ChatTimeline
     rows={timelineRows}

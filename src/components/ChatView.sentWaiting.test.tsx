@@ -98,6 +98,7 @@ test("a send with pasted tabs leaves no waiting copy once Pi's transcript record
   } finally { act(() => { forgetWaitingSends(key); }); }
 });
 
+const backgroundLine = "Waiting for background tasks…";
 const activityLine = () => page.container.querySelector(".chat-virtual-footer .chat-activity")?.textContent ?? null;
 
 async function mountBackgroundChat(paneId: string, agent: "claude" | "agy", initial: Partial<ComponentProps<typeof ChatView>>) {
@@ -115,9 +116,20 @@ test("a resting pane waiting on background tasks shows no blocking activity line
   answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
   const render = await mountBackgroundChat("claude-background-wait", "claude", {});
   expect(activityLine()).toBeNull();
-  await render({ backgroundWait: true, backgroundTasks: 2 });
+  await render({ backgroundWait: true });
   expect(activityLine()).toBeNull();
-  await render({ backgroundWait: false, backgroundTasks: 0 });
+  await render({ backgroundWait: false });
+  expect(activityLine()).toBeNull();
+});
+
+test("with no composer under the chat (an observed pane), the transcript's last line says the turn waits on background tasks, and clears with the wait", async () => {
+  answer = { source: "claude-transcript", turns: [{ role: "assistant", ts: "2026-11-09T11:36:00.000Z", parts: [{ kind: "text", text: "The build is running.", phase: "final_answer" }] }] };
+  const render = await mountBackgroundChat("claude-observed-wait", "claude", { backgroundWaitLine: true });
+  expect(activityLine()).toBeNull();
+  await render({ backgroundWait: true, backgroundWaitLine: true });
+  expect(activityLine()).toBe(backgroundLine);
+  expect(page.one(".chat-virtual-footer .chat-activity").getAttribute("role")).toBe("status");
+  await render({ backgroundWait: false, backgroundWaitLine: true });
   expect(activityLine()).toBeNull();
 });
 
