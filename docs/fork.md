@@ -1,6 +1,29 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `ea317fd6c0b6812626079681469282b1ec2f2280`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `21eb170d6c57e904a22fa9a92aeb0bcf807147d7`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to 21eb170d6
+
+`server/core/status.ts` keeps the Android inbox widget scheduler shutdown next to upstream's card follow-up cleanup from `1f083b5c0`. No fork feature was replaced. Upstream did not change its lockfile.
+
+## Upstream sync to e773296ae
+
+| Conflicts | Resolution |
+| --- | --- |
+| `DESIGN.md` | Take upstream's header layout description and retain the phone tab placement instructions. |
+| `scripts/plugin.ts`, `scripts/plugin.test.ts` | Use the fork's default-session routing for named hooks in both launch and upstream's bound-socket checks. Keep configured sockets authoritative. Test that a repeat start from a named hook recognizes the default server. |
+| `server/core/status.ts` | Stop inbox updates alongside upstream's timer cleanup. |
+| `server/dispatch.ts` | Keep Omarchy themes alongside upstream's serialized input settlement. |
+| `server/machine-api.ts` | Keep Omarchy events and the hidden-page heartbeat interval. Send upstream's named heartbeat event instead of the previous SSE comment. |
+| `src/App.tsx` | Keep the desktop title contract, Computer guard and optional View in More setting. Mount the lens in upstream's foldable header and use upstream's badge ownership guard. |
+| `src/components/ChatView.tsx` | Keep the friend avatar and show upstream's last-seen OpenCode notice. |
+| `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Pass upstream's native scroll synchronizer alongside the fork's drag pass-through. |
+| `src/components/SettingsAppearancePage.tsx`, `src/components/SettingsDialog.tsx` | Keep Follow Omarchy and the fork page inside upstream's settings search groups. |
+| `src/components/Sidebar.tsx` | Keep helper folds and fork faces with upstream's shell rows and labels. |
+| `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Keep fork storage, Enter behavior and telemetry exclusions with upstream's cross-tab key bar revisions. |
+| `src/main.tsx` | Keep assistant boot and fork styles with upstream's foldable layout setup. |
+
+No fork feature was replaced. The heartbeat wire format now follows upstream, while the fork still slows it for hidden pages. Upstream did not change its lockfile. A frozen offline install validated the retained lockfile with the fork's Notes dependencies.
 
 ## Upstream sync to ea317fd6c
 

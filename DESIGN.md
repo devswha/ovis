@@ -196,8 +196,8 @@ the OS asks for more contrast: the strong border by default, the text ink under
 `prefers-contrast: more`, where `--border-input` and `--bubble-edge` take it too (the same block turns the glass bars
 and cards opaque and `--border` strong). `--status-ink` is the numeral drawn on a status fill (the
 More button's waiting count): the panel's paper, which every palette's `--status-blocked` clears at
-6:1 or more (the contrast test floors the status colours at 3:1 on the panel the other way round,
-and the ratio is symmetric).
+6:1 or more (the contrast test floors the status colours at 4.5:1 on every row surface the other way
+round, and the ratio is symmetric).
 
 `--pdf-page` is the one color with the same value in both columns, on purpose: a PDF page is
 paper, not UI, and the viewer (`.file-viewer-pdf`) must not tint it for the theme. It is named in
@@ -788,8 +788,6 @@ Comfortable values are `:root`; the final column is the complete compact overrid
 | `--menu-w` | `280px` | — | Standard popover menu width |
 | `--menu-w-wide` | `420px` | — | Wide popover list width and height cap (the comments list) |
 | `--popover-w` | `360px` | — | Anchored popover form width (the comment form) |
-| `--dialog-w-sm` | `360px` | — | Compact form width |
-| `--dialog-w-md` | `420px` | — | Confirmation dialog width |
 | `--dialog-w-form` | `525px` | — | Form dialog width (the worktree dialog; the new workspace dialog reaches the same width from `--sidebar-w` and `--content-w`) |
 | `--dialog-w` | `560px` | — | Standard modal dialog width (session history, unsent text) |
 | `--dialog-w-lg` | `1100px` | — | Wide file/diff modal width |
@@ -856,28 +854,38 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   `.terminal-host`. While a phone's soft keyboard is up (`data-keyboard`), `--app-height` follows
   `visualViewport` so the keyboard does not cover input; otherwise the shell is `100dvh`, because an
   iPhone home screen app reports a visual viewport shorter than the screen without a keyboard.
-- The header is one line at every width. Below `769px`, the drawer toggle and palette sit beside
-  the context, agent mark and title, the PC › workspace › folder crumb, the Chat/Terminal switch,
-  the connection chip while the bridge is not live, the offline pill and More (`⋯`). On a phone,
-  Settings → Appearance → **Tabs on a phone** can put the workspace's tabs in the header
-  (`.header-tabs`) instead of below it. The row takes the title's place, scrolls horizontally and
-  has an arrow to list all the tabs.
-  From `769px` with one pane in view, the row is a browser's tab strip (Chrome's, sized after the
-  Herdr app's tab bar, THIRD_PARTY_NOTICES.md): the sidebar's head (`.header-side`) carries the Ovis
-  wordmark, New workspace `+` when shown, the palette and the sidebar toggle. Then come the
-  workspace's tabs (`.header-tabs`), `+` after the last tab, flexible space, the Chat/Terminal
-  switch, Files (`.header-files-button`, its glyph alone) and More. The bridge version is in
-  Settings and in the connection chip's tooltip. Theme lives in Settings and the palette.
-  Each tab shows its agent's mark or a shell glyph and its name, with a breathing dot for a working
-  agent. Tabs at rest are parted by short `--divider` rules and share the width evenly, from `120px`
-  to `220px` each. Tabs that do not fit wait behind More (`.tab-strip-more`), which lists each with
-  its mark and state. The open tab stays in the row, in the last place if it is past the others;
-  `lib/tabOverflow.ts` picks them. The open tab is a raised pill (`--bg-elevated`) and shows its
-  close (×) when closable. A resting tab closes from its menu or a middle click. A split view keeps
-  a strip per half and the title in the header; from `769px` each half draws the same browser-style
-  tab row (`.tab-strip-row.browser-tabs`), dimming its open tab to a hairline outline on the inactive
-  half. The Herdr app's Changes button is not carried over: Files holds the changes as one of its tabs.
-- The Chat/Terminal switch (`.view-switch`) shows both lenses when a pane is selected, as Apple's segmented control: a
+- The header is one line at every width. Below `769px`, left to right: the drawer toggle; the
+  flexible context, agent mark and title (it opens the workspace's tabs on a phone) then the
+  PC › workspace › folder crumb; the Chat/Terminal switch; the connection chip while the bridge is
+  not live, the offline pill and the More menu (`⋯`). Settings → Appearance → **Tabs on a phone**
+  can put the tabs in the header in place of the title, with horizontal scrolling and a menu
+  listing them all. From `769px` with one pane in view the row is
+  a browser's tab strip (Chrome's, sized after the Herdr app's tab bar, THIRD_PARTY_NOTICES.md):
+  the sidebar's head (`.header-side`: the Ovis wordmark, `src/assets/brand/logo-light.png`
+  or `logo-dark.png` by the resolved theme, the New workspace `+` while the rows are one line —
+  which takes `.palette-button`'s place in that row, while two-line rows omit `+` and show
+  `.palette-button` — then the sidebar toggle, as the Herdr
+  app orders them), then the workspace's tabs (`.header-tabs`), `+` right after the last tab,
+  flexible space, and at the far end the Chat/Terminal switch, Files (`.header-files-button`, its
+  glyph alone) and More as compact pills. The row is tinted with the accent (16% of `--accent`
+  into `--bg-panel` in a light theme, 5% in a dark one, so it stays near the pane's colour); each
+  tab is its agent's mark (a shell's glyph when it has none) and its name, a working agent's ring
+  turning round the mark, tabs at rest parted by short `--divider` rules and sharing the width
+  evenly (220px each at most, 120px at least, so a name stays readable and the close is a small part
+  of the tab). Tabs that do not fit at 120px wait behind a More button after `+` (`.tab-strip-more`:
+  a chevron and how many), whose list holds each with its agent's mark and state, as Firefox's
+  List all tabs and VS Code's tab overflow do, rather than Chrome's tabs shrinking to their icon:
+  an Ovis tab is told apart by its name, and a tab too narrow for it is a close button to
+  misclick. The open tab is always in the row (the last place when it is past the others), and
+  one picked from the list opens there; `lib/tabOverflow.ts` picks them. The row is the panel's surface and the
+  open tab a raised pill on it (`--bg-elevated`); its close (×) shows on the open tab alone, and a
+  resting tab closes from its menu or a middle click, as a browser's does. A split view keeps a
+  strip per half and the title in the header; from `769px` each half draws the same browser-style
+  tab row (`.tab-strip-row.browser-tabs`, following VS Code's and Zed's split editor tab bars) with
+  its shell glyph, open-tab close (×), `+` and More overflow, dimming the inactive half's open tab
+  to a hairline outline so the active half stays clear. The Herdr app's Changes button is not carried over:
+  Files holds the changes as one of its tabs.
+- The Chat/Terminal switch (`.view-switch`) shows both lenses as Apple's segmented control: a
   track with the open lens on a raised thumb that slides to it in 180ms (`--ease-out`; no motion
   under reduced motion), each lens `aria-pressed`. The chat's label is in the rounded face beside
   its bubble, the terminal's in `--font-mono` beside its prompt glyph, so the two read as
@@ -893,7 +901,10 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   buttons and no segmented control; the owner found the two-option track cluttered there.
 - From `769px` with a fine pointer (a touch screen keeps the room for its key bar) the pane column ends in a 28px status bar (`.status-bar`, after the Herdr app's
   workspace status line) on `--bg-panel` under a `--divider` rule: the PC › workspace (› folder)
-  and the branch at its start, the session's worked time; at its end View only on a watching
+  and the branch at its start, the session's worked time, and the selected PC's load button
+  (`.status-bar-load`, when enabled in Settings → PCs & devices → More settings), which toggles a
+  read-only `.pc-load-popover` (`components/MachineStats.tsx`) showing the PC's name, CPU/memory/disk
+  meters, memory bytes, load averages, uptime and per-mount disks; at its end View only on a watching
   device, a tinted "N waiting for you" button that opens the next session waiting (the count is the agents that go no further
   until someone looks: the ones that ask and the ones whose turn failed; it also stands first in the page's title,
   "(2) name · Ovis", and on the installed app's icon through the Badging API where the browser has it, as a mail client
@@ -975,8 +986,8 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   cannot close the settled drawer. Instant automatic chat scrolling announces its actual writes through
   `layoutScroll` and the LegendList patch, including delayed end follows and row adjustments.
   Before a write the gesture checks for an unread native scroll; after it the gesture rebases
-  its origin. Nested writes share that interval. Terminal cursor follows and fit corrections use
-  the same layout notifications. A browser clamp to a shorter end also rebases.
+  its origin. Nested writes share that interval. Terminal cursor follows, fit corrections and a phone's
+  native history following its output use the same layout notifications. A browser clamp to a shorter end also rebases.
   This keeps opening available while an answer streams, including near-end and two-stage follows,
   without excusing a reader's scroll. Smooth scrolling and explicit reader navigation still yield.
   A committed interior opening tells its connected origin to discard pending touch work:
@@ -1073,6 +1084,18 @@ Component-level implementation details live in `src/components/` and Git history
 
 ### Chat
 
+- **Collapse work** (`foldWork`, Settings → Chat → Conversation) defaults to on (#5358): a live turn starts
+  folded to one borderless line showing the pulsing indicator, active tool icon and step, and elapsed time,
+  opening automatically only when work waits on the user.
+- Work blocks (`.work-block`, `.work-row`) are boxless: expanding one reveals a `1px` vertical timeline rail,
+  borderless semantic tool icons, directory/basename path contrast, and compact `+N -M` diff stats
+  (`.work-row-diffstat`). Command rows merge the `$` header and output into one console well (`.chat-cmd-shell`).
+- Assistant turns open with a quiet agent avatar and label header (`.chat-agent-head`, hidden from assistive
+  tech and omitted on clipboard copy), and settled turns that modified files end with a collapsed changed-files
+  summary bar (`.chat-turn-files`, with `.chat-turn-files-head` keeping `--touch-target` on coarse pointers)
+  showing status badges and diff stats before expanding to workspace-relative file links (`.chat-turn-file-btn`).
+- Minimap ticks (`.chat-minimap-tick`) show a hover/focus preview popover (`.chat-minimap-preview`) on desktop
+  while exposing each turn's preview text as its accessible description (`aria-description`).
 - Quote and Comment on a selected reply are a pill on a layer over the transcript, never in the flow: a
   selection in progress moves nothing (the composer row of #1845 shook the chat, #1922).
 - The grey prompt suggestion never takes a tap, which is how the box is focused to type one's own reply; an
@@ -1082,6 +1105,14 @@ Component-level implementation details live in `src/components/` and Git history
 
 ### Markdown
 
+- Bare GitHub PR/issue/commit and GitLab MR/issue URLs render as compact chips (`.markdown-ext-link.is-chip`)
+  with host icons glued to the leading token; selecting a chip whole restores the full URL on copy via
+  `data-raw-path`.
+- GitHub alert blockquotes (`[!NOTE]` through `[!CAUTION]`) render as accent-bordered callouts
+  (`.markdown-alert`).
+- Code blocks carry a header (`.markdown-code-header`) showing fence title/language, line count from 6 lines,
+  a per-block line-wrap toggle (`.markdown-code-wrap`), and copy action; tables add hover/focus `MD` and `CSV`
+  copy actions (`.markdown-table-bar`).
 - A long press on a rendered link in the Android app and the iPhone and iPad Home Screen web app opens the
   phone's sheet (`MarkdownLinkMenu.tsx`) with Copy link, Open link and, where the phone can share, Share link:
   those WebViews draw no usable link menu of their own, so the sheet follows Android Chrome's, cut to three.
