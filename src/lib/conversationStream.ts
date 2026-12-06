@@ -205,21 +205,20 @@ export function reconcileLiveStreamOverlay(
 }
 
 /**
- * Merges a live WebSocket delta overlay into the displayed turns:
+ * Merges a live WebSocket delta overlay into the displayed tail without touching history:
  * - Extends an already-running trailing assistant turn in place when one exists.
  * - Appends a synthetic live assistant turn when the authoritative transcript has not yet created it
  *   (or when the last turn in the transcript is the previous completed answer).
  */
-export function mergeLiveStreamTurns(
-  turns: readonly ConversationTurn[],
+export function mergeLiveStreamTail(
+  last: ConversationTurn | undefined,
   overlay: LiveStreamOverlay | null,
   finishedBeforeSend: ConversationTurn | null,
-): { readonly turns: readonly ConversationTurn[]; readonly syntheticAssistant: boolean } {
+): { readonly turn: ConversationTurn | undefined; readonly syntheticAssistant: boolean } {
   if (overlay === null || (overlay.text === "" && overlay.thinking === "")) {
-    return { turns, syntheticAssistant: false };
+    return { turn: last, syntheticAssistant: false };
   }
 
-  const last = turns.at(-1);
   const extendExisting = last !== undefined
     && last.role === "assistant"
     && last !== finishedBeforeSend
@@ -230,7 +229,7 @@ export function mergeLiveStreamTurns(
     if (overlay.thinking !== "") parts.push({ kind: "thinking", text: overlay.thinking });
     if (overlay.text !== "") parts.push({ kind: "text", text: overlay.text });
     return {
-      turns: [...turns, { role: "assistant", ts: null, parts }],
+      turn: { role: "assistant", ts: null, parts },
       syntheticAssistant: true,
     };
   }
@@ -270,11 +269,7 @@ export function mergeLiveStreamTurns(
     }
   }
 
-  if (!changed) return { turns, syntheticAssistant: false };
-  return {
-    turns: [...turns.slice(0, -1), { ...last, parts }],
-    syntheticAssistant: false,
-  };
+  return { turn: changed ? { ...last, parts } : last, syntheticAssistant: false };
 }
 
 /**

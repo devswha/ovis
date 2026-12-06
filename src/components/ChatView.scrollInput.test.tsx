@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { act, createElement, type ComponentProps } from "react";
+import { act, createElement, Fragment, type ComponentProps } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import * as i18n from "../lib/i18n.ts";
@@ -8,7 +8,9 @@ import { readChatPosition } from "../lib/chatScrollMemory.ts";
 import type { ConversationDeltaFrame } from "../lib/conversationStream.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ChatView } from "./ChatView.tsx";
-import { loadChatTimeline } from "./chatTimelineLoader.ts";
+import type { ChatTimelineProps, ChatTimelineRow } from "./ChatTimeline.tsx";
+import * as timelineLoader from "./chatTimelineLoader.ts";
+const { loadChatTimeline } = timelineLoader;
 
 class Scroller {
   clientHeight = 758;
@@ -384,6 +386,47 @@ test.each([
     measure(900);
   });
   expect(scroller.scrollTop).toBe(beforeTop);
+});
+
+test.each(["extend", "append"] as const)("a streaming delta can %s the live reply without changing the timeline data", async (mode) => {
+  let timelineData: readonly ChatTimelineRow[] = [];
+  function observeTimeline<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
+    timelineData = props.rows;
+    // Mount the actual chat row renderers without relying on virtual measurements in happy-dom.
+    return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
+  }
+  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(observeTimeline);
+  let deltaListener: ((frame: ConversationDeltaFrame) => void) | null = null;
+  const onConversationDelta = (listener: typeof deltaListener) => { deltaListener = listener; };
+  const paneId = `stable-live-row-${mode}`;
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    if (!String(input).includes("pane/conversation?")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+    return Response.json({ source: "codex-transcript", history_id: paneId, turns: [
+      { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Earlier question" }] },
+      { role: "assistant", ts: "2026-01-01T00:00:01Z", parts: [{ kind: "text", phase: "final_answer", text: "Earlier answer" }] },
+      { role: "user", ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", text: "Another question" }] },
+      ...(mode === "extend" ? [{ role: "assistant", ts: "2026-01-01T00:00:03Z", parts: [{ kind: "text", text: "Live reply" }] }] : []),
+    ] });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const stream = (delta: string) => act(async () => {
+    deltaListener?.({ type: "conversation-delta", pane_id: paneId, kind: "text", delta });
+  });
+  try {
+    await page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={0} connected ended={false}
+      agent="codex" agentStatus="working" onConversationDelta={onConversationDelta} /></SettingsProvider>);
+    const beforeStream = timelineData;
+    expect(beforeStream).toHaveLength(mode === "extend" ? 4 : 3);
+    await stream("Live reply");
+    expect(page.container.textContent).toContain("Live reply");
+    const before = timelineData;
+    expect(before).toHaveLength(4);
+    await stream(" keeps growing");
+    expect(page.container.textContent).toContain("Live reply keeps growing");
+    expect(timelineData).toBe(before);
+    for (const [index, row] of beforeStream.entries()) expect(timelineData[index]).toBe(row);
+  } finally {
+    loader.mockRestore();
+  }
 });
 
 test("hiding ChatView discards an active live-stream overlay so a missed final reset never leaves stale text below the final answer", async () => {

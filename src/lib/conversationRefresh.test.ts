@@ -236,6 +236,38 @@ describe("ConversationRefresh live streaming cadence", () => {
     expect(clock.pending()).toBe(0);
   });
 
+  it("keeps the normal read cadence while deltas arrive and resumes fast file reads once they stop", async () => {
+    const clock = installClock();
+    const refresh = new ConversationRefresh();
+    refresh.setPushes(true);
+    refresh.setLive(true);
+    const starts: number[] = [];
+    refresh.setRead(async () => { starts.push(performance.now()); });
+    refresh.refresh();
+    await flushMicrotasks();
+
+    // A delta arrives even while the first fast read is already scheduled.
+    clock.advance(50);
+    refresh.invalidate();
+    clock.advance(50);
+    refresh.noteDelta();
+    clock.advance(150);
+    await flushMicrotasks();
+    expect(starts).toEqual([0]);
+    clock.advance(500);
+    refresh.noteDelta();
+    clock.advance(250);
+    await flushMicrotasks();
+    expect(starts).toEqual([0, 1000]);
+
+    clock.advance(750);
+    refresh.invalidate();
+    await flushMicrotasks();
+    expect(starts).toEqual([0, 1000, 1750]);
+    refresh.stop();
+    expect(clock.pending()).toBe(0);
+  });
+
   it("keeps POLL_MS (2000ms) and BACKSTOP_MS (10000ms) untouched when live is true", async () => {
     const clock = installClock();
     const refresh = new ConversationRefresh();

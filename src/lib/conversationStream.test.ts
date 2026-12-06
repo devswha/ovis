@@ -3,7 +3,7 @@ import type { ConversationTurn } from "../../shared/protocol.ts";
 import {
   applyConversationDelta,
   matchesAbsorbedStreamText,
-  mergeLiveStreamTurns,
+  mergeLiveStreamTail,
   needsLiveStreamSync,
   reconcileLiveStreamOverlay,
 } from "./conversationStream.ts";
@@ -37,10 +37,9 @@ describe("conversationStream", () => {
     const userTurn: ConversationTurn = { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Hi" }] };
     const overlay = applyConversationDelta(null, { type: "conversation-delta", pane_id: "p1", kind: "text", delta: "Streaming reply" }, { historyId: "h1", turnCount: 1 });
 
-    const afterUser = mergeLiveStreamTurns([userTurn], overlay, null);
+    const afterUser = mergeLiveStreamTail(userTurn, overlay, null);
     expect(afterUser.syntheticAssistant).toBe(true);
-    expect(afterUser.turns).toHaveLength(2);
-    expect(afterUser.turns[1]).toEqual({
+    expect(afterUser.turn).toEqual({
       role: "assistant",
       ts: null,
       parts: [{ kind: "text", text: "Streaming reply" }],
@@ -52,19 +51,18 @@ describe("conversationStream", () => {
       end_ts: "2026-01-01T00:00:02Z",
       parts: [{ kind: "text", phase: "final_answer", text: "Earlier answer." }],
     };
-    const afterCompleted = mergeLiveStreamTurns([userTurn, completedAssistant], overlay, null);
+    const afterCompleted = mergeLiveStreamTail(completedAssistant, overlay, null);
     expect(afterCompleted.syntheticAssistant).toBe(true);
-    expect(afterCompleted.turns).toHaveLength(3);
+    expect(afterCompleted.turn).toEqual(afterUser.turn);
 
     const activeAssistant: ConversationTurn = {
       role: "assistant",
       ts: "2026-01-01T00:00:03Z",
       parts: [{ kind: "text", text: "Stream" }],
     };
-    const extended = mergeLiveStreamTurns([userTurn, activeAssistant], overlay, null);
+    const extended = mergeLiveStreamTail(activeAssistant, overlay, null);
     expect(extended.syntheticAssistant).toBe(false);
-    expect(extended.turns).toHaveLength(2);
-    expect(extended.turns[1]!.parts).toEqual([{ kind: "text", text: "Streaming reply" }]);
+    expect(extended.turn).toEqual({ ...activeAssistant, parts: [{ kind: "text", text: "Streaming reply" }] });
   });
 
   it("keeps settling overlay until the authoritative transcript catches up, then absorbs text to prevent double reveal", () => {
@@ -112,8 +110,8 @@ describe("conversationStream", () => {
     expect(reconciled.overlay).toBeNull();
     expect(reconciled.absorbedText).toBeNull();
 
-    const merged = mergeLiveStreamTurns(finishedTurns, reconciled.overlay, null);
-    expect(merged.turns).toEqual(finishedTurns);
+    const merged = mergeLiveStreamTail(finishedTurns.at(-1), reconciled.overlay, null);
+    expect(merged).toEqual({ turn: finishedTurns[1], syntheticAssistant: false });
   });
 
   it("preserves the visible prefix when joining an item-ID-less ACP stream mid-reply and rebases after refresh", () => {
@@ -132,8 +130,8 @@ describe("conversationStream", () => {
     );
     expect(needsLiveStreamSync(initialTurns, overlay)).toBe(true);
 
-    const beforeRefresh = mergeLiveStreamTurns(initialTurns, overlay, null);
-    expect(beforeRefresh.turns[1]!.parts).toEqual([{ kind: "text", text: "First half." }]);
+    const beforeRefresh = mergeLiveStreamTail(partialAssistant, overlay, null);
+    expect(beforeRefresh.turn).toBe(partialAssistant);
 
     const refreshedAssistant: ConversationTurn = {
       role: "assistant",
@@ -153,8 +151,8 @@ describe("conversationStream", () => {
       { historyId: "h1", turnCount: refreshedTurns.length, lastTurn: refreshedAssistant },
     );
     expect(needsLiveStreamSync(refreshedTurns, overlay)).toBe(false);
-    const afterRebase = mergeLiveStreamTurns(refreshedTurns, overlay, null);
-    expect(afterRebase.turns[1]!.parts).toEqual([{ kind: "text", text: "First half. Second half. Third part." }]);
+    const afterRebase = mergeLiveStreamTail(refreshedAssistant, overlay, null);
+    expect(afterRebase.turn?.parts).toEqual([{ kind: "text", text: "First half. Second half. Third part." }]);
   });
 
   it("keeps a settling preview across an older partial HTTP snapshot until the full answer lands", () => {
@@ -183,8 +181,8 @@ describe("conversationStream", () => {
     expect(whilePartialDone.overlay).toBe(overlay);
     expect(whilePartialDone.absorbedText).toBeNull();
 
-    const shownWhileSettling = mergeLiveStreamTurns(stalePartialTurns, whilePartialDone.overlay, null);
-    expect(shownWhileSettling.turns[1]!.parts).toEqual([{ kind: "text", text: "First half. Second half." }]);
+    const shownWhileSettling = mergeLiveStreamTail(stalePartialTurns.at(-1), whilePartialDone.overlay, null);
+    expect(shownWhileSettling.turn?.parts).toEqual([{ kind: "text", text: "First half. Second half." }]);
 
     const fullTurns: ConversationTurn[] = [
       userTurn,
