@@ -4,10 +4,12 @@ import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 
 import { parseMarkdown } from "../../shared/markdown.ts";
+import * as markdown from "../../shared/markdown.ts";
+import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
+import { clearSeenStreamingText, Markdown, ProgressiveMarkdown, seenStreamingRetentionForTest } from "./Markdown.tsx";
 
 let page: Page;
 
@@ -15,11 +17,159 @@ beforeEach(() => {
   page = openPage();
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
   jest.useFakeTimers();
+  clearSeenStreamingText();
 });
 
 afterEach(async () => {
   jest.useRealTimers();
   await page.close();
+});
+
+test("streaming Markdown splits settled prefix blocks, preserves DOM nodes, and only heals the trailing block", async () => {
+  const first = "First settled paragraph.";
+  const secondInitial = "Second **active";
+  const secondNext = "Second **active** line.";
+  const parseSpy = spyOn(markdown, "parseMarkdown");
+  const cacheSpy = spyOn(markdownCache, "parseCachedMarkdown");
+  try {
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: first, streaming: true }),
+    }));
+    const wrapper = page.one(".markdown");
+    expect(wrapper.getAttribute("data-streaming")).toBe("true");
+    const firstParagraphNode = page.container.querySelectorAll("p")[0];
+    expect(firstParagraphNode?.textContent).toBe(first);
+
+    // Block 1 arrives: block 0 promotes from active -> settled in-place without remounting its <p>.
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: `${first}\n\n${secondInitial}`, streaming: true }),
+    }));
+    await act(async () => { jest.advanceTimersByTime(320); });
+
+    const paragraphsAfterSplit = page.container.querySelectorAll("p");
+    expect(paragraphsAfterSplit).toHaveLength(2);
+    expect(paragraphsAfterSplit[0]).toBe(firstParagraphNode);
+    expect(paragraphsAfterSplit[1]?.querySelector("strong")?.textContent).toBe("active");
+
+    parseSpy.mockClear();
+    cacheSpy.mockClear();
+
+    // Updating the trailing block skips settled prefix blocks completely (memoized).
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: `${first}\n\n${secondNext}`, streaming: true }),
+    }));
+    await act(async () => { jest.advanceTimersByTime(320); });
+
+    expect(page.container.querySelectorAll("p")[0]).toBe(firstParagraphNode);
+    expect(cacheSpy).not.toHaveBeenCalled();
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(parseSpy.mock.calls[0]?.[0]).toBe(secondNext);
+  } finally {
+    parseSpy.mockRestore();
+    cacheSpy.mockRestore();
+  }
+});
+
+test("streaming Markdown suppresses entry fade on remount of already-seen text and omits data-streaming when settled", async () => {
+  const text = "Settled prefix.\n\nActive tail.";
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: text, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
+
+  // Unmount (e.g. switch pane) and remount with the exact same still-streaming text: no re-fade.
+  await page.render(null);
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: text, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+
+  // As soon as new text appends, data-streaming activates so newly appended blocks fade in.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${text}\n\nNewly arrived block.`, streaming: true }),
+  }));
+  await act(async () => { jest.advanceTimersByTime(320); });
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
+  expect(page.container.querySelectorAll("p")).toHaveLength(3);
+
+  // Completed turns never set data-streaming.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${text}\n\nNewly arrived block.`, streaming: false }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+});
+
+test("streaming Markdown falls back to single-pass parse when reference links or footnotes appear", async () => {
+  const doc = "Read [the docs][d].\n\n[d]: https://example.com";
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: true }),
+  }));
+  const wrapper = page.one(".markdown");
+  expect(wrapper.getAttribute("data-streaming")).toBe("true");
+  expect(wrapper.textContent).toContain("Read [the docs][d].");
+});
+
+test("streaming Markdown bounds seen-streaming memory across long streams and after unmount", async () => {
+  const base = "a".repeat(65_000);
+  for (let i = 1; i <= 64; i += 1) {
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: `${base} rev-${i}`, streaming: true }),
+    }));
+  }
+  await page.render(null);
+
+  const retention = seenStreamingRetentionForTest();
+  expect(retention.entries).toBe(1);
+  expect(retention.chars).toBeLessThan(100);
+
+  // Revisiting the latest streaming revision still suppresses entry fade until new text arrives.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${base} rev-64`, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+});
+
+test("streamed, settled, and remounted code blocks render identical contents with a four-backtick line", async () => {
+  const doc = "```markdown\nexample\n````\n\nFollowing paragraph.";
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: true }),
+  }));
+  const streamedCode = page.container.querySelector("pre code")?.textContent;
+  const streamedParas = page.container.querySelectorAll("p").length;
+
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: false }),
+  }));
+  const settledCode = page.container.querySelector("pre code")?.textContent;
+  const settledParas = page.container.querySelectorAll("p").length;
+
+  await page.render(null);
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: false }),
+  }));
+  const remountedCode = page.container.querySelector("pre code")?.textContent;
+  const remountedParas = page.container.querySelectorAll("p").length;
+
+  expect(streamedCode).toBe(remountedCode);
+  expect(settledCode).toBe(remountedCode);
+  expect(streamedParas).toBe(remountedParas);
+  expect(settledParas).toBe(remountedParas);
+  expect(remountedCode).toContain("Following paragraph.");
+});
+
+test("a live snapshot paints its entire new paragraph in the same commit", async () => {
+  const first = "A completed paragraph.";
+  const second = "The newest paragraph arrives as one snapshot and is immediately visible.";
+  const render = (text: string, streaming: boolean) => page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: text, streaming }),
+  }));
+  await render(first, true);
+  const firstNode = page.container.querySelector("p");
+  await render(`${first}\n\n${second}`, true);
+  expect([...page.container.querySelectorAll("p")].map((node) => node.textContent)).toEqual([first, second]);
+  expect(page.container.querySelector("p")).toBe(firstNode);
+  await render(`${first}\n\n${second}`, false);
+  expect(page.container.querySelector("p")).toBe(firstNode);
 });
 
 test("a long Markdown preview is partial until its last chunk commits with all headings", async () => {

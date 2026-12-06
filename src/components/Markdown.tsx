@@ -5,7 +5,6 @@ import { BookOpen, Check, CircleDot, Copy, GitBranch, GitCommitHorizontal, GitMe
 import { foldCode, healStreamingMarkdown, mathNestsTooDeep, parseInline, parseMarkdown, type InlineNode, LIST_NUMBER_LIMIT, type ListBlock, type MarkdownBlock } from "../../shared/markdown.ts";
 import { parseCachedMarkdown } from "../lib/markdownCache.ts";
 import { splitStreamingMarkdownBlocks } from "../lib/markdownStreamBlocks.ts";
-import { useProgressiveText } from "../lib/useProgressiveText.ts";
 import "./MarkdownStream.css";
 import { tableToCsv, tableToMarkdown } from "../lib/tableCopy.ts";
 import { classifyExternalLink, isBareUrlLink, linkHasVisibleText, type ExternalLinkKind } from "../lib/linkMeta.ts";
@@ -694,8 +693,6 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
 }) {
   const images = useContext(InlineImagesContext);
   const held = images !== null && images.text === children ? images : null;
-  const displayedText = useProgressiveText(children, streaming && held === null);
-
   // If this mount starts on streaming text already rendered before (e.g. switching back to an
   // in-progress pane), suppress entry fade until new text arrives so existing blocks stay still.
   const streamingFingerprint = streaming && children !== "" ? streamingTextFingerprint(children) : null;
@@ -718,9 +715,11 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
   // Once a mounted instance renders via block-splitting while streaming, keep that tree shape
   // when streaming finishes so settled text nodes never unmount and drop an active selection.
   const keepSplitTree = useRef(false);
+  // Render each snapshot or socket update in its own commit. A timer revealing more words later
+  // grows the row outside the transcript's layout pass and can paint new text below the fold.
   const splitBlocks = useMemo(
-    () => ((streaming || keepSplitTree.current) && held === null ? splitStreamingMarkdownBlocks(displayedText) : null),
-    [streaming, held, displayedText],
+    () => ((streaming || keepSplitTree.current) && held === null ? splitStreamingMarkdownBlocks(children) : null),
+    [streaming, held, children],
   );
   const useIncremental = (streaming || keepSplitTree.current) && held === null && splitBlocks !== null && splitBlocks.length >= 1;
   if (streaming && useIncremental) keepSplitTree.current = true;
@@ -728,10 +727,10 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
     if (useIncremental) return null;
     return held === null
       ? (streaming
-        ? parseMarkdown(healStreamingMarkdown(displayedText), 0, html, visualizations)
+        ? parseMarkdown(healStreamingMarkdown(children), 0, html, visualizations)
         : parseCachedMarkdown(children, html, visualizations))
       : imagesOutOfCode(streaming ? parseMarkdown(held.source, 0, html, visualizations) : parseCachedMarkdown(held.source, html, visualizations), held);
-  }, [useIncremental, children, displayedText, held, html, visualizations, streaming]);
+  }, [useIncremental, children, held, html, visualizations, streaming]);
   // always a provider, which passes on the names around it when it has none of its own: the pane's skill names
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot
