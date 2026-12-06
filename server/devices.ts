@@ -2174,10 +2174,12 @@ export class DeviceStore {
     // The list ID is derived from the key and unique on this PC; a pairing may choose a different member ID.
     const joined = rows[0];
     if (joined?.approval && !path.confirm && initial.origin?.from !== "pc") throw new AdmissionRefusedError();
-    // after the newest Tailscale node block, even in its millisecond: a row paired after a removal lets its node in again
-    // (tailnetNodeGate), and one paired before it stays out
+    // after the newest Tailscale node block when it shares its millisecond (a block is stamped up to one ahead): a row
+    // paired after a removal lets its node in again (tailnetNodeGate); a block further ahead, after a clock set back,
+    // moves no time, and the row stays out as one paired before it
     const blockedAt = this.tailnet?.latestBlockAt() ?? -Infinity;
-    const at = Number.isFinite(blockedAt) && Date.parse(initial.created_at) <= blockedAt ? new Date(blockedAt + 1).toISOString() : initial.created_at;
+    const pairedAt = Date.parse(initial.created_at);
+    const at = Number.isFinite(blockedAt) && pairedAt <= blockedAt && blockedAt - pairedAt <= 1 ? new Date(blockedAt + 1).toISOString() : initial.created_at;
     const admitted = { ...initial, created_at: at, ...(joined && initial.origin ? { origin: { ...initial.origin, at } } : {}) };
     const device = admitted;
     // A waiting first link enrolls its own binding row. Every other member enrollment consumes T67.

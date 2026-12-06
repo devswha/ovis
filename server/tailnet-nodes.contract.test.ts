@@ -371,6 +371,21 @@ describe("the tailnet node list", () => {
     expect([(await gate(again)).level, nodes.isBlocked("nPhone1CNTRL")]).toEqual(["full", false]);
   });
 
+  it("moves a block, and a pairing after it, at most a millisecond ahead when a row is stamped in the future (a clock set back)", () => {
+    const dir = stateDir("clock-back");
+    const at = Date.now();
+    const store = new DeviceStore(dir);
+    const nodes = new TailnetNodes(dir, null, () => at);
+    store.attachTailnetNodes(nodes);
+    const pair = (when: number) => store.match(store.pair(store.startPairing(when).code, "Phone", "drive", when, [], false)!.token)!;
+    pair(at + 3_600_000);
+    const removed = pair(at);
+    store.noteTailnetNode(removed.id, "nPhone1CNTRL");
+    expect(store.revoke(removed.id)).toBe(true);
+    const again = pair(at);
+    expect([Date.parse(nodes.blockedAt("nPhone1CNTRL")!) - at, Date.parse(store.pairedAt(again.id)!) - at]).toEqual([1, 2]);
+  });
+
   it("blocks a removal's node before the row goes, and an Allow lets it back in", () => {
     const dir = stateDir("journal");
     const store = new DeviceStore(dir);

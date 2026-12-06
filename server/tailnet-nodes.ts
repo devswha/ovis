@@ -246,8 +246,10 @@ export class TailnetNodes {
    * earlier write failed (fail closed for this run) a block is still written, so a retried removal can stand.
    */
   block(nodes: readonly { readonly id: string; readonly hostname?: string }[], after = -Infinity): string[] {
-    // `after`: a block is stamped no earlier, so a row paired before it never shares its millisecond (tailnetNodeGate)
-    const changedAt = new Date(Math.max(this.now(), after)).toISOString();
+    // `after`: a block is stamped no earlier, so a row paired before it never shares its millisecond (tailnetNodeGate);
+    // never more than a millisecond ahead, so a row stamped in the future (a clock set back) moves no time further
+    const now = this.now();
+    const changedAt = new Date(Math.max(now, Math.min(after, now + 1))).toISOString();
     if (this.unreadable) {
       // the list is never written over: the blocks stand as denials beside it, for the start that can read it again
       if (nodes.length === 0) return [];
