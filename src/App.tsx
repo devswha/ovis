@@ -242,9 +242,9 @@ function Brand() {
 export function App() {
   const t = useT();
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const { settings, resolvedTheme, resolvedEntry, update: updateSettings } = useSettings();
+  const { settings, resolvedTheme, resolvedEntry, resolvedLanguage, update: updateSettings } = useSettings();
   const hiddenMachines = useHiddenMachines();
-  const { alerts, alertsRef, alertsOn, alertsOnRef } = useAlertPrefs({ settings });
+  const { alerts, alertsRef, alertsOn, alertsOnRef } = useAlertPrefs({ settings, resolvedLanguage });
   const { locked, setLocked, lockReason, pairCode, consumePairCode, pairingUnconfirmed, onPaired, auth, canSignOut, security, readBridgeHealth } = useAccessState({ ui: settings.uiFontFamily, chat: settings.chatFontFamily });
   const desktop = desktopAccount() !== null;
   const desktopDrive = desktop && locked === false && auth?.role === "drive" && ownWindowHere(auth) && shellMode() !== "relay";
@@ -796,7 +796,14 @@ export function App() {
   useEffect(() => {
     document.title = pageTitle(tabTitle, APP_TITLE, sessionTally.waiting);
   }, [tabTitle, sessionTally.waiting]);
-  useEffect(() => { setIconBadge(sessionTally.waiting); }, [sessionTally.waiting]);
+  // the badge is the app's, shared with other windows: one that has read no roster yet leaves it alone; once one has,
+  // the badge follows this window's count as the title does, cleared when its rosters go away
+  const hasWaitingRoster = waitingRosters.length > 0;
+  const badgeOwned = useRef(false);
+  useEffect(() => {
+    if (hasWaitingRoster) badgeOwned.current = true;
+    if (badgeOwned.current) setIconBadge(sessionTally.waiting);
+  }, [hasWaitingRoster, sessionTally.waiting]);
   const nextWaiting = nextWaitingTarget(waitingRosters, { machineId: selectedMachineId, paneId: selectedPaneId });
   const openNextWaiting = (): void => { if (nextWaiting !== null) selectTarget(nextWaiting.machineId, nextWaiting.paneId); };
 
@@ -1087,6 +1094,7 @@ export function App() {
         ) : (
           <><Brand /><span className="machine-context-name">{machineTitle(selectedMachine, selectedMachineId)}</span></>
         )}
+        <div className="header-trailing">
         {selectedPane && isSheetWidth && (
           <LensToggle view={view} peek={terminalPeek !== null} terminalAttach={terminalAttach}
             title={(label) => shortcutTitle(label, "toggle-view")} onToggle={() => actions.toggleView("header")} />
@@ -1129,6 +1137,7 @@ export function App() {
                 ? <span className="pill pill-offline" title={t("Open the Herdr app on this PC, or check HC_SESSION and HC_SOCKET.")}>{t("herdr-core unavailable")}</span>
                 : <span className="pill pill-offline" title={t("Start herdr on this PC, or check HERDR_SOCKET.")}>{t("herdr unavailable")}</span>)}
           {moreButton}
+        </div>
         </div>
       </header>
         {more && (
