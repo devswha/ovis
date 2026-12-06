@@ -371,16 +371,16 @@ describe.skipIf(!heldOpenPlatform(process.platform))("omp's pictures reach the c
 
   it("never holds the event loop for more than a few windows, however many small records it judges", async () => {
     const words = "call c1 again ".repeat(90);
-    // Cross a read window and exceed the per-turn allocation limit without reopening 30,000 records.
+    // Cross the 1 MiB read window more than twice and exceed the per-turn allocation limit without reopening 30,000 records.
     const many = Array.from({ length: 1024 }, (_, at) => answer(`n${at}`, words));
     const { path } = store("many-records", jsonl(prompt("u1", [{ type: "text", text: "read it" }]), ...many, call("a1", "c1"), result("r1", "c1", [picture()]), answer("a2", "done")));
     forgetTranscriptState();
-    let since = 0, sinceLarge = 0, most = 0, mostLarge = 0, total = 0;
+    let since = 0, sinceLarge = 0, most = 0, mostLarge = 0, total = 0, large = 0;
     const real = Buffer.alloc.bind(Buffer);
     const counting = spyOn(Buffer, "alloc").mockImplementation(((...args: Parameters<typeof Buffer.alloc>) => {
       since += 1;
       total += 1;
-      if (Number(args[0]) >= 1024 * 1024) sinceLarge += 1;
+      if (Number(args[0]) >= 1024 * 1024) { sinceLarge += 1; large += 1; }
       return real(...args);
     }) as typeof Buffer.alloc);
     let looking = true;
@@ -398,6 +398,8 @@ describe.skipIf(!heldOpenPlatform(process.platform))("omp's pictures reach the c
       counting.mockRestore();
     }
     expect(total).toBeGreaterThan(many.length);
+    // more large reads than one turn may hold, so the bound below is tested, not met by default
+    expect(large).toBeGreaterThan(2);
     expect(mostLarge).toBeLessThanOrEqual(2);
     expect(most).toBeLessThanOrEqual(400);
   }, 30_000);
