@@ -58,25 +58,24 @@ export function recordOf(line: string): FlakeRecord | null {
   return { suite: suite as FlakeRecord["suite"], file, tests, run, runner, job };
 }
 
-// a key counts only on a line of its own, as commentBody writes it: a test name, which is always one line inside a
-// code span, cannot pass for one
-const MARK = /^<!-- queue-flake: ([^\s>]+) -->$/gm;
-
 export interface IssueComment {
   readonly body: string | null;
   readonly user: { readonly login: string } | null;
 }
 
-const keysIn = (body: string | null): string[] =>
-  [...(body ?? "").matchAll(MARK)].flatMap(([, key]) => { try { return [decodeURIComponent(key!)]; } catch { return []; } });
-
-
+// a key counts only on a line of its own, as commentBody writes it: a test name, which is always one line inside a
+// code span, cannot pass for one
+const MARK = /^<!-- queue-flake: ([^\s>]+) -->$/gm;
 const mark = (key: string): string => `<!-- queue-flake: ${encodeURIComponent(key)} -->`;
 
 /** The keys the issue's comments carry: only comments this workflow's token wrote count, so a quoted key hides nothing. */
 export function seenKeys(comments: readonly IssueComment[]): Set<string> {
   const seen = new Set<string>();
-  for (const { body } of comments.filter((comment) => comment.user?.login === ISSUE_AUTHOR)) for (const key of keysIn(body)) seen.add(key);
+  for (const { body } of comments.filter((comment) => comment.user?.login === ISSUE_AUTHOR)) {
+    for (const [, key] of (body ?? "").matchAll(MARK)) {
+      try { seen.add(decodeURIComponent(key!)); } catch { /* not a key this script wrote */ }
+    }
+  }
   return seen;
 }
 
