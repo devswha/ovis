@@ -20,7 +20,8 @@ const queue = values.agents.split(",").filter(Boolean);
 const hosts = values.hosts.split(",").filter(Boolean);
 const outRoot = values.out;
 const keyFile = values["key-file"];
-const key = keyFile ? /^DEEPSEEK_API_KEY=(.*)$/m.exec(readFileSync(keyFile, "utf8"))?.[1]?.trim() ?? null : null;
+// read as run.ts reads it (surrounding quotes dropped), so the leak scan looks for the value the run hands out
+const key = keyFile ? /^\s*DEEPSEEK_API_KEY\s*=(.*)$/m.exec(readFileSync(keyFile, "utf8"))?.[1]?.trim().replace(/^["']|["']$/g, "") || null : null;
 if (keyFile && !key) throw new Error(`${keyFile} has no DEEPSEEK_API_KEY`);
 mkdirSync(outRoot, { recursive: true });
 const checkout = (await Bun.$`git rev-parse --show-toplevel`.text()).trim();

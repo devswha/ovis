@@ -52,7 +52,7 @@ function readEndpoint(): ModelEndpoint | null {
   };
 }
 const endpoint = readEndpoint();
-export const redact = (text: string): string => secrets.reduce((acc, secret) => acc.split(secret).join("<redacted>"), text);
+const redact = (text: string): string => secrets.reduce((acc, secret) => acc.split(secret).join("<redacted>"), text);
 const write = (name: string, text: string) => writeFileSync(join(out, name), redact(text));
 
 // short: hc's and Chrome's sockets live under it (107 bytes at most)

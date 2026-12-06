@@ -4,7 +4,7 @@
  * --model on. Model prompts ask for a fixed token, so a reply is checked by the token alone, and a scenario that runs
  * long is stopped with the agent's own interrupt key, so a looping agent spends little.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { appContext } from "../app-context.ts";
@@ -649,7 +649,7 @@ export const SCENARIOS: readonly Scenario[] = [
         const held = roots.flatMap((root) => { try { return readdirSync(root).map((name) => `${root.slice(context.dirs["home"]!.length + 1)}/${name}`); } catch { return []; } });
         return fail(`${code}; ${sessions.length} sessions, none with our first message; work folder ${context.dirs["work"]}; store folders: ${held.join(", ").slice(0, 400) || "(none)"}`);
       }
-      return ours ? pass(`${sessions.length} session(s); ours "${(ours.title ?? ours.firstMessage ?? "").slice(0, 60)}"`) : fail(`${code}; ${sessions.length} sessions, none with our first message`);
+      return pass(`${sessions.length} session(s); ours "${(ours.title ?? ours.firstMessage ?? "").slice(0, 60)}"`);
     },
   },
   {
@@ -728,5 +728,3 @@ function minimalPdf(line: string): Uint8Array {
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return new TextEncoder().encode(body);
 }
-
-export const readText = (path: string) => readFileSync(path, "utf8");
