@@ -210,6 +210,9 @@ try {
             await page.waitForFunction((loading) => ![...document.querySelectorAll(".settings-body [role='status']")].some((node) => loading.includes(node.textContent?.trim() ?? "")),
               [label("Loading…")]);
             if (name === "Appearance" && process.env.UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.UI_EVIDENCE_DIR, `select-arrows-${width}-${language}.png`), animations: "disabled" });
+            // Until a Models row's model list is read (GET /api/agents/models) it is a box to type in; the list makes it a
+            // select, which the arrow check and the picking below both need
+            if (name === "Models") await page.locator(".settings-body:not([hidden]) [data-section='agent-models'] select#settings-claude-launch-model").waitFor();
             await checkSelectArrows(page);
             // the accounts no agent signs in to are Usage's (Other accounts); an agent's own are in its row on Agents
             if (name === "Usage") await page.locator(".usage-accounts-row").first().waitFor();
@@ -278,9 +281,7 @@ try {
               const model = body.locator("#settings-claude-launch-model");
               const effort = body.getByLabel(`Claude Code · ${label("Effort")}`, { exact: true });
               const launchDefaults = () => page.evaluate(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"); return [stored.claudeLaunchModel ?? "", stored.claudeLaunchEffort ?? ""]; });
-              // Claude Code lists no models of its own here: its row picks one of the aliases its launch takes, or Other model… to type one.
-              // Until the row's model list is read (GET /api/agents/models) it is a box to type in; the list makes it a select
-              await body.locator("select#settings-claude-launch-model").waitFor();
+              // Claude Code lists no models of its own here: its row picks one of the aliases its launch takes, or Other model… to type one
               await model.selectOption("opus");
               await effort.selectOption("high");
               await page.waitForFunction(() => { const stored = JSON.parse(localStorage.getItem("ovis:settings")!); return stored.claudeLaunchModel === "opus" && stored.claudeLaunchEffort === "high"; });
