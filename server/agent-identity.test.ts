@@ -94,6 +94,12 @@ describe("which agent a pane runs", () => {
     expect(paneSession("opencode", { named: ["ses_a"], titled: ["ses_c"] })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a"] })).toBeNull();
     expect(paneSession("claude", { named: ["ses_a"], titled: ["ses_a"] })).toBeNull();
+    // under the plain "OpenCode" title: the newest named top-level session, while it has no title of its own (#5423)
+    const shown = (untitled: [string, boolean][]) => untitled.map(([id, flag]) => ({ id, untitled: flag }));
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: shown([["ses_a", true], ["ses_b", true]]) })?.value).toBe("ses_b");
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: shown([["ses_a", true], ["ses_b", false]]) })).toBeNull();
+    expect(paneSession("opencode", { named: ["ses_a"], untitledShown: [] })).toBeNull();
+    expect(paneSession("claude", { named: ["ses_a"], untitledShown: shown([["ses_a", true]]) })).toBeNull();
   });
 
   it("reads a reported status in herdr's words, an error or an unknown word as none", () => {

@@ -789,6 +789,34 @@ export function opencodeSessionsTitled(path: string | null, terminalTitle: strin
   }
 }
 
+/** The title OpenCode shows for a session nobody titled, which its TUI treats as none (2.4.5 titles no session at all). */
+const DEFAULT_TITLE = /^(?:New session|Child session) - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * Of these sessions, in their order, the ones the store holds as top-level sessions (no parent), each with whether it
+ * has no title of its own, so its TUI shows it under the plain `OpenCode` terminal title. Read by id, never by text.
+ */
+export function opencodeRootSessions(path: string | null, ids: readonly string[]): { id: string; untitled: boolean }[] {
+  const wanted = ids.filter((id) => SESSION_ID.test(id));
+  if (path === null || wanted.length === 0) return [];
+  try {
+    const rows = withStore(path, (db) => {
+      const flavor = storeFlavor(db);
+      if (flavor === "unknown") return [];
+      const table = flavor === "v1" ? "session" : "session_v2";
+      return db.query<{ id: string; title: unknown }, string[]>(`SELECT id, title FROM ${table} WHERE parent_id IS NULL AND id IN (${wanted.map(() => "?").join(", ")})`).all(...wanted);
+    }, 0) ?? [];
+    const untitled = new Map<string, boolean>(rows.map((row) => [row.id, typeof row.title !== "string" || row.title === "" || DEFAULT_TITLE.test(row.title)]));
+    return wanted.flatMap((id) => {
+      const flag = untitled.get(id);
+      return flag === undefined ? [] : [{ id, untitled: flag }];
+    });
+  } catch (error) {
+    if (unusable(error) || busy(error)) return [];
+    throw error;
+  }
+}
+
 /* -------------------------------------------------------------------------------------------------
  * OpenCode 1.x: session / message / part
  *

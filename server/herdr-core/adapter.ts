@@ -12,7 +12,7 @@ import { jobProcessesBelow } from "../foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
 import { type HcConnection, HcError, HcReplyError } from "./connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "./layout-doc.ts";
-import { isCmdProcess, isHermesInstalledLauncher, paneSession } from "../agent-identity.ts";
+import { isCmdProcess, isHermesInstalledLauncher, OPENCODE_UNTITLED_TITLE, paneSession } from "../agent-identity.ts";
 import { AGENT_CATALOG } from "../../shared/agent-catalog.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../shared/submit-outcome.ts";
 import { BROWSER_CDP_ENV } from "../../shared/browser-tools.ts";
@@ -99,6 +99,8 @@ export interface AdapterOptions {
   otherMachine?: boolean;
   /** the OpenCode sessions whose terminal title this is (opencode.ts `opencodeSessionsTitled`); unset, no OpenCode pane shows a session */
   opencodeTitled?: (terminalTitle: string) => readonly string[];
+  /** of these OpenCode sessions, the store's top-level ones in this order, each with whether it has no title (opencode.ts `opencodeRootSessions`) */
+  opencodeRoots?: (ids: readonly string[]) => readonly { id: string; untitled: boolean }[];
   /** the PC this server runs on; a test names another */
   platform?: NodeJS.Platform;
   /** this PC's process table, read afresh within `timeoutMs` each time; a test stands in for it */
@@ -204,7 +206,8 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   const sessionOf: SessionOf = (terminal) => {
     const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);
     const titled = named.length === 0 || !terminal.title || !options.opencodeTitled ? [] : options.opencodeTitled(terminal.title);
-    return paneSession(agentOfStatus(terminal.status), { named, titled });
+    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots ? undefined : options.opencodeRoots(named);
+    return paneSession(agentOfStatus(terminal.status), { named, titled, ...(untitledShown ? { untitledShown } : {}) });
   };
   const forgetTurns = (live: ReadonlySet<string>) => {
     for (const address of firstTurns.keys()) if (!live.has(address)) firstTurns.delete(address);
