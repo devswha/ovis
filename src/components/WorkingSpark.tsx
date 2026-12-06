@@ -5,8 +5,8 @@ const PRIMARY_RAY = "M 11.15 10.2 Q 11.42 6.8 10.96 2.4 A 1.04 1.04 0 0 1 13.04 
 const SECONDARY_RAY = "M 11.25 10.2 Q 11.46 7.5 11.10 4.45 A 0.90 0.90 0 0 1 12.90 4.45 Q 12.54 7.5 12.75 10.2 Z";
 
 /**
- * Fluffy cloud-like Ovis sheep-wool tuft with a plush front fleece layer and a trailing
- * translucent back layer that bounce and billow elastically on the GPU compositor.
+ * Crisp solid cloud-like Ovis sheep-wool tuft whose four outer puffs swell and billow
+ * sequentially in a wave on the GPU compositor, with zero blurry shadow layers.
  */
 export function WorkingWool({ className }: { className?: string }) {
   return (
@@ -17,19 +17,12 @@ export function WorkingWool({ className }: { className?: string }) {
       aria-hidden="true"
       focusable="false"
     >
-      <g className="work-wool-back">
-        <circle cx="6.4" cy="14.3" r="3.9" />
-        <circle cx="10.2" cy="8.9" r="4.5" />
-        <circle cx="15.8" cy="9.7" r="4.1" />
-        <circle cx="18.0" cy="14.3" r="3.6" />
-      </g>
-      <g className="work-wool-front">
-        <circle cx="7.3" cy="14.5" r="3.7" opacity="0.94" />
-        <circle cx="10.6" cy="10.1" r="4.3" />
-        <circle cx="15.3" cy="10.8" r="3.85" opacity="0.96" />
-        <circle cx="17.3" cy="14.6" r="3.4" opacity="0.92" />
-        <circle cx="12.4" cy="15.2" r="3.9" />
-      </g>
+      <circle cx="12.0" cy="14.2" r="4.4" />
+      <rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" />
+      <circle className="work-wool-p1" cx="6.4" cy="14.6" r="3.9" />
+      <circle className="work-wool-p2" cx="9.6" cy="10.2" r="4.3" />
+      <circle className="work-wool-p3" cx="14.8" cy="10.5" r="4.2" />
+      <circle className="work-wool-p4" cx="17.8" cy="14.5" r="3.7" />
     </svg>
   );
 }

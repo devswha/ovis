@@ -1314,41 +1314,40 @@ ol.markdown-list {
   color: var(--accent);
 }
 
-.work-wool-front {
-  transform-origin: 12px 13px;
-  animation: work-wool-front 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+.work-wool-p1,
+.work-wool-p2,
+.work-wool-p3,
+.work-wool-p4 {
+  animation: work-wool-billow 1.8s ease-in-out infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
-.work-wool-back {
-  transform-origin: 12px 13px;
-  opacity: 0.34;
-  animation: work-wool-back 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) -0.24s infinite;
-  animation-play-state: var(--visible-animation-state, running);
+.work-wool-p1 {
+  transform-origin: 6.4px 14.6px;
 }
 
-@keyframes work-wool-front {
-  0%,
-  100% {
-    transform: translateY(0.9px) scale(1.06, 0.92) rotate(-2.5deg);
-  }
-  42% {
-    transform: translateY(-1.6px) scale(0.94, 1.08) rotate(2.5deg);
-  }
-  72% {
-    transform: translateY(0.25px) scale(1.02, 0.97) rotate(-0.8deg);
-  }
+.work-wool-p2 {
+  transform-origin: 9.6px 10.2px;
+  animation-delay: -0.42s;
 }
 
-@keyframes work-wool-back {
+.work-wool-p3 {
+  transform-origin: 14.8px 10.5px;
+  animation-delay: -0.84s;
+}
+
+.work-wool-p4 {
+  transform-origin: 17.8px 14.5px;
+  animation-delay: -1.26s;
+}
+
+@keyframes work-wool-billow {
   0%,
   100% {
-    transform: translateY(0.7px) scale(1.04, 0.95) rotate(2deg);
-    opacity: 0.28;
+    transform: translateY(0.5px) scale(0.86);
   }
   45% {
-    transform: translateY(-2px) scale(0.96, 1.08) rotate(-2.8deg);
-    opacity: 0.42;
+    transform: translateY(-1.4px) scale(1.16);
   }
 }
 
@@ -2668,8 +2667,10 @@ button.chat-turn-file-btn:focus-visible {
   .work-row-caret,
   .chat-turn-file-btn { transition: none; }
   .work-row-spinner { animation: none; }
-  .work-wool-front,
-  .work-wool-back {
+  .work-wool-p1,
+  .work-wool-p2,
+  .work-wool-p3,
+  .work-wool-p4 {
     transform: none;
     animation: none;
   }
@@ -2697,8 +2698,10 @@ button.chat-turn-file-btn:focus-visible {
 [hidden] .chat-activity-line .chat-activity-text,
 [hidden] .work-row-spinner,
 [hidden] .work-block-wool,
-[hidden] .work-wool-front,
-[hidden] .work-wool-back,
+[hidden] .work-wool-p1,
+[hidden] .work-wool-p2,
+[hidden] .work-wool-p3,
+[hidden] .work-wool-p4,
 [hidden] .work-block-spark,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title::before,
 [hidden] .work-block.is-live:not(.is-waiting) .work-block-title-text,
@@ -2709,8 +2712,10 @@ button.chat-turn-file-btn:focus-visible {
 .pane-frame.is-hidden .chat-activity-line .chat-activity-text,
 .pane-frame.is-hidden .work-row-spinner,
 .pane-frame.is-hidden .work-block-wool,
-.pane-frame.is-hidden .work-wool-front,
-.pane-frame.is-hidden .work-wool-back,
+.pane-frame.is-hidden .work-wool-p1,
+.pane-frame.is-hidden .work-wool-p2,
+.pane-frame.is-hidden .work-wool-p3,
+.pane-frame.is-hidden .work-wool-p4,
 .pane-frame.is-hidden .work-block-spark,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title::before,
 .pane-frame.is-hidden .work-block.is-live:not(.is-waiting) .work-block-title-text,
