@@ -13,7 +13,8 @@
  * another branch, such as a PR under test there: that build would be replaced, and a pull could not
  * fast-forward it (scripts/deploy-helpers.ts, onMainSteps). Once on main it:
  *
- * 1. builds the client (`bun run build`);
+ * 1. installs dependencies (`bun install --frozen-lockfile`) even with `--no-build`, since the server
+ *    needs them too, then builds the client (`bun run build`) unless `--no-build` is set;
  * 2. updates the Ovis of every PC this server reaches over SSH (`~/.local/share/ovis/app`, install.sh's checkout)
  *    to the same commit and restarts it, since this Ovis refuses a PC whose Ovis is older, and those PCs only
  *    update themselves to a release tag. Each PC's source bundle identity (server/bundle-version.ts, what this
@@ -93,6 +94,10 @@ if (hostname() !== vpsHostname) {
 if (!run(["sh", "-c", onMainSteps(repo).join(" && ")], { quiet: false }).ok) process.exit(1);
 
 const head = run(["git", "rev-parse", "HEAD"]).out;
+const installCommand = ["bun", "install", "--frozen-lockfile"];
+
+console.log("deploy-vps: installing dependencies");
+if (!run(installCommand, { quiet: false }).ok) fail("dependency install failed");
 
 if (!process.argv.includes("--no-build")) {
   console.log("deploy-vps: building the client");
@@ -123,7 +128,7 @@ const { pcs, stale, waiting } = await rollOut({
       ...pullMainSteps("$HOME/.local/share/ovis/app"),
       `test "$(git rev-parse HEAD)" = ${head} || { echo "deploy-vps: origin/main there is not ${head.slice(0, 8)}" >&2; exit 1; }`,
       ". scripts/bun-path.sh",
-      "bun install --frozen-lockfile",
+      installCommand.join(" "),
       "bun run build",
       // same function the servers compare; fail before restarting a PC this server would refuse anyway
       `id=$(bun -e 'import { sourceBundleVersion } from "./server/bundle-version.ts"; console.log(sourceBundleVersion(process.cwd()))') && { test "$id" = ${identity} || { echo "deploy-vps: its bundle identity is $id, not ${identity}" >&2; exit 1; }; }`,
