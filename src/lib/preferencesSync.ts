@@ -210,7 +210,7 @@ export interface PreferencesSync {
   paused: boolean;
   retrying: boolean;
   retry(): void;
-  /** the event stream opened or reopened: sends wait until its opening document arrives in `receive` */
+  /** the event stream opened or reopened: a refused change waits until its opening document arrives in `receive` */
   resubscribed(): void;
   disconnected(): void;
   /** the browser gave up on the event stream (EventSource CLOSED, App opens a new one): a change nobody refused stops waiting for it; a refused one waits for `resubscribed` or `retry` */
@@ -397,12 +397,15 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     if (base.current.tabLabels === null) base.current.tabLabels = {};
     streamLostRef.current = false;
     streamClosed.current = false;
-    awaitingDocumentRef.current = true;
     setStreamLost(false);
-    setAwaitingDocument(true);
+    // only a refused change waits for the opening document (a newer save made elsewhere wins over it): an
+    // account-joined device's stream carries none (server/core/connections.ts localRoster), so the rest goes now
+    awaitingDocumentRef.current = refused.current !== null;
+    setAwaitingDocument(awaitingDocumentRef.current);
+    if (!awaitingDocumentRef.current) { resume(); return; }
     window.clearTimeout(retryTimer.current);
     if (!userRetry.current) window.clearTimeout(sendTimer.current);
-  }, []);
+  }, [resume]);
   const disconnected = useCallback(() => {
     streamLostRef.current = true;
     streamClosed.current = false;

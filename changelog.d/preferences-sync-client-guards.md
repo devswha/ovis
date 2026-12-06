@@ -5,6 +5,5 @@
   unloads, even before React renders the change.
 - An open tab now adopts a replacement preferences store with a new `state_id` at an equal or lower
   revision instead of ignoring it and repeating identical saves.
-- Reconnecting the event stream now waits for the reopened stream's opening preferences document
-  before starting the save timer, preventing a refused setting from overwriting a newer save made
-  elsewhere.
+- After the event stream reconnects, a refused setting waits for the reopened stream's opening
+  preferences document before it is retried, so it no longer overwrites a newer save made elsewhere.

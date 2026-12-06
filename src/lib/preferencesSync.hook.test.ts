@@ -2087,15 +2087,13 @@ describe("preferences sync real send path", () => {
     expect(bodies).toHaveLength(1);
   });
 
-  it("holds an unrefused edit made while disconnected until the reopened stream's opening document arrives", async () => {
+  // an account-joined device's stream (server/core/connections.ts localRoster) carries no preferences document
+  it("sends an unrefused edit made while disconnected when the reopened stream carries no opening document", async () => {
     const client = await open();
+    clients.splice(clients.indexOf(client), 1);
     await act(async () => { client.disconnected(); });
     await act(async () => { client.update({ darkTheme: "gruvbox" }); });
     await act(async () => { client.resubscribed(); });
-    await windows(3);
-    expect(bodies).toEqual([]);
-
-    await act(async () => { client.receive(store.get()); });
     await send();
     expect(bodies).toHaveLength(1);
     expect(store.get().settings.darkTheme).toBe("gruvbox");
