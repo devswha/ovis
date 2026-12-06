@@ -43,8 +43,16 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
     typedInto.set(paneId, count);
     if (typedInto.size > 256) typedInto.delete(typedInto.keys().next().value!);
   };
-  /** panes whose last pty keystroke ended in an ESC, which herdr holds ~150ms: a key waits TYPED_SETTLE_MS there */
+  /** panes whose last recorded keystroke ended in an ESC: a key waits TYPED_SETTLE_MS there */
   const typedEscape = new Set<string>();
+  const recordTyping = (paneId: string, text: string) => {
+    const now = Date.now();
+    lastTyped.set(paneId, now);
+    if (text.endsWith("\x1b")) typedEscape.add(paneId); else typedEscape.delete(paneId);
+    if (lastTyped.size > 64) {
+      for (const [pane, at] of lastTyped) if (now - at > TYPED_SETTLE_MS) { lastTyped.delete(pane); typedEscape.delete(pane); }
+    }
+  };
   const waitingKeys = new Map<string, { keys: string[]; client: unknown; origin: unknown; pty: unknown; claim: unknown; roles: number; run: Promise<unknown> | null; sent: boolean }>();
 
   function serialize<T>(paneId: string, task: () => T | Promise<T>): Promise<T> {
@@ -124,6 +132,8 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
           if (!clients.has(client)) return;
           authorizeSocket(client);
           await paneSendText(message.pane_id, shaped, undefined, allowed);
+          // A queued send must also let Escape settle when herdr wrote it without an attach.
+          if (text.endsWith("\x1b")) recordTyping(message.pane_id, text);
           personTyped(message.pane_id);
           receipt(true);
           poke(message.pane_id);
@@ -136,13 +146,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
         receipt(false, "input_not_ready");
         return;
       }
-      const typedIntoPty = (text: string) => {
-        lastTyped.set(message.pane_id, Date.now());
-        if (text.endsWith("\x1b")) typedEscape.add(message.pane_id); else typedEscape.delete(message.pane_id);
-        if (lastTyped.size > 64) {
-          for (const [pane, at] of lastTyped) if (Date.now() - at > TYPED_SETTLE_MS) { lastTyped.delete(pane); typedEscape.delete(pane); }
-        }
-      };
+
       const stop = message.stop === true && message.text === "\u001b";
       // the viewer's terminal answering a query (a herdr-core attach's own, or the program's) is no one
       // typing: it goes to the attach it answers, which takes out what was its own; typed through herdr
@@ -185,7 +189,7 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
           }
           if (viaAttach) {
             if (!allowed() || !sighting.write(shaped, message.automatic === true)) { inputFailed(); return; }
-            typedIntoPty(text);
+            recordTyping(message.pane_id, text);
             if (cursorKey !== null || (windowsControl && message.automatic !== true && !isMouseReport(text))) personTyped(message.pane_id);
             receipt(true);
             return;
@@ -193,11 +197,11 @@ export function createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, acp, 
           await paneSendText(message.pane_id, text, undefined, allowed);
           personTyped(message.pane_id);
           receipt(true);
-          if (stop) typedIntoPty(text);
+          if (stop) recordTyping(message.pane_id, text);
         }).catch(inputFailed);
       } else {
         if (!sighting.write(message.text, message.automatic === true)) { inputFailed(); return; }
-        typedIntoPty(message.text);
+        recordTyping(message.pane_id, message.text);
         if (message.automatic !== true && !isMouseReport(message.text)) personTyped(message.pane_id);
         receipt(true);
       }

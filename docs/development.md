@@ -53,6 +53,12 @@ failed validation creates neither. When a Release run stops before the tag, run 
 (`bun scripts/build-server.ts verify <dir> --expect-version <X.Y.Z>` checks a downloaded set) and the
 desktop apps; one without the PTY hosts gets them from **Actions → Attach the Rust PTY host** with its tag.
 
+Release validation reports same-runner demo rendering times for the candidate and the previous published
+Ovis release. The render check vetoes tagging only for a measured slowdown of at least 1.5× and more
+than 100 ms in a scene's main latency; an unavailable measurement is reported as inconclusive. A slowdown
+that is meant (or a false alarm that keeps coming back) is let through by changing the limits in
+`scripts/render-bench-report.ts` in a reviewed pull request, not by skipping the check.
+
 ### The server binary's signing key
 
 The private key is the secret `OVIS_SERVER_SIGNING_KEY` of the GitHub environment `release-signing`, whose
@@ -72,7 +78,7 @@ release: `sign` refuses any other key, and installs that took the old key need a
    alone) and prints only the public key.
 2. Create the environment `release-signing` with deployment branches limited to `main` (Settings → Environments →
    New environment; Deployment branches and tags: Selected branches and tags, add `main`).
-3. `gh secret set OVIS_SERVER_SIGNING_KEY --env release-signing --repo devswha/ovis < <folder>/ovis-server-signing-key.pem`
+3. `gh secret set OVIS_SERVER_SIGNING_KEY --env release-signing --repo ovis-sh/ovis < <folder>/ovis-server-signing-key.pem`
    (the key is read from the file, never typed on a command line).
 4. Keep an offline copy, delete the file, and keep the public key: installs and updates check against it. It is
    `RELEASE_PUBLIC_KEY` in `scripts/server-manifest.ts` and the key line of `install.sh` and `install.ps1`. Once a
@@ -87,6 +93,14 @@ after a change to its macOS packaging run **Actions → Desktop app** from `main
 releasing. The desktop builds are signed only once the repository variables `DESKTOP_MAC_SIGN` (with the
 `MAC_*` secrets of Ovis for Mac) and `DESKTOP_WIN_SIGN` (with `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`)
 are `true`.
+
+Installed desktop apps take a release in stages: its update feeds offer it to a quarter of installs
+first, and **Desktop rollout** (`.github/workflows/desktop-rollout.yml`, hourly) offers it to every
+install once it is a day old. A fresh download from the release page is not staged. When a release
+turns out bad, run **Actions → Desktop rollout** with percent `0` (and its tag, if it is not the latest
+release yet): no further install takes it, and the ones that did get the fix as the next patch release
+(an installed app never moves back a version). Percent `100` ends a rollout at once, and the schedule
+leaves a paused release paused. To change a share again, dispatch a new run rather than re-running one.
 
 Do not push release tags by hand: installed updaters read Git tags directly, so a tag is
 visible to them even without a GitHub release. Existing tags cannot be reused; fix a
@@ -151,6 +165,16 @@ since the deploy recorded in `telemetry/deployed.json` ([telemetry/README.md](..
 or when the step 1 metadata is incomplete. In CI only the change that bumps the version is checked;
 PRs merged before the Release run pass, and the Release run checks the whole tree again.
 
+## The merge queue
+
+`main` requires GitHub's merge queue, set in a branch ruleset named "Merge queue" (Settings, Rules)
+beside the classic protection that names the five required checks: squash, at most 5 queued PRs built
+at once, groups of 1 to 5 PRs with a 5-minute wait for a group to fill, only PRs whose own queue run
+passes are merged, and a check that reports nothing within 90 minutes counts as failed. The workflows
+behind the required checks run on `merge_group` (`ci.yml`, `hook-kill-tests.yml`, `pr-title.yml`).
+`pr-merge` adds a PR to the queue and waits until GitHub reports it merged. To merge directly again,
+disable the ruleset.
+
 ## The phone app's client
 
 The store apps carry their own copy of the client ([native-app.md](native-app.md#the-app-carries-its-client)):
@@ -190,7 +214,7 @@ before it uploads it, and its log shows totals only.
 It needs two repository secrets (Settings → Secrets and variables → Actions); without them the run
 says so and ends green:
 
-- `GROWTH_METRICS_TOKEN`: a fine-grained personal access token for devswha/ovis only, with
+- `GROWTH_METRICS_TOKEN`: a fine-grained personal access token for ovis-sh/ovis only, with
   the repository permissions **Administration: Read-only** (the traffic endpoints need it) and
   **Metadata: Read-only**. Such a token expires within a year: put the expiry date in the token's
   name. An expired or wrong token turns the run red, and GitHub emails the failure.
@@ -200,7 +224,7 @@ says so and ends green:
 Artifacts are kept 90 days. To read one:
 
 ```sh
-gh run download <run-id> -R devswha/ovis -n growth-snapshot-<run-id>
+gh run download <run-id> -R ovis-sh/ovis -n growth-snapshot-<run-id>
 GROWTH_SNAPSHOT_KEY=… openssl enc -d -aes-256-cbc -pbkdf2 -pass env:GROWTH_SNAPSHOT_KEY -in growth.tar.gz.enc | tar xzf -
 ```
 

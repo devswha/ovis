@@ -83,7 +83,7 @@ export function SentWaitingList({ sends, paneKey, resting = false, agent = null,
           {paneKey !== undefined && <button type="button" className="chat-meta-btn chat-unanswered-dismiss" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={() => dismissWaitingSend(paneKey, send.id)}><X aria-hidden="true" /></button>}
         </p>
       </div>;
-      return <div key={send.id} className="chat-turn chat-turn-user chat-turn-waiting">
+      return <div key={send.id} className="chat-turn chat-turn-user chat-turn-waiting" data-timed-send={send.timing === undefined ? undefined : send.id}>
         <SentMessage text={send.text} capped={capped}>
           {/* the meta row is there from the start, as tall as the turn's own, so the turn takes the
               bubble's place without moving the chat */}

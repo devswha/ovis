@@ -15,6 +15,7 @@ import { storedSelection, storeSelection } from "./useSplitView.ts";
 import { holdSelected, shownSession } from "../fork/hidden/hiddenAgents.ts";
 import { pcHeld, usePcNewness } from "./relay/newPcHere.ts";
 import { usePageVisible } from "./visibility.ts";
+import { startPaneTiming } from "./deviceTimings.ts";
 
 /**
  * How long, once the page shows, a PC the desktop window opened may stay out of the roster before its place is given
@@ -149,6 +150,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false) => {
     const samePane = machineId === selectedMachineRef.current && paneId === selectedPaneRef.current;
     holdSelected(machineId, paneId);
+    if (!samePane) startPaneTiming(keepNote || paneId === null ? null : paneStorageId(machineId, paneId));
     picks.current += 1;
     onPickRef.current?.(paneId);
     // Only another PC mounts a new terminal (and socket), which reports its own state. A pane
@@ -267,7 +269,7 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
   setAutoSelected: Dispatch<SetStateAction<boolean>>;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
   setHeaderNote: Dispatch<SetStateAction<LinkNote | "copied" | null>>;
-  onPick?: () => void;
+  onPick?: (paneId: string, leaves: boolean) => void;
 }) {
   const onPickRef = useRef(onPick); onPickRef.current = onPick;
   const shownPane = useRef(selectedPaneId); shownPane.current = selectedPaneId;
@@ -275,7 +277,8 @@ export function useSelectPane({ pendingLink, pendingFile, setLinkLanded, selecti
     // as selectTarget: a pick of another pane takes an earlier landing's note away, the pane shown keeps it
     const leaves = paneId !== shownPane.current;
     shownPane.current = paneId;
-    if (focusInput) onPickRef.current?.();
+    if (focusInput) onPickRef.current?.(paneId, leaves);
+    else if (leaves) startPaneTiming(null);
     pendingLink.current = null; pendingFile.current = null; setLinkLanded(true);
     selectionHint.current = null;
     setSelectedPaneId(paneId);

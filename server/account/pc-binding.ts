@@ -9,25 +9,12 @@
  * the one-time migration (T50). Read only while OVIS_ACCOUNT_OPENS_ALL is on.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isAccountKeyEncoding, isIsoTime } from "../../shared/account-records.ts";
 import { writePrivateState } from "../private-state.ts";
 import { logAccess } from "../connection-diagnostics.ts";
 import { ADMISSION_FILE, type OriginFrom, type OriginHow, type RowOrigin } from "./admission-order.ts";
-
-/**
- * Whether the account file of `stateDir` was written by an Ovis that followed its account's signed list (PcDoc.v 2).
- * Read before anything else at a start, with no handle taken: such a PC reads that file whatever this start was told
- * of Step 2, so it fails closed (parsePcAccount) instead of going by the account service's word. A file that is not
- * there, or does not read, says no; what is wrong with it is said where it is opened.
- */
-export function signedListOnDisk(stateDir: string): boolean {
-  try {
-    const doc: unknown = JSON.parse(readFileSync(join(realFolder(stateDir), ADMISSION_FILE), "utf8"));
-    return typeof doc === "object" && doc !== null && (doc as { v?: unknown }).v === 2;
-  } catch { return false; }
-}
 
 /** `unlisted`: a PC bound on the account service's word that the account stopped listing (one press, docs/account.md) */
 export type ClearReason = "revoke_all" | "identity_reset" | "unlisted";
@@ -149,18 +136,6 @@ export function rowNumberProblem(path: string, next: number | null, rows: readon
     : highest >= next ? `${path} is behind the number ${highest} a row here carries` : null;
 }
 
-/** Project the binding merge without writing either folder. Pending links are not standing during a merge. */
-export function mergePcBinding(ownDoc: PcDoc | null, sibling: PcDoc) {
-  const clears = mergeClears(ownDoc?.clears ?? [], sibling.clears);
-  const kept = (binding: AccountBinding | null) => binding !== null && !clears.some(clear => clear.bind_id === binding.bind_id) ? binding : null;
-  const own = kept(ownDoc?.binding ?? null);
-  const other = kept(sibling.binding);
-  const standing = own?.pending ? null : own;
-  const inherited = other?.pending ? null : other;
-  return { clears, inherited, binding: standing ?? inherited, ownBinding: own, siblingBinding: other,
-    conflict: standing !== null && inherited !== null && standing.account !== inherited.account };
-}
-
 type Member = { readonly account?: string | undefined; readonly relay_public_key?: string | undefined };
 
 function settleLink(binding: AccountBinding | null, firstKey: string | null, rows: readonly Member[]): AccountBinding | null {
@@ -177,11 +152,18 @@ const LOCK_WAIT_MS = 500;
 /** The wall clock, whatever a test set `Date.now` to: a lock's age is real time. */
 const wallNow = (): number => performance.timeOrigin + performance.now();
 
-/** A lock as one look at it found it: which file it is (its inode and change time, to the nanosecond) and how old. */
-function lockSeen(lock: string | number): { readonly id: string; readonly age: number } | null {
+/**
+ * A lock as one look at it found it: which file it is (its inode, its change time to the nanosecond, and the process it
+ * names) and how old. The process counts too: where change times only move with the kernel's clock tick, a lock deleted
+ * and made again by another writer within one tick can have the inode and change time of the one before.
+ */
+function lockSeen(lock: string): { readonly id: string; readonly age: number } | null {
   try {
-    const stat = typeof lock === "number" ? fstatSync(lock, { bigint: true }) : statSync(lock, { bigint: true });
-    return { id: `${stat.ino}-${stat.ctimeNs}`, age: wallNow() - Number(stat.mtimeMs) };
+    const stat = bindingFs.statSync(lock, { bigint: true });
+    // a lock that cannot be read names no process, and waits out its age
+    let holder = "";
+    try { holder = /^\d+$/.exec(readFileSync(lock, "utf8").trim())?.[0] ?? ""; } catch { /* named by inode and change time alone */ }
+    return { id: `${stat.ino}-${stat.ctimeNs}-${holder}`, age: wallNow() - Number(stat.mtimeMs) };
   } catch { return null; }
 }
 
@@ -212,23 +194,12 @@ function reclaimLock(lock: string, seen: string): boolean {
  * Whether the process that wrote `lock` (the pid it holds) is gone for certain: no process answers to that pid. A pid
  * that answers may be another process that reuses it, so such a lock, as one that names nobody, waits out its age.
  */
-function lockOwnerGone(lock: number): boolean {
+function lockOwnerGone(lock: string): boolean {
   let pid: number;
   try { pid = Number(bindingFs.readFileSync(lock, "utf8").trim()); } catch { return false; }
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
   try { process.kill(pid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
-}
-
-/** Hold the observed file open so a replacement cannot reuse its inode before reclaimLock checks it. */
-function reclaimStaleLock(lock: string): boolean {
-  let observed: number;
-  try { observed = openSync(lock, constants.O_RDONLY | constants.O_NONBLOCK); }
-  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
-  try {
-    const seen = lockSeen(observed);
-    return seen !== null && (seen.age > LOCK_STALE_MS || lockOwnerGone(observed)) && reclaimLock(lock, seen.id);
-  } finally { closeSync(observed); }
 }
 
 /**
@@ -245,10 +216,13 @@ export function withFileLock<T>(path: string, work: () => T): T {
     try { fd = bindingFs.openSync(lock, "wx", 0o600); } catch (error) {
       // nothing is written without the lock: a folder that takes no lock file ends the write with an error
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw new Error(`${path} cannot be locked (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
+      const seen = lockSeen(lock);
+      // gone meanwhile: taken at the next turn
+      if (seen === null) continue;
       // a lock left by a server that ended while it wrote (its process is gone, or it is that old) is taken over, that
       // very lock alone. One that cannot be deleted is waited for like any other, and no longer: the wait ends in an
       // error, never in a loop
-      if (reclaimStaleLock(lock)) continue;
+      if ((seen.age > LOCK_STALE_MS || lockOwnerGone(lock)) && reclaimLock(lock, seen.id)) continue;
       if (performance.now() >= deadline) throw new Error(`${path} is being written by another Ovis on this PC`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       continue;
@@ -262,8 +236,11 @@ export function withFileLock<T>(path: string, work: () => T): T {
   try { return work(); } finally { if (held) { try { bindingFs.unlinkSync(lock); } catch { /* already gone */ } } }
 }
 
-/** What the lock is made and deleted with and the file read with: one place, so a test can make a lock that will not go and a read that fails. */
-export const bindingFs = { openSync, unlinkSync, readFileSync };
+/**
+ * What the lock is made, looked at and deleted with and the file read with: one place, so a test can make a lock that
+ * will not go, a lock made again that looks like the one before, and a read that fails.
+ */
+export const bindingFs = { openSync, statSync, unlinkSync, readFileSync };
 
 /**
  * The document a file holds now; null only when there is no file. A file that is there and cannot be read, or does

@@ -5,6 +5,7 @@ import { exportPublicKey, generateKeyPair } from "../../../shared/relay-e2ee.ts"
 import { encodeOffer } from "../../../shared/relay-offer.ts";
 import { deriveServerId } from "../../../shared/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
+import { shellAccountActions } from "../account/hostedSignIn.ts";
 import { beginSignIn } from "../account/signin.ts";
 import { memoryAccountStore, newKey, type AccountStore } from "../account/store.ts";
 import { nativeTransport, setTransport } from "../transport.ts";
@@ -75,6 +76,7 @@ export function createShellTestPage() {
       addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
     } });
     Object.defineProperty(globalThis, "document", { configurable: true, value: {
+      cookie: "",
       get visibilityState() { return visibility; },
       documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
       querySelector: () => null,
@@ -1080,6 +1082,77 @@ describe("the hosted shell's front page", () => {
     await until(() => confirm().account === undefined, "the missing sign-in");
   });
 
+  describe("a browser that cleared what was saved here", () => {
+    const mark = (before: boolean) => {
+      const calls: string[] = [];
+      return { calls, kept: { before: () => before, keep: async () => { calls.push("keep"); }, drop: () => { calls.push("drop"); } } };
+    };
+    const listed = (count: number) => (): boolean => { const state = last().state; return count === 0 ? state.kind === "empty" : state.kind === "list" && state.devices.length === count; };
+
+    it("says so on the front page when the host's mark outlived every pairing and sign-in, and not without the mark", async () => {
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept }));
+      await until(() => rendered.length > 0 && last().wiped === true, "the cleared storage");
+      expect(last().state.kind).toBe("empty");
+      expect(cleared.calls).toEqual([]);
+      rendered = [];
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: mark(false).kept }));
+      await until(listed(0), "the front page");
+      await drain();
+      expect(last().wiped).toBe(false);
+    });
+
+    it("keeps what is saved and its mark, and drops the mark once the last saved PC is forgotten", async () => {
+      const [a, b] = ["a".repeat(32), "b".repeat(32)];
+      const saved = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore(await pcs(a, b)), kept: saved.kept }));
+      await until(listed(2), "My PCs");
+      await drain();
+      expect([last().wiped, saved.calls.includes("keep")]).toEqual([false, true]);
+      last().onForgetSaved!(a);
+      await until(listed(1), "one PC left");
+      expect(saved.calls).not.toContain("drop");
+      last().onForgetSaved!(b);
+      await until(listed(0), "no PC left");
+      expect([last().wiped, saved.calls.filter((call) => call === "drop")]).toEqual([false, ["drop"]]);
+    });
+
+    it("stops saying so once a PC is saved here, and not again when the person forgets it", async () => {
+      const devices: RelayDevice[] = [];
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore(devices), kept: cleared.kept }));
+      await until(() => rendered.length > 0 && last().wiped === true, "the cleared storage");
+      devices.push(...await pcs("a".repeat(32)));
+      last().onCancel();
+      await until(listed(1), "the PC saved since");
+      expect([last().wiped, cleared.calls]).toEqual([false, ["keep"]]);
+      last().onForgetSaved!("a".repeat(32));
+      await until(listed(0), "no PC left");
+      expect([last().wiped, cleared.calls]).toEqual([false, ["keep", "drop"]]);
+    });
+
+    it("keeps a saved pairing's mark on its PC's own page, though the PC is off and the app never opens", async () => {
+      const { server_id, server_public_key } = keyFor();
+      const [saved] = await pcs(server_id);
+      const kept = mark(false);
+      await mountRelayShell(mountFor({ entryUrl: `https://app.ovis.sh/s/${server_id}/`, store: deviceStore([{ ...saved!, server_public_key }]), navigate() {}, open: async (): Promise<never> => { throw new RelayPcOfflineError(); }, kept: kept.kept }));
+      await until(() => kept.calls.includes("keep"), "the saved pairing kept");
+      expect(last().wiped).toBe(false);
+    });
+
+    it("drops the mark at a sign-out that leaves nothing saved, while the sign-in is still being removed", async () => {
+      const cleared = mark(true);
+      await mountRelayShell(mountFor({ store: deviceStore([]), kept: cleared.kept, ...await registeredSignIn(), accountFetch: directoryOf([]) }));
+      await until(() => last().signedIn === true, "the sign-in");
+      await drain();
+      expect([last().wiped, cleared.calls.includes("keep")]).toEqual([false, true]);
+      shellAccountActions()!.signOut();
+      await until(() => last().signedIn === false, "the sign-out");
+      await drain();
+      expect([last().wiped, cleared.calls.includes("drop")]).toEqual([false, true]);
+    });
+  });
+
   describe("a launch", () => {
     const launch = (): void => { browser.sessionStore.delete("ovis-launched"); };
 
@@ -1830,7 +1903,7 @@ describe("the hosted shell's front page", () => {
     });
 
     // security-triage ruling t13r (b): an account-only PC opens by itself only when its listing is confirmed, it is past its
-    // new window, it is not introduction-only, and no notice that it was added before this device joined is still open
+    // new window, and it is not introduction-only
     const accountOnlyLaunch = async (row: ReturnType<typeof accountRow>, saved: RelayDevice[] = []) => {
       launch();
       const went: string[] = [], asked: string[] = [];
@@ -1909,18 +1982,10 @@ describe("the hosted shell's front page", () => {
       expect([asked, went.includes(bare)]).toEqual([[], false]);
     });
 
-    it("C3: a launch never opens an account-only PC added before this device joined unless an older build's notice for it was closed here, and does once it is", async () => {
-      const admitted_at = new Date(Date.now() - 3 * 864e5).toISOString();
-      const row = accountRow({ admitted_at, admitted_before_you: true });
-      const open = await accountOnlyLaunch(row);
-      // #16: asked to let this device in at most, never opened by the account's key while the notice is open
-      expect(open.went.includes(open.bare)).toBe(false);
-      browser.sessionStore.delete("ovis-launch-join");
-      browser.sessionStore.delete("ovis-confirmed-pc");
-      localStorage.setItem(`ovis:new-pc:${JSON.stringify(["acct-test", row.server_id, admitted_at])}`, "1");
-      rendered.length = 0;
-      const closed = await accountOnlyLaunch(row);
-      expect(closed.went).toEqual([closed.bare]);
+    it("t13r: a launch opens an account-only PC added before this device joined as it opens any other, with no notice to close first", async () => {
+      const row = accountRow({ admitted_at: new Date(Date.now() - 3 * 864e5).toISOString(), admitted_before_you: true });
+      const { went, asked, bare } = await accountOnlyLaunch(row);
+      expect([went, asked]).toEqual([[bare], [row.server_id]]);
     });
 
     it("opens nothing after a refused or cancelled sign-in, whose reason the sign-in screen says", async () => {

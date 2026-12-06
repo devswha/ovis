@@ -167,11 +167,9 @@ const BASE: Record<string, string> = {
   "Previous workspace": "前のワークスペース",
   "Next workspace": "次のワークスペース",
 
-  "READY": "準備完了",
-  "RUN": "作業中",
-  "INPUT": "応答待ち",
-  "DONE": "完了",
-  "BG": "BG待ち",
+  "Working": "作業中",
+  "Background": "BG待ち",
+  "Failed|agent state": "エラー",
   "—": "—",
 
   "Opening link…": "リンクを開いています…",
@@ -647,6 +645,7 @@ const BASE: Record<string, string> = {
   "Machine offline": "マシンがオフライン",
   "Could not reach this machine": "このマシンに接続できません",
   "The PC is not answering": "PC が応答しません",
+  "Trying again in {n} s": "{n} 秒後にもう一度試します",
   "{name} answered but did not finish connecting in time. It may be busy or restarting. Try again; if it keeps happening, restart Ovis on {name}.": "{name}は応答しましたが、時間内に接続を完了できませんでした。ビジー状態か、再起動中の可能性があります。もう一度お試しください。繰り返す場合は{name}で Ovis を再起動してください。",
   "Account setup is incomplete.": "アカウントの設定が完了していません。",
   "{name} is ready to open on this device.": "このデバイスで {name} を開く準備ができました。",
@@ -734,6 +733,11 @@ const BASE: Record<string, string> = {
   "Memory|notes": "メモリー",
   "Stopped by you. The agent that called it cannot give it new work.": "あなたが停止 · 呼び出したエージェントは新しい作業を渡せません。",
   "History": "履歴",
+  "Paste": "貼り付け",
+  "Not pasted: the terminal is not ready.": "未貼り付け: ターミナルの準備ができていません。",
+  "The clipboard could not be read. Use the keyboard's own paste in the input line.": "クリップボードを読み取れませんでした。入力行でキーボードの貼り付けを使ってください。",
+  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未貼り付け: その間に入力行かターミナルが変わりました。もう一度貼り付けてください。",
+  "Nothing to paste: the clipboard is empty.": "貼り付けるものがありません: クリップボードが空です。",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = withForkI18n({

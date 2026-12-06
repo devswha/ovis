@@ -26,6 +26,19 @@ const stepsOf = (rows: { idx: number; payload: string }[]): AgyPendingStep[] =>
   rows.map(({ idx, payload }) => ({ idx, payload: Buffer.from(payload, "base64") }));
 
 describe("Antigravity CLI (agy) approval dialog reader", () => {
+  test("keeps an approval live while background tasks append their marker to the status row", () => {
+    const turn = turns.find((item) => item.turn !== "multi-a1")!;
+    const lines = turn.screen.replace(/\s+$/u, "").split("\n");
+    const last = lines.length - 1;
+    const footer = lines[last]!;
+    // the recorded dialog's own status row, with the marker agy 1.5.24 draws while a background task runs
+    lines[last] = footer.replace(/\s+$/u, "") + " · 1 task(s) · /tasks";
+    const withTasks = lines.join("\n");
+    expect(agyApprovalWaits(withTasks)).toBe(agyApprovalWaits(turn.screen));
+    expect(agyApprovalWaits(withTasks)).toBe(true);
+    expect(parseInteractivePrompt("agy", withTasks)?.kind).toBe("approval");
+  });
+
   const readableTurns = turns.filter((turn) => turn.turn !== "multi-a1");
 
   test.each(readableTurns.map((turn) => [turn.turn, turn] as const))(
@@ -244,6 +257,32 @@ describe("Antigravity CLI 1.5.19 file approval dialogs", () => {
     const tip = "shift+tab to auto-approve file edits";
     const command = screen("command-review").replace("   touch r1.flag\n", `   cat <<'EOF'\n   ${tip}\n   EOF\n`);
     expect(parseInteractivePrompt("agy", command)!.body).toBe(`cat <<'EOF'\n${tip}\nEOF`);
+  });
+
+  test.each([["create-outside", "Create file", "Allow creation of this file?"], ["edit-file", "Pending edit", "Accept this file edit?"]] as const)(
+    "reads %s whose title and rule a short pane pushed off the top", (name, title, question) => {
+      const cut = screen(name).split("\n").slice(2).join("\n");
+      const prompt = parseInteractivePrompt("agy", cut)!;
+      expect(prompt).not.toBeNull();
+      expect(prompt.title).toBe(title);
+      expect(prompt.question).toBe(question);
+      expect(prompt.options.map((option) => option.label)).toEqual(parseInteractivePrompt("agy", screen(name))!.options.map((option) => option.label));
+      expect(agyApprovalWaits(cut)).toBe(true);
+    },
+  );
+
+  test("leaves a file dialog cut below its path to the terminal, with no card", () => {
+    const lines = screen("create-outside").split("\n");
+    const firstDiff = lines.findIndex((line) => /^\s+1\s+\+/u.test(line));
+    const cut = lines.slice(firstDiff).join("\n");
+    expect(parseInteractivePrompt("agy", cut)).toBeNull();
+    expect(agyApprovalLeftToTerminal(cut)).toBe(true);
+    expect(agyApprovalWaits(cut)).toBe(true);
+  });
+
+  test("leaves alone a cut-off screen that asks no file question", () => {
+    const cut = screen("create-outside").split("\n").slice(2).join("\n").replace("Allow creation of this file?", "Something else?");
+    expect(parseInteractivePrompt("agy", cut)).toBeNull();
   });
 
   test("reads a file outside the workspace with its third choice and reason", () => {

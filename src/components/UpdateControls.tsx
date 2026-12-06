@@ -37,10 +37,10 @@ export function blockedReasonWords(reason: string, t: Translate): string {
 
 declare const __APP_VERSION__: string;
 
-const CHANGELOG = "https://github.com/devswha/ovis/blob/main/CHANGELOG.md";
-const RESTART_HELP = "https://github.com/devswha/ovis/blob/main/docs/guide.md#updates";
+const CHANGELOG = "https://github.com/ovis-sh/ovis/blob/main/CHANGELOG.md";
+const RESTART_HELP = "https://github.com/ovis-sh/ovis/blob/main/docs/guide.md#updates";
 
-function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | "omitted">; label: string }) {
+function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | "omitted" | "truncated">; label: string }) {
   const t = useT();
   const { resolvedLanguage } = useSettings();
   const groups: Record<SummaryGroup, string> = { new: t("New features"), improved: t("Improvements"), fixed: t("Bug fixes") };
@@ -70,7 +70,7 @@ function ReleaseNotes({ notes, label }: { notes: Pick<UpdateNotes, "releases" | 
           </>}
         </section>;
       })}
-      {notes.omitted > 0 && <p className="settings-hint">{t("Earlier releases not shown here: {count}.", { count: notes.omitted })} <ExternalLink kind="link" href={CHANGELOG}>{t("Full changelog")}</ExternalLink></p>}
+      {(notes.omitted > 0 || notes.truncated) && <p className="settings-hint">{notes.omitted > 0 ? t("Earlier releases not shown here: {count}.", { count: notes.omitted }) : t("Some changes are not shown here.")} <ExternalLink kind="link" href={CHANGELOG}>{t("Full changelog")}</ExternalLink></p>}
     </div>
   </>;
 }
@@ -92,7 +92,7 @@ function AppUpdateRow({ app }: { app: DesktopAppUpdate }) {
       case "off": return t("This build of the app does not update itself.");
       case "idle": case "failed": return null;
       case "checking": return t("Checking for updates…");
-      case "latest": return t("Up to date.");
+      case "latest": return state.update === null ? t("Up to date.") : t("Up to date. Ovis {version} goes to some installs first and reaches this one later.", { version: state.update });
       case "downloading": return state.percent === null ? t("Downloading Ovis {version}…", { version: update }) : t("Downloading Ovis {version}… {percent}%", { version: update, percent: state.percent });
       case "ready": return t("Ovis {version} is ready.", { version: update });
     }

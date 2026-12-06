@@ -104,7 +104,7 @@ export interface TerminalMountDeps {
   keyboardToggleFocusRef: RefObject<boolean>;
   leaveRef: RefObject<() => void>;
   typeAheadRef: RefObject<(pane: string) => void>;
-  lineScroll: RefObject<((lines: number) => void) | null>;
+  lineScroll: RefObject<((lines: number, source?: "touch") => void) | null>;
   machineId: string;
   machineSessions: MachineSessionRegistry | null;
   mirroredRef: RefObject<boolean | null>;
@@ -188,6 +188,9 @@ export interface TerminalMountDeps {
   /** set here: files picked from the key bar's Attach files key, stored and pasted as a drop's are, while
    * `still()` holds when they are stored (the pane, connection, input lease and mode they were picked for) */
   attachFilesRef: RefObject<(files: File[], still: () => boolean) => void>;
+  /** set here: the key bar's Paste with typing going straight to the terminal, text pasted into the grid as a paste
+   * is (bracketed when the program asked); false when the pane cannot take it now */
+  gridPasteRef: RefObject<(text: string) => boolean>;
   watchingRef: RefObject<boolean>;
   wheelStateRef: RefObject<{ speed: number; omoQuestion: boolean; }>;
 }
@@ -200,7 +203,7 @@ const USER_EVENTS = ["keydown", "beforeinput", "paste", "compositionstart", "com
 
 export function useTerminalMount(deps: TerminalMountDeps): void {
   const roster = useContext(MachineRosterContext);
-  const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, watchingRef, wheelStateRef, readsDragsRef } = deps;
+  const { setTerminalHistory, typeAheadRef, activeRef, agentRef, barKeyRef, baseFontRef, pinchingRef, cachedRef, watchedRef, cachedReleaseRef, cancelLeaveRef, cancelTouchRef, chatMountedRef, chatOutputRef, chatViewRef, clearModifiers, clipboardTimerRef, coarseRef, commitPendingText, composingRef, compositionCommitPendingRef, consumeModifiers, deferAttachRef, draftHeldForRef, draftPaneRef, endedRef, findOpenRef, fitRef, fittedRef, fixedGridRef, followCursorRef, followRef, frameGateRef, heldRef, hostRef, hyperlinksRef, keyboardHoldsRef, keyboardToggleFocusRef, leaveRef, lineScroll, machineId, machineSessions, mirroredRef, mirrorWrapRef, modifiersRef, modifyOtherKeysRef, noteClipboard, observeRef, onChatSuggestion, onInputRowFrameRef, onRoleAckRef, onServerMessageRef, openFileRef, openWebRef, reuseExternalLinkTabRef, osc52AllowedRef, codexDragRef, outputTargetRef, colors, paneRef, pendingEpochRef, pendingScopeRef, pendingSubmissionsRef, pinchBadgeRef, pinchStatusRef, presentationRef, presentedRef, reassertIfStaleRef, reattachRef, redrawGreeting, releaseAwayRef, idleReleaseRef, setIdleView, releaseRef, releasedRef, retireOutputRef, secretRef, secretNowRef, sessionRef, setChatInvalidation, setChatRefresh, setChatSent, setComposing, setConnected, setConnectedBefore, setConversationPushes, setDraft, setEnded, setHeld, setInputError, setInputReady, setObserving, setOutputError, setOutputReady, setParsedTarget, setReleased, setSecret, setSelectionQuote, setTerminal, setUnsupported, setViewHeld, setWatching, sharedGridRef, shortcutSettings, shownRef, sizesPty, socketRef, stackRef, stalledRef, stopKeyRef, submitRetention, t, tRef, termRef, terminalFontSize, updateSettings, uploadFileRef, attachFilesRef, gridPasteRef, watchingRef, wheelStateRef, readsDragsRef } = deps;
 
     // Where this terminal is: its pane, and whether it is active, presented, shown and not the chat view.
     // Counted on every commit that changes it: an explicit copy still waiting for herdr's text is
@@ -255,6 +258,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         minimumContrastRatio: 4.5,
         // Option+drag selects on macOS, as Shift+drag does elsewhere; a plain drag is forced below
         macOptionClickForcesSelection: true,
+        // a commit at a masked prompt is not drawn while it waits for an echo that never comes
+        secretUp: () => secretNowRef.current() !== null,
       };
       const term = new GhosttyTerminal(termOptions);
       fitLineHeight(term);
@@ -1797,7 +1802,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       let userTyped = false;
       const userInputSubscription = term.onUserInput(() => { userTyped = true; });
       const userInput = { wasUserInput: (): boolean => { const was = userTyped; userTyped = false; return was; } };
-      const onData = term.onData((data) => {
+      const typeData = (data: string): void => {
         const automatic = !userInput.wasUserInput();
         if (!touchWheelDispatching && (barKeyRef.current !== null || stopKeyRef.current !== null || pasting)) cancelTouchRef.current();
         // the split half following the other half's grid of the same tab draws it only: the active
@@ -1899,6 +1904,21 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           return;
         }
         sendTyped(current, typed);
+      };
+      const onData = term.onData(typeData);
+      // a click a program asked for without SGR (mode 1000 alone) is reported in X10 bytes, which go as typing does
+      // while they are printable ASCII (within 94 columns and rows; 0x7f would read as Backspace). Past that they are
+      // no text the pane's input carries: a press or move there is dropped, and a release is kept at the last cell it
+      // can name, so a press that was sent always gets its release.
+      const onBinary = term.onBinary((data) => {
+        const report = /^\x1b\[M([\s\S])([\s\S])([\s\S])$/.exec(data);
+        if (!report) return;
+        const [, button, col, row] = report as unknown as [string, string, string, string];
+        const code = button.charCodeAt(0) - 32;
+        const release = (code & 3) === 3 && (code & 96) === 0;
+        const within = (cell: string): string => (cell > "\x7e" ? "\x7e" : cell);
+        if (!release && (col > "\x7e" || row > "\x7e")) return;
+        typeData(`\x1b[M${button}${within(col)}${within(row)}`);
       });
 
       // Browsers expose dropped files as bytes, not local paths. Save them beside
@@ -1931,6 +1951,11 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         }
       };
       attachFilesRef.current = uploadFiles;
+      gridPasteRef.current = (text: string): boolean => {
+        if (!socket.connected || term.options.disableStdin) return false;
+        pasteText(text, markTyped());
+        return true;
+      };
       const onFilePaste = (event: ClipboardEvent): void => {
         // xterm handles text (and bracketed paste) itself. A file-only clipboard
         // needs the upload route instead; copied paths must remain native text.
@@ -2015,7 +2040,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const touchVelocity = createVelocityTracker();
       const touchFling = createTouchFling();
       let touchTravel = 0;
-      let touchStoppedGlide = false;
       let touchPane: string | null = null;
       let touchGeneration = -1;
       let touchView = -1;
@@ -2107,7 +2131,10 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       const onTouchStart = (event: TouchEvent): void => {
         if (chatViewRef.current) return;
-        touchStoppedGlide = touchFling.active;
+        // the touch that stops a glide only stops it, as on a native scroll view: no click, focus or mouse report.
+        // It is taken at its start, never at its end: Chrome on Android raises the keyboard of a focused field
+        // (the terminal's, left focused when Back put the keyboard away) for every touchend a page handles
+        if (touchFling.active) event.preventDefault();
         cancelTouchRef.current();
         if (event.touches.length === 1 && pinchStroke) {
           finishPinch(false);
@@ -2273,7 +2300,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         const route = touchScrollRoute();
         const mode = touchScrollMode();
         if (route === "line-api") {
-          lineScroll.current?.(-steps * HERDR_MOUSE_SCROLL_LINES);
+          lineScroll.current?.(-steps * HERDR_MOUSE_SCROLL_LINES, "touch");
           return;
         }
         const target = term.element ?? host;
@@ -2324,9 +2351,6 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           });
           return;
         }
-        // the tap that stops a glide only stops it, as on a native scroll view: no click, focus or mouse report
-        if (touchStoppedGlide && event.type === "touchend") event.preventDefault();
-        touchStoppedGlide = false;
         if (tracking && event.type === "touchend" && !pinchStroke && (!adopted() || scrollableMirror()) && touchMode === touchScrollMode()) {
           const velocity = touchVelocity.release(event.timeStamp);
           const pane = touchPane;
@@ -2836,6 +2860,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         reattachRef.current = () => {};
         host.removeEventListener(TERMINAL_FAILED_EVENT, onTerminalFailed);
         attachFilesRef.current = () => {};
+        gridPasteRef.current = () => false;
         keyboardHoldsRef.current = () => false;
         fittedRef.current = () => {};
         deferAttachRef.current = () => false;
@@ -2861,6 +2886,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         for (const type of keepTextOn) textarea?.removeEventListener(type, keepText, true);
         host.removeEventListener("keydown", onCommandArrow);
         onData.dispose();
+        onBinary.dispose();
         userInputSubscription.dispose();
         host.removeEventListener("paste", onPaste, true);
         host.removeEventListener("keydown", onTyped, true);

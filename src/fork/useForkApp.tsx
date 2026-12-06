@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import type { Machine } from "../../shared/machines.ts";
-import { tabPaneTitle } from "../components/Sidebar.tsx";
+import { pageTitle } from "../lib/headerSessions.ts";
 import { usePaneLinkOpener } from "./usePaneLinkOpener.ts";
 import { useNotificationState } from "../lib/useNotifications.ts";
 import { useForkNotificationState } from "./friends/notifications.ts";
@@ -11,15 +11,11 @@ import { PiVoiceView } from "./voice/PiVoiceView.tsx";
 import { useSpeakReplies } from "./voice/speakReplies.tsx";
 import { useInboxWidget } from "./inboxWidget.ts";
 
-/** The fork's retained desktop, phone voice, friends and desktop-script title contract. */
-export function useForkApp({ machines, allMachines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, openWebPage }: {
+/** The fork's desktop, phone voice and friends hooks. */
+export function useForkApp({ machines, allMachines, openWebPage }: {
   machines: Machine[];
   /** The roster with the hidden agents, for the friends and alerts that must not lose them. */
   allMachines: Machine[];
-  selectedMachine: Machine | undefined;
-  selectedMachineId: string;
-  selectedPaneId: string | null;
-  snapshot: Machine["snapshot"];
   openWebPage: Parameters<typeof usePaneLinkOpener>[1];
 }) {
   const notificationState = useNotificationState();
@@ -30,19 +26,6 @@ export function useForkApp({ machines, allMachines, selectedMachine, selectedMac
   useAgentFriends(allMachines);
   useSpeakReplies(allMachines);
   useInboxWidget();
-  const pane = snapshot?.panes.find((item) => item.pane_id === selectedPaneId);
-  const tabTitle = pane ? tabPaneTitle(pane) : null;
-  const screenName = screenMachineId !== null ? machineName(screenMachineId) : null;
-  useEffect(() => {
-    // Desktop scripts use [host pane]; Screen's prefix enables remote keyboard pass-through.
-    const host = selectedMachine?.kind === "local" ? selectedMachine.name : selectedMachine?.target?.destination;
-    const suffix = host && selectedPaneId ? ` [${host} ${selectedPaneId}]` : "";
-    document.title = screenName !== null
-      ? `Screen · ${screenName} · Ovis${suffix}`
-      : tabTitle
-        ? `${tabTitle} · ${selectedMachine?.name ?? selectedMachineId} · Ovis${suffix}`
-        : "Ovis";
-  }, [tabTitle, screenName, selectedMachine, selectedMachineId, selectedPaneId]);
   const desktopId = screenMachineId ?? keptScreenId;
   return {
     ...notificationState,
@@ -50,4 +33,16 @@ export function useForkApp({ machines, allMachines, selectedMachine, selectedMac
     computerView: desktopId !== null ? <ComputerView key={desktopId} machineId={desktopId} machineName={machineName(desktopId)} hidden={screenMachineId === null} /> : null,
     phoneVoice: <PiVoiceView />,
   };
+}
+
+export function useForkWindowTitle(tabTitle: string | null, waiting: number, screenName: string | null, machine: Machine | undefined, machineId: string, paneId: string | null): void {
+  useEffect(() => {
+    // Desktop scripts use [host pane]; Screen's prefix enables remote keyboard pass-through.
+    const host = machine?.kind === "local" ? machine.name : machine?.target?.destination;
+    const suffix = host && paneId ? ` [${host} ${paneId}]` : "";
+    const paneTitle = tabTitle ? `${tabTitle} · ${machine?.name ?? machineId}` : null;
+    document.title = screenName === null
+      ? pageTitle(paneTitle, paneTitle ? `Ovis${suffix}` : "Ovis", waiting)
+      : `Screen · ${pageTitle(screenName, `Ovis${suffix}`, waiting)}`;
+  }, [tabTitle, waiting, screenName, machine, machineId, paneId]);
 }

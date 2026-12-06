@@ -82,6 +82,7 @@ import {
   parseAlerts,
   shouldNotifyStatus,
   statusNotificationBody,
+  alertBodyIn,
   TERMINALS_LOST_NOTIFICATION_BODY,
   withWindowName,
 } from "../shared/notify-policy.ts";
@@ -107,7 +108,7 @@ export interface SeedOptions {
 /** The most of a prompt an alert with buttons shows whole: the lines of its body, and its length in all. A longer one gets no buttons. */
 const PROMPT_SUMMARY_LINES = 4;
 const PROMPT_SUMMARY_MAX = 300;
-const DEFAULT_SUBJECT = "https://github.com/devswha/ovis";
+const DEFAULT_SUBJECT = "https://github.com/ovis-sh/ovis";
 /**
  * The largest encrypted body the phone app's push relay passes on (push-relay/worker.ts `push`): it
  * base64s the body into `{"aps":{"alert":{"body":FALLBACK_BODY},"mutable-content":1},"ovis":"…"}`,
@@ -668,7 +669,10 @@ export function createPushService(options: PushServiceOptions): PushService {
 
   const iso = (at: number | null): string | null => at === null ? null : new Date(at).toISOString();
 
-  async function deliver(subscription: PushSubscriptionRecord, message: PushPayload, urgency: "normal" | "high", topic?: string): Promise<PushDelivery> {
+  async function deliver(subscription: PushSubscriptionRecord, sent: PushPayload, urgency: "normal" | "high", topic?: string): Promise<PushDelivery> {
+    // the alert's words in the language this device said it reads (AlertPrefs.language); every other field as sent
+    const body = alertBodyIn(sent.body, subscription.alerts?.language);
+    const message = body === sent.body ? sent : { ...sent, body };
     // denied here, nothing went out: not a delivery, so nothing is recorded
     if (options.canDeliver && !options.canDeliver(subscription.device_id)) return { ok: false, status: null, gone: false };
     // what the push goes to, taken now: by the time the answer comes the endpoint may be
