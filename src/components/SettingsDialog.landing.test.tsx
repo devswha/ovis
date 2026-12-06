@@ -223,6 +223,18 @@ describe("settings search landing and copy (#3459)", () => {
     expect((document.activeElement as HTMLElement | null)?.dataset["section"]).toBe("agent-models");
   });
 
+  it("finds a setting by the names of its choices", async () => {
+    await mount();
+    const input = document.querySelector<HTMLInputElement>("input[type='search']")!;
+    const found = (name: string) => [...document.querySelectorAll<HTMLElement>(`.settings-search-page[aria-label="${name}"] [data-setting] .settings-label`)].map((label) => label.textContent);
+    await page.type(input, "한국어");
+    expect(found("Appearance")).toEqual(["Language"]);
+    await page.type(input, "english");
+    expect(found("Appearance")).toEqual(["Language"]);
+    await page.type(input, "full access");
+    expect(found("Permissions")).toEqual(["Codex"]);
+  });
+
   it("folds group text with NFKC in matchedGroups and skips hidden non-matched sections", () => {
     const result = document.createElement("section");
     result.className = "settings-search-page";
