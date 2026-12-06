@@ -969,7 +969,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         turnCount: currentTurns.length,
         lastTurn: currentTurns.at(-1),
       });
-      if (next === null) burnUnclaimedSyntheticSlot();
+      if (next === null || frame.resync === true) burnUnclaimedSyntheticSlot();
       if (next !== liveStreamRef.current && frame.reset !== true) conversationRefresh.noteDelta();
       liveStreamRef.current = next;
       setLiveStream(next);

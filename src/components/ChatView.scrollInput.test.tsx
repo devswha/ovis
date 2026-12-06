@@ -392,6 +392,15 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
     expect(page.container.textContent).toContain("Live reply keeps growing");
     expect(timelineData).toBe(before);
     for (const [index, row] of beforeStream.entries()) expect(timelineData[index]).toBe(row);
+    if (mode === "append") {
+      const removedKey = before.at(-1)?.key;
+      await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true, resync: true }); });
+      expect(timelineData).toHaveLength(3);
+      await act(async () => { deltaListener?.({ type: "conversation-delta", pane_id: paneId, reset: true }); });
+      await stream("A new reply");
+      expect(timelineData).toHaveLength(4);
+      expect(timelineData.at(-1)?.key).not.toBe(removedKey);
+    }
   } finally {
     loader.mockRestore();
   }
