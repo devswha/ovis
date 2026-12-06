@@ -170,7 +170,7 @@ export class GhosttyTerminal {
   private selectionLayer: HTMLElement | undefined;
   private drawnSelectionKey: string | null = "";
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
-  /** until when output opens a redraw's hold, after a resize this terminal sent (resizeSent) */
+  /** until when each burst of output opens a redraw's hold, after a resize this terminal sent (resizeSent) */
   private redrawArmed = 0;
   /** when an open redraw's hold ends anyway, or 0 with none open */
   private redrawEnds = 0;
@@ -454,9 +454,10 @@ export class GhosttyTerminal {
   /**
    * This terminal asked the program for a new size (the mount sent a resize): what the program writes next is its redraw,
    * which may come in parts. agy closes a synchronized update that erased its screen, clears it, and redraws ~150 ms
-   * later, so a viewer would see a nearly empty frame. Its first output within a second opens a hold, as a synchronized
-   * update holds, until output has been quiet for a frame on a screen not erased, at most REDRAW_HOLD_MS. A resize
-   * another viewer sent holds nothing here.
+   * later, so a viewer would see a nearly empty frame. For a second, each burst of output opens a hold, as a synchronized
+   * update holds, until output has been quiet for a frame on a screen not erased, at most REDRAW_HOLD_MS: herdr's own
+   * repaint of the old screen comes first and goes quiet before the program erases. A resize another viewer sent holds
+   * nothing here.
    */
   resizeSent(): void {
     this.redrawArmed = performance.now() + SYNC_HOLD_MS;
@@ -468,7 +469,6 @@ export class GhosttyTerminal {
     const now = performance.now();
     if (this.redrawEnds === 0) {
       if (now > this.redrawArmed) return false;
-      this.redrawArmed = 0;
       this.redrawEnds = now + REDRAW_HOLD_MS;
     }
     if (this.redrawTimer !== null) clearTimeout(this.redrawTimer);

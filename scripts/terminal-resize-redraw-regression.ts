@@ -41,7 +41,20 @@ while True:
 `;
 
 interface Frame { t: number; filled: number; first: string }
-declare global { interface Window { redrawFrames: { frames: Frame[]; recording: boolean } } }
+declare global { interface Window { redrawFrames: { frames: Frame[]; recording: boolean }; sentSizes: [number, number][] } }
+
+/** An init script: the sizes the page's sockets send for a pane (an attach's or a resize's), in order. */
+function recordSentSizes(): void {
+  const sizes: [number, number][] = window.sentSizes = [];
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+    if (typeof data === "string" && /"type":"(attach|resize)"/.test(data)) {
+      const { cols, rows } = JSON.parse(data) as { cols: number; rows: number };
+      sizes.push([cols, rows]);
+    }
+    send.call(this, data);
+  };
+}
 
 /** Records, at the start of every animation frame, how many of the pane's rows show text, and its first row. */
 function startRecording(rowSelector: string): void {
@@ -90,10 +103,17 @@ await withLiveBrowser({ tempPrefix: "ovis-resize-redraw-" }, async ({ root, orig
     viewport: { width: 1280, height: 900 },
     settings: { language: "en" },
     url,
-    beforeGoto: async (_page, context) => { await context.addInitScript(delayInbound, DELAY_MS); },
+    beforeGoto: async (_page, context) => {
+      await context.addInitScript(delayInbound, DELAY_MS);
+      await context.addInitScript(recordSentSizes);
+    },
   }, async ({ page: desktop }) => {
     await desktop.locator(rows).first().waitFor({ timeout: 30_000 });
-    await herdrRpc("pane.send_text", { pane_id: pane, text: "python3 -u agy-like.py\r" });
+    // the program starts once the pty has the desktop's size: herdr's own repaint of the old screen then comes
+    // before the program's erase on the resize below, as on a slow runner (it once opened the hold and spent it)
+    const sent = await desktop.waitForFunction(() => window.sentSizes.at(-1) ?? null, null, { timeout: 30_000 });
+    const [cols, height] = await sent.jsonValue() as [number, number];
+    await herdrRpc("pane.send_text", { pane_id: pane, text: `until [ "$(stty size)" = "${height} ${cols}" ]; do sleep 0.05; done; python3 -u agy-like.py\r` });
     const first = await settledRedraw(desktop, rows);
 
     // the phone opens the pane: the pty takes its size, and the program redraws for it

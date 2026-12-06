@@ -89,6 +89,22 @@ test("after a resize this terminal sent, a redraw the program writes in parts is
   t.term.dispose();
 });
 
+test("the program's redraw in parts after the multiplexer's own repaint of the old screen is drawn whole too", async () => {
+  const t = await framedTerminal(136, 48);
+  t.at(0, AGY_SCREEN);
+  t.until(50);
+  t.term.resizeSent();
+  // herdr draws the old screen again for the new size first (lib/inputRow.ts FrameGate), then the program redraws
+  t.at(110, `\x1b[H${AGY_SCREEN}`);
+  t.at(160, AGY_ERASE);
+  t.at(300, AGY_CLEAR);
+  t.at(310, AGY_REDRAW);
+  t.until(600);
+  expect(t.since(50).map((frame) => frame.filled).filter((filled) => filled < 9)).toEqual([]);
+  expect(t.drawn.at(-1)?.filled).toBe(9);
+  t.term.dispose();
+});
+
 test("a redraw written whole after a resize this terminal sent is drawn once output is quiet for a frame", async () => {
   const t = await framedTerminal(136, 48);
   t.at(0, AGY_SCREEN);
