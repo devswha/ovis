@@ -31,6 +31,7 @@ it("shares elapsed ticks, pauses on invisibility, and catches up on visibility c
     doc.dispatchEvent(new page.window.Event("visibilitychange") as unknown as Event);
     expect(first).toEqual([1000]);
     expect(second).toEqual([1000, 4000]);
+    now = 5000;
     jest.advanceTimersByTime(1000);
     expect(second).toEqual([1000, 4000, 5000]);
     removeSecond();

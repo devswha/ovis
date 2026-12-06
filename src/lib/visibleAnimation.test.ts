@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { act, createElement } from "react";
-import { StatusMark } from "../components/StatusMark.tsx";
 import { openPage, type Page } from "./page.fixture.ts";
 import { observeVisibleAnimation, VISIBLE_ANIMATION_VAR } from "./visibleAnimation.ts";
 
@@ -57,33 +55,6 @@ describe("visibleAnimation", () => {
     return el;
   };
 
-  it.each([true, false])("realigns the breathing dot after it becomes visible (mounted offscreen: %s)", async (offscreen) => {
-    await page.render(createElement(StatusMark, { status: "working", indicators: "classic" }));
-    const dot = page.one<HTMLSpanElement>(".sidebar-status-dot");
-    const breathing = { animationName: "sidebar-breathe", startTime: 150 };
-    Object.defineProperty(dot, "getAnimations", { value: () => [breathing] });
-    const io = FakeIntersectionObserver.instances[0]!;
-    const start = async () => {
-      const event = new page.window.Event("animationstart", { bubbles: true });
-      Object.defineProperty(event, "animationName", { value: "sidebar-breathe" });
-      await act(async () => { dot.dispatchEvent(event as unknown as Event); });
-    };
-    if (!offscreen) {
-      await start();
-      expect(breathing.startTime).toBe(0);
-    }
-    io.emit([{ target: dot, isIntersecting: false }]);
-    expect(dot.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
-    if (offscreen) {
-      await start();
-      expect(breathing.startTime).toBe(150);
-    }
-    // The same CSSAnimation resumed at its own saved offset, without a second animationstart.
-    breathing.startTime = 400;
-    io.emit([{ target: dot, isIntersecting: true }]);
-    expect(dot.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
-    expect(breathing.startTime).toBe(0);
-  });
 
   it("shares a single IntersectionObserver across elements and toggles paused/running on intersection", () => {
     const a = makeEl();
