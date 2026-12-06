@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { foldRailOf } from "./foldRail.ts";
+import { foldRailOf, foldRailPlatform } from "./foldRail.ts";
 
 // safe areas as the iOS 27.2 simulator reports them to the app's web view
 const none = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -51,6 +51,12 @@ describe("every other device keeps its header", () => {
   it("an iPad, whose status bar is too short to hold a button", () => {
     expect(foldRailOf(ipad, true, true)).toBeNull();
     expect(foldRailOf(ipad, true, false)).toBeNull();
+  });
+
+  it("an Android phone, whose camera cutout or button bar may stand at one side in landscape", () => {
+    expect(foldRailPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36", maxTouchPoints: 5 })).toBe(false);
+    expect(foldRailPlatform({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)", maxTouchPoints: 5 })).toBe(true);
+    expect(foldRailPlatform({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", maxTouchPoints: 0 })).toBe(false);
   });
 
   it("a screen with no safe area, or a side inset too narrow for a button", () => {

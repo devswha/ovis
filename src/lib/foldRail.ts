@@ -12,7 +12,7 @@
  * an iPad's short status bar never fills.
  */
 
-import { callNative, hasNativePlugin } from "./nativeApp.ts";
+import { callNative, hasNativePlugin, onIos } from "./nativeApp.ts";
 
 export type FoldRail = { side: "left" | "right" | "top"; band: number; cover: boolean };
 type Insets = { top: number; right: number; bottom: number; left: number };
@@ -33,6 +33,14 @@ export function foldRailOf(insets: Insets, wide: boolean | null, upright: boolea
   }
   if (wide === true && insets.top >= MIN_BAND && insets.left === 0 && insets.right === 0) return { side: "top", band: insets.top, cover: false };
   return null;
+}
+
+/**
+ * Whether a band can be the status bar's here: iOS's, on a touch screen. Android hands a page its camera
+ * cutout or its button bar at one side in landscape too, which is no place for the header.
+ */
+export function foldRailPlatform(env: { userAgent: string; maxTouchPoints: number }): boolean {
+  return env.maxTouchPoints > 0 && onIos(env);
 }
 
 function measureInsets(): Insets {
@@ -78,8 +86,7 @@ async function apply(): Promise<void> {
 }
 
 export function startFoldRail(): void {
-  // every other screen has no such band, and nothing here would change it
-  if (navigator.maxTouchPoints < 1) return;
+  if (!foldRailPlatform(navigator)) return;
   let frame = 0;
   let later: ReturnType<typeof setTimeout> | undefined;
   const run = (): void => { void apply(); };
