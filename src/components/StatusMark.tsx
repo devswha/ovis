@@ -2,7 +2,7 @@ import type { AnimationEvent, ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
 
 import { indicatorGlyph, type KnownStatus, type StatusIndicators } from "../lib/status.ts";
-import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
+import { useVisibleAnimation, VISIBLE_ANIMATION_VAR } from "../lib/visibleAnimation.ts";
 import "./StatusMark.css";
 
 function alignBreath(element: HTMLElement) {
@@ -10,7 +10,11 @@ function alignBreath(element: HTMLElement) {
 }
 
 function alignOnStart(event: AnimationEvent<HTMLSpanElement>) {
-  if (event.animationName === "sidebar-breathe") alignBreath(event.currentTarget);
+  // Setting startTime can start a CSS animation even when it was created paused.
+  const element = event.currentTarget;
+  if (event.animationName === "sidebar-breathe" && element.style.getPropertyValue(VISIBLE_ANIMATION_VAR) !== "paused") {
+    alignBreath(element);
+  }
 }
 
 /**
