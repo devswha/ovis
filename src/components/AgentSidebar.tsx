@@ -102,7 +102,8 @@ export function blockedLabel(pane: Pick<HerdrPane, "agent_kind" | "agent_message
   return pane.agent_message?.trim() || null;
 }
 
-function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0, forkSpeaks }: AgentRowBodyProps & { forkFolded?: number; forkSpeaks?: string }) {
+/** The picture, words and state of an agent row; the fork's Hidden agents draw theirs with it. */
+export function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0, forkSpeaks }: AgentRowBodyProps & { forkFolded?: number; forkSpeaks?: string }) {
   const t = useT();
   const showProgress = progress !== undefined && (status === "working" || status === "blocked");
   return <>
