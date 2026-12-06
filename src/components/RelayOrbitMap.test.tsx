@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
-import { act, useCallback, useRef, useState } from "react";
+import { act, useState } from "react";
 
 import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
@@ -9,11 +9,11 @@ import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { SEOUL_RELAY } from "../../shared/relay-regions.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
-import { useSheetSwipe } from "../lib/sheets.ts";
 import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
-import { RelayOrbitMap } from "./RelayOrbitMap.tsx";
+import { RelayOrbitMap, useOrbitSelection, type RelayOrbitMapProps } from "./RelayOrbitMap.tsx";
 import { SettingsQuery } from "./SettingsControls.tsx";
+import { MyPcRow } from "./SettingsDevicesPage.tsx";
 
 const pane = (agent: string, status: HerdrPane["agent_status"]): HerdrPane => ({
   pane_id: `${agent}-${status}`,
@@ -51,6 +51,17 @@ const iphone: PairedDevice = {
   connection: { route: "relay", relay: SEOUL_RELAY, rtt_ms: 22, since: "2026-12-06T00:00:00Z" },
 };
 
+const lanPhone: PairedDevice = {
+  id: "dev-lan",
+  label: "iPhone · Safari",
+  role: "drive",
+  created_at: "2026-12-01T00:00:00Z",
+  last_seen_at: "2026-12-06T00:59:30Z",
+  current: true,
+  via_relay: true,
+  connection: { route: "lan", rtt_ms: 4, since: "2026-12-06T00:00:00Z" },
+};
+
 const relayStatus: RelayStatus = {
   phase: "online",
   relay: SEOUL_RELAY,
@@ -63,13 +74,6 @@ const relayStatus: RelayStatus = {
 const STYLES_CSS = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
 const SETTINGS_DIALOG_CSS = readFileSync(join(import.meta.dir, "SettingsDialog.css"), "utf8");
 const ORBIT_MAP_CSS = readFileSync(join(import.meta.dir, "RelayOrbitMap.css"), "utf8");
-
-function installStyles(...sheets: string[]) {
-  const style = document.createElement("style");
-  style.textContent = sheets.join("\n");
-  document.head.appendChild(style);
-  return style;
-}
 
 function resolveCssInt(value: string): number {
   const plain = Number(value);
@@ -101,63 +105,93 @@ afterEach(async () => {
   }
 });
 
-it("renders nothing when only this PC exists with no paired devices or remote PCs", async () => {
-  await page.render(
-    <SettingsProvider>
-      <RelayOrbitMap
-        machines={[localPc]}
-        devices={[]}
-        relayStatus={relayStatus}
-        watching={false}
-        guest={false}
-        selectedTarget={null}
-        onSelectTarget={() => {}}
-      />
-    </SettingsProvider>,
-  );
-  expect(document.querySelector('[data-testid="relay-orbit-map"]')).toBeNull();
+const map = (props: Partial<RelayOrbitMapProps> = {}) => (
+  <RelayOrbitMap machines={[localPc, gpuPc]} devices={[iphone]} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={() => {}} {...props} />
+);
+const opener = () => document.querySelector<HTMLButtonElement>('[data-testid="relay-orbit-open"]');
+const dialog = () => document.querySelector<HTMLElement>('[data-testid="relay-orbit-fullscreen"]');
+const openMap = () => act(async () => { opener()!.click(); });
+const agentsSwitch = () => dialog()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+const pulsing = () => document.querySelectorAll(".is-pulsing").length;
+
+/** GET /api/devices answered by the test, one read at a time. */
+function heldDeviceReads() {
+  const reads: { answer(devices: PairedDevice[]): void; fail(): void }[] = [];
+  const spy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+    if (!url.pathname.endsWith("/api/devices")) return new Response(null, { status: 404 });
+    return new Promise<Response>((resolve, reject) => {
+      reads.push({ answer: (devices) => resolve(Response.json({ devices })), fail: () => reject(new Error("network down")) });
+    });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  return { reads, restore: () => spy.mockRestore() };
+}
+
+it("draws no row while only this PC exists", async () => {
+  await page.render(<SettingsProvider>{map({ machines: [localPc], devices: [] })}</SettingsProvider>);
+  expect(opener()).toBeNull();
 });
 
-it("renders calm by default and reveals outer agent nodes when Agents & motion is toggled", async () => {
-  await page.render(
-    <SettingsProvider>
-      <RelayOrbitMap
-        machines={[localPc, gpuPc]}
-        devices={[iphone]}
-        relayStatus={relayStatus}
-        watching={false}
-        guest={false}
-        selectedTarget={null}
-        onSelectTarget={() => {}}
-      />
-    </SettingsProvider>,
-  );
-  expect(document.querySelector('[data-testid="relay-orbit-map"]')).not.toBeNull();
+it("draws one row and nothing of the map until its button is pressed, with agents and motion off until switched on", async () => {
+  await page.render(<SettingsProvider>{map()}</SettingsProvider>);
+  expect(opener()).not.toBeNull();
+  expect(document.querySelector(".relay-orbit-svg")).toBeNull();
+
+  await openMap();
   expect(document.querySelectorAll("[data-orbit-node]")).toHaveLength(2);
   expect(document.querySelectorAll(".relay-orbit-agent-circle")).toHaveLength(0);
+  expect(agentsSwitch().getAttribute("aria-checked")).toBe("false");
+  expect(pulsing()).toBe(0);
 
-  const toggle = document.querySelector<HTMLInputElement>(".relay-orbit-toggle input")!;
-  expect(toggle.checked).toBe(false);
-  await act(async () => { toggle.click(); });
-  expect(toggle.checked).toBe(true);
+  await act(async () => { agentsSwitch().click(); });
+  expect(agentsSwitch().getAttribute("aria-checked")).toBe("true");
   expect(document.querySelectorAll(".relay-orbit-agent-circle")).toHaveLength(1);
+  expect(pulsing()).toBe(1);
+});
+
+it("shows the agents without any pulse under reduced motion, and stops the pulse while the page is hidden", async () => {
+  const realMatchMedia = window.matchMedia;
+  let reduced = true;
+  window.matchMedia = ((query: string) => ({
+    matches: reduced && query === "(prefers-reduced-motion: reduce)",
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  try {
+    await page.render(<SettingsProvider>{map()}</SettingsProvider>);
+    await openMap();
+    await act(async () => { agentsSwitch().click(); });
+    expect(document.querySelectorAll(".relay-orbit-agent-circle")).toHaveLength(1);
+    expect(pulsing()).toBe(0);
+
+    reduced = false;
+    await page.render(null);
+    await page.render(<SettingsProvider>{map()}</SettingsProvider>);
+    await openMap();
+    await act(async () => { agentsSwitch().click(); });
+    expect(pulsing()).toBe(1);
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    await act(async () => { document.dispatchEvent(new page.window.Event("visibilitychange") as unknown as Event); });
+    expect(pulsing()).toBe(0);
+    expect(document.querySelectorAll(".relay-orbit-agent-circle")).toHaveLength(1);
+  } finally {
+    window.matchMedia = realMatchMedia;
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+  }
 });
 
 it("activates nodes via standalone click, pointer tap, or keyboard, and suppresses post-drag click", async () => {
   const selected = mock(() => {});
-  await page.render(
-    <SettingsProvider>
-      <RelayOrbitMap
-        machines={[localPc, gpuPc]}
-        devices={[iphone]}
-        relayStatus={relayStatus}
-        watching={false}
-        guest={false}
-        selectedTarget={null}
-        onSelectTarget={selected}
-      />
-    </SettingsProvider>,
-  );
+  await page.render(<SettingsProvider>{map({ onSelectTarget: selected })}</SettingsProvider>);
+  await openMap();
 
   const node = document.querySelector<SVGGElement>('[data-orbit-node="machine:gpu-box"]')!;
 
@@ -202,86 +236,47 @@ it("activates nodes via standalone click, pointer tap, or keyboard, and suppress
   expect(selected).toHaveBeenCalledTimes(2);
 });
 
-it("displays the inspector, and opens/closes fullscreen above Settings over a preview", async () => {
-  installStyles(STYLES_CSS, SETTINGS_DIALOG_CSS, ORBIT_MAP_CSS);
+it("shows the picked node in the open map only, above Settings over a preview, and Escape gives the keyboard back to its button", async () => {
+  const style = document.createElement("style");
+  style.textContent = [STYLES_CSS, SETTINGS_DIALOG_CSS, ORBIT_MAP_CSS].join("\n");
+  document.head.appendChild(style);
   await page.render(
     <SettingsProvider>
       <div className="modal-scrim settings-over-preview" data-testid="settings-scrim">
-        <RelayOrbitMap
-          machines={[localPc, gpuPc]}
-          devices={[iphone]}
-          relayStatus={relayStatus}
-          watching={false}
-          guest={false}
-          selectedTarget={{ kind: "device", id: "dev-iphone" }}
-          onSelectTarget={() => {}}
-        />
+        {map({ selectedTarget: { kind: "device", id: "dev-iphone" } })}
       </div>
     </SettingsProvider>,
   );
+  expect(document.querySelector('[data-testid="orbit-inspector"]')).toBeNull();
+
+  await openMap();
   const inspector = document.querySelector('[data-testid="orbit-inspector"]');
   expect(inspector?.textContent).toContain("iPhone 16");
   expect(inspector?.textContent).toContain("22 ms");
 
-  const expand = document.querySelector<HTMLButtonElement>('button[aria-label="Expand map"]')!;
-  await act(async () => { expand.click(); });
-  const fullscreen = document.querySelector<HTMLElement>('[data-testid="relay-orbit-fullscreen"]')!;
-  expect(fullscreen).not.toBeNull();
-
-  // Fullscreen must sit above .settings-over-preview so Settings never traps its close button.
-  const scrim = document.querySelector<HTMLElement>('[data-testid="settings-scrim"]')!;
-  const scrimZ = resolveCssInt(window.getComputedStyle(scrim).zIndex);
-  const fullscreenZ = resolveCssInt(window.getComputedStyle(fullscreen).zIndex);
+  // The map must sit above .settings-over-preview so Settings never traps its close button.
+  const scrimZ = resolveCssInt(window.getComputedStyle(document.querySelector<HTMLElement>('[data-testid="settings-scrim"]')!).zIndex);
+  const mapZ = resolveCssInt(window.getComputedStyle(dialog()!).zIndex);
   expect(Number.isFinite(scrimZ)).toBe(true);
-  expect(Number.isFinite(fullscreenZ)).toBe(true);
-  expect(fullscreenZ).toBeGreaterThan(scrimZ);
+  expect(mapZ).toBeGreaterThan(scrimZ);
 
   await act(async () => {
     window.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
   });
-  expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).toBeNull();
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(opener());
 });
 
 it("does not draw direct edges or ready dots for unverified devices and reconnecting PCs", async () => {
-  const reconnectingPc = {
-    id: "ssh-1",
-    kind: "ssh",
-    name: "build-box",
-    enabled: true,
-    state: "reconnecting",
-    snapshot: null,
-    error: null,
-  } as unknown as Machine;
-  const oldBrowser: PairedDevice = {
-    id: "dev-chrome",
-    label: "Chrome",
-    role: "drive",
-    created_at: "2026-10-01T00:00:00Z",
-    last_seen_at: "2026-11-01T00:00:00Z",
-    current: false,
-  };
-  const withheldPhone: PairedDevice = {
-    id: "dev-watch-phone",
-    label: "iPhone · Safari",
-    role: "drive",
-    created_at: "2026-12-01T00:00:00Z",
-    last_seen_at: "2026-12-05T00:00:00Z",
-    current: false,
-    via_relay: true,
-  };
+  const reconnectingPc = { id: "ssh-1", kind: "ssh", name: "build-box", enabled: true, state: "reconnecting", snapshot: null, error: null } as unknown as Machine;
+  const oldBrowser: PairedDevice = { id: "dev-chrome", label: "Chrome", role: "drive", created_at: "2026-10-01T00:00:00Z", last_seen_at: "2026-11-01T00:00:00Z", current: false };
+  const withheldPhone: PairedDevice = { id: "dev-watch-phone", label: "iPhone · Safari", role: "drive", created_at: "2026-12-01T00:00:00Z", last_seen_at: "2026-12-05T00:00:00Z", current: false, via_relay: true };
   await page.render(
     <SettingsProvider>
-      <RelayOrbitMap
-        machines={[localPc, reconnectingPc]}
-        devices={[oldBrowser, withheldPhone]}
-        relayStatus={relayStatus}
-        watching
-        guest={false}
-        selectedTarget={{ kind: "device", id: "dev-chrome" }}
-        onSelectTarget={() => {}}
-      />
+      {map({ machines: [localPc, reconnectingPc], devices: [oldBrowser, withheldPhone], watching: true, selectedTarget: { kind: "device", id: "dev-chrome" } })}
     </SettingsProvider>,
   );
+  await openMap();
 
   expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("0 of 3 connected");
   expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(0);
@@ -293,41 +288,11 @@ it("does not draw direct edges or ready dots for unverified devices and reconnec
   expect(inspector.querySelector(".status-dot")).toBeNull();
 });
 
-it("allows vertical touch scrolling on the SVG background and keeps wrappers from trapping overscroll inside a modal sheet", async () => {
-  installStyles(STYLES_CSS, ORBIT_MAP_CSS);
-  await page.render(
-    <SettingsProvider>
-      <div className="modal-scrim">
-        <div className="modal">
-          <div className="modal-body">
-            <RelayOrbitMap
-              machines={[localPc, gpuPc]}
-              devices={[iphone]}
-              relayStatus={relayStatus}
-              watching={false}
-              guest={false}
-              selectedTarget={null}
-              onSelectTarget={() => {}}
-            />
-          </div>
-        </div>
-      </div>
-    </SettingsProvider>,
-  );
-  const card = document.querySelector<HTMLElement>(".relay-orbit-card")!;
-  const stage = document.querySelector<HTMLElement>(".relay-orbit-stage")!;
-  const svg = document.querySelector<SVGSVGElement>(".relay-orbit-svg")!;
-  const node = document.querySelector<SVGGElement>('[data-orbit-node="machine:gpu-box"]')!;
-  expect(window.getComputedStyle(card).overflow).toBe("clip");
-  expect(window.getComputedStyle(stage).overflow).toBe("clip");
-  expect(window.getComputedStyle(card).overscrollBehaviorY).toBe("auto");
-  expect(window.getComputedStyle(stage).overscrollBehaviorY).toBe("auto");
-  expect(window.getComputedStyle(svg).touchAction).toBe("pan-y pinch-zoom");
-  expect(window.getComputedStyle(node).touchAction).toBe("none");
-  expect(node.getAttribute("data-sheet-stroke")).toBe("own");
-});
-
 it("resumes returning a dragged node to its orbit if tapped mid-animation, while still selecting it once", async () => {
+  const selected = mock(() => {});
+  await page.render(<SettingsProvider>{map({ onSelectTarget: selected })}</SettingsProvider>);
+  await openMap();
+
   const frames: FrameRequestCallback[] = [];
   const origRaf = window.requestAnimationFrame;
   const origCaf = window.cancelAnimationFrame;
@@ -338,21 +303,7 @@ it("resumes returning a dragged node to its orbit if tapped mid-animation, while
   }) as typeof window.requestAnimationFrame;
   window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame;
 
-  const selected = mock(() => {});
   try {
-    await page.render(
-      <SettingsProvider>
-        <RelayOrbitMap
-          machines={[localPc, gpuPc]}
-          devices={[iphone]}
-          relayStatus={relayStatus}
-          watching={false}
-          guest={false}
-          selectedTarget={null}
-          onSelectTarget={selected}
-        />
-      </SettingsProvider>,
-    );
     const node = document.querySelector<SVGGElement>('[data-orbit-node="machine:gpu-box"]')!;
     const restTransform = node.getAttribute("transform")!;
 
@@ -410,357 +361,128 @@ it("resumes returning a dragged node to its orbit if tapped mid-animation, while
   }
 });
 
-it("does not reopen fullscreen when the roster empties and later regains a node", async () => {
-  const renderMap = (machines: readonly Machine[]) => page.render(
-    <SettingsProvider>
-      <RelayOrbitMap
-        machines={machines}
-        devices={[]}
-        relayStatus={relayStatus}
-        watching={false}
-        guest={false}
-        selectedTarget={null}
-        onSelectTarget={() => {}}
-      />
-    </SettingsProvider>,
-  );
+it("closes with its row when the roster empties, and stays closed when a node comes back", async () => {
+  const draw = (machines: readonly Machine[]) => page.render(<SettingsProvider>{map({ machines, devices: [] })}</SettingsProvider>);
 
-  await renderMap([localPc, gpuPc]);
-  const expand = document.querySelector<HTMLButtonElement>('button[aria-label="Expand map"]')!;
-  await act(async () => { expand.click(); });
-  expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).not.toBeNull();
+  await draw([localPc, gpuPc]);
+  await openMap();
+  expect(dialog()).not.toBeNull();
 
-  // Sole remote PC disappears -> map and fullscreen unmount.
-  await renderMap([localPc]);
-  expect(document.querySelector('[data-testid="relay-orbit-map"]')).toBeNull();
-  expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).toBeNull();
+  await draw([localPc]);
+  expect([opener(), dialog()]).toEqual([null, null]);
 
-  // Remote PC returns -> map renders inline, never hijacking focus with fullscreen.
-  await renderMap([localPc, gpuPc]);
-  expect(document.querySelector('[data-testid="relay-orbit-map"]')).not.toBeNull();
-  expect(document.querySelector('[data-testid="relay-orbit-fullscreen"]')).toBeNull();
+  await draw([localPc, gpuPc]);
+  expect(opener()).not.toBeNull();
+  expect(dialog()).toBeNull();
 });
 
-it("does not dismiss a swipe-enabled phone Settings sheet when dragging an orbit node downward", async () => {
-  installStyles(STYLES_CSS, ORBIT_MAP_CSS);
-  const origMatchMedia = window.matchMedia;
-  window.matchMedia = ((query: string) => ({
-    matches: query === "(max-width: 640px)",
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  })) as typeof window.matchMedia;
+it("is found by Settings search through its row, by its name and its words", async () => {
+  const search = (words: readonly string[]) => page.render(<SettingsProvider><SettingsQuery.Provider value={words}>{map()}</SettingsQuery.Provider></SettingsProvider>);
 
-  const dismissed = mock(() => {});
-  function PhoneSheetHarness() {
-    const surface = useRef<HTMLElement>(null);
-    useSheetSwipe(surface, dismissed);
+  await search(["font", "size"]);
+  expect(opener()).toBeNull();
+  for (const words of [["topology"], ["connection", "map"]] as const) {
+    await search(words);
+    expect(opener()).not.toBeNull();
+  }
+});
+
+it("draws only the nodes that fit and says how many it shows, with nothing in the drawing that is not a button", async () => {
+  const many = Array.from({ length: 45 }, (_, index) => ({ id: `pc-${index}`, kind: "ssh", name: `pc-${index}`, enabled: true, state: "disconnected", snapshot: null, error: null }) as unknown as Machine);
+  await page.render(<SettingsProvider>{map({ machines: [localPc, ...many], devices: [] })}</SettingsProvider>);
+  await openMap();
+  expect(document.querySelectorAll(".relay-orbit-node")).toHaveLength(40);
+  expect(document.querySelectorAll('.relay-orbit-node:not([role="button"])')).toHaveLength(0);
+  expect(document.querySelector(".relay-orbit-folded")?.textContent).toBe("40 of 45 shown");
+});
+
+it("draws each PC in the state its row of the list shows", async () => {
+  const pcs = [
+    { id: "ok", state: "connected" },
+    { id: "starting", state: "connecting" },
+    { id: "retry", state: "reconnecting" },
+    { id: "refused", state: "reconnecting", error: "ssh: connect to host 10.0.0.9 port 22: Connection refused" },
+    { id: "broken", state: "error" },
+    { id: "old-bridge", state: "disconnected", action_required: "update_bridge" },
+    { id: "signin", state: "reconnecting", action_required: "windows_login" },
+    { id: "setup", state: "disconnected", action_required: "setup" },
+  ].map((pc) => ({ kind: "ssh", name: pc.id, enabled: true, snapshot: null, error: null, ...pc }) as unknown as Machine);
+  await page.render(
+    <SettingsProvider>
+      <ul>{pcs.map((machine) => <MyPcRow key={machine.id} machine={machine} outside={false} items={[]} />)}</ul>
+      {map({ machines: [localPc, ...pcs], devices: [] })}
+    </SettingsProvider>,
+  );
+  await openMap();
+  const inList = Object.fromEntries(pcs.map((pc) => [pc.id, document.querySelector(`li[data-machine="${pc.id}"] .status-dot`)?.getAttribute("data-state")]));
+  const inMap = Object.fromEntries(pcs.map((pc) => [pc.id, document.querySelector(`[data-orbit-node="machine:${pc.id}"] .relay-orbit-status`)?.getAttribute("data-state")]));
+  expect(inMap).toEqual(inList);
+  // the rows are not all in one state, so the comparison above covers each dot the list draws
+  expect(new Set(Object.values(inList))).toEqual(new Set(["ready", "checking", "failed", "offline", "needs-you"]));
+});
+
+it("brings the picked node's row into view after the row is drawn as picked", async () => {
+  const devices = heldDeviceReads();
+  const scrolled: { device: string | null; picked: boolean; options: unknown }[] = [];
+  page.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: unknown) {
+    scrolled.push({ device: this.getAttribute("data-device"), picked: this.classList.contains("is-orbit-selected"), options });
+  };
+  function Harness() {
+    const [list, setList] = useState<readonly PairedDevice[]>([]);
+    const [selected, select] = useOrbitSelection();
     return (
-      <div className="modal-scrim">
-        <section ref={surface} className="modal settings-dialog" data-testid="phone-sheet">
-          <header className="modal-header" data-testid="sheet-head">Settings</header>
-          <div className="modal-body">
-            <RelayOrbitMap
-              machines={[localPc, gpuPc]}
-              devices={[iphone]}
-              relayStatus={relayStatus}
-              watching={false}
-              guest={false}
-              selectedTarget={null}
-              onSelectTarget={() => {}}
-            />
-          </div>
-        </section>
+      <div className="settings-dialog">
+        <DevicesPanel auth={null} onDevices={setList} selectedDeviceId={selected?.kind === "device" ? selected.id : null} />
+        {map({ machines: [localPc], devices: list, selectedTarget: selected, onSelectTarget: select })}
       </div>
     );
   }
-
   try {
-    await page.render(<SettingsProvider><PhoneSheetHarness /></SettingsProvider>);
-    const sheet = document.querySelector<HTMLElement>('[data-testid="phone-sheet"]')!;
-    sheet.getBoundingClientRect = () => ({ left: 0, top: 0, right: 390, bottom: 500, width: 390, height: 500, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    sheet.getAnimations = () => [];
-    sheet.parentElement!.getAnimations = () => [];
+    await page.render(<SettingsProvider><Harness /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
+    await openMap();
+    expect(scrolled).toEqual([]);
 
-    const touchEvent = (type: string, clientX: number, clientY: number) => {
-      const ev = new page.window.Event(type, { bubbles: true, cancelable: true }) as unknown as TouchEvent;
-      Object.defineProperty(ev, "touches", { value: type === "touchend" ? [] : [{ clientX, clientY }] });
-      return ev;
-    };
-
-    // Dragging down 220px starting on an SVG circle inside an orbit node must NOT move or dismiss Settings.
-    const circle = document.querySelector<SVGCircleElement>('[data-orbit-node="machine:gpu-box"] circle')!;
     await act(async () => {
-      circle.dispatchEvent(touchEvent("touchstart", 180, 120));
-      circle.dispatchEvent(touchEvent("touchmove", 180, 340));
-      circle.dispatchEvent(touchEvent("touchend", 180, 340));
+      document.querySelector('[data-orbit-node="device:dev-lan"]')!.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true }) as unknown as Event);
     });
-    expect(dismissed).toHaveBeenCalledTimes(0);
-    expect(sheet.style.transform).toBe("");
-
-    // Control check: the same downward swipe on the sheet header DOES dismiss Settings.
-    const head = document.querySelector<HTMLElement>('[data-testid="sheet-head"]')!;
-    await act(async () => {
-      head.dispatchEvent(touchEvent("touchstart", 180, 20));
-      head.dispatchEvent(touchEvent("touchmove", 180, 260));
-      head.dispatchEvent(touchEvent("touchend", 180, 260));
-    });
-    expect(dismissed).toHaveBeenCalledTimes(1);
+    expect(scrolled).toEqual([{ device: "dev-lan", picked: true, options: { block: "nearest" } }]);
   } finally {
-    window.matchMedia = origMatchMedia;
+    devices.restore();
   }
 });
 
-it("marks cached device connections unverified in both map and list on refresh failure, guards overlapping responses, and restores on recovery", async () => {
-  const lanPhone: PairedDevice = {
-    id: "dev-lan",
-    label: "iPhone · Safari",
-    role: "drive",
-    created_at: "2026-12-01T00:00:00Z",
-    last_seen_at: "2026-12-06T00:59:30Z",
-    current: true,
-    via_relay: true,
-    connection: { route: "lan", rtt_ms: 4, since: "2026-12-06T00:00:00Z" },
-  };
-  const pending: Array<{ resolve: (r: Response) => void; reject: (e: Error) => void }> = [];
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
-    if (url.pathname.endsWith("/api/devices")) {
-      return new Promise<Response>((resolve, reject) => { pending.push({ resolve, reject }); });
-    }
-    return new Response(null, { status: 404 });
-  }, { preconnect: globalThis.fetch.preconnect }));
-
-  function DevicesOrbitHarness() {
-    const [roster, setRoster] = useState<{ readonly list: readonly PairedDevice[]; readonly fresh: boolean }>({ list: [], fresh: true });
-    const onDevices = useCallback((list: readonly PairedDevice[], fresh: boolean) => setRoster({ list, fresh }), []);
+it("keeps the list and the map as they were when a background read of the devices fails", async () => {
+  const devices = heldDeviceReads();
+  function Harness() {
+    const [list, setList] = useState<readonly PairedDevice[]>([]);
     return (
       <>
-        <RelayOrbitMap
-          machines={[localPc]}
-          devices={roster.list}
-          devicesFresh={roster.fresh}
-          relayStatus={relayStatus}
-          watching={false}
-          guest={false}
-          selectedTarget={null}
-          onSelectTarget={() => {}}
-        />
-        <DevicesPanel auth={null} onDevices={onDevices} />
+        <DevicesPanel auth={null} onDevices={setList} />
+        {map({ machines: [localPc], devices: list })}
       </>
     );
   }
-
+  const row = () => document.querySelector<HTMLLIElement>('[data-device="dev-lan"]');
+  const summary = () => document.querySelector(".relay-orbit-summary")?.textContent ?? "";
   try {
-    await page.render(<SettingsProvider><DevicesOrbitHarness /></SettingsProvider>);
-    // Initial read succeeds.
-    await act(async () => {
-      pending.shift()!.resolve(Response.json({ devices: [lanPhone] }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await page.render(<SettingsProvider><Harness /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
+    await openMap();
+    const drawn = () => [summary(), row()?.textContent?.includes("Same Wi-Fi, direct"), document.querySelectorAll(".relay-orbit-edge.is-direct").length, document.querySelectorAll('.relay-orbit-status[data-state="ready"]').length];
+    expect(drawn()).toEqual(["1 of 1 connected", true, 1, 1]);
 
-    const row = () => document.querySelector<HTMLLIElement>('[data-device="dev-lan"]')!;
-    expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("1 of 1 connected");
-    expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(1);
-    expect(document.querySelectorAll('.relay-orbit-status[data-state="ready"]')).toHaveLength(1);
-    expect(row().textContent).toContain("Same Wi-Fi, direct");
-    expect(row().textContent).toContain("4 ms");
-
-    // Overlapping refreshes: start older (reqA) and newer (reqB); newer fails first, then older resolves.
-    await act(async () => {
-      window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event);
-      window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event);
-    });
-    const reqA = pending.shift()!;
-    const reqB = pending.shift()!;
-
-    await act(async () => {
-      reqB.reject(new Error("network down"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    // Both map and matching device row withdraw live claims while keeping the row visible.
-    expect(document.querySelector('[data-orbit-node="device:dev-lan"]')).not.toBeNull();
-    expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("0 of 1 connected");
-    expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(0);
-    expect(document.querySelectorAll(".relay-orbit-edge.is-unknown")).toHaveLength(1);
-    expect(document.querySelectorAll('.relay-orbit-status[data-state="ready"]')).toHaveLength(0);
-    expect(row().textContent).toContain("Last seen");
-    expect(row().textContent).not.toContain("Same Wi-Fi, direct");
-
-    // Resolving the older reqA MUST NOT restore live indicators over the newer failure.
-    await act(async () => {
-      reqA.resolve(Response.json({ devices: [lanPhone] }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("0 of 1 connected");
-    expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(0);
-    expect(row().textContent).not.toContain("Same Wi-Fi, direct");
-
-    // Opposite overlap: start older (reqC) and newer (reqD); newer succeeds first, then older fails.
-    await act(async () => {
-      window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event);
-      window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event);
-    });
-    const reqC = pending.shift()!;
-    const reqD = pending.shift()!;
-
-    await act(async () => {
-      reqD.resolve(Response.json({ devices: [lanPhone] }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("1 of 1 connected");
-    expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(1);
-    expect(row().textContent).toContain("Same Wi-Fi, direct");
-
-    // Older failure must NOT clobber the newer fresh response.
-    await act(async () => {
-      reqC.reject(new Error("late failure"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelector(".relay-orbit-summary")?.textContent).toBe("1 of 1 connected");
-    expect(document.querySelectorAll(".relay-orbit-edge.is-direct")).toHaveLength(1);
-    expect(row().textContent).toContain("Same Wi-Fi, direct");
-  } finally {
-    fetchSpy.mockRestore();
-  }
-});
-
-it("does not strand DevicesPanel on Loading when a quiet refresh fails before initial load, and orders self-pairing behind newer failures", async () => {
-  const pendingDevices: Array<{ resolve: (r: Response) => void; reject: (e: Error) => void }> = [];
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
-    if (url.pathname.endsWith("/api/devices")) {
-      return new Promise<Response>((resolve, reject) => { pendingDevices.push({ resolve, reject }); });
-    }
-    if (url.pathname.endsWith("/api/devices/pair-code")) {
-      return Response.json({ code: "123456", expires_at: "2099-01-01T00:00:00Z" });
-    }
-    if (url.pathname.endsWith("/api/devices/pair")) {
-      return Response.json({ ok: true });
-    }
-    return new Response(null, { status: 404 });
-  }, { preconnect: globalThis.fetch.preconnect }));
-
-  const freshness: boolean[] = [];
-  const authOpen = { via: "open", role: "drive" } as const;
-  try {
-    await page.render(
-      <SettingsProvider>
-        <DevicesPanel auth={authOpen as never} onDevices={(_list, fresh) => freshness.push(fresh)} />
-      </SettingsProvider>,
-    );
-    // A quiet device-change refresh starts while the first load is still pending, and fails first.
     await act(async () => { window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event); });
-    const initialReq = pendingDevices.shift()!;
-    const quietReq = pendingDevices.shift()!;
+    await act(async () => { devices.reads.shift()!.fail(); });
+    expect(drawn()).toEqual(["1 of 1 connected", true, 1, 1]);
+    expect(row()!.textContent).toContain("4 ms");
 
-    await act(async () => {
-      quietReq.reject(new Error("offline"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    // Panel must show an explicit error state rather than staying stuck on "Loading…".
-    expect(document.body.textContent).not.toContain("Loading…");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("offline");
-
-    // Older initial load resolves after the newer failure -> ignored as stale.
-    await act(async () => {
-      initialReq.resolve(Response.json({ devices: [] }));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(freshness.at(-1)).toBe(false);
-
-    // Self-pairing starts; while its confirmation GET /api/devices is pending, a newer refresh fails.
-    const pairBtn = document.querySelector<HTMLButtonElement>("button.btn-primary")!;
-    await act(async () => {
-      pairBtn.click();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    const pairConfirmReq = pendingDevices.shift()!;
+    // the next good read is drawn, so the list was not simply frozen
     await act(async () => { window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event); });
-    const newerRefreshReq = pendingDevices.shift()!;
-
-    await act(async () => {
-      newerRefreshReq.reject(new Error("newer refresh failed"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(freshness.at(-1)).toBe(false);
-
-    // Resolving the older pairing confirmation still shows the paired notice, but MUST NOT mark the stale roster fresh.
-    const selfDevice: PairedDevice = {
-      id: "dev-self",
-      label: "Chrome",
-      role: "drive",
-      created_at: "2026-12-06T00:00:00Z",
-      last_seen_at: "2026-12-06T00:00:00Z",
-      current: true,
-    };
-    await act(async () => {
-      pairConfirmReq.resolve(Response.json({ devices: [selfDevice] }));
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.body.textContent).toContain("Paired: Chrome.");
-    expect(freshness.at(-1)).toBe(false);
+    await act(async () => { devices.reads.shift()!.answer([{ ...lanPhone, connection: { route: "lan", rtt_ms: 9, since: "2026-12-06T00:00:00Z" } }]); });
+    expect(drawn()).toEqual(["1 of 1 connected", true, 1, 1]);
+    expect(row()!.textContent).toContain("9 ms");
   } finally {
-    fetchSpy.mockRestore();
-  }
-});
-
-it("stays visible inside Settings search results for matching keywords and device names, and hides on unrelated queries", async () => {
-  installStyles(STYLES_CSS, SETTINGS_DIALOG_CSS, ORBIT_MAP_CSS);
-  const renderSearch = (words: readonly string[]) => page.render(
-    <SettingsProvider>
-      <div className="settings-search-results">
-        <p className="settings-search-empty">No settings match.</p>
-        <section className="settings-search-page" data-testid="search-page">
-          <SettingsQuery.Provider value={words}>
-            <RelayOrbitMap
-              machines={[localPc, gpuPc]}
-              devices={[iphone]}
-              relayStatus={relayStatus}
-              watching={false}
-              guest={false}
-              selectedTarget={null}
-              onSelectTarget={() => {}}
-            />
-          </SettingsQuery.Provider>
-        </section>
-      </div>
-    </SettingsProvider>,
-  );
-
-  await renderSearch(["font", "size"]);
-  expect(document.querySelector('[data-testid="relay-orbit-map"]')).toBeNull();
-
-  for (const query of [["topology"], ["iphone", "16"]] as const) {
-    await renderSearch(query);
-    const results = document.querySelector<HTMLElement>(".settings-search-results")!;
-    const card = document.querySelector<HTMLElement>('[data-testid="relay-orbit-map"]')!;
-    const section = card.closest<HTMLElement>(".settings-section")!;
-    const searchPage = document.querySelector<HTMLElement>('[data-testid="search-page"]')!;
-    expect(card.hasAttribute("data-found")).toBe(true);
-    expect(card.parentElement?.classList.contains("settings-card")).toBe(true);
-    // Verify the exact :has() branches from SettingsDialog.css that keep the section and page visible
-    // and suppress .settings-search-empty (happy-dom mis-evaluates comma-separated :not(:has(a, b))).
-    expect(SETTINGS_DIALOG_CSS).toContain("> .settings-card > [data-found]");
-    expect(section.matches(":has(> .settings-card > [data-found])")).toBe(true);
-    expect(searchPage.matches(":has(> .settings-section > .settings-card > [data-found])")).toBe(true);
-    expect(results.matches(":has(> .settings-search-page > .settings-section > .settings-card > [data-found])")).toBe(true);
+    devices.restore();
   }
 });

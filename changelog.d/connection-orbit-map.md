@@ -1,5 +1,6 @@
 ### Added
-- Settings → PCs & devices now shows an interactive radial connection map placing this PC at the
-  center with paired devices and remote PCs around it, direct vs. relay link styles, spring drag
-  physics, node selection synced with the list below, an opt-in "Agents & motion" outer orbit, and
-  a fullscreen view (`F` / `Esc`).
+- Settings → PCs & devices has a Connection map row under the list. It opens a map over the app with
+  this PC at the center and its paired devices and other PCs around it: a solid line for a direct
+  link and a dashed one for the relay, each PC and device in the state its row shows. A node can be
+  dragged, and picking one marks its row in the list. Agents & motion (off by default) adds the
+  agents at work on each PC.

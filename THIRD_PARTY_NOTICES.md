@@ -87,11 +87,12 @@ Copyright (c) 2026 Altan Sarisin. The MIT license text below applies. The sessio
 
 `src/lib/relayOrbitLayout.ts` and `src/components/RelayOrbitMap.tsx` adapt the radial orbit
 geometry, compact overflow folding, and rubber-band / damped-spring drag motion from
-[`goat-si/goat`](https://github.com/goat-si/goat),
-`apps/web/src/v1/components/fleet/fleetLayout.ts`, `fleetDrag.ts`, and `FleetGraph.tsx` at
-revision `26e4d7a807fbd7121b3104fcfeda25277dd809aa`, under MIT, Copyright (c) 2026 goat-si
-contributors. The MIT license text below applies. Ovis's hub-and-spoke connection model,
-presence/route mapping, accessibility controls, and theme styling are Ovis's own.
+[`goat-si/goat`](https://github.com/goat-si/goat):
+`packages/v1/client-runtime/src/state/fleetLayout.ts`, and `fleetDrag.ts` and `FleetGraph.tsx` in
+`apps/web/src/v1/components/fleet/`, at revision `26e4d7a807fbd7121b3104fcfeda25277dd809aa`, under
+MIT, Copyright (c) 2026 goat-si contributors. The MIT license text below applies. Ovis's
+hub-and-spoke connection model, presence/route mapping, accessibility controls, and theme styling
+are Ovis's own.
 
 ## Ovis for the desktop
 

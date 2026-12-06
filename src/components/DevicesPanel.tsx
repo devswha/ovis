@@ -35,7 +35,9 @@ export interface DevicesPanelProps {
   auth: HealthAuth | null;
   onPaired?: () => void;
   onRevokedAll?: () => void;
-  onDevices?: (devices: readonly PairedDevice[], fresh: boolean) => void;
+  /** the list as last read, for the connection map, which draws what this list says */
+  onDevices?: (devices: readonly PairedDevice[]) => void;
+  /** the device picked in the connection map: its row is drawn as picked */
   selectedDeviceId?: string | null;
   kindOf?: (label: string) => string | null;
   currentAction?: ReactNode;
@@ -47,7 +49,6 @@ export interface DevicesPanelProps {
 export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onDevices, selectedDeviceId = null, kindOf, currentAction = null, more = null }: DevicesPanelProps) {
   const t = useT();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
-  const [devicesFresh, setDevicesFresh] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState<PairingCode | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
@@ -79,7 +80,6 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       if (stale()) return;
       reads.current.landed = read;
       setDevices(list);
-      setDevicesFresh(true);
       if (!quiet) setError(null);
       // a device the account's list let in spent no code here: the PC's own banner tells of it, and a code shown stays
       const fresh = list.filter((d) => !d.through_account && !known.current.has(d.id));
@@ -90,23 +90,17 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       known.current = new Set(list.map((d) => d.id));
       loaded.current = true;
     } catch (e) {
-      if (stale()) return;
+      if (quiet || stale()) return;
       reads.current.landed = read;
-      setDevicesFresh(false);
-      // Only suppress errors silently once a roster is already loaded; never strand the first load on "Loading…".
-      if (quiet && loaded.current) return;
       setDevices([]);
       setError(e instanceof ApiError && e.status === 404 ? t("Devices are managed on a real server.") : e instanceof Error ? e.message : String(e));
     } finally {
       inFlight.current--;
     }
   }, [t, onDevicePaired]);
-  const onDevicesRef = useRef(onDevices);
-  onDevicesRef.current = onDevices;
-  useEffect(() => {
-    if (devices !== null) onDevicesRef.current?.(devices, devicesFresh);
-  }, [devices, devicesFresh]);
-
+  const tellDevices = useRef(onDevices);
+  tellDevices.current = onDevices;
+  useEffect(() => { if (devices !== null) tellDevices.current?.(devices); }, [devices]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     // never over a read still on its way: a later quiet read landing first would make a Check now's answer stale
@@ -152,33 +146,16 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     pairingSelfLock.current = true;
     setPairingSelf(true);
     setError(null);
-    const started = generation.current;
-    const read = ++reads.current.started;
-    const stale = () => started !== generation.current || read < reads.current.landed;
     try {
       const list = await pairThisBrowser();
+      setDevices(list);
+      known.current = new Set(list.map((device) => device.id));
       setJustPaired(list.find((device) => device.current)!.label);
       onPaired?.();
-      if (!stale()) {
-        reads.current.landed = read;
-        setDevices(list);
-        setDevicesFresh(true);
-        known.current = new Set(list.map((device) => device.id));
-        loaded.current = true;
-      }
     } catch (e) {
       if (e instanceof UnconfirmedPairing) {
         setError(t("Could not confirm this browser is paired. Check that cookies are enabled, then try again."));
-        const fallbackStarted = generation.current;
-        const fallbackRead = ++reads.current.started;
-        void fetchDevices().then((list) => {
-          if (fallbackStarted !== generation.current || fallbackRead < reads.current.landed) return;
-          reads.current.landed = fallbackRead;
-          setDevices(list);
-          setDevicesFresh(true);
-          known.current = new Set(list.map((device) => device.id));
-          loaded.current = true;
-        }, () => undefined);
+        void fetchDevices().then((list) => { setDevices(list); known.current = new Set(list.map((device) => device.id)); }, () => undefined);
       } else setError(e instanceof Error ? e.message : String(e));
     }
     finally {
@@ -233,7 +210,6 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     generation.current += 1;
     setConfirmingAll(false);
     setDevices([]);
-    setDevicesFresh(true);
     known.current = new Set();
     setCode(null);
     setJustPaired(null);
@@ -281,7 +257,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
         {check !== null && <div className="devices-check">{check}</div>}
         <ul className="devices-list">
           {[...devices].sort((a, b) => Number(b.current) - Number(a.current)).map((d) => (
-            <li key={d.id} data-device={d.id} className={`${devicesFresh && !d.connection && d.via_relay && !watching && !guest && !seenLately(d) ? "devices-row is-away" : "devices-row"}${selectedDeviceId === d.id ? " is-orbit-selected" : ""}`}>
+            <li key={d.id} data-device={d.id} className={`devices-row${!d.connection && d.via_relay && !watching && !guest && !seenLately(d) ? " is-away" : ""}${selectedDeviceId === d.id ? " is-orbit-selected" : ""}`}>
               {renaming?.id === d.id ? (
                 <form className="devices-rename" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
                   <input className="input" value={renaming.label} maxLength={48} autoFocus aria-label={t("Device name")} onChange={(e) => setRenaming({ id: d.id, label: e.target.value })} />
@@ -292,12 +268,12 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
                 <>
                   <div className="devices-name">
                     <span className="settings-label">{d.label}{kindOf?.(d.label) != null && <span className="devices-kind">{kindOf(d.label)}</span>}{d.through_account && <span className="devices-kind">{t("Through your account")}</span>}{d.current && <span className="devices-current">{t("This device now")}</span>}</span>
-                    {devicesFresh && d.connection
+                    {d.connection
                       ? <ConnectionLine state={{ kind: "connected", route: d.connection.route, ...(d.connection.relay === undefined ? {} : { relay: d.connection.relay }), rttMs: d.connection.rtt_ms }} />
                       // a device with a relay key connects through an encrypted session, which the PC sees come and go; a browser's cookie does not
                       // a device that watches, or a Portal visitor, is not told how the others are connected: for them no row says offline
                       // nor one seen in the last minutes, which may be reaching this PC another way (its browser cookie)
-                      : devicesFresh && d.via_relay && !watching && !guest && !seenLately(d)
+                      : d.via_relay && !watching && !guest && !seenLately(d)
                         ? <ConnectionLine state={{ kind: "offline", text: t("Offline · last seen {when}", { when: seenWhen(d) }) }} reason={t("The app is closed, or its network is off.")} />
                         : <span className="settings-description">{t("Last seen {when}", { when: seenWhen(d) })}</span>}
                     {d.not_me_waiting && <span className="settings-description" role="status">{t("Not me is waiting. Revoke this device to stop its access now.")}</span>}

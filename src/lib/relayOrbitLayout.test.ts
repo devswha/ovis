@@ -4,12 +4,15 @@ import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
 import { GLOBAL_RELAY, SEOUL_RELAY } from "../../shared/relay-regions.ts";
+import { machineStatusDot, STATE_WORD } from "../components/MachineSidebar.tsx";
 import { translate } from "./i18n.ts";
 import {
   buildOrbitModel,
   COMPACT_NODE_LIMIT,
   isDirectOrbitRoute,
   layoutOrbit,
+  MAX_ORBIT_NODES,
+  orbitSize,
   PULL_REACH,
   rubberBand,
   stepSpring,
@@ -138,12 +141,11 @@ describe("buildOrbitModel", () => {
     expect(model.center.relayLabel).toBe("Seoul relay");
     expect(model.center.connectedCount).toBe(3);
     expect(model.center.totalCount).toBe(4);
-    expect(model.center.working).toBe(1);
-    expect(model.center.blocked).toBe(1);
 
     const gpu = model.nodes.find((node) => node.targetId === "gpu")!;
     expect(gpu.connected).toBe(true);
     expect(gpu.route).toBe("relay");
+    expect([gpu.working, gpu.blocked]).toEqual([1, 1]);
     expect(gpu.agents.map((a) => `${a.label}:${a.state}`)).toEqual(["Codex:blocked", "Claude:working"]);
 
     const phone = model.nodes.find((node) => node.targetId === "d-phone")!;
@@ -199,7 +201,6 @@ describe("buildOrbitModel", () => {
     expect(phone.offline).toBe(false);
     expect(phone.status).toBeNull();
     expect(phone.route).toBe("unknown");
-    expect(isDirectOrbitRoute(phone.route)).toBe(false);
     expect(phone.subtitle).toBe("Last seen 30 min ago");
 
     const ssh = watched.nodes.find((node) => node.targetId === "ssh-1")!;
@@ -207,230 +208,129 @@ describe("buildOrbitModel", () => {
     expect(ssh.offline).toBe(false);
     expect(ssh.status).toBe("checking");
     expect(ssh.route).toBe("unknown");
-    expect(isDirectOrbitRoute(ssh.route)).toBe(false);
     expect(ssh.subtitle).toBe("Reconnecting…");
   });
 
-  it("counts the requesting current device on a fresh roster while keeping its route unknown, and clears live claims when stale", () => {
+  it("counts the device that asks as connected while keeping its route unknown", () => {
     const now = Date.parse("2026-12-06T01:00:00Z");
-    const currentBrowser = makeDevice({ id: "d-cur-browser", label: "Chrome", current: true, last_seen_at: "2026-12-06T00:59:30Z" });
-    const currentWatchPhone = makeDevice({ id: "d-cur-watch", label: "iPhone · Safari", current: true, via_relay: true, last_seen_at: "2026-12-06T00:59:30Z" });
-
-    const browserModel = buildOrbitModel({
-      machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],
-      devices: [currentBrowser],
-      devicesFresh: true,
-      relayStatus: onlineRelay,
-      watching: false,
-      guest: false,
-      t,
-      now,
-    });
-    expect(browserModel.center.connectedCount).toBe(1);
-    expect(browserModel.center.totalCount).toBe(1);
-    expect(browserModel.nodes[0]!.connected).toBe(true);
-    expect(browserModel.nodes[0]!.status).toBe("ready");
-    expect(browserModel.nodes[0]!.route).toBe("unknown");
-    expect(isDirectOrbitRoute(browserModel.nodes[0]!.route)).toBe(false);
-    expect(browserModel.nodes[0]!.subtitle).toBe("Connected");
-
-    const watchModel = buildOrbitModel({
-      machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],
-      devices: [currentWatchPhone],
-      devicesFresh: true,
-      relayStatus: onlineRelay,
-      watching: true,
-      guest: false,
-      t,
-      now,
-    });
-    expect(watchModel.center.connectedCount).toBe(1);
-    expect(watchModel.nodes[0]!.connected).toBe(true);
-    expect(watchModel.nodes[0]!.status).toBe("ready");
-    expect(watchModel.nodes[0]!.route).toBe("unknown");
-    expect(isDirectOrbitRoute(watchModel.nodes[0]!.route)).toBe(false);
-    expect(watchModel.nodes[0]!.subtitle).toBe("Connected");
-
-    // Failed roster refresh: keep the node, drop confirmed live claims until a fresh read succeeds.
-    const staleModel = buildOrbitModel({
-      machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],
-      devices: [
-        makeDevice({
-          id: "d-live",
-          label: "iPhone · Safari",
-          current: true,
-          via_relay: true,
-          last_seen_at: "2026-12-06T00:59:30Z",
-          connection: { route: "lan", rtt_ms: 4, since: "2026-12-06T00:00:00Z" },
-        }),
-      ],
-      devicesFresh: false,
-      relayStatus: onlineRelay,
-      watching: false,
-      guest: false,
-      t,
-      now,
-    });
-    expect(staleModel.center.connectedCount).toBe(0);
-    expect(staleModel.nodes).toHaveLength(1);
-    expect(staleModel.nodes[0]!.connected).toBe(false);
-    expect(staleModel.nodes[0]!.offline).toBe(false);
-    expect(staleModel.nodes[0]!.status).toBeNull();
-    expect(staleModel.nodes[0]!.route).toBe("unknown");
-    expect(staleModel.nodes[0]!.rttMs).toBeNull();
-    expect(staleModel.nodes[0]!.subtitle).toBe("Last seen just now");
+    for (const [device, watching] of [
+      [makeDevice({ id: "d-cur-browser", label: "Chrome", current: true, last_seen_at: "2026-12-06T00:59:30Z" }), false],
+      [makeDevice({ id: "d-cur-watch", label: "iPhone · Safari", current: true, via_relay: true, last_seen_at: "2026-12-06T00:59:30Z" }), true],
+    ] as const) {
+      const model = buildOrbitModel({ machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })], devices: [device], relayStatus: onlineRelay, watching, guest: false, t, now });
+      expect(model.center.connectedCount).toBe(1);
+      expect(model.nodes[0]!.connected).toBe(true);
+      expect(model.nodes[0]!.status).toBe("ready");
+      expect(model.nodes[0]!.route).toBe("unknown");
+      expect(isDirectOrbitRoute(model.nodes[0]!.route)).toBe(false);
+      expect(model.nodes[0]!.subtitle).toBe("Connected");
+    }
   });
 
-  it("uses action-specific labels for Windows sign-in, bridge updates, and other recovery actions", () => {
-    const model = buildOrbitModel({
-      machines: [
-        makeMachine({ id: "local", name: "Desk", kind: "local" }),
-        makeMachine({ id: "win-1", name: "win-box", kind: "ssh", state: "reconnecting", action_required: "windows_login" }),
-        makeMachine({ id: "win-2", name: "win-fail", kind: "ssh", state: "disconnected", action_required: "windows_start_failed" }),
-        makeMachine({ id: "upd-1", name: "old-bridge", kind: "ssh", state: "disconnected", action_required: "update_bridge" }),
-        makeMachine({
-          id: "upd-2",
-          name: "own-ovis",
-          kind: "ssh",
-          state: "disconnected",
-          action_required: "update_bridge",
-          remote_ovis: { version: "0.1.0", latest_version: "0.2.0", updatable: true } as unknown as Machine["remote_ovis"],
-        }),
-        makeMachine({ id: "conf-1", name: "conflict", kind: "ssh", state: "disconnected", action_required: "bridge_conflict" }),
-        makeMachine({ id: "choose-1", name: "picker", kind: "ssh", state: "disconnected", action_required: "choose_herdr" }),
-        makeMachine({ id: "saved-1", name: "saved-pc", kind: "ssh", state: "disconnected", action_required: "connect" }),
-        makeMachine({ id: "setup-1", name: "needs-setup", kind: "ssh", state: "disconnected", action_required: "setup" }),
-      ],
-      devices: [],
-      relayStatus: onlineRelay,
-      watching: false,
-      guest: false,
-      t,
-    });
+  it("gives every PC the dot and the words its row of the list has", () => {
+    const pcs: Machine[] = [
+      makeMachine({ id: "ok", name: "ok", kind: "ssh" }),
+      makeMachine({ id: "core", name: "core", kind: "hc" }),
+      makeMachine({ id: "legacy", name: "legacy", kind: "relay", route: "direct" }),
+      makeMachine({ id: "starting", name: "starting", kind: "ssh", state: "connecting" }),
+      makeMachine({ id: "retry", name: "retry", kind: "ssh", state: "reconnecting" }),
+      makeMachine({ id: "refused", name: "refused", kind: "ssh", state: "reconnecting", error: "ssh: connect to host 10.0.0.9 port 22: Connection refused" }),
+      makeMachine({ id: "broken", name: "broken", kind: "ssh", state: "error" }),
+      makeMachine({ id: "off", name: "off", kind: "ssh", state: "disconnected" }),
+      makeMachine({ id: "old-bridge", name: "old-bridge", kind: "ssh", state: "disconnected", action_required: "update_bridge" }),
+      makeMachine({ id: "signin", name: "signin", kind: "ssh", state: "reconnecting", action_required: "windows_login" }),
+      makeMachine({ id: "conflict", name: "conflict", kind: "ssh", state: "disconnected", action_required: "bridge_conflict" }),
+      makeMachine({ id: "saved", name: "saved", kind: "ssh", state: "disconnected", action_required: "connect" }),
+      makeMachine({ id: "setup", name: "setup", kind: "ssh", state: "disconnected", action_required: "setup" }),
+    ];
+    const model = buildOrbitModel({ machines: [makeMachine({ id: "local", name: "Desk", kind: "local" }), ...pcs], devices: [], relayStatus: onlineRelay, watching: false, guest: false, t });
+    const drawn = Object.fromEntries(model.nodes.map((node) => [node.targetId, node.status]));
+    expect(drawn).toEqual(Object.fromEntries(pcs.map((pc) => [pc.id, machineStatusDot(pc)])));
+    // the table reaches every dot the list can draw for a PC, so the comparison above is not about one state
+    expect(new Set(Object.values(drawn))).toEqual(new Set(["ready", "checking", "failed", "offline", "needs-you"]));
 
-    expect(model.center.connectedCount).toBe(0);
-    const byId = (id: string) => model.nodes.find((n) => n.targetId === id)!;
+    const words = Object.fromEntries(model.nodes.map((node) => [node.targetId, node.subtitle]));
+    for (const pc of pcs.filter((pc) => pc.state !== "connected")) expect(words[pc.id]).toBe(t(STATE_WORD[pc.state]));
+    expect([words["ok"], words["core"], words["legacy"]]).toEqual(["SSH", "Connected", "Connected"]);
 
-    expect(byId("win-1").status).toBe("needs-you");
-    expect(byId("win-1").subtitle).toBe("Waiting for Windows sign-in");
-    expect(byId("win-2").subtitle).toBe("Windows desktop startup failed");
-    expect(byId("upd-1").subtitle).toBe("Bridge update needed");
-    expect(byId("upd-2").subtitle).toBe("Update this PC's Ovis");
-    expect(byId("conf-1").subtitle).toBe("Bridge connection conflict");
-    expect(byId("choose-1").subtitle).toBe("Choose what to connect to");
-    expect(byId("saved-1").status).toBe("offline");
-    expect(byId("saved-1").subtitle).toBe("Saved in herdr");
-    expect(byId("setup-1").status).toBe("needs-you");
-    expect(byId("setup-1").subtitle).toBe("Setup needed");
+    const byId = (id: string) => model.nodes.find((node) => node.targetId === id)!;
+    expect([byId("core").route, byId("legacy").route]).toEqual(["hc", "direct"]);
+    expect(isDirectOrbitRoute(byId("legacy").route)).toBe(true);
+    expect([byId("broken").offline, byId("retry").offline, byId("setup").offline]).toEqual([true, false, false]);
+    expect(model.center.connectedCount).toBe(3);
   });
 
-  it("distinguishes direct, hc, connecting, setup-needed, and errored remote PCs", () => {
+  it("leaves a device the account let in, seen by a Portal visitor, neither connected nor offline", () => {
     const model = buildOrbitModel({
-      machines: [
-        makeMachine({ id: "local", name: "Desk", kind: "local" }),
-        makeMachine({ id: "legacy-direct", name: "legacy", kind: "relay", route: "direct", state: "connected" }),
-        makeMachine({ id: "hc-1", name: "core-box", kind: "hc", state: "connected" }),
-        makeMachine({ id: "connecting-1", name: "starting", kind: "ssh", state: "connecting" }),
-        makeMachine({ id: "setup-1", name: "needs-setup", kind: "ssh", state: "disconnected", action_required: "setup" }),
-        makeMachine({ id: "err-1", name: "broken", kind: "ssh", state: "error" }),
-      ],
-      devices: [
-        makeDevice({ id: "acct", label: "iPhone · Safari", through_account: true, via_relay: true, last_seen_at: "2026-12-01T15:45:00Z" }),
-      ],
+      machines: [makeMachine({ id: "local", name: "Desk", kind: "local" })],
+      devices: [makeDevice({ id: "acct", label: "iPhone · Safari", through_account: true, via_relay: true, last_seen_at: "2026-12-01T15:45:00Z" })],
       relayStatus: onlineRelay,
       watching: false,
       guest: true,
       t,
       now: Date.parse("2026-12-06T01:00:00Z"),
     });
-
-    expect(model.center.connectedCount).toBe(2);
-    expect(model.center.totalCount).toBe(6);
-
-    const legacy = model.nodes.find((n) => n.targetId === "legacy-direct")!;
-    expect(legacy.route).toBe("direct");
-    expect(isDirectOrbitRoute(legacy.route)).toBe(true);
-    expect(legacy.routeLabel).toBe("Direct");
-
-    const hc = model.nodes.find((n) => n.targetId === "hc-1")!;
-    expect(hc.connected).toBe(true);
-    expect(hc.route).toBe("hc");
-    expect(isDirectOrbitRoute(hc.route)).toBe(false);
-
-    const connecting = model.nodes.find((n) => n.targetId === "connecting-1")!;
-    expect(connecting.connected).toBe(false);
-    expect(connecting.status).toBe("checking");
-    expect(connecting.subtitle).toBe("Connecting…");
-
-    const setup = model.nodes.find((n) => n.targetId === "setup-1")!;
-    expect(setup.connected).toBe(false);
-    expect(setup.status).toBe("needs-you");
-    expect(setup.subtitle).toBe("Setup needed");
-
-    const broken = model.nodes.find((n) => n.targetId === "err-1")!;
-    expect(broken.connected).toBe(false);
-    expect(broken.offline).toBe(true);
-    expect(broken.status).toBe("failed");
-    expect(broken.subtitle).toBe("Connection error");
-
-    const acct = model.nodes.find((n) => n.targetId === "acct")!;
-    expect(acct.connected).toBe(false);
-    expect(acct.offline).toBe(false);
-    expect(acct.status).toBeNull();
+    const acct = model.nodes[0]!;
+    expect([acct.connected, acct.offline, acct.status]).toEqual([false, false, null]);
     expect(acct.subtitle).toMatch(/^Last seen /);
   });
 });
 
+describe("orbitSize", () => {
+  it("is one unit a pixel in any box up to its widest, so no word is drawn below its type size", () => {
+    expect(orbitSize(390, 725)).toEqual({ width: 390, height: 725, compact: true });
+    expect(orbitSize(500, 700)).toEqual({ width: 500, height: 700, compact: false });
+    expect(orbitSize(960, 812)).toEqual({ width: 960, height: 812, compact: false });
+    expect(orbitSize(1440, 812)).toEqual({ width: 960, height: 812, compact: false });
+  });
+});
+
 describe("layoutOrbit", () => {
-  it("folds excess nodes into an aggregate node in compact mode while keeping busy nodes visible", () => {
-    const machines = Array.from({ length: 9 }, (_, index) =>
-      makeMachine({
-        id: `pc-${index}`,
-        name: `pc-${index}`,
-        kind: "ssh",
-        state: index === 8 ? "connected" : "disconnected",
-        snapshot: index === 8
-          ? ({ workspaces: [], panes: [makePane("Claude", "blocked")] } as unknown as Machine["snapshot"])
-          : null,
-      }),
-    );
-    const model = buildOrbitModel({
-      machines: [makeMachine({ id: "local", name: "Host", kind: "local" }), ...machines],
-      devices: [],
-      relayStatus: onlineRelay,
-      watching: false,
-      guest: false,
-      t,
-    });
-    const layout = layoutOrbit(model.nodes, 360, 340, { compact: true, showAgents: true });
-    expect(layout.nodes).toHaveLength(COMPACT_NODE_LIMIT);
-    expect(layout.nodes.some((placed) => placed.node?.targetId === "pc-8")).toBe(true);
-    const aggregate = layout.nodes.find((placed) => placed.node === null)!;
-    expect(aggregate.foldedCount).toBe(9 - (COMPACT_NODE_LIMIT - 1));
-    const busyNode = layout.nodes.find((placed) => placed.node?.targetId === "pc-8")!;
-    expect(busyNode.agents).toHaveLength(1);
+  const disconnected = (count: number) => Array.from({ length: count }, (_, index) =>
+    makeMachine({
+      id: `pc-${index}`,
+      name: `pc-${index}`,
+      kind: "ssh",
+      state: index === count - 1 ? "connected" : "disconnected",
+      snapshot: index === count - 1
+        ? ({ workspaces: [], panes: [makePane("Claude", "blocked")] } as unknown as Machine["snapshot"])
+        : null,
+    }),
+  );
+  const modelOf = (machines: Machine[]) => buildOrbitModel({
+    machines: [makeMachine({ id: "local", name: "Host", kind: "local" }), ...machines],
+    devices: [],
+    relayStatus: onlineRelay,
+    watching: false,
+    guest: false,
+    t,
+  });
+
+  it("draws only as many nodes as fit, the busy ones first, and says how many it left to the list", () => {
+    const compact = layoutOrbit(modelOf(disconnected(9)).nodes, 360, 600, { compact: true, showAgents: true });
+    expect(compact.nodes).toHaveLength(COMPACT_NODE_LIMIT);
+    expect(compact.foldedCount).toBe(9 - COMPACT_NODE_LIMIT);
+    const busy = compact.nodes.find((placed) => placed.node.targetId === "pc-8")!;
+    expect(busy.agents).toHaveLength(1);
+
+    const wide = layoutOrbit(modelOf(disconnected(45)).nodes, 960, 800, { compact: false, showAgents: false });
+    expect(wide.nodes).toHaveLength(MAX_ORBIT_NODES);
+    expect(wide.foldedCount).toBe(5);
+    expect(wide.nodes.some((placed) => placed.node.targetId === "pc-44")).toBe(true);
+
+    expect(layoutOrbit(modelOf(disconnected(5)).nodes, 360, 600, { compact: true, showAgents: false }).foldedCount).toBe(0);
   });
 
   it("omits outer agent nodes when showAgents is false", () => {
-    const model = buildOrbitModel({
-      machines: [
-        makeMachine({ id: "local", name: "Host", kind: "local" }),
-        makeMachine({
-          id: "gpu",
-          name: "gpu",
-          kind: "ssh",
-          snapshot: { workspaces: [], panes: [makePane("Claude", "working")] } as unknown as Machine["snapshot"],
-        }),
-      ],
-      devices: [],
-      relayStatus: onlineRelay,
-      watching: false,
-      guest: false,
-      t,
-    });
-    const calm = layoutOrbit(model.nodes, 680, 326, { compact: false, showAgents: false });
-    expect(calm.nodes[0]!.agents).toHaveLength(0);
-    const full = layoutOrbit(model.nodes, 680, 390, { compact: false, showAgents: true });
-    expect(full.nodes[0]!.agents).toHaveLength(1);
+    const model = modelOf([
+      makeMachine({
+        id: "gpu",
+        name: "gpu",
+        kind: "ssh",
+        snapshot: { workspaces: [], panes: [makePane("Claude", "working")] } as unknown as Machine["snapshot"],
+      }),
+    ]);
+    expect(layoutOrbit(model.nodes, 680, 600, { compact: false, showAgents: false }).nodes[0]!.agents).toHaveLength(0);
+    expect(layoutOrbit(model.nodes, 680, 600, { compact: false, showAgents: true }).nodes[0]!.agents).toHaveLength(1);
   });
 });

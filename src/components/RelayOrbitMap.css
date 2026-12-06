@@ -1,17 +1,4 @@
-/* Connection orbit map in Settings → PCs & devices (token-only CSS; no color literals or !important). */
-
-.settings-card > .settings-item.relay-orbit-card {
-  padding: 0;
-}
-
-.relay-orbit-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: clip;
-  border-radius: inherit;
-  background: var(--surface-raised);
-}
+/* Connection map of Settings → PCs & devices, opened over the app from its row under the list (token-only CSS; no color literals or !important). */
 
 .relay-orbit-head {
   display: flex;
@@ -45,30 +32,29 @@
 .relay-orbit-toggle {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   font-size: var(--fs-xs);
   color: var(--text-dim);
   cursor: pointer;
   user-select: none;
-}
-
-.relay-orbit-toggle input {
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .relay-orbit-stage {
   position: relative;
-  width: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
   overflow: clip;
   background: var(--surface-raised);
 }
 
-/* Keep vertical scroll chaining into the Settings sheet when swiping over empty map background. */
-.modal-scrim .relay-orbit-card,
-.modal-scrim .relay-orbit-stage {
-  overscroll-behavior-y: auto;
+.relay-orbit-canvas {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
 }
 
 .relay-orbit-stage::before {
@@ -78,21 +64,28 @@
   pointer-events: none;
   background:
     radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 46%),
-    radial-gradient(color-mix(in srgb, var(--text) 10%, transparent) 1px, transparent 1px) center / 18px 18px;
+    radial-gradient(color-mix(in srgb, var(--text) 10%, transparent) 1px, transparent 1px) center / var(--space-4) var(--space-4);
   mask-image: radial-gradient(ellipse at center, var(--text) 35%, transparent 82%);
 }
 
+/* one finger drags a node whichever way it moves; two still zoom the page */
 .relay-orbit-svg {
-  position: relative;
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   user-select: none;
-  touch-action: pan-y pinch-zoom;
+  touch-action: pinch-zoom;
 }
 
-.relay-orbit-svg.is-fill {
-  height: 100%;
+.relay-orbit-folded {
+  position: relative;
+  margin: 0;
+  padding-block-start: var(--space-2);
+  text-align: center;
+  font-size: var(--fs-2xs);
+  color: var(--text-dim);
 }
 
 .relay-orbit-ring {
@@ -106,20 +99,10 @@
   opacity: 0.45;
 }
 
-.relay-orbit-ring.is-animated {
-  animation: relay-orbit-flow 14s linear infinite;
-}
-
 .relay-orbit-center-ring {
   fill: none;
   stroke: color-mix(in srgb, var(--accent) 52%, transparent);
   stroke-dasharray: 3 7;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.relay-orbit-center-ring.is-animated {
-  animation: relay-orbit-spin 22s linear infinite;
 }
 
 .relay-orbit-center-core {
@@ -145,7 +128,7 @@
   stroke: var(--border-strong);
   stroke-width: 1.4px;
   stroke-linecap: round;
-  transition: stroke var(--dur-fast) var(--ease-out), stroke-width var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+  transition: stroke var(--dur-fast) var(--ease-out), stroke-width var(--dur-fast) var(--ease-out);
 }
 
 .relay-orbit-edge.is-direct {
@@ -170,10 +153,6 @@
   stroke-dasharray: 4 4;
 }
 
-.relay-orbit-edge.is-checking.is-animated {
-  animation: relay-orbit-march 1.3s linear infinite;
-}
-
 .relay-orbit-edge.is-offline {
   stroke: var(--border-strong);
   stroke-dasharray: 2 5;
@@ -192,7 +171,7 @@
 }
 
 .relay-orbit-edge.is-dim {
-  opacity: 0.24;
+  stroke-opacity: 0.24;
 }
 
 .relay-orbit-agent-link {
@@ -213,25 +192,28 @@
   stroke-dasharray: none;
 }
 
-.relay-orbit-particle {
-  fill: var(--status-working);
+/* the only motion that runs by itself, and only with Agents & motion on: a working agent's mark and a connecting PC's
+   line pulse in steps, as the working and reconnecting dots do everywhere else */
+.relay-orbit-edge.is-pulsing,
+.relay-orbit-agent-circle.is-pulsing {
+  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
 }
 
 .relay-orbit-node {
   cursor: grab;
   outline: none;
-  touch-action: none;
 }
 
 .relay-orbit-node:active {
   cursor: grabbing;
 }
 
-.relay-orbit-node.is-away {
+/* an away or unpicked node recedes by its mark; its name stays text at full strength in the dimmer colour */
+.relay-orbit-node.is-away .relay-orbit-node-mark {
   opacity: 0.58;
 }
 
-.relay-orbit-node.is-dim {
+.relay-orbit-node.is-dim .relay-orbit-node-mark {
   opacity: 0.36;
 }
 
@@ -273,11 +255,6 @@
   stroke-width: 2.4px;
 }
 
-.relay-orbit-node-ring.is-aggregate {
-  stroke: var(--border-strong);
-  stroke-dasharray: 3 3;
-}
-
 .relay-orbit-node-icon {
   color: var(--text-strong);
 }
@@ -297,7 +274,7 @@
 .relay-orbit-badge-text {
   fill: var(--bg);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
 }
 
@@ -318,29 +295,33 @@
 .relay-orbit-agent-initial {
   fill: var(--text-strong);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--fs-2xs);
   font-weight: var(--fw-bold);
 }
 
-.relay-orbit-label {
-  fill: var(--text-strong);
+/* every word in the drawing is the smallest type token: the drawing is never scaled below one unit a pixel */
+.relay-orbit-label,
+.relay-orbit-sub,
+.relay-orbit-agent-label {
   font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: var(--fw-medium);
-  paint-order: stroke;
-  stroke: var(--surface-raised);
-  stroke-width: 3.5px;
-  stroke-linejoin: round;
-}
-
-.relay-orbit-sub {
-  fill: var(--text-dim);
-  font-family: var(--font-ui);
-  font-size: 9.5px;
+  font-size: var(--fs-2xs);
   paint-order: stroke;
   stroke: var(--surface-raised);
   stroke-width: 3px;
   stroke-linejoin: round;
+}
+
+.relay-orbit-label {
+  fill: var(--text-strong);
+  font-weight: var(--fw-medium);
+}
+
+.relay-orbit-sub,
+.relay-orbit-agent-label,
+.relay-orbit-node.is-away .relay-orbit-label,
+.relay-orbit-node.is-dim .relay-orbit-label,
+.relay-orbit-node.is-dim .relay-orbit-sub {
+  fill: var(--text-dim);
 }
 
 .relay-orbit-sub.is-relay {
@@ -349,16 +330,6 @@
 
 .relay-orbit-sub.is-slow {
   fill: var(--notice);
-}
-
-.relay-orbit-agent-label {
-  fill: var(--text-dim);
-  font-family: var(--font-ui);
-  font-size: 9px;
-  paint-order: stroke;
-  stroke: var(--surface-raised);
-  stroke-width: 3px;
-  stroke-linejoin: round;
 }
 
 .relay-orbit-status-halo {
@@ -427,11 +398,11 @@
 .relay-orbit-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .relay-orbit-legend-line {
-  width: 16px;
+  width: var(--space-4);
   height: 0;
   border-top: 2px solid var(--status-done);
 }
@@ -441,7 +412,7 @@
   border-top-style: dashed;
 }
 
-/* Above .settings-over-preview (z-modal + 2), matching ConnectPhoneDialog. */
+/* Above .settings-over-preview (z-modal + 2), matching ConnectPhoneDialog; inside a phone's notch and home bar. */
 .relay-orbit-fullscreen {
   position: fixed;
   inset: 0;
@@ -449,18 +420,13 @@
   display: flex;
   flex-direction: column;
   height: var(--app-height, 100dvh);
+  padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
   background: var(--bg-panel);
 }
 
-.relay-orbit-fullscreen-canvas {
-  flex: 1 1 0%;
-  min-height: 0;
-  display: flex;
-  overflow: auto;
-}
-
-.relay-orbit-svg[data-paused] * {
-  animation-play-state: paused;
+/* the surface takes the keyboard only when nothing in it can: no ring around the whole map */
+.relay-orbit-fullscreen:focus {
+  outline: none;
 }
 
 .devices-row.is-orbit-selected {
@@ -468,24 +434,4 @@
   margin: 0 calc(var(--space-4) * -1);
   padding-inline: var(--space-4);
   border-radius: var(--radius-sm);
-}
-
-@keyframes relay-orbit-flow {
-  to { stroke-dashoffset: -140; }
-}
-
-@keyframes relay-orbit-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes relay-orbit-march {
-  to { stroke-dashoffset: -16; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .relay-orbit-ring.is-animated,
-  .relay-orbit-center-ring.is-animated,
-  .relay-orbit-edge.is-checking.is-animated {
-    animation: none;
-  }
 }

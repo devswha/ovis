@@ -23,7 +23,7 @@ import type { HealthAuth, PairedDevice, RemoteAccess } from "../../shared/protoc
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { RelayOrbitMap } from "./RelayOrbitMap.tsx";
+import { RelayOrbitMap, useOrbitSelection } from "./RelayOrbitMap.tsx";
 import { SignOutRow } from "./SignOutRow.tsx";
 import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
@@ -31,9 +31,9 @@ import { HostedAccountGroup } from "./AccountHead.tsx";
 import { useHostedSignIn } from "../lib/account/hostedSignIn.ts";
 import { AccountPcRows, NameTail, NoAccountPcHint } from "./AccountPcs.tsx";
 import { nameTails, tailedName } from "../lib/pcNames.ts";
-import { machineDotState, manageActions, STATE_WORD } from "./MachineSidebar.tsx";
+import { machineStatusDot, manageActions, STATE_WORD } from "./MachineSidebar.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
-import { StatusDot, type StatusDotState } from "./StatusDot.tsx";
+import { StatusDot } from "./StatusDot.tsx";
 import { pcWay, usePcWayWord } from "../lib/pcWay.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { AccountPcError, pcAccountStatus, type PcAccountStatus } from "../lib/account/join.ts";
@@ -168,23 +168,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     onPairingHeld: holdPairing, onRevokedAll,
   };
   const watching = auth?.role === "watch";
-  const [pairedDevices, setPairedDevices] = useState<{ readonly list: readonly PairedDevice[]; readonly fresh: boolean }>({ list: [], fresh: true });
-  const handlePairedDevices = useCallback((list: readonly PairedDevice[], fresh: boolean) => {
-    setPairedDevices({ list, fresh });
-  }, []);
-  const [selectedOrbit, setSelectedOrbit] = useState<{ readonly kind: "machine" | "device"; readonly id: string } | null>(null);
-  const handleSelectOrbit = useCallback((target: { readonly kind: "machine" | "device"; readonly id: string } | null) => {
-    setSelectedOrbit(target);
-    if (target === null) return;
-    const attr = target.kind === "machine" ? "data-machine" : "data-device";
-    const rows = document.querySelectorAll<HTMLElement>(`.settings-dialog [${attr}]`);
-    for (const row of rows) {
-      if (row.getAttribute(attr) === target.id) {
-        row.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-        break;
-      }
-    }
-  }, []);
+  const [pairedDevices, setPairedDevices] = useState<readonly PairedDevice[]>([]);
+  const [selectedOrbit, selectOrbit] = useOrbitSelection();
   const accountGroups = <>
     {/* a PC page the hosted app opened has no PC sign-in of its own: the hosted one, with its Sign out and Manage account */}
     {accountService === null && <HostedAccountGroup signIn={hostedSignIn} watching={watching} />}
@@ -198,24 +183,13 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     <>
       {accountGroups}
 
-      <RelayOrbitMap
-        machines={machines}
-        devices={pairedDevices.list}
-        devicesFresh={pairedDevices.fresh}
-        relayStatus={relay.status}
-        watching={watching}
-        guest={auth?.via === "portal"}
-        selectedTarget={selectedOrbit}
-        onSelectTarget={handleSelectOrbit}
-      />
-
       <SettingsGroup section="devices">
         <ListReason />
         <div className="settings-item my-devices">
           <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
             selectedMachineId={selectedOrbit?.kind === "machine" ? selectedOrbit.id : null}
             relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onSetup={connectPc}>
-            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={handlePairedDevices} selectedDeviceId={selectedOrbit?.kind === "device" ? selectedOrbit.id : null} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
+            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={setPairedDevices} selectedDeviceId={selectedOrbit?.kind === "device" ? selectedOrbit.id : null} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
           </MyPcRows>
           {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         </div>
@@ -229,6 +203,8 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
             <button type="button" className="btn btn-primary" onClick={addConnection}><Plus aria-hidden="true" />{t("Add a connection")}</button>
           </div>
         )}
+        {/* under the list, never over it: the map is a picture of these rows, opened on request */}
+        <RelayOrbitMap machines={machines} devices={pairedDevices} relayStatus={relay.status} watching={watching} guest={auth?.via === "portal"} selectedTarget={selectedOrbit} onSelectTarget={selectOrbit} />
         <DamagedPcFiles pcSettings={pcSettings} />
       </SettingsGroup>
 
@@ -413,7 +389,7 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
     <>
     <li className={`devices-row${machine.state === "connected" ? "" : " is-away"}${managed ? " has-press-menu" : ""}${selected ? " is-orbit-selected" : ""}`} data-way={way ?? undefined} data-machine={machine.id}
       {...(managed ? { ...pressMenu, title: t("Right-click or press and hold for its menu") } : {})}>
-      <StatusDot state={pcDot(machine)} size="inline" />
+      <StatusDot state={machineStatusDot(machine)} size="inline" />
       <div className="devices-name">
         {rename !== null
           ? <input className="input devices-pc-rename" defaultValue={machine.name} maxLength={100} autoFocus aria-label={t("Rename {name}", { name: machine.name })} spellCheck={false} autoComplete="off"
@@ -437,12 +413,6 @@ export function MyPcRow({ machine, outside, items, rename = null, tail, selected
     {menu && <RowMenu anchor={menu.anchor} point={menu.point} restoreFocusTo={menuButton.current?.isConnected ? menuButton.current : null} title={machine.name} onClose={() => setMenu(null)} items={[...items]} />}
     </>
   );
-}
-
-/** the state a PC's dot shows, as the sidebar's (machineDotState) */
-function pcDot(machine: Machine): StatusDotState {
-  const state = machineDotState(machine);
-  return state === "connected" ? "ready" : state === "setup" ? "needs-you" : state === "connecting" || state === "reconnecting" ? "checking" : state === "error" ? "failed" : "offline";
 }
 
 /**

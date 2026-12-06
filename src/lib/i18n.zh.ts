@@ -742,16 +742,6 @@ const BASE: Record<string, string> = {
   "Nothing to paste: the clipboard is empty.": "没有可粘贴的内容：剪贴板为空。",
   "Last seen {when}": "上次在线 {when}",
   "Offline · last seen {when}": "离线 · 上次在线 {when}",
-  "Connection error": "连接错误",
-  "Setup needed": "需要设置",
-  "Waiting for Windows sign-in": "正在等待 Windows 登录",
-  "Windows desktop startup failed": "Windows 桌面启动失败",
-  "Bridge update needed": "需要更新 bridge",
-  "Update this PC's Ovis": "更新此 PC 的 Ovis",
-  "Bridge connection conflict": "桥接连接冲突",
-  "Choose what to connect to": "请选择要连接的对象",
-  "Saved in herdr": "已保存在 herdr 中",
-  "Install Ovis there": "在那台电脑上安装 Ovis",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = {
