@@ -209,11 +209,6 @@ export class TailnetNodes {
     return this.nodes.some((node) => node.id === id && node.blocked);
   }
 
-  /** When the newest saved block was made, in ms; -Infinity when none is. A row paired here is stamped after it. */
-  latestBlockAt(): number {
-    return Math.max(-Infinity, ...this.nodes.filter((node) => node.blocked).map((node) => time(node.changed_at)).filter(Number.isFinite));
-  }
-
   /** When `id`'s saved block was made, null for a node not blocked or a list that cannot be read. */
   blockedAt(id: string): string | null {
     if (this.problem !== null) return null;
@@ -245,11 +240,8 @@ export class TailnetNodes {
    * Blocks the nodes named, in one durable write; one that cannot be written throws, and nothing is blocked. After an
    * earlier write failed (fail closed for this run) a block is still written, so a retried removal can stand.
    */
-  block(nodes: readonly { readonly id: string; readonly hostname?: string }[], after = -Infinity): string[] {
-    // `after`: a block is stamped no earlier, so a row paired before it never shares its millisecond (tailnetNodeGate);
-    // never more than a millisecond ahead, so a row stamped in the future (a clock set back) moves no time further
-    const now = this.now();
-    const changedAt = new Date(Math.max(now, Math.min(after, now + 1))).toISOString();
+  block(nodes: readonly { readonly id: string; readonly hostname?: string }[]): string[] {
+    const changedAt = new Date(this.now()).toISOString();
     if (this.unreadable) {
       // the list is never written over: the blocks stand as denials beside it, for the start that can read it again
       if (nodes.length === 0) return [];
@@ -364,10 +356,11 @@ export async function tailnetNodeGate(access: Access, input: {
     if (nodes.isBlocked(node.id)) {
       // a row the owner paired after the block lets its node in again, as Allow on the card would (#5022); one paired
       // before it is refused here, not let in only to have every stream it opens ended (onBlocked)
-      // a time that does not parse never counts as after the block
+      // a time that does not parse never counts as after the block; neither does one in the block's own millisecond,
+      // which cannot tell a pairing just before the removal from one just after it, so it stays out
       const since = nodes.blockedAt(node.id);
       const paired = input.rows.pairedAt(access.device.id);
-      const after = since !== null && paired !== undefined && time(paired) >= time(since);
+      const after = since !== null && paired !== undefined && time(paired) > time(since);
       if (!after || input.locked?.() === true) {
         nodes.ask(node);
         return as({ level: "none", reason: "tailnet_blocked" });

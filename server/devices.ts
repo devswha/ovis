@@ -2174,12 +2174,7 @@ export class DeviceStore {
     // The list ID is derived from the key and unique on this PC; a pairing may choose a different member ID.
     const joined = rows[0];
     if (joined?.approval && !path.confirm && initial.origin?.from !== "pc") throw new AdmissionRefusedError();
-    // after the newest Tailscale node block when it shares its millisecond (a block is stamped up to one ahead): a row
-    // paired after a removal lets its node in again (tailnetNodeGate); a block further ahead, after a clock set back,
-    // moves no time, and the row stays out as one paired before it
-    const blockedAt = this.tailnet?.latestBlockAt() ?? -Infinity;
-    const pairedAt = Date.parse(initial.created_at);
-    const at = Number.isFinite(blockedAt) && pairedAt <= blockedAt && blockedAt - pairedAt <= 1 ? new Date(blockedAt + 1).toISOString() : initial.created_at;
+    const at = initial.created_at;
     const admitted = { ...initial, created_at: at, ...(joined && initial.origin ? { origin: { ...initial.origin, at } } : {}) };
     const device = admitted;
     // A waiting first link enrolls its own binding row. Every other member enrollment consumes T67.
@@ -2544,10 +2539,8 @@ export class DeviceStore {
     // only a saved block lets the removal go on: the fail-closed state after a failed write ends with this run
     if (nodes.length === 0) return [];
     try {
-      // the nodes already blocked are blocked again with this removal's time (TailnetNodes.block), after every row paired
-      // so far: one paired in the same millisecond is still read as paired before the block, and kept out
-      const paired = this.devices.map((device) => Date.parse(device.created_at)).filter(Number.isFinite);
-      return tailnet.block(nodes, Math.max(-Infinity, ...paired) + 1);
+      // the nodes already blocked are blocked again with this removal's time (TailnetNodes.block)
+      return tailnet.block(nodes);
     } catch (error) {
       // a block that did not land keeps every node out for this run: the removal it belongs to may already stand
       tailnet.failClosed(`A Tailscale device could not be kept out (${describe(error)}): no Tailscale login is let in until this PC restarts.`);

@@ -160,13 +160,16 @@ describe("owner decision #13: a device removed on the PC stays out over Tailscal
     const removed = await pc.pair(address, via);
     const earlier = await pc.pair(address, via);
     expect((await fetch(`${pc.base}/api/devices/${removed.id}`, { method: "DELETE", headers: guard })).status).toBe(204);
+    // the block is stamped before the answer: a pairing in its millisecond counts as before it, so the next one comes later
+    const blockedBy = Date.now();
 
     // a row of that node paired before the removal stays out, on HTTP and on its stream alike, and the card asks
     expect(await pc.auth(via(address, earlier.credential))).toMatchObject({ authenticated: false, reason: "tailnet_blocked" });
     expect((await fetch(`${pc.base}/ws`, { headers: via(address, earlier.credential) })).status).toBe(401);
     expect(((await (await pc.nodes()).json()) as TailnetNodesAnswer).pending).toMatchObject({ id });
 
-    // paired again with a code: the node's block is lifted and its stream stays open
+    // paired again with a code, after the block's millisecond: the node's block is lifted and its stream stays open
+    while (Date.now() <= blockedBy) { /* the clock reaches the next millisecond */ }
     const again = await pc.pair(address, via);
     const socket = new WebSocket(`${pc.base.replace("http", "ws")}/ws`, { headers: via(address, again.credential) } as unknown as string[]);
     try {
@@ -351,14 +354,14 @@ describe("the tailnet node list", () => {
     expect([failing.nodes.isBlocked("nPhone1CNTRL"), failing.nodes.prompt()?.id]).toEqual([true, "nPhone1CNTRL"]);
   });
 
-  it("keeps out a row paired before its node's block in the same millisecond, and lets in one paired after it (#5022)", async () => {
+  it("keeps out a row paired in its node's block millisecond, before the removal or after it, and lets in one paired later (#5022)", async () => {
     const dir = stateDir("same-ms");
-    // one millisecond for every step: a pairing, a removal and a pairing again can all land in one on a fast PC
-    const at = Date.now();
+    // one millisecond for a pairing, a removal and a pairing again, as on a fast PC: it cannot tell before from after
+    let clock = Date.now();
     const store = new DeviceStore(dir);
-    const nodes = new TailnetNodes(dir, null, () => at);
+    const nodes = new TailnetNodes(dir, null, () => clock);
     store.attachTailnetNodes(nodes);
-    const pair = () => store.match(store.pair(store.startPairing().code, "Phone", "drive", at, [], false)!.token)!;
+    const pair = () => store.match(store.pair(store.startPairing(clock).code, "Phone", "drive", clock, [], false)!.token)!;
     const gate = (row: ReturnType<typeof pair>) => tailnetNodeGate({ level: "full", via: "device", role: "drive", device: row }, {
       address: "100.64.0.9", owner: OWNER, nodes, rows: store, whois: async (address) => parseWhois(whoisJson(address)),
     }).then(({ access }) => access);
@@ -367,23 +370,9 @@ describe("the tailnet node list", () => {
     for (const row of [removed, earlier]) store.noteTailnetNode(row.id, "nPhone1CNTRL");
     expect(store.revoke(removed.id)).toBe(true);
     expect(await gate(earlier)).toEqual({ level: "none", reason: "tailnet_blocked" });
-    const again = pair();
-    expect([(await gate(again)).level, nodes.isBlocked("nPhone1CNTRL")]).toEqual(["full", false]);
-  });
-
-  it("moves a block, and a pairing after it, at most a millisecond ahead when a row is stamped in the future (a clock set back)", () => {
-    const dir = stateDir("clock-back");
-    const at = Date.now();
-    const store = new DeviceStore(dir);
-    const nodes = new TailnetNodes(dir, null, () => at);
-    store.attachTailnetNodes(nodes);
-    const pair = (when: number) => store.match(store.pair(store.startPairing(when).code, "Phone", "drive", when, [], false)!.token)!;
-    pair(at + 3_600_000);
-    const removed = pair(at);
-    store.noteTailnetNode(removed.id, "nPhone1CNTRL");
-    expect(store.revoke(removed.id)).toBe(true);
-    const again = pair(at);
-    expect([Date.parse(nodes.blockedAt("nPhone1CNTRL")!) - at, Date.parse(store.pairedAt(again.id)!) - at]).toEqual([1, 2]);
+    expect(await gate(pair())).toEqual({ level: "none", reason: "tailnet_blocked" });
+    clock += 1;
+    expect([(await gate(pair())).level, nodes.isBlocked("nPhone1CNTRL")]).toEqual(["full", false]);
   });
 
   it("blocks a removal's node before the row goes, and an Allow lets it back in", () => {
