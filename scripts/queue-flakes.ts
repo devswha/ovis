@@ -8,6 +8,7 @@
  * and, read back from the warning by .github/workflows/queue-flakes.yml, a comment on one tracking issue. A pull
  * request's run and a push run stay strict: there a test that needed a second run fails its job as before.
  */
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,9 +18,11 @@ export const RECORD_PREFIX = "ovis-flake: ";
 /**
  * GitHub keeps 10 warnings of a step and 4,096 characters of each, so the records go out first (a browser lane's own
  * warnings follow them) and packed: each warning holds as many record lines as fit in MAX_MESSAGE characters, each line
- * at most MAX_LINE (a record of many tests takes several), each test name at most MAX_NAME. The JSON file keeps every
- * record whole.
+ * at most MAX_LINE (a record of many tests takes several), each test name at most MAX_NAME, a cut one ending in a hash
+ * of the whole name so that two long names stay two tests. At most MAX_WARNINGS warnings: when the records need more,
+ * the last says how many tests did not fit, which the tracking issue then lacks. The JSON file keeps every record whole.
  */
+export const MAX_WARNINGS = 8;
 export const MAX_MESSAGE = 3500;
 export const MAX_LINE = 1000;
 export const MAX_NAME = 300;
@@ -61,10 +64,13 @@ export function failedTests(output: string): string[] {
 export const workflowData = (message: string): string =>
   message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
+/** A name cut to MAX_NAME characters, ending in the first 8 hex digits of the whole name's SHA-256. */
+export const cutName = (name: string): string => `${name.slice(0, MAX_NAME - 13)}... #${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+
 /** A record as warning lines: its tests, names cut to MAX_NAME, split over as many lines as MAX_LINE needs. */
 export function recordLines(record: FlakeRecord): string[] {
   const line = (tests: readonly string[]): string => `${RECORD_PREFIX}${JSON.stringify({ ...record, tests })}`;
-  const names = record.tests.map((name) => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 3)}...` : name));
+  const names = record.tests.map((name) => (name.length > MAX_NAME ? cutName(name) : name));
   if (names.length === 0) return [line([])];
   const lines: string[] = [];
   let chunk: string[] = [];
@@ -80,18 +86,29 @@ export function recordLines(record: FlakeRecord): string[] {
 
 const WARNING_HEAD = "Failed, then passed when run again. In a merge queue run that does not fail the job; recorded so that it gets fixed:";
 
-/** The warnings' messages: the records' lines packed under MAX_MESSAGE characters each. */
-export function flakeWarnings(records: readonly FlakeRecord[]): string[] {
-  const messages: string[] = [];
-  let message = WARNING_HEAD;
-  for (const line of records.flatMap(recordLines)) {
-    if (message !== WARNING_HEAD && message.length + 1 + line.length > MAX_MESSAGE) {
-      messages.push(message);
-      message = WARNING_HEAD;
+/** The warnings' messages: the records' lines packed under MAX_MESSAGE characters each, at most MAX_WARNINGS of them. */
+export function flakeWarnings(records: readonly FlakeRecord[], path = "the job's queue-flakes JSON file"): string[] {
+  const lines = records.flatMap((record) => recordLines(record).map((line) => ({ line, tests: Math.max(1, (JSON.parse(line.slice(RECORD_PREFIX.length)) as FlakeRecord).tests.length) })));
+  const pack = (room: number): { messages: string[]; left: number } => {
+    const messages: string[] = [];
+    let message = WARNING_HEAD;
+    let index = 0;
+    for (; index < lines.length; index++) {
+      const { line } = lines[index]!;
+      if (message !== WARNING_HEAD && message.length + 1 + line.length > MAX_MESSAGE) {
+        if (messages.length + 1 === room) break;
+        messages.push(message);
+        message = WARNING_HEAD;
+      }
+      message += `\n${line}`;
     }
-    message += `\n${line}`;
-  }
-  return message === WARNING_HEAD ? messages : [...messages, message];
+    return { messages: message === WARNING_HEAD ? messages : [...messages, message], left: lines.slice(index).reduce((sum, { tests }) => sum + tests, 0) };
+  };
+  const all = pack(MAX_WARNINGS);
+  if (all.left === 0) return all.messages;
+  // one warning fewer for the records, and the last one says what did not fit
+  const some = pack(MAX_WARNINGS - 1);
+  return [...some.messages, `${some.left} more flaky tests did not fit in GitHub's warnings of this step, so the tracking issue lacks them: ${path} keeps every record.`];
 }
 
 /**
@@ -104,7 +121,7 @@ export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env:
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${suite}.json`);
   writeFileSync(path, `${JSON.stringify({ records }, null, 2)}\n`);
-  if (env["GITHUB_ACTIONS"]) for (const message of flakeWarnings(records)) log(`::warning title=${FLAKE_TITLE}::${workflowData(message)}`);
+  if (env["GITHUB_ACTIONS"]) for (const message of flakeWarnings(records, path)) log(`::warning title=${FLAKE_TITLE}::${workflowData(message)}`);
   if (env["GITHUB_STEP_SUMMARY"]) {
     appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\nFailed, then passed when run again; in a merge queue run that does not fail the job. Recorded in \`${path}\` and on the tracking issue:\n\n${records.map((record) => `- \`${record.file}\`${record.tests.length > 0 ? `: ${record.tests.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}` : ""}`).join("\n")}\n`);
   }

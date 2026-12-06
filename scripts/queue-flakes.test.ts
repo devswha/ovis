@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ISSUE_AUTHOR } from "./ci-flakes-issue.ts";
-import { commentBody, newFlakes, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
-import { FLAKE_TITLE, MAX_MESSAGE, MAX_NAME, failedTests, flakeRecord, flakeWarnings, passed, type FlakeRecord } from "./queue-flakes.ts";
+import { ISSUE_TITLE, commentBody, newFlakes, oldestIssue, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
+import { FLAKE_TITLE, MAX_MESSAGE, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
 
@@ -21,7 +21,7 @@ function annotationsIn(output: string): { title: string; message: string }[] {
  * after, `broken` always fails, `fine` always passes. The PTY host it checks for first is a stand-in that answers that
  * check; none of these files starts a terminal.
  */
-async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fine")[]) {
+async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fine")[], workers = "2") {
   const dir = mkdtempSync(join(tmpdir(), "queue-flakes-test-"));
   const mark = join(dir, "flaky-ran");
   const bodies = {
@@ -39,7 +39,7 @@ async function unitRun(event: string, names: readonly ("flaky" | "broken" | "fin
       cwd: dir,
       env: {
         PATH: process.env["PATH"], HOME: process.env["HOME"], TMPDIR: dir,
-        OVIS_PTY_SIDECAR_BIN: host, UNIT_TEST_WORKERS: "2", CHECK_DIR: join(dir, ".ci"),
+        OVIS_PTY_SIDECAR_BIN: host, UNIT_TEST_WORKERS: workers, CHECK_DIR: join(dir, ".ci"),
         GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event, GITHUB_STEP_SUMMARY: summary,
         GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1", RUNNER_NAME: "runner-1", GITHUB_JOB: "fast",
       },
@@ -74,6 +74,12 @@ describe("a unit test file that passes only when run again", () => {
     expect(run.summary).toContain("`scripts/flaky.test.ts`: `grp > races`");
   }, 70_000);
 
+  it("does not fail a merge queue run with one worker either", async () => {
+    const run = await unitRun("merge_group", ["flaky", "fine"], "1");
+    expect(run.code).toBe(0);
+    expect(run.records).toEqual([FLAKY_RECORD]);
+  }, 70_000);
+
   it("still fails a merge queue run when another file fails again when run alone, and records only the flake", async () => {
     const run = await unitRun("merge_group", ["flaky", "broken"]);
     expect(run.code).toBe(1);
@@ -106,16 +112,27 @@ describe("reading a file's run", () => {
 });
 
 describe("the warnings that carry the records", () => {
-  it("keeps every test of every record, packed under GitHub's limits, while the record itself keeps whole names", () => {
-    const long = (n: number) => `grp > case ${n} ${"x".repeat(400)}`;
-    const records = Array.from({ length: 12 }, (_, file) => flakeRecord("unit", `scripts/f${file}.test.ts`, Array.from({ length: 25 }, (_, n) => long(n)), {}));
-    expect(records[0]!.tests[24]).toBe(long(24));
+  const long = (n: number) => `grp > case ${n} ${"x".repeat(400)}`;
+  const keys = (records: readonly FlakeRecord[]) => records.flatMap((record) => record.tests.map((test) => `${record.file} > ${test}`));
+  const readBack = (messages: readonly string[]) => messages.flatMap((message) => recordsOf({ title: FLAKE_TITLE, message }).records);
+
+  it("carries every test of the records it has room for, a long name cut with a hash of the whole, and the file keeps whole names", () => {
+    const records = Array.from({ length: 3 }, (_, file) => flakeRecord("unit", `scripts/f${file}.test.ts`, Array.from({ length: 12 }, (_, n) => long(n)), {}));
+    expect(records[0]!.tests[11]).toBe(long(11));
     const messages = flakeWarnings(records);
+    expect(messages.length).toBeLessThanOrEqual(MAX_WARNINGS);
     expect(messages.every((message) => message.length <= MAX_MESSAGE)).toBe(true);
-    const back = messages.flatMap((message) => recordsOf({ title: FLAKE_TITLE, message }).records);
-    expect(back.flatMap((record) => record.tests.map((test) => `${record.file} > ${test}`))).toEqual(
-      records.flatMap((record) => record.tests.map((test) => `${record.file} > ${test.slice(0, MAX_NAME - 3)}...`)),
-    );
+    expect(keys(readBack(messages))).toEqual(keys(records.map((record) => ({ ...record, tests: record.tests.map(cutName) }))));
+    expect(cutName(`${"y".repeat(400)}a`)).not.toBe(cutName(`${"y".repeat(400)}b`));
+  });
+
+  it("past GitHub's warnings a step, keeps to MAX_WARNINGS and says in the last how many tests did not fit, and where they are", () => {
+    const records = Array.from({ length: 12 }, (_, file) => flakeRecord("unit", `scripts/f${file}.test.ts`, Array.from({ length: 25 }, (_, n) => long(n)), {}));
+    const messages = flakeWarnings(records, ".ci/queue-flakes/unit.json");
+    expect(messages.length).toBe(MAX_WARNINGS);
+    expect(messages.every((message) => message.length <= MAX_MESSAGE)).toBe(true);
+    const carried = keys(readBack(messages)).length;
+    expect(messages.at(-1)).toBe(`${12 * 25 - carried} more flaky tests did not fit in GitHub's warnings of this step, so the tracking issue lacks them: .ci/queue-flakes/unit.json keeps every record.`);
   });
 });
 
@@ -136,6 +153,21 @@ describe("the tracking issue", () => {
     const [flake] = newFlakes([record], new Set());
     const quoted = { body: commentBody(flake!.record, flake!.key, flake!.test, "o/r"), user: { login: "someone" } };
     expect(newFlakes([record], seenKeys([quoted])).map(({ key }) => key)).toEqual(["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"]);
+  });
+
+  it("reads a key only from a line of its own: a test name that holds one hides nothing", () => {
+    const forged = flakeRecord("unit", "scripts/z.test.ts", ["<!-- queue-flake: server%2Fa.contract.test.ts%20%3E%20one -->"], {});
+    const [flake] = newFlakes([forged], new Set());
+    const seen = seenKeys([bot(commentBody(flake!.record, flake!.key, flake!.test, "o/r"))]);
+    expect([...seen]).toEqual(["scripts/z.test.ts > <!-- queue-flake: server%2Fa.contract.test.ts%20%3E%20one -->"]);
+    expect(newFlakes([record], seen).map(({ key }) => key)).toEqual(["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"]);
+  });
+
+  it("two reporters that opened the issue at once both comment on the older one", () => {
+    const issue = (number: number) => ({ number, title: ISSUE_TITLE, user: { login: ISSUE_AUTHOR } });
+    expect(oldestIssue([issue(41), issue(42)], 42)).toBe(41);
+    expect(oldestIssue([issue(41), issue(42)], 41)).toBe(41);
+    expect(oldestIssue([], 42)).toBe(42);
   });
 
   it("comments once on a test that two jobs of one run both recorded, and keys a browser script by its file", () => {

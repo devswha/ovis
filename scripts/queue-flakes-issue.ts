@@ -49,7 +49,9 @@ export interface IssueComment {
   readonly user: { readonly login: string } | null;
 }
 
-const MARK = /<!-- queue-flake: ([^\s>]+) -->/g;
+// a key counts only on a line of its own, as commentBody writes it: a test name, which is always one line inside a
+// code span, cannot pass for one
+const MARK = /^<!-- queue-flake: ([^\s>]+) -->$/gm;
 const mark = (key: string): string => `<!-- queue-flake: ${encodeURIComponent(key)} -->`;
 
 /** The keys the issue's comments carry: only comments this workflow's token wrote count, so a quoted key hides nothing. */
@@ -94,6 +96,12 @@ export function commentBody(record: FlakeRecord, key: string, test: string | nul
   ].join("\n");
 }
 
+/** The issue every reporter comments on: the oldest open one of ISSUE_TITLE by its author, else the one just created. */
+export function oldestIssue(open: readonly ListedIssue[], created: number): number {
+  const action = issueAction(open, ISSUE_TITLE);
+  return action.kind === "update" && action.number < created ? action.number : created;
+}
+
 export const ISSUE_BODY = [
   "<!-- Written by .github/workflows/queue-flakes.yml (scripts/queue-flakes-issue.ts). -->",
   "In a merge queue run (`merge_group`), a test file that fails and then passes when run again alone, or a browser script that passes on its second run, does not fail its job, so a flake no longer takes a pull request out of the queue (scripts/queue-flakes.ts). It is not quarantined: it still runs every time. Each such test gets one comment below, the first time it is seen, with the run it was seen in.",
@@ -136,9 +144,18 @@ async function main(): Promise<void> {
     return;
   }
   // a write is not repeated on a server error: it may have been done
-  const number = action.kind === "update"
-    ? action.number
-    : (JSON.parse(await gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: ISSUE_TITLE, body: ISSUE_BODY }) })) as { number: number }).number;
+  let number = action.kind === "update" ? action.number : 0;
+  if (action.kind === "create") {
+    const created = (JSON.parse(await gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: ISSUE_TITLE, body: ISSUE_BODY }) })) as { number: number }).number;
+    // another run's reporter may have opened one at the same time: every reporter then comments on the oldest, and
+    // closes its own if that is not the one
+    const reread: ListedIssue[][] = JSON.parse(await gh(["api", `repos/${repo}/issues?state=open&per_page=100`, "--paginate", "--slurp"]));
+    number = oldestIssue(reread.flat(), created);
+    if (number !== created) {
+      await gh(["api", "-X", "PATCH", `repos/${repo}/issues/${created}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned", body: `${ISSUE_BODY}\n\nOpened at the same time as #${number}, which tracks these flakes.` }) });
+      console.log(`Closed #${created}, opened at the same time as #${number}`);
+    }
+  }
   for (const { record, key, test } of fresh) {
     await gh(["api", "-X", "POST", `repos/${repo}/issues/${number}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: commentBody(record, key, test, repo) }) });
   }

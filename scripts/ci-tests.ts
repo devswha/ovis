@@ -2,11 +2,11 @@
  * In a parallel unit run, off Windows, each file runs in a process group of its own: a test that signals its own group
  * (kill(0), kill(-pgid)) ends only its file, which then fails by that signal, instead of the whole run, which `bun run
  * check` runs in one group and which would otherwise end with no failure named. What a file leaves running is ended
- * with it. A unit run with one worker and the integration files share this runner's group.
+ * with it. A unit run without `sh` (native Windows) and the integration files share this runner's group.
  *
  * In a merge queue run, a file that failed (or printed no result) runs once more, alone, after every file has run: one
  * that passes then is a flake, recorded and not failed (scripts/queue-flakes.ts). Anywhere else a failed file fails the
- * run. The one-process unit run (no `sh`, or one worker; CI's Fast checks runs four) runs none again.
+ * run. A unit run without `sh` runs every file in one bun process, and none again.
  */
 import { availableParallelism } from "node:os";
 import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../server/pty/host.ts";
@@ -69,11 +69,11 @@ if (suite === "unit") {
   const isCI = !!process.env["CI"];
   const defaultWorkers = isCI ? 4 : Math.min(Math.floor(availableParallelism() / 2), 8);
   const workers = requestedWorkers >= 1 ? Math.floor(requestedWorkers) : defaultWorkers;
-  // Each parallel worker merges a file's stdout and stderr through `sh`; without one (native
+  // Each worker, one included, merges a file's stdout and stderr through `sh`; without one (native
   // Windows), the files run serially in one bun process instead.
-  const effectiveWorkers = Bun.which("sh") ? Math.min(workers, selected.length) : 1;
+  const effectiveWorkers = Math.min(workers, selected.length);
 
-  if (effectiveWorkers <= 1) {
+  if (!Bun.which("sh")) {
     const child = Bun.spawn([process.execPath, "test", ...selected.map((file) => `./${file}`)], {
       env: { ...process.env, HERDR_TEST_MODE: suite },
       windowsHide: true, stdin: "inherit", stdout: "inherit", stderr: "inherit",
