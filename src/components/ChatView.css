@@ -99,6 +99,9 @@
   flex-direction: column;
   gap: var(--space-3);
   --chat-image-max-h: 70vh;
+  /* a picture in an answer's own words reads with its prose: narrower and shorter than an attachment */
+  --chat-inline-image-w: 30rem;
+  --chat-inline-image-h: min(26rem, 52vh);
 }
 
 .chat-turn {
@@ -423,14 +426,17 @@
   margin-bottom: var(--space-3);
 }
 
+/* The bounds and the rounded corners are the chat's (.chat-transcript): a Markdown file's preview keeps a
+   picture as the document has it, at the document's width. No `width` here: a document sizes a picture
+   with <img width> (a README's logo), a presentational hint that any width set in a stylesheet takes away. */
 .markdown-image {
-  max-width: min(100%, 30rem);
-  max-height: min(26rem, 52vh);
-  width: auto;
+  max-width: min(100%, var(--chat-inline-image-w, 100%));
+  max-height: var(--chat-inline-image-h, none);
   height: auto;
-  border-radius: var(--radius-md);
   object-fit: contain;
 }
+
+.chat-transcript .markdown-image { border-radius: var(--radius-md); }
 
 .markdown-image-open {
   max-width: 100%;
@@ -490,17 +496,17 @@
 .markdown .image-slot.is-loading,
 .markdown .image-slot.is-failed {
   width: 100%;
-  max-width: min(100%, 30rem);
-  max-height: min(26rem, 52vh);
+  max-width: min(100%, var(--chat-inline-image-w, 100%));
+  max-height: var(--chat-inline-image-h, none);
   aspect-ratio: 16 / 9;
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius-md);
 }
 
 .markdown .image-slot.is-loading.is-sized {
-  width: min(100%, 30rem, var(--image-width), calc(min(26rem, 52vh) * var(--image-aspect)));
+  width: min(100%, var(--chat-inline-image-w, 100%), var(--image-width), calc(var(--chat-inline-image-h, 100000px) * var(--image-aspect)));
   aspect-ratio: var(--image-ratio);
-  max-height: min(26rem, 52vh);
+  max-height: var(--chat-inline-image-h, none);
 }
 
 .markdown .markdown-center {
@@ -1455,8 +1461,9 @@ ol.markdown-list {
 .work-images.is-strip .work-image {
   width: auto;
   height: auto;
-  min-width: 0;
-  min-height: 0;
+  /* a small picture (an icon) still leaves a finger its target */
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
   max-width: min(100%, 36rem);
   max-height: min(26rem, 54vh);
   border: var(--hairline) solid color-mix(in srgb, var(--border) 75%, transparent);
@@ -1491,6 +1498,16 @@ ol.markdown-list {
   height: auto;
   max-height: min(20rem, 44vh);
   object-fit: contain;
+}
+
+/* One or two pictures take their own shape, which is known only once they arrive: until then the tile
+   holds a screenshot's, so the answer under the strip is not pushed down by a picture's whole height */
+.work-images.is-strip:is([data-count="1"], [data-count="2"]) .work-image.is-loading {
+  aspect-ratio: 16 / 10;
+}
+
+.work-images.is-strip[data-count="1"] .work-image.is-loading {
+  width: min(100%, 36rem);
 }
 
 .work-images.is-strip:is([data-count="3"], [data-count="many"]) .work-image {

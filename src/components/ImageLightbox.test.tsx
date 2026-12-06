@@ -139,3 +139,28 @@ it("renders a multi-image filmstrip that switches the active image and resets zo
   expect(root.querySelector(".image-lightbox-count")?.textContent).toBe("2 of 3");
   expect(thumbs().map((button) => button.classList.contains("is-active"))).toEqual([false, true, false]);
 });
+
+it("reads a thumbnail's picture only once the thumbnail comes into the strip's view", async () => {
+  const watched = new Map<Element, (shown: boolean) => void>();
+  class StripObserver {
+    constructor(private readonly report: IntersectionObserverCallback) {}
+    observe(node: Element): void {
+      watched.set(node, (shown) => this.report([{ isIntersecting: shown, target: node } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    disconnect(): void {}
+  }
+  saved.set("IntersectionObserver", Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver"));
+  Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: StripObserver });
+  await page.render(<ImageLightbox images={gallery(["first.png", "second.png", "third.png"])} index={0} onClose={() => {}} />);
+
+  const thumbs = [...dialog().querySelectorAll<HTMLButtonElement>(".image-lightbox-thumb")];
+  const read = () => thumbs.map((thumb) => thumb.querySelector("img")!.getAttribute("src"));
+  expect(read()).toEqual([null, null, null]);
+
+  await act(async () => { watched.get(thumbs[1]!)!(false); });
+  expect(read()).toEqual([null, null, null]);
+
+  await act(async () => { watched.get(thumbs[1]!)!(true); });
+  expect(read()).toEqual([null, "blob:https://ovis.test/image-1", null]);
+  expect(dialog().querySelector<HTMLImageElement>(".image-lightbox-canvas img")!.getAttribute("src")).toBe("blob:https://ovis.test/image-0");
+});

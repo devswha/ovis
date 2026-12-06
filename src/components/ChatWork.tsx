@@ -373,13 +373,17 @@ function LineThumb({ image, onOpen, onHover, onFocused, onFailed }: {
   image: GalleryImage; onOpen: (target: HTMLElement) => void; onHover?: (anchor: HTMLElement | null) => void; onFocused?: (target: HTMLElement) => void; onFailed: () => void;
 }) {
   const src = useResourceUrl(image.src);
-  return <button type="button" className="work-image" aria-label={image.name}
+  // the strip holds a screenshot's shape for a picture that has not arrived (.work-image.is-loading);
+  // one the browser already holds is complete before `onLoad` can fire
+  const [arrived, setArrived] = useState<string | null>(null);
+  return <button type="button" className={`work-image${src !== null && arrived === src ? "" : " is-loading"}`} aria-label={image.name}
     onClick={(event) => onOpen(event.currentTarget)}
     onPointerEnter={onHover ? (event) => { if (event.pointerType !== "touch") onHover(event.currentTarget); } : undefined}
     onPointerLeave={onHover ? () => onHover(null) : undefined}
     onFocus={onFocused ? (event) => { if (event.currentTarget.matches(":focus-visible")) onFocused(event.currentTarget); } : undefined}
     onBlur={onHover ? () => onHover(null) : undefined}>
-    <img src={src ?? undefined} alt="" loading="lazy" onError={onFailed} />
+    <img ref={(node) => { if (node !== null && src !== null && arrived !== src && node.complete && node.naturalWidth > 0) setArrived(src); }}
+      src={src ?? undefined} alt="" loading="lazy" onLoad={() => setArrived(src)} onError={onFailed} />
   </button>;
 }
 
@@ -394,7 +398,9 @@ function LineImages({ paneId, images, strip = false }: { paneId: string; images:
   const usable = entries.filter((entry) => !failed.has(entry.image.src));
   if (usable.length === 0) return null;
   const gallery = usable.map((entry) => entry.image);
-  const { hidden, shown } = lineImages(usable, touch ? LINE_IMAGES_SHOWN_TOUCH : LINE_IMAGES_SHOWN);
+  const room = touch ? LINE_IMAGES_SHOWN_TOUCH : LINE_IMAGES_SHOWN;
+  // a strip's `+1` tile would take the very cell of the one picture it stands for
+  const { hidden, shown } = lineImages(usable, strip && usable.length === room + 1 ? usable.length : room);
   const open = (index: number, target: HTMLElement) => { setPreview(null); target.focus({ preventScroll: true }); openViewer(gallery, index); };
   // a thumbnail takes back only its own preview: leaving one must not close the next one's
   const hide = (src: string) => setPreview((current) => current?.src === src ? null : current);

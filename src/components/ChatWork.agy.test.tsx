@@ -144,7 +144,12 @@ describe("Antigravity tool inputs and media thumbnails in ChatWork", () => {
     const collapsedImg = strip?.querySelector<HTMLImageElement>("img");
     expect(collapsedImg).not.toBeNull();
     expect(collapsedImg?.getAttribute("src")).toContain(encodeURIComponent(ref));
-    await act(async () => { strip?.querySelector<HTMLButtonElement>(".work-image")?.click(); });
+    // the tile keeps a picture's place until the picture arrives
+    const tile = strip!.querySelector<HTMLButtonElement>(".work-image")!;
+    expect(tile.className).toBe("work-image is-loading");
+    await act(async () => { Reflect.apply(collapsedImg!.dispatchEvent, collapsedImg, [new page.window.Event("load")]); });
+    expect(tile.className).toBe("work-image");
+    await act(async () => { tile.click(); });
     expect(openedImages).toHaveLength(1);
     expect(openedImages[0]![1]).toBe(0);
 
@@ -160,5 +165,27 @@ describe("Antigravity tool inputs and media thumbnails in ChatWork", () => {
     const detailImgs = [...page.container.querySelectorAll<HTMLImageElement>(".work-row-detail img")];
     expect(detailImgs.length).toBeGreaterThan(0);
     expect(detailImgs[0]?.getAttribute("src")).toContain(encodeURIComponent(ref));
+  });
+
+  const stripOf = async (pictures: number) => {
+    const turn: ConversationTurn = {
+      role: "assistant",
+      ts: null,
+      parts: [{
+        kind: "tool", name: "read_file", summary: "/repo/shots", input: JSON.stringify({ Path: "/repo/shots" }), output: "",
+        images: Array.from({ length: pictures }, (_, n) => ({ media_type: "image/png", ref: `agy-media:2:${n}:0123456789abcdef` })),
+      }],
+    };
+    await page.render(<SettingsProvider><Turn {...turnProps(turn)} /></SettingsProvider>);
+    const strip = page.container.querySelector(".work-images.is-strip")!;
+    return { count: strip.getAttribute("data-count"), pictures: strip.querySelectorAll(".work-image:not(.is-more)").length, more: strip.querySelector(".is-more")?.textContent ?? null };
+  };
+
+  it("shows the one picture a +1 tile would stand for", async () => {
+    expect(await stripOf(5)).toEqual({ count: "many", pictures: 5, more: null });
+  });
+
+  it("keeps two or more pictures past the strip's four behind a +N tile", async () => {
+    expect(await stripOf(6)).toEqual({ count: "many", pictures: 4, more: "+2" });
   });
 });

@@ -27,8 +27,18 @@ function LightboxThumb({ image, active, label, onSelect }: {
   readonly label: string;
   readonly onSelect: () => void;
 }) {
-  const src = useResourceUrl(image.src);
   const ref = useRef<HTMLButtonElement>(null);
+  // A thumbnail is the whole picture, read again over a relay: a long gallery's are read only as
+  // they come into the strip's view, and the strip clips the rest out of every intersection.
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const node = ref.current;
+    if (seen || node === null) return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) setSeen(true); });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [seen]);
+  const src = useResourceUrl(seen ? image.src : null);
   useEffect(() => {
     if (active) ref.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, [active]);
