@@ -7,7 +7,7 @@ import type { DevicePairedEvent, PairedDevice } from "../shared/protocol.ts";
 import { CODE_TTL_MS, DeviceGoneError, DeviceStore, handleDeviceRequest, newStreamKey, normalizeLabel, PAIRING_LINK_MS, PairingFinishingError, PairingRateLimitedError, PcInAccountError, readDeviceRegistry, sameBrowser, streamCookie, streamKeys } from "./devices.ts";
 import { TestClock } from "./relay/test-helpers.ts";
 import { privateStateFs, privateStateRefusal } from "./private-state.ts";
-import { SafetyLog } from "./account/safety-log.ts";
+import { PcAccountState } from "./account/pc-binding.ts";
 import { RevokeAllIntent } from "./account/revoke-all-intent.ts";
 import { isTaggedNode, parseTailscaleOwner } from "./tailscale.ts";
 
@@ -261,6 +261,14 @@ describe("relay device", () => {
     expect(store.pairRelay(code, "Retry", keys.publicKeySpki)).not.toBeNull();
   });
 
+  it("fails the pairing when a pairing listener throws, on a store built as server/index.ts builds it", async () => {
+    const root = mkdtempSync(join(dir, "relay-listener-throws-"));
+    const store = new DeviceStore(root, null, null, { pc: PcAccountState.open(root) });
+    store.onPaired(() => { throw new Error("a listener that fails"); });
+    const keys = await relayKeys();
+    expect(() => store.pairRelay(store.startPairing().code, "Phone", keys.publicKeySpki)).toThrow("a listener that fails");
+  });
+
   for (const invalid of ["nonce", "server_id", "other key", "short nonce", "long nonce", "bad signature", "short signature", "padded signature", "unknown device"] as const) {
     it(`rejects authentication with ${invalid}`, async () => {
       const store = new DeviceStore(mkdtempSync(join(dir, "relay-auth-")));
@@ -438,7 +446,7 @@ describe("relay device", () => {
     expect(rollback.sessionRow(live.id)?.role).toBe("watch");
     expect(rollback.list(null).map(row => row.id)).toEqual([live.id, ...held.map(row => row.id)]);
     for (const row of held) expect(rollback.sessionRow(row.id)).toBeNull();
-    expect(new DeviceStore(root, null, null, { safety: SafetyLog.open(root) }).error).not.toBeNull();
+    expect(new DeviceStore(root, null, null, { pc: PcAccountState.open(root) }).error).not.toBeNull();
     expect(readFileSync(path, "utf8")).toBe(bytes);
   });
 
@@ -1355,6 +1363,22 @@ it("keeps the previous registry intact and the credential valid when a last-seen
   expect(reopened.error).toBeNull();
   expect(reopened.list(null)[0]?.last_seen_at).toBe(new Date(confirmedAt).toISOString());
   expect(reopened.match(paired.token, confirmedAt + 62_000)).toEqual(paired.device);
+});
+
+it("stop() cancels pending pairing and provisional link expiry timers without notifying listeners", async () => {
+  const root = mkdtempSync(join(dir, "stop-timers-"));
+  const clock = new TestClock();
+  const store = new DeviceStore(root);
+  store.useClock(clock);
+  const ended: string[] = [];
+  store.onPairingEnded((codeId) => ended.push(codeId));
+  const code = store.pairingForNoAccount();
+  const keys = await relayKeys();
+  expect(store.pairRelay(code.code, "Phone", keys.publicKeySpki)).not.toBeNull();
+  expect(clock.tasks.size).toBeGreaterThan(0);
+  store.stop();
+  expect(clock.tasks.size).toBe(0);
+  expect(ended).toEqual([]);
 });
 
 describe("paired device kind classification and storage", () => {
