@@ -5,16 +5,17 @@ import type { HerdrPane, PaneDirection } from "../shared/protocol.ts";
 import { authenticate, createTab, declinePendingKey, movePaneBeside, moveTabToWorkspace, paneSessionKey, shareSeen, swapPaneWith } from "./lib/api.ts";
 import { openGroupItems, useGroupClosedWhenEmpty, useMoreMenu } from "./lib/moreMenu.ts";
 import { layoutActions } from "./lib/layoutActions.ts";
-import { displayPaneTitle, storedBackgroundFolded, storedWorktreeCollapsed } from "./components/Sidebar.tsx";
+import { displayPaneTitle, storedBackgroundFolded, storedWorktreeCollapsed, tabPaneTitle } from "./components/Sidebar.tsx";
 import { endSignIn } from "./lib/signOut.ts";
 import { PaneCanvas, type PaneActions } from "./components/PaneCanvas.tsx";
 import { MachineSessionsProvider } from "./lib/machineSessionContext.tsx";
 import { PaneTerminal } from "./components/PaneTerminal.tsx";
 import { paneCovered, paneContentKey, paneContentPresented } from "./lib/panePresentation.ts";
 import { programReadsDrags } from "./lib/programDrags.ts";
+import { finishPaneTiming, firstScreenPaint, startPaneTiming } from "./lib/deviceTimings.ts";
 import { PANE_TABPANEL_ID, paneTabPanelLabel } from "./lib/paneRegion.ts";
 import { AccessGate } from "./components/AccessGate.tsx";
-import { useForkApp } from "./fork/useForkApp.tsx";
+import { useForkApp, useForkWindowTitle } from "./fork/useForkApp.tsx";
 import { useHiddenSelection, useListedMachines } from "./fork/hidden/hiddenAgents.ts";
 import { NewSessionDialog } from "./components/NewSessionDialog.tsx";
 import { SetupGuideResume } from "./components/SetupGuideResume.tsx";
@@ -144,7 +145,7 @@ import { HeaderLens } from "./fork/HeaderLens.tsx";
 import { PcLoadStatus } from "./components/MachineStats.tsx";
 import logoDark from "./assets/brand/logo-dark.png";
 import logoLight from "./assets/brand/logo-light.png";
-import { nextWaitingTarget, sessionCountsAcross, tabPosition, useDrawerDialog, useWaitingRosters } from "./lib/headerSessions.ts";
+import { nextWaitingTarget, sessionCountsAcross, setIconBadge, tabPosition, useDrawerDialog, useWaitingRosters } from "./lib/headerSessions.ts";
 import { selectionStill } from "./lib/selectionMark.ts";
 import { carryMovedPane, movedView } from "./lib/paneMove.ts";
 import { useScreenWakeLock } from "./lib/wakeLock.ts";
@@ -315,7 +316,7 @@ export function App() {
   const { settingsOpen, setSettingsOpen, settingsLinkPage, setSettingsLinkPage, settingsLinkSection, setSettingsLinkSection, settingsPage, settingsSection, setSettingsSection, closeSettings, closeSettingsForLanding, onSettingsPage } = useSettingsDialog(initialLink);
   const { newSessionOpen, setNewSessionOpen, newPrefill, setNewPrefill, newFields, setNewFields, pendingCreate, newSessionPending, newTab, setNewTab, sessionHistory, setSessionHistory, worktreeFor, setWorktreeFor } = useNewSessionState({ initialLink, watching: auth?.role === "watch" });
   const { connected, setConnected, connectedBefore, setConnectedBefore, paneLost, outputStopped, setOutputStopped, reportedBy, setReportedBy } = useConnectionChip();
-  const { notifications, setNotifications, pushOn, setPushOn, pushOnRef, screenMachineId, setScreenMachineId, machineName, openPaneLink, forgetComputerLogins, computerView, phoneVoice } = useForkApp({ machines, allMachines, selectedMachine, selectedMachineId, selectedPaneId, snapshot, openWebPage });
+  const { notifications, setNotifications, pushOn, setPushOn, pushOnRef, screenMachineId, setScreenMachineId, machineName, openPaneLink, forgetComputerLogins, computerView, phoneVoice } = useForkApp({ machines, allMachines, openWebPage });
   const { receive: receivePreferences, saveError: settingsSaveError, paused: settingsSavePaused, retrying: settingsSaveRetrying, retry: retrySettingsSave, resubscribed: preferencesResubscribed, disconnected: preferencesDisconnected, closed: preferencesClosed, known: sharedSettingsKnown } = usePreferencesSync(locked === false);
   useTabLabelLearning(machines, settings.autoTabNames, auth?.role === "watch");
   // a file is edited only from a browser that drives this PC, as the server checks too (server/file-edit.ts)
@@ -424,7 +425,10 @@ export function App() {
 
   const { selectedMachineRef, selectTarget, selectTargetRef, picks } = useSelectTarget({ selectedMachineId, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setDrawerOpen, setOutputStopped, setNotificationViewTarget, setTerminalPeek, pendingLink, pendingFile, setLinkLanded, selectionHint, selectionSince, rosterSeq, snapshot, selectedMachine, selectedPaneId, setHeaderNote, linkTick, movingPanes, onPick: () => { closePlace(); setScreenMachineId(null); setupGuide.stepAside(); } });
 
-  const { selectPane } = useSelectPane({ pendingLink, pendingFile, setLinkLanded, selectionHint, selectedPaneId, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, setDrawerOpen, setHeaderNote, onPick: () => { picks.current += 1; closePlace(); setScreenMachineId(null); setupGuide.stepAside(); } });
+  const { selectPane } = useSelectPane({ pendingLink, pendingFile, setLinkLanded, selectionHint, selectedPaneId, setSelectedPaneId, setNotificationViewTarget, setTerminalPeek, setAutoSelected, setDrawerOpen, setHeaderNote, onPick: (id, leaves) => {
+    if (leaves) startPaneTiming(paneStorageId(selectedMachineId, id));
+    picks.current += 1; closePlace(); setScreenMachineId(null); setupGuide.stepAside();
+  } });
 
   const layoutRefused = useLayoutRefused(setLayoutNotice, t);
   const moveRefused = useMoveRefused(setLayoutNotice, t);
@@ -495,6 +499,16 @@ export function App() {
 
   const contentKey = paneContentKey(selectedMachine, selectedPane, view);
   const { dialogCover, webDialogCover, contentReady } = usePaneCoverage({ contentKey });
+  // a page load that showed the sign-in screen first would count the time spent on it
+  const lockedOnce = useRef(false);
+  useEffect(() => {
+    if (locked === true) lockedOnce.current = true;
+    else if (locked === false && !lockedOnce.current) firstScreenPaint(() => document.querySelector(".app-header.is-zoned") !== null);
+  }, [locked]);
+  useEffect(() => {
+    if (selectedPaneId !== null && contentReady && !dialogCover && !drawerOpen)
+      finishPaneTiming(paneStorageId(selectedMachineId, selectedPaneId), () => paneContentPresented(contentKey) && !paneCovered());
+  }, [contentKey, contentReady, dialogCover, drawerOpen, selectedMachineId, selectedPaneId]);
   // the desktop app's built-in browser (BrowserPanel.tsx): its tabs while it is on, and the one shown in the file panel's place
   const browserTabs = desktopBrowser?.tabs ?? null;
   const { selected: browserTab, select: setBrowserTab, shown: shownBrowserTab, opened: setOpeningTab } = useShownBrowserTab(browserTabs);
@@ -551,6 +565,8 @@ export function App() {
     : null;
   const tabPlace = snapshot ? tabPosition(snapshot, selectedPaneId) : null;
   const position = tabPlace && { ...tabPlace, words: t("Tab {index} of {count}", { index: tabPlace.index, count: tabPlace.count }) };
+
+  const tabTitle = selectedPane ? tabPaneTitle(selectedPane) : null;
 
   const newTabTarget = (target?: { machineId: string; workspaceId: string }) => {
     const machineId = target?.machineId ?? selectionRef.current.machineId;
@@ -786,6 +802,8 @@ export function App() {
 
   const waitingRosters = useWaitingRosters(sidebarMachines, machines.find((machine) => machine.id === selectedMachineId), activity.status);
   const sessionTally = sessionCountsAcross(waitingRosters);
+  useForkWindowTitle(tabTitle, sessionTally.waiting, screenMachineId === null ? null : machineName(screenMachineId), selectedMachine, selectedMachineId, selectedPaneId);
+  useEffect(() => { setIconBadge(sessionTally.waiting); }, [sessionTally.waiting]);
   const nextWaiting = nextWaitingTarget(waitingRosters, { machineId: selectedMachineId, paneId: selectedPaneId });
   const openNextWaiting = (): void => { if (nextWaiting !== null) selectTarget(nextWaiting.machineId, nextWaiting.paneId); };
 

@@ -26,7 +26,7 @@ const DOLLAR_BODY = /^(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])$/;
 
 const OMIT = new Set(["BUTTON", "INPUT", "TEXTAREA", "SELECT", "SCRIPT", "STYLE", "TEMPLATE", "SVG", "IFRAME", "OBJECT", "EMBED", "LINK", "META"]);
 const HTML_TAGS = new Set(["P", "BR", "HR", "PRE", "CODE", "STRONG", "B", "EM", "I", "DEL", "S", "A", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "H1", "H2", "H3", "H4", "H5", "H6"]);
-const OMIT_CLASSES = new Set(["markdown-code-header", "markdown-code-error", "hl-note", "chat-turn-meta", "chat-meta", "sr-only"]);
+const OMIT_CLASSES = new Set(["markdown-code-header", "markdown-code-error", "markdown-table-bar", "chat-agent-head", "hl-note", "chat-turn-meta", "chat-meta", "sr-only"]);
 const DOUBLE_BREAK_TAGS = new Set(["P", "PRE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const SINGLE_BREAK_TAGS = new Set(["DIV", "LI", "TR", "UL", "OL", "TABLE", "THEAD", "TBODY", "HR", "SECTION", "ARTICLE", "DETAILS", "SUMMARY"]);
 const MATH_SELECTOR = ".markdown-math, .markdown-math-display";
@@ -408,6 +408,16 @@ export function chatMathRangeText(range: Range, root: Element): string | null {
   return plainTextFromNodes(extractRange(range, memo).plain);
 }
 
+/** Keep native copy in a file preview unless the selection touches rendered math. */
+export function markdownMathSelectionClipboardPayload(selection: Selection, root: Element): ClipboardPayload | null {
+  if (selection.isCollapsed || selection.rangeCount === 0) return null;
+  const ranges = selectionRanges(selection);
+  if (ranges.some((range) => !root.contains(range.startContainer) || !root.contains(range.endContainer))) return null;
+  const memo = copyMemo();
+  if (!selectionTouchesMath(ranges, root, false, memo)) return null;
+  return mathClipboardPayload(ranges, memo);
+}
+
 /**
  * Claim ranges wholly in this chat. A selection reaching past it (Select All, a drag out of the
  * chat) is claimed only when it takes a shown, shortened tool-file label whole or a rendered math
@@ -434,6 +444,10 @@ export function chatSelectionClipboardPayload(selection: Selection, root: Elemen
   if (!selectionTouchesMath(ranges, root, false, memo)) {
     return withRawToolPaths(selection, root, () => selectionPayload(selection));
   }
+  return mathClipboardPayload(ranges, memo);
+}
+
+function mathClipboardPayload(ranges: readonly Range[], memo: CopyMemo): ClipboardPayload | null {
   const richNodes: ClipboardNode[] = [];
   const plainParts: string[] = [];
   for (const range of ranges) {

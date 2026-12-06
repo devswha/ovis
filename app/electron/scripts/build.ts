@@ -1,6 +1,6 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { mergeFeeds } from "./feed.ts";
+import { feedShare, mergeFeeds, ROLLOUT_START, rolloutStartedAt, scheduledShare, stageFeed } from "./feed.ts";
 import { installedHelpers, releaseHelpers } from "./native.ts";
 import { stageServerArtifact } from "../../../scripts/server-artifact.ts";
 import { BUN, BUN_LICENSE, BUN_VERSION, download, HC, HC_VERSION, hostTarget, sha256, type Pinned } from "./runtimes.ts";
@@ -9,11 +9,33 @@ import { updateFeed, writeStagingMarker } from "../src/stagingProfile.ts";
 const here = resolve(import.meta.dir, "..");
 const repo = resolve(here, "..", "..");
 const step = process.argv[2] === "--stage-only" ? "stage" : process.argv[2] ?? "dist";
-if (!["stage", "bundle", "package", "dist", "merge-feed"].includes(step)) throw new Error("Usage: bun scripts/build.ts [stage|--stage-only|bundle|package|merge-feed <out> <feed>…]");
+if (!["stage", "bundle", "package", "dist", "merge-feed", "stage-feed"].includes(step)) throw new Error("Usage: bun scripts/build.ts [stage|--stage-only|bundle|package|merge-feed <out> <feed>…|stage-feed <start|due|0-100> <feed>…]");
 if (step === "merge-feed") {
   const [out, ...inputs] = process.argv.slice(3);
   if (!out || inputs.length === 0) throw new Error("Usage: bun scripts/build.ts merge-feed <out> <latest-mac.yml>…");
   writeFileSync(out, mergeFeeds(inputs.map((name) => ({ name, text: readFileSync(name, "utf8") }))));
+  process.exit(0);
+}
+// a release's rollout share (feed.ts): `start` for a new release, `due` for the share its rollout's
+// age has reached, or a percent a person chose. Prints the first feed's share before (`before=`), for
+// the upload to check nothing changed meanwhile, and changed=true when a feed changed.
+if (step === "stage-feed") {
+  const [to, ...inputs] = process.argv.slice(3);
+  if (!to || inputs.length === 0) throw new Error("Usage: bun scripts/build.ts stage-feed <start|due|0-100> <feed>…");
+  if (to !== "start" && to !== "due" && !/^\d+$/.test(to)) throw new Error(`stage-feed takes start, due or a percent, not ${to}`);
+  const now = new Date();
+  let changed = false;
+  for (const [index, name] of inputs.entries()) {
+    const text = readFileSync(name, "utf8");
+    const share = feedShare(text, name);
+    if (index === 0) console.log(`before=${share}`);
+    const next = to === "start" ? ROLLOUT_START : to === "due" ? scheduledShare(share, rolloutStartedAt(text, name), now) : Number(to);
+    console.error(`${name.split("/").at(-1)}: ${share}% -> ${next}%`);
+    if (next === share && to !== "start") continue;
+    writeFileSync(name, stageFeed(text, name, next, to === "start" ? now : undefined));
+    changed = true;
+  }
+  console.log(`changed=${changed}`);
   process.exit(0);
 }
 const target = hostTarget();
@@ -84,7 +106,7 @@ async function stageAll(): Promise<void> {
   const version: string = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).version;
   if (tag && tag !== "v" + version) throw new Error("Release tag does not match package version");
   if (!tag && !windows) await sh(["bun", "scripts/pty-sidecar.ts", "install"], repo);
-  const helpers = windows ? {} : tag ? await releaseHelpers(cache, target, { version, at: "https://github.com/devswha/ovis/releases/download/" + tag }) : installedHelpers(join(repo, "bin"));
+  const helpers = windows ? {} : tag ? await releaseHelpers(cache, target, { version, at: "https://github.com/ovis-sh/ovis/releases/download/" + tag }) : installedHelpers(join(repo, "bin"));
   // the app's terminals run in hc; only a private sign-in terminal needs a PTY host of the server's own
   if (!helpers.ptySidecar && !windows) console.log("no Rust PTY host for this version: a sign-in from Settings offers a terminal tab instead of a private one");
   await stageServerArtifact({

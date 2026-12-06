@@ -169,11 +169,9 @@ const BASE: Record<string, string> = {
   "Previous workspace": "上一个工作区",
   "Next workspace": "下一个工作区",
 
-  "READY": "就绪",
-  "RUN": "工作中",
-  "INPUT": "需回应",
-  "DONE": "完成",
-  "BG": "后台",
+  "Working": "工作中",
+  "Background": "后台",
+  "Failed|agent state": "出错",
   "—": "—",
 
   "Opening link…": "正在打开链接…",
@@ -652,6 +650,7 @@ const BASE: Record<string, string> = {
   "Machine offline": "机器离线",
   "Could not reach this machine": "无法连接此机器",
   "The PC is not answering": "电脑没有应答",
+  "Trying again in {n} s": "{n} 秒后重试",
   "{name} answered but did not finish connecting in time. It may be busy or restarting. Try again; if it keeps happening, restart Ovis on {name}.": "{name} 有响应，但没有及时完成连接。它可能正忙或正在重启。请重试；如果一直这样，请在 {name} 上重启 Ovis。",
   "Account setup is incomplete.": "账户设置尚未完成。",
   "{name} is ready to open on this device.": "此设备已准备好打开 {name}。",
@@ -739,6 +738,11 @@ const BASE: Record<string, string> = {
   "Memory|notes": "记忆",
   "Stopped by you. The agent that called it cannot give it new work.": "已由你停止 · 调用它的 Agent 无法再给它新任务。",
   "History": "历史",
+  "Paste": "粘贴",
+  "Not pasted: the terminal is not ready.": "未粘贴：终端尚未就绪。",
+  "The clipboard could not be read. Use the keyboard's own paste in the input line.": "无法读取剪贴板。请在输入行中使用键盘自带的粘贴。",
+  "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未粘贴：期间输入行或终端已发生变化。请重新粘贴。",
+  "Nothing to paste: the clipboard is empty.": "没有可粘贴的内容：剪贴板为空。",
 };
 
 export const ZH_PARTS: Record<string, Record<string, string>> = withForkI18n({

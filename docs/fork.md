@@ -1,6 +1,25 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream is `devswha/ovis`, now merged through `7d1db29955250924dc2d55c4b3bffb65ddd59a3f`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `ea317fd6c0b6812626079681469282b1ec2f2280`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to ea317fd6c
+
+| Conflicts | Resolution |
+| --- | --- |
+| `DESIGN.md` | Keep upstream's shorter design guide and retain the phone tab setting, transparent header, New workspace drawer action and optional square corners. |
+| `docs/remote-pcs.md`, `scripts/release-guards.ts`, `server/remote-bundle.ts`, `server/remote-bundle.test.ts` | Keep fork release URLs and source bundle identity. Adopt upstream's bounded HTTP reads and tests. |
+| `scripts/background-agent-detail-demo-run.ts`, `scripts/sidebar-agent-tree-demo-regression.ts`, `scripts/sidebar-split-access-demo-regression.ts`, `scripts/workspace-touch-reorder-demo-regression.ts`, `scripts/ci-browser-timings.json` | Follow upstream's script retirement and timing table. The fork's edits to those scripts were fixture updates; the fork's separate regressions stay registered. |
+| `server/account/account-dispatch.contract.test.ts`, `server/account/pc-binding.ts` | Retain the Pi voice argument check. Use upstream's stale-lock identity check and its race regression. |
+| `server/core/status.ts`, `server/machine-events.ts` | Keep inbox attribution and the moved pane's workspace alongside upstream's question and move handling. Refresh the fork roster when its visible panes change. |
+| `server/push.ts`, `src/lib/notifications.ts` | Adopt localized alert text. Keep friend identity, native delivery and the widget topic. |
+| `server/static.ts` | Keep the Computer view's outbound `frame-src` separate from upstream's opt-in inbound `frame-ancestors`. |
+| `src/App.tsx`, `src/lib/useSelection.ts` | Keep Computer and fork navigation resets, the New workspace drawer button and held selection. Use upstream's pane timings, waiting count and icon badge. `src/fork/useForkApp.tsx` adds the waiting count without changing the Screen prefix or host and pane suffix desktop scripts read. |
+| `src/components/AgentSidebar.tsx` | Reconcile reorder state against upstream's shown groups and keep fork folder folds. |
+| `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx`, `src/components/Markdown.tsx` | Adopt upstream's chat cards and Markdown controls. Keep friend avatars, streaming fades and Pi edit pairs in the upstream diff cards. |
+| `src/components/KeyBar.tsx`, `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Adopt upstream's direct paste and input composition. Keep Super and the OpenCode and zoe drag pass-through. |
+| `vite.config.ts` | Bundle upstream's PDF viewer assets alongside fork friend pictures. |
+
+`a7e592eef` replaces the fork's `995912732` stale binding lock fix. Upstream's lock identity includes the recorded holder, inode and ctime. Its regression covers reuse of the same inode and ctime by a different holder. `af5ad518e` retires the four browser scripts above. `1cbeb35b1` retires account join timing state; the fork's WebSocket guard remains. Bun regenerated the upstream lockfile with the fork's Notes dependencies.
 
 ## Upstream sync to 7d1db2995
 

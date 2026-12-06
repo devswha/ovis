@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/devswha/ovis.git"
+    "url": "git+https://github.com/ovis-sh/ovis.git"
   },
   "scripts": {
     "dev": "bun --bun vite",
@@ -50,6 +50,7 @@
     "lucide-react": "^1.47.0",
     "markdown-it": "14.3.3",
     "mermaid": "^12.1.0",
+    "pdfjs-dist": "6.5.438",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

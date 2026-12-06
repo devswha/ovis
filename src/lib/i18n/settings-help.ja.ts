@@ -3,6 +3,11 @@
  * shows on demand. Register and fixed terms follow ../i18n.ja.ts; "this device" is このデバイス.
  */
 export const SETTINGS_HELP_JA: Record<string, string> = {
+  "This device's speed": "このデバイスの応答速度",
+  "No timings recorded yet.": "測定値はまだありません。",
+  "Recorded timings: {count}": "測定記録: {count} 件",
+  "First screen: {ms} ms median": "初回表示: 中央値 {ms} ms",
+  "Couldn't copy. Try again.": "コピーできませんでした。もう一度お試しください。",
   "Posts each alert to one more place: ntfy, Slack, Discord, Telegram, or any address that takes JSON. The address is saved on this PC, never shown in full again, and used whichever device set it.": "通知を、ntfy、Slack、Discord、Telegram、または JSON を受け取るアドレスのうち 1 か所にも送ります。アドレスはこの PC に保存され、保存後は全体が表示されることはなく、どのデバイスで設定しても同じように使われます。",
   "Also sends there when an agent asks you something. Chosen apart from this device's own alerts.": "エージェントが質問してきたときに、そちらにも送ります。このデバイスの通知の選択とは別に決めます。",
   "Also sends there when an agent asks before it runs a command or changes a file.": "エージェントがコマンドの実行やファイルの変更の前に許可を求めたときに、そちらにも送ります。",
@@ -21,7 +26,7 @@ export const SETTINGS_HELP_JA: Record<string, string> = {
   "On this device, Compact makes text one step smaller and rows shorter, so more fits on the screen. Comfortable is the roomier default.": "このデバイスで、「コンパクト」は文字を一段階小さくし、行の高さを詰めて、画面により多く表示します。「ゆったり」は余裕のある既定の表示です。",
   "The language of the app. System follows each browser's language; a language chosen here applies on every device.": "アプリの表示言語です。「システム」はブラウザーごとにそのブラウザーの言語に合わせ、ここで言語を選ぶとすべてのデバイスに反映されます。",
   "One line gives each workspace and each agent in the sidebar a single line with its name; Two lines add a second line: under a workspace's name, what its pane is on, and in the Agents list, under an agent's task, its workspace. The choice applies on every device.": "「1 行」はサイドバーのワークスペースとエージェントをそれぞれ名前の 1 行で表示し、「2 行」はもう 1 行を加えます。ワークスペースは名前の下にペインでしていることを、エージェント一覧のエージェントはしていることの下にワークスペース名を表示します。この選択はすべてのデバイスに反映されます。",
-  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the resting ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "エージェント一覧の並び順です。「応答待ちを先頭」は応答が必要なエージェントを上に置いて準備完了のものをたたみ、「ワークスペース順」はワークスペースの順のまま、「アクティビティ順」は応答が必要なエージェントの次に最近変化した順、「状態別」はエージェントがしていることごとにまとめて表示します。",
+  "The order of the Agents list. Waiting first puts the agents that need you on top and folds the ready ones; Workspaces keeps the workspaces' order; Activity puts an agent that needs you first, then the one that changed last; By state groups the agents by what they are doing.": "エージェント一覧の並び順です。「応答待ちを先頭」は応答が必要なエージェントを上に置いて準備完了のものをたたみ、「ワークスペース順」はワークスペースの順のまま、「アクティビティ順」は応答が必要なエージェントの次に最近変化した順、「状態別」はエージェントがしていることごとにまとめて表示します。",
   "The order inside each state's group: the longest wait first, the latest change first, or by name.": "状態ごとのグループの中での並び順です。待ち時間が長い順、最近変化した順、名前順から選びます。",
   "On every device, a tab that has only a number shows the first few words of the first message sent in it. A name you gave a tab is never replaced.": "すべてのデバイスで、番号だけのタブに、そのタブで最初に送ったメッセージの冒頭の数語を名前として表示します。自分で付けたタブ名は変えません。",
   "Keeps a Filter field above the sidebar's lists on this device, to narrow the workspaces and agents by name. When off, Filter workspaces and agents in the command palette still opens it while you use it.": "このデバイスで、サイドバーの一覧の上に絞り込み欄を常に表示し、ワークスペースとエージェントを名前で絞り込めるようにします。オフでも、コマンドパレットの「ワークスペースとエージェントを絞り込む」で、使っている間だけ開けます。",

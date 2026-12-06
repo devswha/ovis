@@ -476,7 +476,7 @@ export const DEFAULT_SETTINGS: Settings = {
   suggestionChip: false,
   showThinking: false,
   expandThinking: false,
-  foldWork: false,
+  foldWork: true,
   keepScreenOn: false,
   language: "system",
   alertsOn: true,
@@ -551,7 +551,7 @@ export function quickReplyButtons(settings: Settings): string[] {
 }
 
 export function alertPrefs(settings: Settings): AlertPrefs {
-  return { input: settings.alertInput, done: settings.alertDone };
+  return { input: settings.alertInput, done: settings.alertDone, language: resolveLanguage(settings.language) };
 }
 
 export const TERMINAL_FONT_MIN = 9;

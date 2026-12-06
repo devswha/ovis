@@ -368,7 +368,7 @@ try {
     await agentRow(paneA).locator('.badge[data-status="blocked"]').waitFor();
     assert.equal(await agentRow(paneA).locator('.agent-select[aria-current="true"]').count(), 1,
       "Agents independently marks its selected pane");
-    assert.equal(await agentRow(paneA).getByRole("img", { name: /Agent INPUT/ }).count(), 1,
+    assert.equal(await agentRow(paneA).getByRole("img", { name: /Agent Needs you/ }).count(), 1,
       "Agents uses a named, non-live status badge");
     assert.ok((await agentRow(paneA).locator(".agent-title").textContent())?.trim(), "an agent has a task title");
     let releasePoll!: () => void;
@@ -545,13 +545,13 @@ try {
     await readBackground(null);
     const waitingBadge = agentRow(paneA).locator(".badge[data-status=waiting]");
     await waitingBadge.waitFor();
-    assert.equal((await waitingBadge.textContent())?.trim(), "BG");
+    assert.equal((await waitingBadge.textContent())?.trim(), "Background");
     assert.equal(await waitingBadge.getAttribute("title"), "Agent waiting on background work");
     assert.equal(await waitingBadge.locator("svg").count(), 0, "BG draws no arc any more");
     const ring = waitingBadge.locator(".sidebar-status-dot");
     assert.equal(await ring.count(), 1, "BG draws a ring");
     assert.deepEqual(await ring.evaluate((dot) => { const style = getComputedStyle(dot); return { hollow: style.backgroundColor === "rgba(0, 0, 0, 0)", bordered: parseFloat(style.borderTopWidth) > 0, animation: style.animationName }; }), { hollow: true, bordered: true, animation: "none" }, "the ring is hollow, bordered and still");
-    await page.locator('.composer-status[data-status="waiting"] strong.visually-hidden', { hasText: "BG" }).waitFor();
+    await page.locator('.composer-status[data-status="waiting"] strong.visually-hidden', { hasText: "Background" }).waitFor();
     for (const peer of ["working", "done", "blocked", "idle"] as const) {
       await readBackground(peer);
       const expected = peer === "idle" ? "waiting" : peer;
@@ -2478,6 +2478,27 @@ try {
     await line.waitFor();
     assert.equal(await line.inputValue(), "unsent 한글 😀", "reload preserves the unsent line");
     await line.fill("");
+    // the key bar's Paste: into the input line while it is open, straight into the terminal once it is put away
+    const pasteKey = touchPage.locator('.key-bar [data-key="paste"]');
+    await touchPage.evaluate(() => { Object.assign(navigator.clipboard, { read: undefined, readText: () => Promise.resolve("echo keybar-line-paste") }); });
+    await pasteKey.tap();
+    await until(async () => (await line.inputValue()) === "echo keybar-line-paste", "the key bar's Paste fills the open input line");
+    await line.fill("");
+    await lineKey.click();
+    await touchPage.locator(".terminal-input").waitFor({ state: "detached" });
+    const beforeGridPaste = touchSent.length;
+    await touchPage.evaluate(() => { Object.assign(navigator.clipboard, { readText: () => Promise.resolve("keybar-grid-paste") }); });
+    await pasteKey.tap();
+    await until(() => touchSent.slice(beforeGridPaste).some((message) => message.type === "input"), "the key bar's Paste reaches the terminal with the input line put away");
+    const gridPaste = touchSent.slice(beforeGridPaste);
+    assert.deepEqual(gridPaste.map((message) => [message.type, message.pane_id]), [["input", paneB]], "one input frame, for this pane, and no submit");
+    assert.match(String(gridPaste[0]!.text), /^(?:keybar-grid-paste|\u001b\[200~keybar-grid-paste\u001b\[201~)$/, "the clipboard pasted once, bracketed when the program asked for it");
+    assert.equal(await touchPage.locator(".terminal-input").count(), 0, "the paste leaves the input line put away");
+    // the pasted word waits on the shell's prompt: Ctrl+U clears it for the checks after this one
+    await touchPage.locator(".pane-frame.is-current .xterm-helper-textarea").press("Control+U");
+    await until(() => touchSent.at(-1)?.type === "input" && touchSent.at(-1)?.text === "\u0015", "Ctrl+U clears the prompt");
+    await lineKey.click();
+    await line.waitFor();
     assert.equal(await touchPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(errors.length, 0, errors.join("\n"));
     assertCspClean(csp, "touch terminal input loads with no CSP violation");

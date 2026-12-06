@@ -4,7 +4,6 @@ import { createAlertWebhook } from "../alert-webhook.ts";
 import { forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken } from "../agent-launch.ts";
 import type { FriendLookup } from "../fork/friends.ts";
 import { closeSync, openSync, readSync } from "node:fs";
-import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { RelaySocket } from "../../shared/relay-channel.ts";
 import type { AgentStatus, CoreStatusTime, HerdrPane, PaneContext, PlanSummary, ServerMessage, SessionSnapshot, TabInfo } from "../../shared/protocol.ts";
@@ -17,8 +16,9 @@ import { BackgroundWait } from "../background-wait.ts";
 import { CardWaits, changedHands, type Roster } from "../card-waits.ts";
 import { busyPanes, DESKTOP_ACTIVITY_FILE, trackDesktopActivity } from "../desktop-activity.ts";
 import { ClaudeSubagentStatus, plain } from "../claude-subagents.ts";
-import { claudeLastTurnEnd, claudeTranscriptStart, type ClaudeTurnEnd } from "../claude-transcript.ts";
 import { codexLastTurnEnd, codexOpenRollout, paneCodexHome } from "../codex.ts";
+import { ClaudeTurnEnds } from "../claude-turn-ends.ts";
+import { CodexTurnEnds } from "../codex-turn-ends.ts";
 import { onServedStatus, servedStatus, servedTurnEnd } from "../approvals/codex.ts";
 import { startStatusCollector } from "../collector.ts";
 import type { TurnEvent } from "../approvals/hub.ts";
@@ -45,6 +45,7 @@ import { launchedAgents } from "../launched-agents.ts";
 import { bridgeAgentNews, MachineManager } from "../machines.ts";
 import { omoPanes } from "../omo.ts";
 import { OMO_ALIASES, OmoStatus } from "../omo-status.ts";
+import { ownStatuses } from "../own-status.ts";
 import type { OrderSequence } from "../order-sequence.ts";
 import type { PendingInputs } from "../pending-input.ts";
 import type { PreferenceStore } from "../preferences.ts";
@@ -203,6 +204,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     },
     onFound: (paneId) => completions.adopt(paneId, "letta", []),
   });
+  const ownStatus = ownStatuses([{ agent: "omo", status: omo, wraps: true }, { agent: "gjc", status: gjc, wraps: true }, { agent: "letta", status: letta, wraps: false }]);
   const waits = new BackgroundWait(options.statusNow ?? Date.now, options.backgroundWait);
   /**
    * GJC's waits on the jobs its turns left running (gjcChanged), kept apart from `waits`, which the other agents'
@@ -230,7 +232,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     (paneId, waiting) => cardChanged(paneId, waiting),
     snapshot => sidebarTurns.apply(snapshot),
   );
-  const alert = (paneId: string, status: AgentStatus): void => { push.onStatus(paneId, cards.status(paneId, displayStatus(paneId, status))).catch(logPushError); };
+  /** The status a client and an alert are told for what the pane's agent reported: a card it waits on first, then a failure told of it (displayStatus). */
+  const shownStatus = (paneId: string, status: AgentStatus): AgentStatus => cards.status(paneId, displayStatus(paneId, status));
+  const alert = (paneId: string, status: AgentStatus): void => { push.onStatus(paneId, shownStatus(paneId, status)).catch(logPushError); };
   let lastPanes: Map<string, HerdrPane> | null = null;
   let settling: string | null = null;
   const agentNow = new Map<string, string | null>();
@@ -322,7 +326,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
    */
   function restingClaude(paneId: string, agent: string | null | undefined, status: AgentStatus): AgentStatus {
     if (agent !== "claude" || agentNow.get(paneId) !== "claude") return status;
-    if (status !== "working" || omo.runs(paneId) || gjc.runs(paneId)) return status;
+    if (status !== "working" || ownStatus.wraps(paneId)) return status;
     return claudeAgents.restsOn(paneId) || stoppedOnHook.has(paneId) ? "idle" : status;
   }
   /**
@@ -363,7 +367,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     return (heard.get(paneId) === "working" && claudeAgents.holdsQueue(paneId)) || claudeAgents.loopHolds(paneId) ? "working" : status;
   }
   const stopSubmitted = onChatSubmitted((paneId, prompt, sentAt) => {
-    if (!prompt || agentNow.get(paneId) !== "claude" || omo.runs(paneId) || gjc.runs(paneId)) return;
+    if (!prompt || agentNow.get(paneId) !== "claude" || ownStatus.wraps(paneId)) return;
     claudeAgents.busy(paneId, "chat", sentAt);
   });
   const opencodeAgents = new OpencodeSubagentStatus({
@@ -422,8 +426,28 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   const codexAlertTurn = new Map<string, { prompt: string | null; thread: string | undefined; failed: boolean; afterFailure: boolean }>();
   const displayStatus = (paneId: string, status: AgentStatus): AgentStatus =>
     status !== "blocked" && toldFailures.has(paneId) ? "idle" : status;
+  // the tracker's failed rest is the agent's that was in the pane when it was first seen, for that stay of the agent:
+  // another program there, or none, did not fail, nor did the one that failed once it comes back with no new work. A
+  // failed rest the tracker began since (work in between ended the last) is bound anew, read or not in between.
+  const failedAgents = new Map<string, { rest: number; agent: string | null; lifetime: number }>();
+  const trackedFailure = (paneId: string): boolean => {
+    const rest = completions.failure(paneId);
+    if (rest === undefined) { failedAgents.delete(paneId); return false; }
+    const agent = agentNow.get(paneId) ?? null;
+    const lifetime = agentLifetime.get(paneId) ?? 0;
+    let bound = failedAgents.get(paneId);
+    if (bound?.rest !== rest) failedAgents.set(paneId, bound = { rest, agent, lifetime });
+    return bound.agent === agent && bound.lifetime === lifetime;
+  };
+  // a snapshot's panes say a failed rest where its finishes are numbered (Finishes.snapshot), the overlay's with the tracker's
+  finishes.failed = (pane) => (pane.agent_status === "idle" && trackedFailure(pane.pane_id))
+    || (pane.agent_status !== "blocked" && toldFailures.get(pane.pane_id)?.agent === pane.agent);
+  // the status a client draws stays idle for a failed turn; this says why, for the ones that draw it (HerdrPane.turn_failed)
+  const failedRest = (paneId: string, shown: AgentStatus): { turn_failed?: true } =>
+    shown === "idle" && (trackedFailure(paneId) || toldFailures.has(paneId)) ? { turn_failed: true } : {};
   function broadcastDisplayStatus(paneId: string, status: AgentStatus): void {
-    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)),
+    const shown = shownStatus(paneId, status);
+    broadcastAll({ type: "pane-status", pane_id: paneId, agent_status: shown, ...failedRest(paneId, shown),
       ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   }
   function tellFailure(paneId: string, agent: "claude" | "codex"): void {
@@ -449,52 +473,28 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     plans.servedChanged(paneId);
   });
   const CODEX_LOOK_MS = 1000;
-  const CODEX_RETRY_MS = 2000;
-  const codexFailed = new Set<string>();
-  const codexLooked = new Map<string, { path: string; size: number; pending: boolean } | null>();
-  const codexLooking = new Map<string, { turn: number; done: Promise<void> }>();
-  const codexRetryAt = new Map<string, number>();
-  const codexTurns = new Map<string, number>();
-  const codexSessions = new Map<string, string>();
-  let codexTurn = 0;
-  let codexReads = 0;
-  const codexFailedAt = new Map<string, number>();
-  const codexWorking = (paneId: string, began: boolean): void => {
-    codexFailed.delete(paneId);
-    codexFailedAt.delete(paneId);
-    codexLooked.delete(paneId);
-    codexRetryAt.delete(paneId);
-    codexSessions.delete(paneId);
-    if (began) codexTurns.set(paneId, ++codexTurn); else codexTurns.delete(paneId);
-  };
-  function noteCodexSession(pane: HerdrPane): void {
-    const session = pane.agent_session;
-    if (session?.agent !== "codex" || !codexTurns.has(pane.pane_id)) return;
-    const before = codexSessions.get(pane.pane_id);
-    if (before !== undefined && before !== session.value) codexWorking(pane.pane_id, false);
-    else codexSessions.set(pane.pane_id, session.value);
-  }
+  const codex = new CodexTurnEnds({
+    served: (paneId) => servedTurnEnd(paneId),
+    snapshot: () => sessionSnapshot(),
+    transcript: (paneId, seen) => paneTranscript(paneId, options.codexHome, seen),
+    lastTurnEnd: (path) => codexLastTurnEnd(path),
+    ended: (paneId, end) => codexEnded(paneId, end),
+  });
   /** herdr calls a Codex at rest DONE, idle or `unknown` (codex/unknown at rest, server/completion.ts) */
   const atRest = (status: AgentStatus): boolean => status === "done" || status === "idle" || status === "unknown";
   const claudeFailed = new Set<string>();
-  type ClaudeMark = { path: string; id: string; from: number; read: number } | { path: null; since: number; rested: number | null; looked: string | null };
-  const claudeLooked = new Map<string, ClaudeMark>();
-  /** how long before the working event that a turn began the transcript it writes may be: the prompt is written first */
-  const CLAUDE_START_SLACK_MS = 5000;
-  const claudeRested = new Map<string, number>();
+  const claudeEnds = new ClaudeTurnEnds({
+    session: (paneId) => claudeAgents.sessionOf(paneId),
+    sessionId: (paneId) => claudeAgents.sessionIdOf(paneId),
+    wrapped: (paneId) => ownStatus.wraps(paneId),
+    now: statusNow,
+  });
   const claudeFailHeld = new Map<string, number | null>();
   const claudeWorking = (paneId: string, began: boolean): void => {
     claudeFailed.delete(paneId);
     claudeFailHeld.delete(paneId);
-    if (began) claudeLooked.set(paneId, claudeMark(paneId)); else { claudeLooked.delete(paneId); claudeRested.delete(paneId); }
+    if (began) claudeEnds.began(paneId); else claudeEnds.forget(paneId);
   };
-  function claudeMark(paneId: string): ClaudeMark {
-    const session = claudeAgents.sessionOf(paneId);
-    const file = session?.live === true ? plain(session.path) : null;
-    return session === null || file === null
-      ? { path: null, since: statusNow(), rested: claudeRested.get(paneId) ?? null, looked: null }
-      : { path: session.path, id: file.id, from: file.size, read: file.size };
-  }
   function claudeFailedAlert(paneId: string): void {
     if (waits.waiting(paneId)) { claudeFailHeld.set(paneId, waits.promptAt(paneId)); return; }
     claudeFailHeld.delete(paneId);
@@ -505,31 +505,11 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (!claudeFailHeld.has(paneId) || waits.waiting(paneId) || !claudeFailed.has(paneId) || completions.current(paneId) !== "idle") return;
     claudeFailedAlert(paneId);
   }
-  function claudeRest(paneId: string): ClaudeTurnEnd {
-    let mark = claudeLooked.get(paneId);
-    if (mark === undefined || omo.runs(paneId) || gjc.runs(paneId)) return null;
-    const session = claudeAgents.sessionOf(paneId);
-    if (session?.live !== true) return null;
-    if (mark.path === null) {
-      const found = basename(session.path, ".jsonl") === claudeAgents.sessionIdOf(paneId) ? plain(session.path) : null;
-      const looked = found === null ? null : `${session.path}\0${found.id}\0${found.size}`;
-      if (found === null || looked === mark.looked) return null;
-      const began = claudeTranscriptStart(session.path, found);
-      if (began === null || began < mark.since - CLAUDE_START_SLACK_MS || (mark.rested !== null && began <= mark.rested)) { mark.looked = looked; return null; }
-      mark = { path: session.path, id: found.id, from: 0, read: 0 };
-      claudeLooked.set(paneId, mark);
-    }
-    const file = session.path === mark.path ? plain(mark.path) : null;
-    if (file === null || file.id !== mark.id || file.size <= mark.read) return null;
-    const end = claudeLastTurnEnd(mark.path, file, mark.from);
-    mark.read = file.size;
-    return end;
-  }
   function claudeLate(paneId: string): void {
     const told = completions.current(paneId);
     if (told === undefined || told === "working" || told === "blocked") return;
-    const end = claudeRest(paneId);
-    if (end === "answered") claudeLooked.delete(paneId);
+    const end = claudeEnds.rest(paneId);
+    if (end === "answered") claudeEnds.settled(paneId);
     if (end === "answered" && claudeFailed.delete(paneId)) {
       claudeFailHeld.delete(paneId);
       const status = completions.observe(paneId, "idle", "claude", "answered");
@@ -550,14 +530,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   }
   /** herdr calls such a pane's rest DONE as it calls any finish it did not see, or `unknown`: it is at rest, and READY */
   const failedRests = (snapshot: SessionSnapshot): SessionSnapshot => {
-    if (codexFailed.size === 0 && claudeFailed.size === 0) return snapshot;
-    const failed = (pane: { pane_id: string; agent?: string | null }) => (pane.agent === "codex" && codexFailed.has(pane.pane_id)) || (pane.agent === "claude" && claudeFailed.has(pane.pane_id));
+    if (!codex.anyFailed && claudeFailed.size === 0) return snapshot;
+    const failed = (pane: { pane_id: string; agent?: string | null }) => (pane.agent === "codex" && codex.failed(pane.pane_id)) || (pane.agent === "claude" && claudeFailed.has(pane.pane_id));
     const rest = (pane: { pane_id: string; agent?: string | null; agent_status: AgentStatus }) => failed(pane) && (pane.agent_status === "done" || pane.agent_status === "unknown");
     return { ...snapshot, panes: snapshot.panes.map((pane) => rest(pane) ? { ...pane, agent_status: "idle" } : pane), agents: snapshot.agents.map((agent) => rest(agent) ? { ...agent, agent_status: "idle" } : agent) };
   };
   const rawSnapshot = async (): Promise<SessionSnapshot> => {
     const titleRead = ++titleReads;
-    const codexRead = ++codexReads;
+    const codexRead = codex.beginRead();
     const promptCheckpoint = options.openCodeState?.checkpoint();
     const read = opencodeAgents.beginRead();
     const before = sidebarTurns.checkpoint();
@@ -574,18 +554,18 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       for (const pane of snapshot.panes) {
         if ((agentRead.get(pane.pane_id) ?? 0) > read || (paneClosed.get(pane.pane_id) ?? 0) >= read) continue;
         if (pane.agent !== "codex") {
-          if (codexTurns.has(pane.pane_id)) codexWorking(pane.pane_id, false);
+          if (codex.turnOf(pane.pane_id) !== undefined) codex.working(pane.pane_id, false);
           continue;
         }
-        if (pane.agent_status === "working" && (codexFailedAt.get(pane.pane_id) ?? -1) < codexRead) codexWorking(pane.pane_id, true);
-        noteCodexSession(pane);
-        if (atRest(pane.agent_status) && (pane.agent_status === "done" || codexFailed.has(pane.pane_id)
-          || ((codexLooked.get(pane.pane_id)?.pending || codexRetryAt.has(pane.pane_id)) && completions.current(pane.pane_id) === "done"))
-          && !omo.runs(pane.pane_id) && !gjc.runs(pane.pane_id)) void codexRest(pane.pane_id, snapshot);
+        if (pane.agent_status === "working" && codex.failedBefore(pane.pane_id, codexRead)) codex.working(pane.pane_id, true);
+        codex.noteSession(pane);
+        if (atRest(pane.agent_status) && (pane.agent_status === "done" || codex.failed(pane.pane_id)
+          || (codex.unsettled(pane.pane_id) && completions.current(pane.pane_id) === "done"))
+          && !ownStatus.wraps(pane.pane_id)) void codex.rest(pane.pane_id, snapshot);
       }
-      for (const pane of snapshot.panes) if (pane.agent === "claude" && atRest(pane.agent_status) && claudeLooked.has(pane.pane_id)) claudeLate(pane.pane_id);
+      for (const pane of snapshot.panes) if (pane.agent === "claude" && atRest(pane.agent_status) && claudeEnds.open(pane.pane_id)) claudeLate(pane.pane_id);
     }
-    const named = failedRests(letta.apply(gjc.apply(omo.apply(snapshot))));
+    const named = failedRests(ownStatus.apply(snapshot));
     const newest = titleRead > titleApplied;
     if (newest) titleApplied = titleRead;
     const told = lastPanes;
@@ -614,7 +594,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     for (const paneId of [...agentNow.keys()]) {
       if (ids.has(paneId) || (agentRead.get(paneId) ?? 0) > read) continue;
       sidebarTurns.vacated(paneId);
-      if (codexTurns.has(paneId)) codexWorking(paneId, false);
+      if (codex.turnOf(paneId) !== undefined) codex.working(paneId, false);
       agentNow.delete(paneId);
       agentRead.delete(paneId);
       agentExited.delete(paneId);
@@ -653,8 +633,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     return named;
   };
   const backgroundOf = (paneId: string): number => {
-    if (omo.runs(paneId)) return omo.backgroundOf(paneId);
-    if (gjc.runs(paneId)) return gjc.backgroundOf(paneId);
+    const wrapper = ownStatus.wrapper(paneId);
+    if (wrapper !== null) return wrapper.status.backgroundOf(paneId);
     const agent = agentNow.get(paneId);
     if (isTaskAgent(agent)) return taskAgents.countOf(paneId, agent);
     if (agent === "claude") return claudeAgents.countOf(paneId);
@@ -736,7 +716,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     }));
   }
   const paneStatus = (paneId: string, status: AgentStatus, about: { background_tasks?: number; plan?: PlanSummary | null; context?: PaneContext | null; core_status_time?: CoreStatusTime } = {}): ServerMessage =>
-    ({ type: "pane-status", pane_id: paneId, agent_status: cards.status(paneId, displayStatus(paneId, status)), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
+    ({ type: "pane-status", pane_id: paneId, agent_status: shownStatus(paneId, status), ...failedRest(paneId, shownStatus(paneId, status)), ...finishes.status(paneId, status), ...about, ...(waitingOn(paneId) ? { background_wait: true as const } : {}) });
   const machines = options.machines === false ? null : new MachineManager(options.stateDir ?? defaultStateDir(), push, completions, clientSnapshot, { restoreReplaced: () => preferences.get().settings.restoreReplacedServer === true, bootId: options.orderSequence?.epoch, localFinishEpoch: () => finishes.epoch, relaySocket: options.relayPcSocket, relayDirectSocket: options.relayPcDirectSocket, serverId: options.serverId, tailnet: options.tailnetPcs, sshCandidates: options.sshCandidates, previewProfile: process.env["OVIS_PREVIEW_PROFILE"] === "1", ...(options.pcUpdateTimings ? { ownUpdate: options.pcUpdateTimings } : {}) });
   if (machines && options.herdrProfiles) machines.watchHerdrProfiles(options.herdrProfiles);
   if (machines && capabilities().machines) machines.watchHcMachines(() => listHcMachines(coreConnection()), (machine, signal) => startMachineBridge(machine, options.stateDir ?? defaultStateDir(), signal));
@@ -897,7 +877,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     gjc.poll();
     if (letta.runs(paneId) && (agent !== "letta" || (replay === undefined && read !== "unknown"))) letta.ended(paneId);
     letta.poll();
-    if (replay && (omo.runs(paneId) || gjc.tracks(paneId) || letta.tracks(paneId) || !completions.replayed(paneId, raw, replay))) {
+    if (replay && (omo.runs(paneId) || ownStatus.tracks(paneId) || !completions.replayed(paneId, raw, replay))) {
       if (claudeAgents.loopTold(paneId) !== resumed) tellQueue(paneId);
       return;
     }
@@ -906,7 +886,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (reconcileProviderStatus(omo, gjc, { pane_id: paneId, agent })) completions.forget(paneId);
     // herdr names another agent there: GJC's wait goes with gjc, and the status reported now is what shows
     if (!gjc.runs(paneId)) forgetGjcWait(paneId);
-    const named = [{ pane_id: paneId, agent: omo.runs(paneId) ? "omo" : gjc.runs(paneId) ? "gjc" : agent }];
+    const named = [{ pane_id: paneId, agent: ownStatus.wrapper(paneId)?.agent ?? agent }];
     if (machines) machines.localAgents(named); else bridgeAgents!.status(named);
     if (ran && !named[0]!.agent) sidebarTurns.vacated(paneId);
     if (named[0]!.agent && changedHands({ agent: ran }, named[0]!)) handsChanged(paneId);
@@ -966,7 +946,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     if (cardsStopped || capabilities().agents !== "reported" || lastPanes === null) return Promise.resolve();
     // OmO, GJC and Letta panes have trackers of their own, whose status stands: none is read, and a wait begun before
     // its tracker found the pane ends there
-    cardReading ??= cards.tick(cardRoster, (pane) => pane.agent_status === "working" || pane.agent_status === "unknown", (paneId) => omo.runs(paneId) || gjc.tracks(paneId) || letta.tracks(paneId), only)
+    cardReading ??= cards.tick(cardRoster, (pane) => pane.agent_status === "working" || pane.agent_status === "unknown", (paneId) => omo.runs(paneId) || ownStatus.tracks(paneId), only)
       .catch(() => undefined).finally(() => { cardReading = null; });
     return cardReading;
   }
@@ -985,22 +965,23 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
   function reportStatus(paneId: string, raw: AgentStatus, agent: string | null, { askedAt, time }: { askedAt?: number; time?: CoreStatusTime } = {}): void {
     const told = toldFailures.get(paneId);
     if (told !== undefined) {
-      if (told.agent !== agent || (told.rested && raw === "working")) toldFailures.delete(paneId);
+      // after resting on its failure the agent works or asks again: that failure is over
+      if (told.agent !== agent || (told.rested && (raw === "working" || raw === "blocked"))) toldFailures.delete(paneId);
       else if (atRest(raw)) told.rested = true;
     }
     // back at work, the agent has had its answer, maybe from a terminal: the same prompt on
     // its screen after this is another asking, which an answer to the old card must not take.
     if (raw === "working") promptWaitEnded(paneId);
     options.telemetry?.paneStatus(paneId, raw);
-    if (raw === "working" || agent !== "codex") codexWorking(paneId, raw === "working" && agent === "codex");
+    if (raw === "working" || agent !== "codex") codex.working(paneId, raw === "working" && agent === "codex");
     if (raw === "working" || agent !== "claude") claudeWorking(paneId, raw === "working" && agent === "claude");
-    const claudeEnd = agent === "claude" && raw !== "blocked" && raw !== "working" ? claudeRest(paneId) : null;
-    if (agent === "claude" && raw !== "blocked" && raw !== "working") claudeRested.set(paneId, statusNow());
+    const claudeEnd = agent === "claude" && raw !== "blocked" && raw !== "working" ? claudeEnds.rest(paneId) : null;
+    if (agent === "claude" && raw !== "blocked" && raw !== "working") claudeEnds.rested(paneId);
     const claudeFailedNow = claudeEnd === "failed" && !claudeFailed.has(paneId);
     if (claudeFailedNow) claudeFailed.add(paneId);
     const claudeAnswered = claudeEnd === "answered" && claudeFailed.delete(paneId);
-    const failedRest = (codexFailed.has(paneId) || (agent === "claude" && claudeFailed.has(paneId))) && raw !== "blocked";
-    const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, omo.runs(paneId) ? "omo" : gjc.runs(paneId) ? "gjc" : agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
+    const failedRest = (codex.failed(paneId) || (agent === "claude" && claudeFailed.has(paneId))) && raw !== "blocked";
+    const status = completions.observe(paneId, failedRest || claudeAnswered ? "idle" : raw, ownStatus.wrapper(paneId)?.agent ?? agent, failedRest ? "failed" : claudeAnswered ? "answered" : undefined);
     if (askedAt === undefined) pending.status(paneId, queueStatus(paneId, status)); else pending.baseline(paneId, queueStatus(paneId, status), askedAt);
     drainPending(paneId);
     const tracker = omo.runs(paneId) ? null : agent === "claude" ? claudeAgents : agent === "opencode" ? opencodeAgents : holdsTaskTurn(agent) ? taskAgents : null;
@@ -1016,14 +997,14 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       alert(paneId, alertStatus(status, waitingOn(paneId)));
       notifyToldFailure(paneId);
     };
-    if (agent === "codex" && status === "done" && !omo.runs(paneId) && !gjc.runs(paneId) && (codexTurns.get(paneId) ?? 0) > 0) {
-      const turn = codexTurns.get(paneId);
+    if (agent === "codex" && status === "done" && !ownStatus.wraps(paneId) && codex.turnOf(paneId) !== undefined) {
+      const turn = codex.turnOf(paneId);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      void Promise.race([codexRest(paneId), new Promise<void>((resolve) => { timer = setTimeout(resolve, CODEX_LOOK_MS); })])
-        .then(() => { clearTimeout(timer); if (codexTurns.get(paneId) === turn && completions.current(paneId) === status) tell(); });
+      void Promise.race([codex.rest(paneId), new Promise<void>((resolve) => { timer = setTimeout(resolve, CODEX_LOOK_MS); })])
+        .then(() => { clearTimeout(timer); if (codex.turnOf(paneId) === turn && completions.current(paneId) === status) tell(); });
     } else tell();
     if (claudeFailedNow && status === "idle" && !toldFailures.has(paneId)) claudeFailedAlert(paneId);
-    if (claudeEnd === "answered") claudeLooked.delete(paneId);
+    if (claudeEnd === "answered") claudeEnds.settled(paneId);
     if (tracker === opencodeAgents && opencodeAgents.sessionOf(paneId)?.live !== true) {
       const begun = opencodeAgents.beginRead();
       void paneGet(paneId).then((pane) => { if (opencodeAgents.ensure(pane, begun)) void opencodeAgents.poll(paneId); }).catch(() => undefined);
@@ -1047,11 +1028,11 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       return;
     }
     if (kind === "codex") {
-      if (agentNow.get(paneId) !== "codex" || omo.runs(paneId) || gjc.runs(paneId)) return;
+      if (agentNow.get(paneId) !== "codex" || ownStatus.wraps(paneId)) return;
       const previous = codexAlertTurn.get(paneId);
       const thread = servedStatus(paneId)?.threadId;
       if (turn === "began") {
-        const afterFailure = codexFailed.has(paneId);
+        const afterFailure = codex.failed(paneId);
         codexAlertTurn.set(paneId, { prompt, thread, failed: false, afterFailure });
         if (toldFailures.delete(paneId)) {
           const next = completions.current(paneId) === "blocked" ? "blocked" : "working";
@@ -1062,7 +1043,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       }
       if (!event.failed || (previous?.prompt != null && prompt !== previous.prompt) || previous?.failed) return;
       codexAlertTurn.set(paneId, { prompt, thread, failed: true, afterFailure: false });
-      if (!codexFailed.has(paneId) || previous?.afterFailure) tellFailure(paneId, "codex");
+      if (!codex.failed(paneId) || previous?.afterFailure) tellFailure(paneId, "codex");
       return;
     }
     if (kind === "copilot") return copilotHookTurn(paneId, event);
@@ -1074,7 +1055,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       alert(paneId, status);
       return;
     }
-    if (kind !== "claude" || agentNow.get(paneId) !== "claude" || omo.runs(paneId) || gjc.runs(paneId)) return;
+    if (kind !== "claude" || agentNow.get(paneId) !== "claude" || ownStatus.wraps(paneId)) return;
     const open = hookPrompts.get(paneId) ?? [];
     if (turn === "began") {
       lateClaudeFailure.delete(paneId);
@@ -1115,7 +1096,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
    * or Copilot began the turn with no prompt) ends nothing early: herdr's reading stands.
    */
   function copilotHookTurn(paneId: string, event: TurnEvent): void {
-    if (agentNow.get(paneId) !== "copilot" || omo.runs(paneId) || gjc.runs(paneId)) return;
+    if (agentNow.get(paneId) !== "copilot" || ownStatus.wraps(paneId)) return;
     if (event.turn === "began") {
       copilotPrompted.add(paneId);
       hookRestEnds(paneId);
@@ -1169,73 +1150,10 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     }
   }
 
-  function codexRest(paneId: string, snapshot?: SessionSnapshot): Promise<void> {
-    const known = codexLooked.get(paneId);
-    const turn = codexTurns.get(paneId) ?? 0;
-    // a Codex Ovis started on its own app server says how its turn ended (server/approvals/codex.ts): no transcript is read
-    const served = turn === 0 ? null : servedTurnEnd(paneId);
-    if (served === "answered" || served === "failed") {
-      codexEnded(paneId, served);
-      return Promise.resolve();
-    }
-    if (turn === 0 || known === null || (codexRetryAt.get(paneId) ?? 0) > Date.now()) return Promise.resolve();
-    const looking = codexLooking.get(paneId);
-    if (looking?.turn === turn) return looking.done;
-    const current = (): boolean => codexTurns.get(paneId) === turn;
-    const unavailable = (): null => {
-      if (!current()) return null;
-      // Give a first lookup one more chance, but don't switch rollouts mid-check.
-      if (known !== undefined || codexRetryAt.has(paneId)) {
-        codexLooked.set(paneId, null);
-        codexRetryAt.delete(paneId);
-      } else codexRetryAt.set(paneId, Date.now() + CODEX_RETRY_MS);
-      return null;
-    };
-    const done = (async () => {
-      let path = known?.path;
-      let size = path === undefined ? -1 : await stat(path).then((file) => file.size, () => -1);
-      if (path !== undefined && size < 0) return unavailable();
-      if (path === undefined) {
-        const seen = snapshot ?? await sessionSnapshot().catch(() => undefined);
-        if (!current()) return null;
-        if (seen === undefined) return unavailable();
-        const pane = seen.panes.find((pane) => pane.pane_id === paneId);
-        if (pane?.agent === "codex") noteCodexSession(pane);
-        if (!current()) return null;
-        const transcript = await paneTranscript(paneId, options.codexHome, seen).catch(() => undefined);
-        if (transcript === undefined) return unavailable();
-        if (transcript.source !== "codex-transcript") {
-          if (current()) { codexLooked.set(paneId, null); codexRetryAt.delete(paneId); }
-          return null;
-        }
-        path = transcript.path;
-        size = await stat(path).then((file) => file.size, () => -1);
-        if (size < 0) return unavailable();
-      } else if (known?.size === size) return null;
-      if (!current()) return null;
-      codexRetryAt.delete(paneId);
-      const end = await codexLastTurnEnd(path);
-      // A bounded tail can lose the start marker before the end reaches disk.
-      if (current()) codexLooked.set(paneId, { path, size, pending: end === "running" || (end === null && (known?.pending ?? true)) });
-      return end;
-    })().then((end) => {
-      // the server's word on this turn stands over a rollout read begun before it came
-      if (end !== null && end !== "running" && current() && servedTurnEnd(paneId) !== "failed") codexEnded(paneId, end);
-    }, () => undefined).finally(() => {
-      if (codexLooking.get(paneId)?.turn === turn) codexLooking.delete(paneId);
-    });
-    codexLooking.set(paneId, { turn, done });
-    return done;
-  }
-
-  /** Settles once every rollout look begun so far has ended and told what it found: what a test awaits, not a turn of the event loop. */
-  const codexLooks = (): Promise<void> => Promise.all([...codexLooking.values()].map((look) => look.done)).then(() => undefined);
-
   /** What a Codex turn's end tells: a failure alerts once, and an answer after one clears it. */
   function codexEnded(paneId: string, end: "answered" | "failed"): void {
     if (end === "answered") {
-      if (!codexFailed.has(paneId)) return;
-      codexFailed.delete(paneId); codexFailedAt.delete(paneId);
+      if (!codex.answer(paneId)) return;
       const status = completions.observe(paneId, "idle", "codex", "answered");
       pending.status(paneId, queueStatus(paneId, status)); drainPending(paneId);
       waits.status(paneId, status);
@@ -1244,9 +1162,8 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       return;
     }
     const now = completions.current(paneId);
-    if (now === "working" || now === "blocked" || codexFailed.has(paneId)) return;
-    codexFailed.add(paneId);
-    codexFailedAt.set(paneId, codexReads);
+    if (now === "working" || now === "blocked" || codex.failed(paneId)) return;
+    codex.fail(paneId);
     const told = codexAlertTurn.get(paneId);
     if (told !== undefined) told.afterFailure = false;
     const status = completions.observe(paneId, "idle", "codex", "failed");
@@ -1266,11 +1183,9 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     cards.forget(paneId);
     lastPanes?.delete(paneId);
     paneClosed.set(paneId, opencodeAgents.beginRead());
-    codexWorking(paneId, false);
+    codex.working(paneId, false);
     claudeWorking(paneId, false);
-    omo.ended(paneId);
-    gjc.ended(paneId);
-    letta.ended(paneId);
+    ownStatus.ended(paneId);
     lettaRests.delete(paneId);
     options.openCodeState?.forget(paneId);
     releaseOpenCodePane(paneId);
@@ -1315,6 +1230,17 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       alert(paneId, alertStatus("idle", waitingOn(paneId)));
     },
     onBaseline: (panes, newer = new Set(), askedAt = Date.now(), created = new Map(), tabs: readonly TabInfo[] = []) => {
+      // A roster may already show a terminal under its new pane ID while its move event is in transit.
+      const roster = new Map<string, string | null>();
+      for (const pane of panes) {
+        if (pane.terminal_id) roster.set(pane.terminal_id, roster.has(pane.terminal_id) ? null : pane.pane_id);
+      }
+      // Hand a terminal's grant to the pane ID this roster already shows for it before the snapshot takes the old
+      // ID for gone: herdr renames a moved pane, but its terminal_id stays, and the move event may still be in transit.
+      for (const [terminal, pane] of roster) {
+        const before = alertRoster.get(terminal);
+        if (before && pane && before !== pane) moveBuiltInBrowserToken(before, pane);
+      }
       // A pane can still be there after its agent has exited. Newer events and launches in flight
       // win over a snapshot that only saw the shell.
       const withAgent = new Set(panes.filter((pane) => pane.agent != null).map((pane) => pane.pane_id));
@@ -1328,12 +1254,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         const began = created.get(pane.pane_id);
         if (began !== undefined) push.firstStatus(pane.pane_id, began, pane.agent_status).catch(logPushError);
       }
-      // A roster may already show a terminal under its new pane ID while its move event is in transit.
-      const roster = new Map<string, string | null>();
       const present = new Set(alerted.map((pane) => pane.pane_id));
-      for (const pane of alerted) {
-        if (pane.terminal_id) roster.set(pane.terminal_id, roster.has(pane.terminal_id) ? null : pane.pane_id);
-      }
       for (const pane of alerted) {
         const before = alertRoster.get(pane.terminal_id);
         // The roster gives us the terminal's identity; push checks the latest question at its source,
@@ -1349,13 +1270,13 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
         // herdr told the pane's status after this snapshot was read: the queue has the newer reading
         if (newer.has(pane.pane_id)) continue;
         // a pane already waiting for its user when the server started (or reconnected) begins its wait for the usage counts
-        if (!(omo.tracks(pane.pane_id) || gjc.tracks(pane.pane_id) || letta.tracks(pane.pane_id))) options.telemetry?.paneStatus(pane.pane_id, pane.agent_status);
+        if (!(ownStatus.tracks(pane.pane_id))) options.telemetry?.paneStatus(pane.pane_id, pane.agent_status);
         // A fast mirrored client may queue before the collector's first baseline. A
         // known ready baseline can schedule a fresh guarded check even when the tracker
         // still remembers working; an unknown baseline never supplies that permission.
         // A snapshot reading the agent at work says so itself: the tracker's older ready is no turn evidence. Not for a pane
         // whose own status an OmO, GJC or Letta tracker keeps: herdr reads its provider child, at work after the turn ended
-        const owned = omo.tracks(pane.pane_id) || gjc.tracks(pane.pane_id) || letta.tracks(pane.pane_id);
+        const owned = ownStatus.tracks(pane.pane_id);
         const read = pane.agent_status === "idle" || pane.agent_status === "done" || (pane.agent_status === "working" && !owned);
         const status = read ? pane.agent_status : completions.current(pane.pane_id) ?? pane.agent_status;
         // the tracker's remembered working is what its events already told the queue, and no reading of a new turn
@@ -1408,15 +1329,19 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     },
     onPaneMoved: (from, to, status, workspaceId) => {
       moveBuiltInBrowserToken(from, to);
+      // Keep the roster this reconcile reads in step with the move: a snapshot taken while the next move is in
+      // flight already shows the newer pane, and it must transfer the grant from where the grant is now.
+      for (const [terminal, pane] of alertRoster) {
+        if (pane === from) alertRoster.set(terminal, to);
+      }
       sidebarTurns.vacated(from);
       options.paneVacated?.(from);
       const renumber = finishes.moved(from, to);
-      for (const state of [codexFailedAt, codexTurns, codexLooked, codexSessions, codexRetryAt] as Map<string, unknown>[]) if (state.has(from)) { state.set(to, state.get(from)); state.delete(from); }
-      if (codexFailed.delete(from)) codexFailed.add(to);
+      codex.moved(from, to);
       if (codexAlertTurn.has(from)) { codexAlertTurn.set(to, codexAlertTurn.get(from)!); codexAlertTurn.delete(from); }
       if (toldFailures.has(from)) { toldFailures.set(to, toldFailures.get(from)!); toldFailures.delete(from); }
       if (toldClaudePrompts.has(from)) { toldClaudePrompts.set(to, toldClaudePrompts.get(from)!); toldClaudePrompts.delete(from); }
-      if (claudeLooked.has(from)) { claudeLooked.set(to, claudeLooked.get(from)!); claudeLooked.delete(from); }
+      claudeEnds.moved(from, to);
       if (claudeFailed.delete(from)) claudeFailed.add(to);
       if (stoppedOnHook.has(from)) { stoppedOnHook.set(to, stoppedOnHook.get(from)!); stoppedOnHook.delete(from); }
       if (hookPrompts.has(from)) { hookPrompts.set(to, hookPrompts.get(from)!); hookPrompts.delete(from); }
@@ -1425,12 +1350,11 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       const late = lateClaudeFailure.get(from);
       if (late !== undefined) { lateClaudeFailure.set(to, late); lateClaudeFailure.delete(from); }
       if (claudeFailHeld.has(from)) { claudeFailHeld.set(to, claudeFailHeld.get(from) ?? null); claudeFailHeld.delete(from); }
-      if (claudeRested.has(from)) { claudeRested.set(to, claudeRested.get(from)!); claudeRested.delete(from); }
       try { options.seenMoved?.(from, to, renumber); }
       catch (error) { console.warn(`seen: could not carry the reads of ${from} to ${to}:`, error); }
       broadcastAll({ type: "pane-moved", from, to });
       // A provider's work is not a tracked agent resuming, nor does it answer a card managed here.
-      const ownsQuestion = omo.tracks(from) || gjc.tracks(from) || letta.tracks(from) || cards.waiting(from);
+      const ownsQuestion = ownStatus.tracks(from) || cards.waiting(from);
       push.moved(from, to, ownsQuestion ? "unknown" : status, "local", workspaceId);
       paneMoved?.(from, to);
     },
@@ -1461,9 +1385,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     return snapshot;
   } });
   if (!remoteHc) {
-    omo.start();
-    gjc.start();
-    letta.start();
+    ownStatus.start();
     claudeAgents.start();
     opencodeAgents.start();
     taskAgents.start();
@@ -1527,5 +1449,5 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     const identity = finishes.herdrIdentity();
     return identity === null || identity !== liveHerdr ? undefined : herdrLifetime(identity);
   };
-  return { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, plans, cards, cardTick, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks, sidebarTurns };
+  return { push, alertWebhook, omo, gjc, letta, claudeAgents, opencodeAgents, taskAgents, plans, cards, cardTick, clientSnapshot, deliverySnapshot, currentHerdrLifetime, queueHeld, countVisit, machines, broadcastAll, logPushError, collector: tracked, waitTimer, hookTurn, contextChanged, codexLooks: () => codex.looks(), sidebarTurns };
 }

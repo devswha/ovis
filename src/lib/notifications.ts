@@ -1,6 +1,7 @@
 import type { AgentStatus } from "../../shared/protocol.ts";
 import { forkAlert, forkNotificationIcon, forkNotificationState, refreshForkNotificationState, requestForkNotificationPermission } from "../fork/friends/notifications.ts";
-import { ENDED_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY } from "../../shared/notify-policy.ts";
+import { alertBodyIn, ENDED_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY } from "../../shared/notify-policy.ts";
+import { currentLanguage } from "./i18n.ts";
 import { callNative, hasNativePlugin, nativeAlerts, PUSH_PLUGIN } from "./nativeApp.ts";
 
 /**
@@ -139,14 +140,14 @@ export async function showTestNotification(title: string, body: string): Promise
 }
 
 export function showPaneStatusNotification(paneId: string, title: string, status: AgentStatus, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
-  return show(paneId, title, statusNotificationBody(status), onClick, machineId, workspaceId);
+  return show(paneId, title, alertBodyIn(statusNotificationBody(status), currentLanguage()), onClick, machineId, workspaceId);
 }
 
 export function showPaneEndedNotification(paneId: string, title: string, onClick?: () => void, machineId = "local", workspaceId?: string): Promise<void> {
-  return show(paneId, title, ENDED_NOTIFICATION_BODY, onClick, machineId, workspaceId);
+  return show(paneId, title, alertBodyIn(ENDED_NOTIFICATION_BODY, currentLanguage()), onClick, machineId, workspaceId);
 }
 
 /** every terminal of the PC lost its program at once (herdr-core's holder died): one alert for the PC, named `title` */
 export function showTerminalsLostNotification(title: string, machineId = "local"): Promise<void> {
-  return show(null, title, TERMINALS_LOST_NOTIFICATION_BODY, undefined, machineId);
+  return show(null, title, alertBodyIn(TERMINALS_LOST_NOTIFICATION_BODY, currentLanguage()), undefined, machineId);
 }

@@ -53,6 +53,8 @@ export interface GhosttyTerminalOptions {
   macOptionClickForcesSelection: boolean;
   cursorStyle?: "block" | "underline" | "bar";
   cursorBlink?: boolean;
+  /** whether a masked prompt is up now (lib/secretScreen.ts): the input layer then draws nothing typed once it is sent */
+  secretUp?: () => boolean;
 }
 
 const DEFAULT_OPTIONS: GhosttyTerminalOptions = {
@@ -315,8 +317,10 @@ export class GhosttyTerminal {
       cols: () => this.cols,
       rows: () => this.rows,
       cell: () => this.dims?.cell ?? { width: 0, height: 0 },
+      pixelCell: () => this.pixelCell(),
       cursor: () => this.cursorInView(),
       cellWidth: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.width === 2 ? 2 : 1,
+      cellText: (x, y) => this.vt?.rowCells(this.screenTop() + y)?.[x]?.text ?? "",
       modes: () => this.inputModes(),
       font: () => ({ family: this.options.fontFamily, size: this.options.fontSize }),
       hasScrollback: () => !this.vt?.alternate() && this.options.scrollback > 0,
@@ -325,12 +329,14 @@ export class GhosttyTerminal {
       selectAll: () => this.selection?.selectAll(),
       scrollLines: (lines) => this.scrollLines(lines),
       scrollOnUserInput: () => this.scrollToBottom(),
+      secretUp: () => this.options.secretUp?.() ?? false,
       macOptionClickForcesSelection: this.options.macOptionClickForcesSelection,
     });
     this.inputLayer = input;
     this.textarea = input.textarea;
-    const view = screen.querySelector<HTMLElement>(".composition-view");
-    if (view) this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
+    for (const view of screen.querySelectorAll<HTMLElement>(".composition-view, .composition-echo")) {
+      this.cleanups.push(fitCompositionView(view, () => this.dims?.cell.width ?? 0, () => ({ family: this.options.fontFamily, size: this.options.fontSize, weight: this.options.fontWeight })));
+    }
     input.disableStdin = this.options.disableStdin;
     this.cleanups.push(
       input.onData((data) => this.onDataEmitter.fire(data)).dispose,
@@ -628,7 +634,8 @@ export class GhosttyTerminal {
     const { vt, renderer, dims } = this;
     if (!vt || !renderer || !dims) return;
     try {
-      vt.resize(this.cols, this.rows, Math.round(dims.device.width), Math.round(dims.device.height));
+      const cell = this.pixelCell();
+      vt.resize(this.cols, this.rows, cell.width, cell.height);
       renderer.fit(this.cols, this.rows, dims.cell.width, dims.cell.height);
       this.clampView();
     } catch (error) {
@@ -636,6 +643,12 @@ export class GhosttyTerminal {
     }
     this.inputLayer?.cursorMoved();
     this.schedule();
+  }
+
+  /** the cell in the device pixels the engine is given: what its size reports tell the program */
+  private pixelCell(): { width: number; height: number } {
+    const device = this.dims?.device;
+    return device ? { width: Math.round(device.width), height: Math.round(device.height) } : { width: 0, height: 0 };
   }
 
   /** the grid that fits the element's parent, as xterm's fit addon proposes it */
@@ -921,7 +934,7 @@ export class GhosttyTerminal {
       if (changed) {
         // a row a link was read from may have been written over: the link under the pointer is read again, once a frame
         this.linkifier?.refresh();
-        this.inputLayer?.cursorMoved();
+        this.inputLayer?.drawn();
         this.host?.dispatchEvent(new Event(GHOSTTY_DREW_EVENT));
       }
       this.onRenderEmitter.fire({ start: 0, end: this.rows - 1 });

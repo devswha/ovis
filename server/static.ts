@@ -8,11 +8,11 @@
 import type { BunFile } from "bun";
 import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
-import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, REVALIDATE, shellContentSecurityPolicy } from "../shared/web-policy.ts";
+import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../shared/web-policy.ts";
 import { RENDER_HOST_HTML, RENDER_HOST_PATH } from "../shared/render-host.ts";
 import { ASSETS } from "./entries.ts";
 
-export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, REVALIDATE, shellContentSecurityPolicy };
+export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy };
 
 // A URL's pathname is not a file path: on Windows it is `/C:/...`, and spaces come percent-encoded.
 const DIST_DIR = join(ASSETS, "dist");
@@ -65,11 +65,13 @@ export function tailnetDomain(host: string): string | null {
 }
 
 const cspCache = new Map<string, string>();
+const warnedFrameAncestors = new Set<string>();
 
 /** The policy for a request from `origin` (requestOrigin): its host's other ports may be framed. */
-export function contentSecurityPolicy(origin?: string): string {
+export function contentSecurityPolicy(origin?: string, options?: { allowFrameAncestors?: boolean }): string {
   const account = accountServiceOrigin();
-  const key = `${origin ?? ""}\0${account ?? ""}`;
+  const rawAncestors = options?.allowFrameAncestors === false ? "" : (process.env["OVIS_FRAME_ANCESTORS"] ?? "");
+  const key = `${origin ?? ""}\0${account ?? ""}\0${rawAncestors}`;
   const cached = cspCache.get(key);
   if (cached !== undefined) return cached;
   let host: string | null = null;
@@ -80,9 +82,16 @@ export function contentSecurityPolicy(origin?: string): string {
   }
   const frameable = host !== null && FRAMEABLE_HOST.test(host);
   const tailnet = frameable && host !== null ? tailnetDomain(host) : null;
+  const ancestors = rawAncestors === "" ? { origins: [], invalid: false } : parseFrameAncestors(rawAncestors);
+  if (ancestors.invalid && !warnedFrameAncestors.has(rawAncestors)) {
+    if (warnedFrameAncestors.size >= 64) warnedFrameAncestors.clear();
+    warnedFrameAncestors.add(rawAncestors);
+    console.warn("Ignoring invalid OVIS_FRAME_ANCESTORS; keeping frame-ancestors 'none'. Expected whitespace-separated https:// origins with no wildcards or paths.");
+  }
   const policy = CSP_DIRECTIVES.map((directive) => {
     if (directive === "frame-src 'self'" && frameable) return `frame-src 'self' http://${host}:* https://${host}:*${tailnet ? ` https://*.${tailnet}:*` : ""}`;
     if (directive === "connect-src 'self'" && account !== null) return `connect-src 'self' ${account}`;
+    if (directive === "frame-ancestors 'none'" && ancestors.origins.length > 0) return `frame-ancestors 'self' ${ancestors.origins.join(" ")}`;
     return directive;
   }).join("; ");
   if (cspCache.size >= 64) cspCache.clear();
@@ -95,9 +104,9 @@ export function contentSecurityPolicy(origin?: string): string {
  *   logs what the policy would have blocked and the app keeps working. `report-only` is the
  *   measurement mode; anything else enforces.
  */
-function cspHeader(origin?: string): Record<string, string> {
+function cspHeader(origin?: string, options?: { allowFrameAncestors?: boolean }): Record<string, string> {
   const mode = process.env["OVIS_CSP"];
-  const policy = contentSecurityPolicy(origin);
+  const policy = contentSecurityPolicy(origin, options);
   return mode === "report-only"
     ? { "content-security-policy-report-only": policy }
     : { "content-security-policy": policy };
@@ -242,7 +251,7 @@ export async function serveStatic(pathname: string, acceptEncoding?: string | nu
     return new Response(null, { status: 404, headers: { "cache-control": REVALIDATE, ...cspHeader() } });
   }
   return new Response(await body(Bun.file(indexPath), "shell"), {
-    // a sign-in's return carries its code in the address (src/lib/account/ownWindow.ts): no cache keeps that page
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": pathname === "/callback" ? "no-store" : REVALIDATE, ...cspHeader(origin) },
+    // a sign-in's return carries its code in the address (src/lib/account/ownWindow.ts): no cache keeps that page, and nothing may frame it
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": pathname === "/callback" ? "no-store" : REVALIDATE, ...cspHeader(origin, { allowFrameAncestors: pathname !== "/callback" }) },
   });
 }

@@ -7,7 +7,7 @@ import { exportAccountKey, newRecordId, signAccountRecord } from "../../shared/a
 import { DeviceStore, type StoredDevice } from "../devices.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 import { ADMISSION_FILE } from "./admission-order.ts";
-import { bindingFs, PcAccountState, signedListOnDisk, withFileLock } from "./pc-binding.ts";
+import { bindingFs, PcAccountState, withFileLock } from "./pc-binding.ts";
 import { PendingRedemptions } from "./pending.ts";
 import { signPairProof } from "../../shared/pair-fingerprint.ts";
 
@@ -383,6 +383,21 @@ describe("the binding's file, shared by the Ovis servers of one folder", () => {
     expect(pc.admit("pc", "code", null, Date.now()).admit_no).toBeGreaterThan(0);
   });
 
+  test("a lock that cannot be read is waited for like any other: the write ends with an error after its wait, and spins nothing", async () => {
+    const dir = stateDir();
+    await linked(store(dir));
+    const pc = PcAccountState.open(dir);
+    mkdirSync(`${join(dir, ADMISSION_FILE)}.lock`);
+    // a wait looks again every few milliseconds; a loop that never reaches its deadline would look thousands of times
+    const open = bindingFs.openSync;
+    let tries = 0;
+    const counted = spyOn(bindingFs, "openSync").mockImplementation(((...args: Parameters<typeof open>) => {
+      if (++tries > 1_000) throw new Error("the lock was tried again without a wait");
+      return open(...args);
+    }) as typeof open);
+    try { expect(() => pc.admit("pc", "code", null, Date.now())).toThrow("another Ovis"); } finally { counted.mockRestore(); }
+  });
+
   test("two writers of the binding's file take turns: one that finds the other at it waits, and a lock nobody holds any more is taken over", async () => {
     const dir = stateDir();
     await linked(store(dir));
@@ -403,11 +418,10 @@ describe("the binding's file, shared by the Ovis servers of one folder", () => {
   test("a file an Ovis that followed its account's signed list wrote (v 2) is not trusted: the PC fails closed, and so does the folder beside it", async () => {
     const [dir, sibling] = [stateDir(), stateDir()];
     await linked(store(dir));
-    expect(signedListOnDisk(dir)).toBe(false);
     const path = join(dir, ADMISSION_FILE);
-    const disk = JSON.parse(readFileSync(path, "utf8")) as { gen: number; binding: object };
+    const disk = JSON.parse(readFileSync(path, "utf8")) as { v: number; gen: number; binding: object };
+    expect(disk.v).toBe(1);
     writeFileSync(path, JSON.stringify({ ...disk, v: 2, gen: disk.gen + 1, binding: { ...disk.binding, list: "ab".repeat(32) } }));
-    expect(signedListOnDisk(dir)).toBe(true);
     expect(PcAccountState.open(dir).strict).toContain("signed list");
     expect(store(dir).failsClosed).toBe(true);
     const other = PcAccountState.open(sibling);
@@ -431,14 +445,20 @@ test("a stale lock another server took over first is not removed again: only the
   // between this writer's look at the dead owner and its reclaim, another writer reclaims the lock and holds a new one
   const racing = spyOn(bindingFs, "readFileSync").mockImplementation(((...args: Parameters<typeof read>) => {
     const text = read(...args);
-    if (!replaced && text === String(ended.pid)) {
+    if (!replaced && String(args[0]) === lock) {
       replaced = true;
       rmSync(lock);
       writeFileSync(lock, alive);
     }
     return text;
   }) as typeof read);
-  try { expect(() => withFileLock(path, () => "entered")).toThrow("another Ovis"); } finally { racing.mockRestore(); }
+  // where change times move only with the kernel's tick, the lock made again keeps the inode and change time of the one gone
+  const look = bindingFs.statSync;
+  const sameFile = spyOn(bindingFs, "statSync").mockImplementation(((...args: Parameters<typeof look>) => {
+    const found = look(...args);
+    return String(args[0]) === lock && found ? Object.assign(found, { ino: 1n, ctimeNs: 1n }) : found;
+  }) as typeof look);
+  try { expect(() => withFileLock(path, () => "entered")).toThrow("another Ovis"); } finally { racing.mockRestore(); sameFile.mockRestore(); }
   expect(replaced).toBe(true);
   expect(readFileSync(lock, "utf8")).toBe(alive);
 });

@@ -21,7 +21,7 @@
 
 import { parsePairRequest, type PairSocketRequest } from "./pair-room.ts";
 import { SERVER_KEY_INVALID, SERVER_KEY_MISMATCH, SERVER_PROOF_CLOSE, SERVER_PROOF_MS, SERVER_PROOF_REQUIRED, deriveServerId, proofKey, serverChallenge, verifyServerProof } from "../shared/relay-server-proof.ts";
-import { RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S } from "../shared/relay-pass.ts";
+import { RELAY_CLIENTS_FULL, RELAY_NEW_SESSIONS_CLOSE, RELAY_NEW_SESSIONS_REFUSED, RELAY_OVER_CAP_CLOSE, RELAY_OVER_CAP_REFUSED, RELAY_PASS_CLOSE, RELAY_PASS_EXPIRED, RELAY_PASS_HEADER, RELAY_PASS_INVALID, RELAY_PASS_REQUIRED, RELAY_PASS_SKEW_S, RELAY_PENDING_FULL } from "../shared/relay-pass.ts";
 import { checkPass, passMayHold, passMode, passNotice, type PassPolicy, type PassResult, type PassState } from "./pass.ts";
 
 export const WIRE_VERSION = "1";
@@ -71,6 +71,8 @@ export const CLOSE = {
   RELAY_PASS: RELAY_PASS_CLOSE,
   /** a client the PC identified as a device new to it, while passes are enforced and the room's pass allows no new sessions (account limits); its other clients stay */
   NEW_SESSIONS: RELAY_NEW_SESSIONS_CLOSE,
+  /** a metered client session closed because its PC reached the relay's byte cap; control-channel sessions stay open */
+  OVER_CAP: RELAY_OVER_CAP_CLOSE,
 } as const;
 
 /** how long after its pass's expiry a room's PC sockets stay, for clocks that differ */
@@ -81,7 +83,13 @@ const RENEWAL_BYTES = 1024;
 const RENEWAL_GAP_MS = 60_000;
 
 export type Role = "control" | "data" | "client" | "warm";
+export type ClientChannel = "metered" | "control";
 export type Frame = string | ArrayBuffer | Uint8Array;
+
+export interface RoomMeter {
+  isOverCap(serverId: string, now: number): boolean;
+  charge(serverId: string, bytes: number, channel: ClientChannel, now: number): { readonly overCap: boolean; readonly controlOverflow: boolean };
+}
 
 /** what a socket is, kept with the socket itself so it survives a Durable Object's eviction */
 export interface SocketInfo {
@@ -89,6 +97,10 @@ export interface SocketInfo {
   connection_id: string | null;
   seen: number;
   buffered: boolean;
+  /** set only on client sockets opened with `?channel=control`, which stay open through a metered byte cap */
+  channel?: "control";
+  /** ephemeral per-process hash of a pending client's source bucket for fair pending eviction; cleared on first PC answer */
+  source?: string;
   answered?: true;
   deadline?: number;
   arrived?: number;
@@ -134,6 +146,10 @@ export interface SocketRequest {
   generation?: string;
   /** a PC socket's pass, checked by `admit` when the relay has a pass policy that is not off */
   pass?: PassResult;
+  /** optional client channel: `control` stays open past a metered byte cap (within its control bucket) */
+  channel?: ClientChannel;
+  /** ephemeral per-process source tag passed by the adapter for source-fair pending eviction */
+  source?: string;
 }
 
 export interface RateLimiter { limit(options: { key: string }): Promise<{ success: boolean }> }
@@ -157,6 +173,39 @@ const HEX32 = /^[0-9a-f]{32}$/;
 
 const oldestToMakeRoom = <T>(list: readonly T[], max: number): T[] => list.slice(0, Math.max(0, list.length - max + 1));
 
+/**
+ * Selects pending clients to evict when a room is at MAX_PENDING (adapted from GOAT 2 `makePendingRoomFor`, MIT):
+ * evicts the oldest pending client from the source holding the most pending slots (breaking ties in favor of
+ * `incomingSource`, then oldest), so one noisy source only displaces its own pending handshakes.
+ * Entries without a `source` tag are treated as distinct singletons (preserving plain FIFO order).
+ */
+function pendingVictims<T extends { info: SocketInfo }>(waiting: readonly T[], max: number, incomingSource?: string): T[] {
+  const needed = Math.max(0, waiting.length - max + 1);
+  if (needed === 0) return [];
+  const remaining = waiting.slice();
+  const evicted: T[] = [];
+  for (let step = 0; step < needed && remaining.length > 0; step++) {
+    const counts = new Map<string, number>();
+    let unique = 0;
+    const keys = remaining.map((peer) => {
+      const key = peer.info.source ?? `\0${unique++}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return key;
+    });
+    let maxCount = 0;
+    for (const count of counts.values()) if (count > maxCount) maxCount = count;
+    let victimIndex = -1;
+    if (incomingSource !== undefined && counts.get(incomingSource) === maxCount) {
+      victimIndex = keys.indexOf(incomingSource);
+    }
+    if (victimIndex < 0) {
+      victimIndex = keys.findIndex((key) => counts.get(key) === maxCount);
+    }
+    evicted.push(remaining.splice(victimIndex, 1)[0]!);
+  }
+  return evicted;
+}
+
 export function parseSocketRequest(url: URL): SocketRequest | { error: string } {
   const params = url.searchParams;
   const serverId = params.get("server_id") ?? "";
@@ -166,7 +215,9 @@ export function parseSocketRequest(url: URL): SocketRequest | { error: string } 
   const version = params.get("v");
   if (role === "client") {
     if (connectionId !== null) return { error: "the relay assigns a client's connection_id" };
-    return { server_id: serverId, role: "client", connection_id: null, version };
+    const channel = params.get("channel");
+    if (channel !== null && channel !== "metered" && channel !== "control") return { error: "channel must be metered or control" };
+    return { server_id: serverId, role: "client", connection_id: null, version, ...(channel === "control" ? { channel } : {}) };
   }
   if (role !== "server") return { error: "role must be server or client" };
   const proof = { proof: params.get("proof"), public_key: params.get("public_key") };
@@ -243,6 +294,8 @@ export interface RoomHost<S extends object> {
   now(): number;
   /** the relay pass policy and this room's authorization; without it every PC is let in, as before */
   pass?: RoomPass;
+  /** optional monthly per-PC byte quota and control-channel bucket (relay/meter.ts) */
+  meter?: RoomMeter;
 }
 
 interface Held { frames: Frame[]; bytes: number }
@@ -327,12 +380,12 @@ export class Room<S extends object> {
     this.finish(socket, info);
   }
 
-  open(socket: S, request: Pick<SocketRequest, "server_id" | "role" | "connection_id" | "version" | "proof" | "public_key" | "generation" | "pass">): void {
+  open(socket: S, request: Pick<SocketRequest, "server_id" | "role" | "connection_id" | "version" | "proof" | "public_key" | "generation" | "pass" | "channel" | "source">): void {
     if (request.version !== WIRE_VERSION) return this.end(socket, CLOSE.POLICY, "unsupported wire version");
     // the room wakes when enforcement begins, so sockets let in during grace do not outlive it
     const policy = this.host.pass?.policy;
     if (policy?.mode === "grace" && policy.enforceAt !== null && this.host.now() < policy.enforceAt) this.host.wake?.(policy.enforceAt);
-    if (request.role === "client") return this.openClient(socket, request.server_id);
+    if (request.role === "client") return this.openClient(socket, request.server_id, request.channel, request.source);
     const refused = passRefusal(request, this.host.pass?.policy, this.host.now());
     if (refused !== null) return this.end(socket, CLOSE.RELAY_PASS, refused);
     // a PC socket: nothing of the room until it proves it holds the key this server_id derives from
@@ -356,18 +409,20 @@ export class Room<S extends object> {
     this.host.wake?.(expires);
   }
 
-  private openClient(socket: S, serverId: string): void {
+  private openClient(socket: S, serverId: string, channel?: ClientChannel, source?: string): void {
     const now = this.host.now();
+    if (channel !== "control" && this.host.meter?.isOverCap(serverId, now)) {
+      return this.end(socket, CLOSE.OVER_CAP, RELAY_OVER_CAP_REFUSED);
+    }
     const peers = this.peers();
     const clients = peers.filter((peer) => peer.info.role === "client");
     const answered = clients.filter((peer) => peer.info.answered).length;
-    if (answered >= MAX_CLIENTS) return this.end(socket, CLOSE.TRY_AGAIN, "too many clients for this server");
-    // the oldest client not answered gives way: holding the waiting places then takes MAX_PENDING
-    // arrivals within one real phone's handshake, not one arrival per HANDSHAKE_MS
+    if (answered >= MAX_CLIENTS) return this.end(socket, CLOSE.TRY_AGAIN, RELAY_CLIENTS_FULL);
+    // source-fair pending eviction: a noisy source displaces its own oldest waiting socket before anyone else's
     const waiting = clients.filter((peer) => !peer.info.answered).sort((a, b) => (a.info.arrived ?? a.info.seen) - (b.info.arrived ?? b.info.seen));
-    for (const peer of oldestToMakeRoom(waiting, MAX_PENDING)) this.end(peer.socket, CLOSE.TRY_AGAIN, "too many clients waiting for this server");
+    for (const peer of pendingVictims(waiting, MAX_PENDING, source)) this.end(peer.socket, CLOSE.TRY_AGAIN, RELAY_PENDING_FULL);
     const connectionId = randomHex();
-    const info: SocketInfo = { role: "client", connection_id: connectionId, seen: now, buffered: false, arrived: now, server_id: serverId, usage: { since: now, up: 0, down: 0 } };
+    const info: SocketInfo = { role: "client", connection_id: connectionId, seen: now, buffered: false, arrived: now, server_id: serverId, usage: { since: now, up: 0, down: 0 }, ...(channel === "control" ? { channel } : {}), ...(source !== undefined ? { source } : {}) };
     this.host.setInfo(socket, info);
     this.lastSeen.set(socket, now);
     const controlled = peers.some((peer) => peer.info.role === "control");
@@ -457,6 +512,24 @@ export class Room<S extends object> {
     } finally { this.renewing.delete(socket); }
   }
 
+  private meterFrame(clientSocket: S, clientInfo: SocketInfo, size: number, now: number): boolean {
+    const meter = this.host.meter;
+    const serverId = clientInfo.server_id ?? this.serverId();
+    if (!meter || serverId === undefined) return false;
+    const channel: ClientChannel = clientInfo.channel === "control" ? "control" : "metered";
+    const result = meter.charge(serverId, size, channel, now);
+    if (!result.overCap) return false;
+    // Close every metered client session in this room; keep PC control and well-behaved control-channel clients alive.
+    for (const peer of this.peers()) {
+      if (peer.info.role === "client" && peer.info.channel !== "control") this.end(peer.socket, CLOSE.OVER_CAP, RELAY_OVER_CAP_REFUSED);
+    }
+    if (channel === "control" && result.controlOverflow) {
+      this.end(clientSocket, CLOSE.OVER_CAP, RELAY_OVER_CAP_REFUSED);
+      return true;
+    }
+    return channel !== "control";
+  }
+
   private attach(socket: S, info: SocketInfo): void {
     const now = this.host.now();
     const peers = this.peers();
@@ -542,15 +615,18 @@ export class Room<S extends object> {
       const client = this.find("client", connectionId);
       if (!client) return;
       if (!client.info.answered) {
-        if (this.peers().filter((peer) => peer.info.role === "client" && peer.info.answered).length >= MAX_CLIENTS) return this.end(client.socket, CLOSE.TRY_AGAIN, "too many clients for this server");
-        const { deadline: _deadline, ...rest } = client.info;
+        if (this.peers().filter((peer) => peer.info.role === "client" && peer.info.answered).length >= MAX_CLIENTS) return this.end(client.socket, CLOSE.TRY_AGAIN, RELAY_CLIENTS_FULL);
+        const { deadline: _deadline, source: _source, ...rest } = client.info;
         this.host.setInfo(client.socket, { ...rest, answered: true, usage: { since: now, up: rest.usage?.up ?? 0, down: 0 } });
       }
       this.count(client.socket, "down", size, now);
+      if (this.meterFrame(client.socket, client.info, size, now)) return;
       this.host.send(client.socket, frame);
       return;
     }
     this.count(socket, "up", size, now);
+    // charged once, as it comes in: before the PC answers too, and a frame held for the PC is not charged again
+    if (this.meterFrame(socket, info, size, now)) return;
     const data = this.find("data", connectionId);
     if (data) return this.host.send(data.socket, frame);
     // frames were held for this client by an instance that is gone: holding more would hand the PC a stream with a hole
