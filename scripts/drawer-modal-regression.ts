@@ -199,6 +199,23 @@ try {
   await observeMoves();
   const moves = () => page.evaluate(() => (window as unknown as { drawerTouchMoves: { trusted: boolean; cancelled: boolean; drawerMoved: boolean; x: number }[] }).drawerTouchMoves.splice(0));
   console.log("PASS edge opening and closing");
+  // A merge queue run timed out on one of the native scrolling waits below once (#5454), and ~150 runs under
+  // load did not repeat it: a timed-out wait says which one it was and what the page held then.
+  const named = (label: string) => async (error: unknown): Promise<never> => {
+    const state = await page.evaluate(() => {
+      const view = document.querySelector<HTMLElement>(".chat-view");
+      const sheet = document.getElementById("workspace-drawer");
+      const box = sheet?.getBoundingClientRect();
+      const at = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit ? `${hit.tagName}.${hit.className}` : null; };
+      return {
+        scroll: view && { top: view.scrollTop, height: view.scrollHeight, client: view.clientHeight, overflowY: getComputedStyle(view).overflowY, inline: view.style.cssText },
+        drawer: sheet && { className: sheet.className, left: box?.left, right: box?.right, transform: sheet.style.transform },
+        hitAt170x240: at(170, 240), hitAt170x330: at(170, 330),
+        moves: (window as unknown as { drawerTouchMoves?: unknown[] }).drawerTouchMoves?.length ?? null,
+      };
+    }).catch((reason: unknown) => String(reason));
+    throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`);
+  };
   await swipe(170, 370);
   await page.locator("#workspace-drawer.is-open[aria-modal='true']").waitFor();
   assert.equal(await ringless(), true, "a drawer opened from mid-screen keeps its modal focus");
@@ -210,10 +227,10 @@ try {
   await swipe(300, 10);
   await page.locator("#workspace-drawer:not(.is-open)").waitFor({ state: "attached" });
   await moves();
-  await page.waitForFunction(() => (document.querySelector(".chat-view")?.scrollTop ?? 0) > 0);
+  await page.waitForFunction(() => (document.querySelector(".chat-view")?.scrollTop ?? 0) > 0).catch(named("the chat has scrolled content before the turning stroke"));
   const scrollBefore = await page.locator(".chat-view").evaluate((node) => node.scrollTop);
   assert.ok(scrollBefore > 0, "the demo transcript has earlier content to scroll to");
-  await page.waitForFunction(() => document.getElementById("workspace-drawer")!.getBoundingClientRect().right <= 0.5);
+  await page.waitForFunction(() => document.getElementById("workspace-drawer")!.getBoundingClientRect().right <= 0.5).catch(named("the drawer is off screen before the turning stroke"));
   // A flat first move must not steal a later vertical scroll (maintainer review point 1).
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 170, y: 240 }] });
   for (const [x, y] of [[190, 242], [192, 300], [195, 360], [200, 430]] as const) {
@@ -223,7 +240,7 @@ try {
   const turningMoves = await moves();
   assert.ok(turningMoves.some((move) => move.trusted), "the turning stroke produces native moves");
   assert.ok(turningMoves.every((move) => !move.cancelled && !move.drawerMoved), "a flat-to-vertical stroke never belongs to the drawer");
-  await page.waitForFunction((before) => (document.querySelector(".chat-view")?.scrollTop ?? before) < before, scrollBefore);
+  await page.waitForFunction((before) => (document.querySelector(".chat-view")?.scrollTop ?? before) < before, scrollBefore).catch(named("the flat-to-vertical stroke scrolls the chat"));
   assert.equal(await drawer.getAttribute("aria-modal"), null, "the turning stroke leaves the drawer closed");
   await page.locator(".chat-view").evaluate((node) => { node.scrollTop = node.scrollHeight; });
   const diagonalBefore = await page.locator(".chat-view").evaluate((node) => node.scrollTop);
@@ -232,7 +249,7 @@ try {
   const diagonalMoves = await moves();
   assert.ok(diagonalMoves.some((move) => move.trusted), "the diagonal test dispatched native touch moves");
   assert.ok(diagonalMoves.every((move) => !move.cancelled), "a diagonal stroke is not cancelled by the drawer");
-  await page.waitForFunction((before) => (document.querySelector(".chat-view")?.scrollTop ?? before) < before, diagonalBefore);
+  await page.waitForFunction((before) => (document.querySelector(".chat-view")?.scrollTop ?? before) < before, diagonalBefore).catch(named("the diagonal stroke scrolls the chat"));
   console.log("PASS native direction changes and chat scrolling");
   // A delayed successful send receipt follows a scrollback chat with asynchronous smooth
   // scrolling. Once the touch ended, that automatic movement must not close the drawer.
