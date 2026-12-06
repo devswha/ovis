@@ -367,6 +367,9 @@ export const SCENARIOS: readonly Scenario[] = [
         await api(context, "/api/pane/input", { body: { pane_id: pane(context), text } });
         const seen = await until(async () => (await screen(context)).includes(text), 10_000, 500);
         await keys(context, Array(text.length + 2).fill("Backspace"));
+        // an agent that draws typed text late keeps some of it past the backspaces: Ctrl+U clears the line, so no later
+        // message is refused over a non-empty input
+        await keys(context, ["C-u"]);
         await until(async () => !(await screen(context)).includes(text), 5000, 250);
         return seen !== null;
       };
