@@ -125,7 +125,7 @@ function dispatchTouch(target: EventTarget, type: "touchstart" | "touchmove" | "
   target.dispatchEvent(event);
 }
 
-describe("useTerminalMount follow-cursor horizontal tracking and typing re-engagement (#3329)", () => {
+describe("useTerminalMount follow-cursor typing re-engagement (#3329)", () => {
   const saved = new Map<string, PropertyDescriptor | undefined>();
   let page: Page;
   let sessions: MachineSessionRegistry;
@@ -433,72 +433,54 @@ describe("useTerminalMount follow-cursor horizontal tracking and typing re-engag
     return { host, box, screen, term, ws, followCursorRef, receivePty, cellW, cellH, screenOffsetLeft };
   }
 
-  it("keeps the cursor column in view via host.scrollLeft on wide unfolded adopted grids and returns to 0 when cursor fits from column 0", async () => {
-    const { host, term, receivePty, cellW, screenOffsetLeft } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
+  it("preserves manual horizontal scrollLeft during typing and IME composition while re-engaging vertical scrollTop (#1534)", async () => {
+    const { host, term, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
 
-    // Start near column 5 on row 20: cursor fits from column 0, so scrollLeft stays 0.
-    await receivePty("\x1b[21;1H$ hi ");
-    expect(viewRows(term).cursorX).toBe(5);
+    // Place cursor off-right on row 25 (col 100) so host.scrollTop > 0 and cursorX is past the 390px viewport.
+    await receivePty("\x1b[26;1H" + "P".repeat(100));
+    expect(viewRows(term).cursorX).toBe(100);
+    const trackedTop = host.scrollTop;
+    expect(trackedTop).toBeGreaterThan(0);
     expect(host.scrollLeft).toBe(0);
-    expect(host.scrollTop).toBeGreaterThan(0);
 
-    // Type past the right edge of the 390px viewport (col 65 -> cursorRight = 8 + 66*8 = 536 > 390).
-    await receivePty("a".repeat(60));
-    expect(viewRows(term).cursorX).toBe(65);
-    const cursorLeft65 = screenOffsetLeft + 65 * cellW;
-    const cursorRight65 = cursorLeft65 + cellW;
-    expect(host.scrollLeft).toBeGreaterThan(0);
-    expect(cursorLeft65).toBeGreaterThanOrEqual(host.scrollLeft);
-    expect(cursorRight65).toBeLessThanOrEqual(host.scrollLeft + host.clientWidth);
+    // Typing at any manual horizontal pan preserves host.scrollLeft (matching windows-terminal-browser-qa.ts).
+    for (const left of [0, 70, 200, 0]) {
+      host.scrollLeft = left;
+      term.input("x");
+      expect(host.scrollLeft).toBe(left);
+      await receivePty("x");
+      expect(host.scrollLeft).toBe(left);
+    }
 
-    // Continue typing further right (col 115 -> cursorRight = 8 + 116*8 = 936).
-    await receivePty("b".repeat(50));
-    expect(viewRows(term).cursorX).toBe(115);
-    const cursorLeft115 = screenOffsetLeft + 115 * cellW;
-    const cursorRight115 = cursorLeft115 + cellW;
-    expect(cursorLeft115).toBeGreaterThanOrEqual(host.scrollLeft);
-    expect(cursorRight115).toBeLessThanOrEqual(host.scrollLeft + host.clientWidth);
+    // Pan vertically up while holding a manual horizontal pan of 70px.
+    host.scrollLeft = 70;
+    dispatchTouch(host, "touchstart", 200, 200, 100);
+    dispatchTouch(host, "touchmove", 200, 500, 120);
+    dispatchTouch(host, "touchend", 200, 500, 140);
+    expect(host.scrollTop).toBe(0);
+    expect(host.scrollLeft).toBe(70);
 
-    // Moving cursor left within the visible slice keeps scrollLeft steady (no jitter).
-    const beforeLeftInView = host.scrollLeft;
-    await receivePty("\x1b[21;96H");
-    expect(viewRows(term).cursorX).toBe(95);
-    expect(host.scrollLeft).toBe(beforeLeftInView);
+    // Typing snaps vertical scrollTop back to the cursor row while leaving horizontal scrollLeft untouched.
+    term.input("y");
+    expect(host.scrollTop).toBe(trackedTop);
+    expect(host.scrollLeft).toBe(70);
 
-    // Moving cursor left past the left edge of the viewport scrolls left to keep it visible.
-    await receivePty("\x1b[21;56H");
-    expect(viewRows(term).cursorX).toBe(55);
-    const cursorLeft55 = screenOffsetLeft + 55 * cellW;
-    const cursorRight55 = cursorLeft55 + cellW;
-    expect(host.scrollLeft).toBeLessThan(beforeLeftInView);
-    expect(cursorLeft55).toBeGreaterThanOrEqual(host.scrollLeft);
-    expect(cursorRight55).toBeLessThanOrEqual(host.scrollLeft + host.clientWidth);
+    // Pan vertically up again; IME compositionstart also re-engages vertical scrollTop and preserves scrollLeft.
+    dispatchTouch(host, "touchstart", 200, 200, 200);
+    dispatchTouch(host, "touchmove", 200, 500, 220);
+    dispatchTouch(host, "touchend", 200, 500, 240);
+    expect(host.scrollTop).toBe(0);
+    expect(host.scrollLeft).toBe(70);
 
-    // Returning cursor to column 2 (fits within [0, clientWidth]) snaps scrollLeft cleanly back to 0.
-    await receivePty("\r\n$ ");
-    expect(viewRows(term).cursorX).toBe(2);
-    expect(host.scrollLeft).toBe(0);
+    term.textarea!.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    expect(host.scrollTop).toBe(trackedTop);
+    expect(host.scrollLeft).toBe(70);
   });
 
-  it("tracks cursorX horizontally in split follow mode where folding is disabled", async () => {
-    const { host, term, receivePty, cellW, screenOffsetLeft } = await mountTerminal({ follow: true, mirrorWrap: true, cols: 120, rows: 30 });
+  it("re-engages vertical follow-cursor on genuine typing after manual pan, while leaving mouse, focus and automatic reply sequences untouched", async () => {
+    const { host, term, ws, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 50 });
 
-    await receivePty("\x1b[5;1H" + "x".repeat(80));
-    expect(viewRows(term).cursorX).toBe(80);
-    const cursorLeft = screenOffsetLeft + 80 * cellW;
-    const cursorRight = cursorLeft + cellW;
-    expect(host.scrollLeft).toBeGreaterThan(0);
-    expect(cursorLeft).toBeGreaterThanOrEqual(host.scrollLeft);
-    expect(cursorRight).toBeLessThanOrEqual(host.scrollLeft + host.clientWidth);
-
-    await receivePty("\r\n$ ");
-    expect(host.scrollLeft).toBe(0);
-  });
-
-  it("re-engages follow-cursor on genuine typing after manual pan, while leaving mouse, focus and automatic reply sequences untouched", async () => {
-    const { host, term, ws, receivePty, cellW, screenOffsetLeft } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
-
-    // Place cursor near the bottom on row 25 so host.scrollTop > 0 (vertical pan test independent of horizontal).
+    // Place cursor near the bottom on row 25 so host.scrollTop > 0.
     await receivePty("\x1b[26;1H$ ");
     expect(host.scrollTop).toBeGreaterThan(0);
     const trackedTop = host.scrollTop;
@@ -539,35 +521,26 @@ describe("useTerminalMount follow-cursor horizontal tracking and typing re-engag
     expect(ws.sent.slice(sentBefore).some((frame) => frame.type === "input" && frame.text === "z")).toBe(true);
     expect(host.scrollTop).toBe(trackedTop);
 
-    // Subsequent echoed output past the right edge continues following horizontally too (panned stayed false).
-    await receivePty("z".repeat(70));
-    const cursorX = viewRows(term).cursorX;
-    const cursorLeft = screenOffsetLeft + cursorX * cellW;
-    const cursorRight = cursorLeft + cellW;
-    expect(host.scrollLeft).toBeGreaterThan(0);
-    expect(cursorLeft).toBeGreaterThanOrEqual(host.scrollLeft);
-    expect(cursorRight).toBeLessThanOrEqual(host.scrollLeft + host.clientWidth);
+    // Subsequent echoed output moving cursor down to row 28 continues following vertically (panned stayed false).
+    await receivePty("\r\n\r\n\r\nnext");
+    expect(host.scrollTop).toBeGreaterThan(trackedTop);
   });
 
-  it("re-engages follow-cursor when IME composition starts after a manual pan", async () => {
+  it("re-engages vertical follow-cursor when IME composition starts after a manual pan", async () => {
     const { host, term, receivePty } = await mountTerminal({ fixed: true, mirrorWrap: false, cols: 120, rows: 30 });
 
-    await receivePty("\x1b[26;1H" + "x".repeat(70));
+    await receivePty("\x1b[26;1H$ ");
     const trackedTop = host.scrollTop;
-    const trackedLeft = host.scrollLeft;
     expect(trackedTop).toBeGreaterThan(0);
-    expect(trackedLeft).toBeGreaterThan(0);
 
     dispatchTouch(host, "touchstart", 200, 200, 100);
-    dispatchTouch(host, "touchmove", 500, 500, 120);
-    dispatchTouch(host, "touchend", 500, 500, 140);
+    dispatchTouch(host, "touchmove", 200, 500, 120);
+    dispatchTouch(host, "touchend", 200, 500, 140);
     expect(host.scrollTop).toBe(0);
-    expect(host.scrollLeft).toBe(0);
 
-    // Starting IME composition (e.g. Gboard predictive word or Korean syllable) immediately returns to the cursor.
+    // Starting IME composition (e.g. Gboard predictive word or Korean syllable) immediately returns to the cursor row.
     term.textarea!.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     expect(host.scrollTop).toBe(trackedTop);
-    expect(host.scrollLeft).toBe(trackedLeft);
   });
 
   it("re-engages folded view follow-cursor on typing after panning, while ignoring focus reports", async () => {
@@ -687,32 +660,5 @@ describe("useTerminalMount follow-cursor horizontal tracking and typing re-engag
     flushRaf();
     expect(viewRows(term).viewportY).toBe(viewRows(term).baseY);
     expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
-  });
-
-  it("remembers horizontal touch pan on a wide scrollable mirror that fits vertically until the user types", async () => {
-    const { host, term, receivePty } = await mountTerminal({
-      fixed: true,
-      mirrorWrap: false,
-      cols: 120,
-      rows: 15,
-      hostBox: { clientWidth: 390, clientHeight: 320, scrollWidth: 976, scrollHeight: 320 },
-    });
-
-    await receivePty("\x1b[1;1H$ ");
-    expect(host.scrollLeft).toBe(0);
-
-    // Purely horizontal touch drag (deltaY === 0) on a wide mirror that fits vertically.
-    dispatchTouch(host, "touchstart", 300, 100, 100);
-    dispatchTouch(host, "touchmove", 100, 100, 120);
-    dispatchTouch(host, "touchend", 100, 100, 140);
-    expect(host.scrollLeft).toBe(200);
-
-    // Output must not snap scrollLeft back while the user is horizontally panned.
-    await receivePty(" ");
-    expect(host.scrollLeft).toBe(200);
-
-    // Genuine typing clears panned and returns scrollLeft to 0 (cursor fits from col 0).
-    term.input("a");
-    expect(host.scrollLeft).toBe(0);
   });
 });

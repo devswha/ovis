@@ -36,11 +36,11 @@ import { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STE
 import { createTouchWheelPacer } from "./touchWheelPacer.ts";
 import { layoutScroll } from "./layoutScroll.ts";
 import { terminalTouchSelections, TOUCH_STROKE_CLAIMED } from "./touchClaim.ts";
-import { attachTerminalWheel, canPanTerminalGrid, canPanTerminalGridX } from "./terminalWheel.ts";
+import { attachTerminalWheel, canPanTerminalGrid } from "./terminalWheel.ts";
 import { createTerminalFold, wideGridKey, wideGrids } from "./terminalFold.ts";
 import { screenRows, terminalScreen, viewRows } from "./terminalScreen.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
-import { adoptPaneGrid, followCursorLeft, visibleTerminalInputBounds } from "./terminalViewport.ts";
+import { adoptPaneGrid, visibleTerminalInputBounds } from "./terminalViewport.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import { takeTypeAhead, type CaughtKey } from "./typeAhead.ts";
@@ -457,18 +457,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         adopted: () => adopted(),
         mirrored: () => scrollableMirror(),
         pan: (event) => {
-          if (scrollableMirror()) {
-            if (canPanTerminalGrid(host, event.deltaY) || (event.deltaY === 0 && !fold.active && canPanTerminalGridX(host, event.deltaX))) {
-              panned = true;
-              return true;
-            }
-            return false;
-          }
-          if (adopted() && (canPanTerminalGrid(host, event.deltaY) || (!fold.active && canPanTerminalGridX(host, event.deltaX)))) {
-            panned = true;
-            return true;
-          }
-          return false;
+          if (!scrollableMirror() || !canPanTerminalGrid(host, event.deltaY)) return false;
+          panned = true;
+          return true;
         },
         scroll: (lines) => lineScroll.current?.(lines),
       });
@@ -568,27 +559,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           followFold();
           return;
         }
-        const cursor = viewRows(term);
         const row = term.rows > 0 ? screen.offsetHeight / term.rows : 0;
-        const cursorBottom = screen.offsetTop + (cursor.cursorY + 1) * row;
+        const cursorBottom = screen.offsetTop + (viewRows(term).cursorY + 1) * row;
         const max = Math.max(0, host.scrollHeight - host.clientHeight);
-        const nextTop = cursorBottom <= host.clientHeight ? 0 : cursorBottom - row >= max ? max : cursorBottom - host.clientHeight;
-        const nextLeft = followCursorLeft({
-          scrollLeft: host.scrollLeft,
-          scrollWidth: host.scrollWidth,
-          clientWidth: host.clientWidth,
-          screenLeft: screen.offsetLeft,
-          screenWidth: screen.offsetWidth,
-          cols: term.cols,
-          cursorX: cursor.cursorX,
-        });
         const beforeTop = host.scrollTop;
-        const beforeLeft = host.scrollLeft;
-        layoutScroll(host, () => {
-          host.scrollTop = nextTop;
-          host.scrollLeft = nextLeft;
-        });
-        if (host.scrollTop !== beforeTop || host.scrollLeft !== beforeLeft) syncInputViewport();
+        layoutScroll(host, () => { host.scrollTop = cursorBottom <= host.clientHeight ? 0 : cursorBottom - row >= max ? max : cursorBottom - host.clientHeight; });
+        if (host.scrollTop !== beforeTop) syncInputViewport();
       };
       const followTypedCursor = (): void => {
         panned = false;
@@ -2397,10 +2373,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           host.scrollBy(fold.active ? 0 : across, delta);
           return;
         }
-        if (scrollableMirror() && !fold.active && across !== 0) {
-          if (canPanTerminalGridX(host, across)) panned = true;
-          host.scrollBy(across, 0);
-        }
+        if (scrollableMirror() && !fold.active && across !== 0) host.scrollBy(across, 0);
         const state = touchScrollState();
         if (state.mode !== touchMode) {
           touchMode = state.mode;

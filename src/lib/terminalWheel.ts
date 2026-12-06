@@ -30,10 +30,6 @@ export function canPanTerminalGrid(view: Pick<HTMLElement, "scrollTop" | "scroll
   return delta < 0 ? view.scrollTop > 1 : delta > 0 && view.scrollTop < view.scrollHeight - view.clientHeight - 1;
 }
 
-export function canPanTerminalGridX(view: Pick<HTMLElement, "scrollLeft" | "scrollWidth" | "clientWidth">, delta: number): boolean {
-  return delta < 0 ? view.scrollLeft > 1 : delta > 0 && view.scrollLeft < view.scrollWidth - view.clientWidth - 1;
-}
-
 /** herdr owns history; the input layer owns encoding mouse reports for applications that use them. */
 export function attachTerminalWheel(term: Pick<GhosttyTerminal, "hasSelection" | "clearSelection" | "modes" | "attachCustomWheelEventHandler">, state: { readonly current: TerminalWheelState }, viewport: WheelViewport): void {
   term.attachCustomWheelEventHandler((event) => {

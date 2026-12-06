@@ -28,42 +28,6 @@ export function visibleTerminalInputBounds(host: RectBounds, screen: RectBounds)
   };
 }
 
-export interface HorizontalCursorScroll {
-  readonly scrollLeft: number;
-  readonly scrollWidth: number;
-  readonly clientWidth: number;
-  readonly screenLeft: number;
-  readonly screenWidth: number;
-  readonly cols: number;
-  readonly cursorX: number;
-}
-
-/**
- * Horizontal `scrollLeft` that keeps the cursor column inside an unfolded wide grid's visible slice.
- * Returns `0` whenever the grid fits or the cursor fits from column 0; otherwise leaves `scrollLeft`
- * alone while the cursor is already in view, and scrolls with a small margin when it leaves either edge.
- */
-export function followCursorLeft(state: HorizontalCursorScroll): number {
-  const max = Math.max(0, state.scrollWidth - state.clientWidth);
-  if (max <= 0) return 0;
-  const current = Math.max(0, Math.min(max, state.scrollLeft));
-  if (!(state.cols > 0) || !(state.screenWidth > 0) || !(state.clientWidth > 0)) return current;
-  const col = state.screenWidth / state.cols;
-  const x = Math.max(0, Math.min(state.cursorX, state.cols - 1));
-  const cursorLeft = state.screenLeft + x * col;
-  const cursorRight = cursorLeft + col;
-  if (cursorRight <= state.clientWidth) return 0;
-  const margin = Math.max(0, Math.min(col * 2, Math.floor((state.clientWidth - col) / 2)));
-  if (cursorRight > current + state.clientWidth) {
-    const target = Math.min(Math.floor(cursorLeft), Math.ceil(cursorRight + margin - state.clientWidth));
-    return Math.max(0, Math.min(max, target));
-  }
-  if (cursorLeft < current) {
-    return Math.max(0, Math.min(max, Math.floor(cursorLeft - margin)));
-  }
-  return current;
-}
-
 export function validScroll(value: PaneScrollInfo | null | undefined): value is PaneScrollInfo {
   return value != null && [value.offset_from_bottom, value.max_offset_from_bottom, value.viewport_rows].every(Number.isSafeInteger)
     && value.viewport_rows > 0 && value.max_offset_from_bottom >= 0 && value.offset_from_bottom >= 0 && value.offset_from_bottom <= value.max_offset_from_bottom;
