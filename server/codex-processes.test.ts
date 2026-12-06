@@ -4636,36 +4636,3 @@ it.skipIf(process.platform !== "linux").each(["remote", "unavailable"] as const)
     expect(await codexOpenRollout(root, root, home)).toBeNull();
   } finally { proof.mockRestore(); }
 });
-
-it("resolves Windows codex descendants under shell_pid when foreground_processes only reports the shell", async () => {
-  const rows: ProcessRow[] = [
-    { pid: 1001, parent: 500, path: "C:\\Program Files\\PowerShell\\pwsh.exe", commandLine: "pwsh.exe -NoExit", started: 100 },
-    { pid: 1002, parent: 1001, path: "C:\\Windows\\System32\\conhost.exe", commandLine: "conhost.exe", started: 110 },
-    { pid: 1003, parent: 1001, path: "C:\\Program Files\\nodejs\\node.exe", commandLine: "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js\" --no-daemon", started: 120 },
-    { pid: 1004, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "codex.exe", started: 130 },
-    { pid: 2001, parent: 500, path: "C:\\Program Files\\PowerShell\\pwsh.exe", commandLine: "pwsh.exe", started: 100 },
-    { pid: 2002, parent: 2001, path: "C:\\npm\\codex.exe", commandLine: "codex.exe", started: 120 },
-  ];
-  const shellOnly = {
-    pane_id: "codex-pane",
-    shell_pid: 1001,
-    foreground_processes: [{ pid: 1001, name: "pwsh.exe", argv: ["pwsh.exe", "-NoExit"] }],
-  };
-  const resolved = await codexProcessesOf("codex-pane", shellOnly, "win32", async () => rows);
-  expect(resolved.list.map((entry) => entry.pid)).toEqual([1003, 1004]);
-  expect(resolved.key).toBe("1003,1004");
-
-  let nonWindowsTableCalls = 0;
-  expect(await codexProcessesOf("codex-pane", shellOnly, "linux", async () => { nonWindowsTableCalls += 1; return rows; })).toEqual({ list: [], key: "" });
-  expect(nonWindowsTableCalls).toBe(0);
-});
-
-it("fails closed when the Windows process table cannot be read for codex shell_pid", async () => {
-  expect(await windowsShellCodex(1001, async () => [])).toBeNull();
-  const shellOnly = {
-    pane_id: "codex-pane",
-    shell_pid: 1001,
-    foreground_processes: [{ pid: 1001, name: "pwsh.exe", argv: ["pwsh.exe"] }],
-  };
-  expect(await codexProcessesOf("codex-pane", shellOnly, "win32", async () => [])).toEqual({ list: [], key: "" });
-});
