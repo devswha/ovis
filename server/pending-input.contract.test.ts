@@ -193,6 +193,8 @@ async function setup(label: string, agent = "claude", screen = "› Message\n", 
   }
   const server = createServer({ ...options, port: 0, stateDir: join(root, `state-${id}`) });
   entry.stop = server.stop;
+  // The first snapshot is a baseline, so report test state changes only after it is read.
+  await server.statusReady;
   const socket = new Socket(server.port); entry.sockets.push(socket);
   await socket.attach(pane);
   const bytes = () => readFileSync(log, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line) as string).join("");
