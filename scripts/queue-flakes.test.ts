@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ISSUE_AUTHOR } from "./ci-flakes-issue.ts";
-import { ISSUE_TITLE, commentBody, morePastWarnings, newFlakes, oldestIssue, recordsInLog, recordsOf, repeatedComments, seenKeys } from "./queue-flakes-issue.ts";
+import { ISSUE_TITLE, commentBody, morePastWarnings, newFlakes, oldestIssue, recordsInLog, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
 import { FLAKE_TITLE, MAX_MESSAGE, MAX_WARNINGS, cutName, failedTests, flakeRecord, flakeWarnings, passed, reportFlakes, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
@@ -187,16 +187,6 @@ describe("the tracking issue", () => {
     expect(oldestIssue([issue(41), issue(42)], 42)).toBe(41);
     expect(oldestIssue([issue(41), issue(42)], 41)).toBe(41);
     expect(oldestIssue([], 42)).toBe(42);
-  });
-
-  it("of two reporters that commented on one test at once, removes only its own newer comment", () => {
-    const [one, two] = newFlakes([record], new Set());
-    const comment = (id: number, flake: typeof one) => ({ id, ...bot(commentBody(flake!.record, flake!.key, flake!.test, "o/r")) });
-    const comments = [comment(11, one), comment(12, two), comment(13, one), comment(14, two), { id: 15, body: comment(1, one).body, user: { login: "someone" } }];
-    expect(repeatedComments(comments, new Set([13, 14]))).toEqual([13, 14]);
-    // the other reporter's newer copy is its own to remove; an older one of ours stays
-    expect(repeatedComments(comments, new Set([11, 14]))).toEqual([14]);
-    expect(repeatedComments(comments.slice(0, 2), new Set([11, 12]))).toEqual([]);
   });
 
   it("comments once on a test that two jobs of one run both recorded, and keys a browser script by its file", () => {
