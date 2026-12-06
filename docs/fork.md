@@ -191,7 +191,9 @@ reader of "show friends" (friends.ts and the alerts follow it; the server never 
 Default is upstream's harness marks, Friends the friend faces (Harness badge and Repository friends
 under it), Pixel office the office. Full height (`officeFullHeight`, device scope, off by default)
 replaces the workspace tree, divider and Agents heading with the office. The header controls sit
-on the wall and the footer sits on the floor. Full height keeps the Navigation choice: under Rail the
+on the wall. In both office sizes, the footer and folded hidden-agent count sit over the floor,
+with clearance under the last desks. The opened hidden list has a panel background and scrolls
+without moving the office. Full height keeps the Navigation choice: under Rail the
 rail stays beside the office with its places, as beside the workspace tree. Full height hides and suspends Only this workspace
 (`officeThisWorkspace`) until the normal layout returns. When the office is free to show every
 workspace, the sign offers All workspaces and a workspace filter that leaves the open pane alone.
@@ -339,6 +341,7 @@ Hooks added/changed by this task (upstream files only):
   Fork diff **+43/-62 → +45/-63**.
 - Settings → Fork (`src/fork/settings/SettingsRows.tsx` `ForkPage`, `src/fork/settings/page.ts`): every fork switch on one page, grouped Places, Chat, Agents and Look, before About. Upstream hooks: `FORK_PAGE` in `SETTINGS_PAGES` in `src/lib/settingsPages.ts`, `case "fork"` in `pageNote` and the page switch, the label in `SettingsDialog.tsx`, and the page id plus palette entry in `src/lib/paletteSettings.ts`. Follow Omarchy stays in Appearance.
 - Navigation (Settings → Fork → Places): Default (upstream: rail in the inbox with Pull requests and Notes under its inbox button, the sidebar's inbox row replaced by an inbox icon alone at the end of the gear's row) or Rail (also what a stored Footer and the old Inbox footer switch became). Rail (`src/fork/inbox/Rail.tsx`, `Rail.css`): `ForkWorkspaceRail` draws upstream's `InboxRail` before the workspaces sidebar too (one line in `App.tsx`, which builds the rail once as `inboxRail` for both columns), `ForkRailPlaces` wraps the rail's inbox button (`InboxRail.tsx`) to add Pull requests and Notes, and `ForkInboxBack rail` puts a Workspaces place where the Ovis mark was. A phone has no rail, its inbox, Pull requests and Notes being full-screen pages: there `useNavigation` draws Rail as Default (upstream's Inbox entry in the drawer's foot, the round Notes and Pull requests buttons in the inbox's top row). Only under Rail, the current place has a heavier glyph but no idle or hover fill; Default keeps upstream’s selection fill, and both show a press. `scripts/fork-rail-demo-regression.ts` checks the Rail treatment, the landscape inset and the phone fallback.
+- When Notes or Pull requests replaces the workspace list, `src/fork/github/GithubInbox.css` hides the workspace header controls and tabs. It gives that space to the place unless the row carries window controls or the sidebar's reopen button. Back and the place's own controls remain.
 - Mute sub-agents (Settings → Fork, on by default): `shared/fork/alerts.ts` `helperAlertsMuted` mutes a
   pane with a `parent_pane_id` on every channel. Hooks: `server/core/status.ts` (the push `muted` option),
   `server/push.ts` (passes the pane to `muted`), `src/lib/useAlertSignals.ts` (one `paneMuted` for its three checks)

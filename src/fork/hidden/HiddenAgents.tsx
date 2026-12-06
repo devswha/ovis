@@ -16,7 +16,7 @@ export function HiddenAgents({ machines, shown, watching, onSelect }: {
   const rows = hiddenMachines(machines, shown).flatMap((machine) => (machine.snapshot?.panes ?? []).map((pane) => ({ machine, pane })));
   if (rows.length === 0) return null;
   const Caret = open ? ChevronDown : ChevronRight;
-  return <ul className="agent-list fork-hidden-agents">
+  return <div className="fork-hidden-dock"><ul className="agent-list fork-hidden-agents">
     <li className="agent-background-label agent-resting-label">
       <button type="button" className="agent-background-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Caret className="agent-section-caret" aria-hidden="true" />
@@ -36,5 +36,5 @@ export function HiddenAgents({ machines, shown, watching, onSelect }: {
           disabled={!online || unhide.disabled} onClick={unhide.run}><Eye aria-hidden="true" /></button>}
       </li>;
     })}
-  </ul>;
+  </ul></div>;
 }

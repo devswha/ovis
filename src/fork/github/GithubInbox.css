@@ -7,6 +7,22 @@
   min-height: 0;
 }
 
+/* The place supplies its own navigation. Leave a collapsed sidebar's reopen button in reach. */
+.app:has(.fork-workspace-list > .fork-github-slot) > .app-header {
+  > .header-tabs,
+  > .header-side > :is(.new-workspace-button, .drawer-toggle, .sidebar-toggle[aria-pressed="true"]) { display: none; }
+}
+
+/* Reclaim the row in a browser, but keep the drag surface and window controls in an app window. */
+@media not (display-mode: window-controls-overlay) {
+  :root:not([data-mac-title-bar], [data-window-controls]) .app:has(.fork-workspace-list > .fork-github-slot):is(:not(.sidebar-collapsed), :has(.sidebar.is-open)) {
+    --header-h: 0px;
+
+    > .app-header { border: 0; }
+    > .app-header > * { display: none; }
+  }
+}
+
 .fork-github-slot > .fork-place-button { align-self: flex-start; margin-inline-start: var(--space-2); }
 .fork-github {
   --fs-row-sub: calc(15px * var(--ui-scale));

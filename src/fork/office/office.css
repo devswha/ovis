@@ -20,17 +20,36 @@
   background: var(--bg-panel);
 }
 
-/* Leave room below the office for the hidden disclosure instead of stretching the floor past it. */
-.agent-list-contents:has(> .fork-office + .fork-hidden-agents):not([hidden]) { display: flex; flex-direction: column; }
-.agent-list-contents:has(> .fork-hidden-agents) > .fork-office { flex: 1 0 auto; min-height: 0; }
-.fork-office + .fork-hidden-agents { margin-inline: var(--side-gutter); }
-
-/* With nothing below the office, the footer stands on its floor. The office keeps the footer's height under its last
-   desks (Office.tsx). */
+/* Keep the footer and folded disclosure over the floor. Office.tsx leaves that much room under the last desks. */
 .sidebar-shell:has(> .agents-sidebar > .agent-list-contents:not([hidden]) > .fork-office) { position: relative; }
-.agents-sidebar:has(> .agent-list-contents:not([hidden]) > .fork-office):not(:has(.fork-hidden-agents)) + .sidebar-footer {
+.agents-sidebar:has(> .agent-list-contents:not([hidden]) > .fork-office) + .sidebar-footer {
   position: absolute;
   inset: auto 0 0;
+}
+
+/* The zero-height dock stays at the bottom of the scrollport as the desks scroll behind it. */
+.agent-list-contents:has(> .fork-office + .fork-hidden-dock) { --fade-bottom: 0px; }
+.fork-office + .fork-hidden-dock {
+  position: sticky;
+  z-index: 1;
+  bottom: var(--fork-office-footer-height, 0px);
+  height: 0;
+}
+.fork-office + .fork-hidden-dock > .fork-hidden-agents {
+  position: absolute;
+  inset: auto var(--side-gutter) 0;
+}
+.fork-office + .fork-hidden-dock > .fork-hidden-agents:has([aria-expanded="true"]) {
+  max-block-size: min(12rem, var(--fork-office-overlay-room, 35dvh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-panel);
+  border-radius: var(--radius-md);
+}
+.fork-office + .fork-hidden-dock .agent-background-label {
+  position: sticky;
+  top: 0;
+  background: inherit;
 }
 
 /* a thin wash of the theme's background over the whole office, pets and labels too, so Pixel HQ's bright props and pets
@@ -428,8 +447,7 @@
   margin: 0;
 }
 
-[data-fork-office-full] .agent-list-contents > .fork-office { margin: 0; }
-[data-fork-office-full] .agent-list-contents:not(:has(> .fork-hidden-agents)) > .fork-office { min-height: 100%; }
+[data-fork-office-full] .agent-list-contents > .fork-office { margin: 0; min-height: 100%; }
 
 @media (min-width: 769px) {
   /* Paint the toolbar as the top of the office wall, with the desktop controls over it. */

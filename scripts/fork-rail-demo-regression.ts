@@ -12,13 +12,13 @@ const SAFE_TOP = 28;
 const shots = process.env["QA_SHOTS"];
 if (shots) mkdirSync(shots, { recursive: true });
 
-async function open({ newContext, baseUrl }: DemoBrowserSession, viewport: { width: number; height: number }, theme: "dark" | "light", path: string, run: (page: Page) => Promise<void>): Promise<void> {
+async function open({ newContext, baseUrl }: DemoBrowserSession, viewport: { width: number; height: number }, theme: "dark" | "light", path: string, run: (page: Page) => Promise<void>, navigation = "rail"): Promise<void> {
   const context = await newContext({ viewport, isMobile: true, hasTouch: true });
   try {
-    await context.addInitScript((theme) => {
+    await context.addInitScript(({ theme, navigation }) => {
       localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", alertsOn: false, theme }));
-      localStorage.setItem("ovis:fork-settings", JSON.stringify({ navigation: "rail", pullRequests: true, notes: true }));
-    }, theme);
+      localStorage.setItem("ovis:fork-settings", JSON.stringify({ navigation, pullRequests: true, notes: true }));
+    }, { theme, navigation });
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -83,13 +83,46 @@ await withDemoBrowser({
       assert.deepEqual(await footer.locator("button").evaluateAll((buttons) => buttons.slice(0, 3).map((button) => button.getAttribute("aria-label"))), ["Settings", "Pull requests", "Notes"]);
       for (const name of ["Notes", "Pull requests"]) {
         await footer.getByRole("button", { name, exact: true }).click();
-        await drawer.getByRole("region", { name, exact: true }).waitFor();
-        await page.goBack();
+        const place = drawer.getByRole("region", { name, exact: true });
+        await place.waitFor();
+        assert.equal(await page.locator("#drawer-toggle").isVisible(), false);
+        assert.ok(await place.getByRole("searchbox").isVisible());
+        if (name === "Notes") await place.getByRole("button", { name: "Back", exact: true }).click();
+        else await page.goBack();
         await drawer.locator(".machine-group").first().waitFor();
+        assert.ok(await page.locator("#drawer-toggle").isVisible());
       }
       await page.goBack();
       await drawer.waitFor({ state: "hidden" });
     });
     console.log(`PASS ${theme}: Notes and Pull requests open from the phone drawer and Back returns to workspaces first`);
+  }
+
+  for (const navigation of ["default", "rail"]) {
+    await open(session, { width: 1280, height: 900 }, "dark", `?pane=${encodeURIComponent(panes.api)}`, async (page) => {
+      const chrome = page.locator(".app-header").locator(".new-workspace-button, .sidebar-toggle, .header-tabs");
+      const header = page.locator(".app-header");
+      for (const name of ["Notes", "Pull requests"]) {
+        assert.equal(await chrome.locator("visible=true").count(), 3);
+        const headerHeight = (await header.boundingBox())!.height;
+        await page.getByRole("button", { name, exact: true }).click();
+        const place = page.getByRole("region", { name, exact: true });
+        await place.waitFor();
+        assert.equal(await chrome.locator("visible=true").count(), 0, `${navigation}: ${name} hides workspace chrome`);
+        assert.equal((await page.locator(".fork-github-slot").boundingBox())!.y, SAFE_TOP, `${navigation}: ${name} uses the freed space`);
+        assert.ok(await place.getByRole("button", { name: /^Search / }).isVisible());
+        if (name === "Notes") assert.ok(await place.getByRole("button", { name: "New note" }).isVisible());
+        await place.locator(".fork-github-summary").first().click();
+        await page.locator(name === "Notes" ? ".fork-note-editor .ProseMirror" : ".fork-github-pull-meta").waitFor();
+        if (shots) await page.screenshot({ path: join(shots, `places-${navigation}-${name === "Notes" ? "notes" : "pull-requests"}.png`) });
+        await page.evaluate(() => { document.documentElement.dataset.windowControls = ""; });
+        assert.equal((await header.boundingBox())!.height, headerHeight, "the window controls keep their title bar");
+        assert.equal(await chrome.locator("visible=true").count(), 0);
+        await page.evaluate(() => { delete document.documentElement.dataset.windowControls; });
+        await page.getByRole("button", { name: "Workspace list", exact: true }).click();
+        assert.equal(await chrome.locator("visible=true").count(), 3, "the workspace chrome returns");
+      }
+    }, navigation);
+    console.log(`PASS ${navigation}: wide Notes and Pull requests use the header space without losing their own controls`);
   }
 });

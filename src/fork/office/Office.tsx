@@ -83,7 +83,7 @@ interface OfficeBox {
   width: number;
   /** what the section stretches the office to */
   height: number;
-  /** the sidebar's foot when it stands right under the section: office.css lays it over the floor */
+  /** clearance for the footer and folded hidden row that office.css lays over the floor */
   foot: number;
   /** the height the desks have to fit in, once they did not fit what the list shows; null lays them out as Pixel HQ does */
   room: number | null;
@@ -111,20 +111,37 @@ function useBox(): [(node: HTMLDivElement | null) => void, OfficeBox, { current:
     if (node === null || scroller === null || typeof ResizeObserver === "undefined") return;
     const below = node.closest(".agents-sidebar")?.nextElementSibling;
     const foot = below?.matches(".sidebar-footer") ? below : null;
-    const read = () => setBox((was) => {
+    let hidden: Element | null = null;
+    const read = () => {
       const width = node.clientWidth, height = node.clientHeight;
-      const under = foot !== null && getComputedStyle(foot).position === "absolute" ? Math.ceil(foot.getBoundingClientRect().height) : 0;
-      if (width === 0) return was;
+      if (width === 0) return;
+      const footer = foot?.getBoundingClientRect().height ?? 0;
+      const under = Math.ceil(footer + (hidden?.getBoundingClientRect().height ?? 0));
+      scroller.style.setProperty("--fork-office-footer-height", `${footer}px`);
+      scroller.style.setProperty("--fork-office-overlay-room", `${Math.max(0, scroller.clientHeight - footer)}px`);
       const shows = scroller.clientHeight - under - node.offsetTop;
-      // it follows a list that overflows or grows, and keeps still while the section shrinks to the desks it fits
-      const room = scroller.scrollHeight > scroller.clientHeight + 1 || (was.room !== null && shows > was.room) ? shows : was.room;
-      return was.width === width && was.height === height && was.foot === under && was.room === room ? was : { width, height, foot: under, room };
-    });
+      const overflows = scroller.scrollHeight > scroller.clientHeight + 1;
+      setBox((was) => {
+        // it follows a list that overflows or grows, and keeps still while the section shrinks to the desks it fits
+        const room = overflows || (was.room !== null && shows > was.room) ? shows : was.room;
+        return was.width === width && was.height === height && was.foot === under && was.room === room ? was : { width, height, foot: under, room };
+      });
+    };
     const observer = new ResizeObserver(read);
     for (const target of [node, scroller, foot]) if (target !== null) observer.observe(target);
+    // The hidden roster can appear or disappear without resizing the office or its scrollport.
+    const watchHidden = () => {
+      if (hidden !== null) observer.unobserve(hidden);
+      hidden = scroller.querySelector(":scope > .fork-hidden-dock .agent-background-toggle");
+      if (hidden !== null) observer.observe(hidden);
+      read();
+    };
+    const roster = new window.MutationObserver(watchHidden);
+    roster.observe(scroller, { childList: true });
+    watchHidden();
     const keep = () => { scrolled = scroller.scrollTop; };
     scroller.addEventListener("scroll", keep, { passive: true });
-    done.current = () => { observer.disconnect(); scroller.removeEventListener("scroll", keep); };
+    done.current = () => { observer.disconnect(); roster.disconnect(); scroller.removeEventListener("scroll", keep); };
   }, []);
   // put back once the list shows again, after a mount or an unfold, which start at its top; never while it shows
   const showing = useRef(false);
