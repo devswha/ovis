@@ -1,6 +1,10 @@
 # Fork boundaries
 
-This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `e773296aee62eb73c7329bfb09e9f12a222938c7`. The starting-file inventory and older verification entries below describe earlier syncs.
+This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ovis-sh/ovis` and is now merged through `21eb170d6c57e904a22fa9a92aeb0bcf807147d7`. The starting-file inventory and older verification entries below describe earlier syncs.
+
+## Upstream sync to 21eb170d6
+
+`server/core/status.ts` keeps the Android inbox widget scheduler shutdown next to upstream's card follow-up cleanup from `1f083b5c0`. No fork feature was replaced. Upstream did not change its lockfile.
 
 ## Upstream sync to e773296ae
 
