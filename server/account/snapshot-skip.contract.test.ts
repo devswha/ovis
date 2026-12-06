@@ -117,6 +117,20 @@ describe("a pull skips the whole read while snapshot_version stays the same", ()
     expect(await pc.pull()).toEqual(WHOLE);
   });
 
+  test("a change on the PC's side (a device revoked here) reads again under the same version", async () => {
+    const pc = await boundPc();
+    pc.service.registerDevice(ACCOUNT, await key(), "Laptop");
+    await pc.pull();
+    expect(await pc.pull()).toEqual(PULL);
+    const row = pc.services.accountRows?.store()?.rows()[0];
+    if (!row) throw new Error("the read admitted no account row");
+    const gen = pc.services.devices.gen();
+    pc.services.devices.revoke(row.id);
+    expect(pc.services.devices.gen()).toBeGreaterThan(gen);
+    expect(await pc.pull()).toEqual(WHOLE);
+    expect(await pc.pull()).toEqual(PULL);
+  });
+
   test("a PC its account removed notices on the next pull and leaves", async () => {
     const pc = await boundPc();
     await pc.pull();
