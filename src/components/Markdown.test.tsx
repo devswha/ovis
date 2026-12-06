@@ -70,11 +70,11 @@ test("streaming Markdown keeps the settled prefix node when the reply finishes",
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: text, streaming: true }),
   }));
-  const prefix = page.one(".markdown p");
+  const prefix = page.one(".markdown p:first-child");
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: text, streaming: false }),
   }));
-  expect(page.one(".markdown p")).toBe(prefix);
+  expect(page.one(".markdown p:first-child")).toBe(prefix);
   expect([...page.container.querySelectorAll(".markdown p")].map((node) => node.textContent)).toEqual(["Settled prefix.", "Active tail."]);
 });
 
