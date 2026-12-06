@@ -246,10 +246,6 @@
   padding-right: var(--space-2);
 }
 
-.repo-change-folder {
-  padding-right: calc(var(--control-h) + var(--space-2));
-}
-
 .repo-change-viewed {
   flex: none;
   width: var(--control-h);
