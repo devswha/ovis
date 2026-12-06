@@ -4,9 +4,9 @@
  * .github/workflows/queue-flakes.yml runs it once that run has ended, in a job of its own that holds the issues: write
  * token no test job gets. It reads the run's warnings titled FLAKE_TITLE, never its artifacts (a privileged job that took
  * one would make the run it is in hosted and cacheless as a whole: scripts/privileged-jobs-workflow.test.ts). The issue is
- * the open one titled ISSUE_TITLE that the workflow's token opened, created when there is none; each flake whose test has
- * no comment there yet gets one, which carries a hidden key per test, so a test is commented on once. --dry-run prints
- * what it would write and writes nothing.
+ * the open one titled ISSUE_TITLE that the workflow's token opened, created when there is none; each test that no comment
+ * of that token names yet gets a comment of its own, which carries the test's hidden key, so a test is commented on
+ * once. --dry-run prints what it would write and writes nothing.
  */
 import { parseArgs } from "node:util";
 import { ISSUE_AUTHOR, issueAction, type ListedIssue } from "./ci-flakes-issue.ts";
@@ -25,11 +25,16 @@ export interface Annotation {
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || text(value);
 
-/** A warning's record, when its last line holds one in the shape a record has; anything else is null. */
-export function recordOf(annotation: Annotation): FlakeRecord | null {
-  if (annotation.title !== FLAKE_TITLE || annotation.message === null) return null;
-  const line = annotation.message.split("\n").filter((candidate) => candidate.startsWith(RECORD_PREFIX)).at(-1);
-  if (line === undefined) return null;
+/** A warning's records, one per line that holds one; `unreadable` counts the record lines in any other shape. */
+export function recordsOf(annotation: Annotation): { records: FlakeRecord[]; unreadable: number } {
+  if (annotation.title !== FLAKE_TITLE || annotation.message === null) return { records: [], unreadable: 0 };
+  const lines = annotation.message.split("\n").filter((candidate) => candidate.startsWith(RECORD_PREFIX));
+  const records = lines.map(recordOf).filter((record): record is FlakeRecord => record !== null);
+  return { records, unreadable: lines.length - records.length };
+}
+
+/** A record line's record, when it has a record's shape; anything else is null. */
+export function recordOf(line: string): FlakeRecord | null {
   let value: unknown;
   try { value = JSON.parse(line.slice(RECORD_PREFIX.length)); } catch { return null; }
   if (typeof value !== "object" || value === null) return null;
@@ -39,16 +44,18 @@ export function recordOf(annotation: Annotation): FlakeRecord | null {
   return { suite: suite as FlakeRecord["suite"], file, tests, run, runner, job };
 }
 
-/** What a flake is deduplicated by: each test it names, or the file itself when it names none (a browser script). */
-export const keysOf = (record: FlakeRecord): string[] =>
-  record.tests.length > 0 ? record.tests.map((test) => `${record.file} > ${test}`) : [record.file];
+export interface IssueComment {
+  readonly body: string | null;
+  readonly user: { readonly login: string } | null;
+}
 
 const MARK = /<!-- queue-flake: ([^\s>]+) -->/g;
 const mark = (key: string): string => `<!-- queue-flake: ${encodeURIComponent(key)} -->`;
 
-export function seenKeys(comments: readonly { readonly body: string | null }[]): Set<string> {
+/** The keys the issue's comments carry: only comments this workflow's token wrote count, so a quoted key hides nothing. */
+export function seenKeys(comments: readonly IssueComment[]): Set<string> {
   const seen = new Set<string>();
-  for (const { body } of comments) {
+  for (const { body } of comments.filter((comment) => comment.user?.login === ISSUE_AUTHOR)) {
     for (const [, key] of (body ?? "").matchAll(MARK)) {
       try { seen.add(decodeURIComponent(key!)); } catch { /* not a key this script wrote */ }
     }
@@ -56,14 +63,15 @@ export function seenKeys(comments: readonly { readonly body: string | null }[]):
   return seen;
 }
 
-/** Each record with the keys no comment carries yet (one earlier in `records` included); a record left with none is dropped. */
-export function newFlakes(records: readonly FlakeRecord[], seen: ReadonlySet<string>): { record: FlakeRecord; keys: string[] }[] {
+/** Each test of the records that no comment names yet, once (a test two jobs recorded included), with its record. */
+export function newFlakes(records: readonly FlakeRecord[], seen: ReadonlySet<string>): { record: FlakeRecord; key: string; test: string | null }[] {
   const taken = new Set(seen);
-  return records.flatMap((record) => {
-    const keys = keysOf(record).filter((key) => !taken.has(key));
-    for (const key of keys) taken.add(key);
-    return keys.length > 0 ? [{ record, keys }] : [];
-  });
+  return records.flatMap((record) => (record.tests.length > 0 ? record.tests : [null]).flatMap((test) => {
+    const key = test === null ? record.file : `${record.file} > ${test}`;
+    if (taken.has(key)) return [];
+    taken.add(key);
+    return [{ record, key, test }];
+  }));
 }
 
 /** Text as a code span: one line, no backtick, at most MAX_CELL characters. */
@@ -72,20 +80,17 @@ function code(value: string): string {
   return `\`${line.length > MAX_CELL ? `${line.slice(0, MAX_CELL - 3)}...` : line}\``;
 }
 
-export function commentBody(record: FlakeRecord, keys: readonly string[], repo: string): string {
+export function commentBody(record: FlakeRecord, key: string, test: string | null, repo: string): string {
   const runPage = `https://github.com/${repo}/actions/runs/`;
   const run = record.run === null ? "-" : record.run.startsWith(runPage) && /^[\w/:.-]+$/.test(record.run) ? record.run : code(record.run);
-  const tests = record.tests.length > 0
-    ? record.tests.filter((test) => keys.includes(`${record.file} > ${test}`)).map(code).join(", ")
-    : "the script as a whole";
   return [
     `${code(record.file)} (${record.suite}) failed, then passed when run again, in a merge queue run. That did not fail the job; fix the race so it stops.`,
     "",
-    `- Tests: ${tests}`,
+    `- Test: ${test === null ? "the script as a whole" : code(test)}`,
     `- Run: ${run}`,
     `- Runner: ${record.runner === null ? "-" : code(record.runner)}, job ${record.job === null ? "-" : code(record.job)}`,
     "",
-    keys.map(mark).join("\n"),
+    mark(key),
   ].join("\n");
 }
 
@@ -107,35 +112,35 @@ async function main(): Promise<void> {
   let unreadable = 0;
   for (const job of jobPages.flatMap((page) => page.jobs)) {
     const pages: Annotation[][] = JSON.parse(await gh(["api", `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`, "--paginate", "--slurp"]));
-    for (const annotation of pages.flat().filter((candidate) => candidate.title === FLAKE_TITLE)) {
-      const record = recordOf(annotation);
-      if (record === null) unreadable++;
-      else records.push(record);
+    for (const annotation of pages.flat()) {
+      const read = recordsOf(annotation);
+      records.push(...read.records);
+      unreadable += read.unreadable;
     }
   }
-  if (unreadable > 0) console.log(`::warning title=Unreadable flake record::${unreadable} warnings titled "${FLAKE_TITLE}" in run ${run} held no record this script reads.`);
+  if (unreadable > 0) console.log(`::warning title=Unreadable flake record::${unreadable} record lines in warnings titled "${FLAKE_TITLE}" in run ${run} are in no shape this script reads.`);
   if (records.length === 0) {
     console.log(`No flake recorded in run ${run}, attempt ${attempt}.`);
     return;
   }
   const open: ListedIssue[][] = JSON.parse(await gh(["api", `repos/${repo}/issues?state=open&per_page=100`, "--paginate", "--slurp"]));
   const action = issueAction(open.flat(), ISSUE_TITLE);
-  let comments: { body: string | null }[] = [];
-  if (action.kind === "update") comments = (JSON.parse(await gh(["api", `repos/${repo}/issues/${action.number}/comments?per_page=100`, "--paginate", "--slurp"])) as { body: string | null }[][]).flat();
+  let comments: IssueComment[] = [];
+  if (action.kind === "update") comments = (JSON.parse(await gh(["api", `repos/${repo}/issues/${action.number}/comments?per_page=100`, "--paginate", "--slurp"])) as IssueComment[][]).flat();
   const fresh = newFlakes(records, seenKeys(comments));
-  console.log(`Run ${run}: ${records.length} flakes recorded, ${fresh.length} with a test not commented on yet.`);
+  console.log(`Run ${run}: ${records.length} flake records, ${fresh.length} tests not commented on yet.`);
   if (fresh.length === 0) return;
   if (values["dry-run"]) {
     if (action.kind === "create") console.log(`Would create an issue titled "${ISSUE_TITLE}" (opened by ${ISSUE_AUTHOR}) with this body:\n${ISSUE_BODY}\n`);
-    for (const { record, keys } of fresh) console.log(`Would comment:\n${commentBody(record, keys, repo)}\n`);
+    for (const { record, key, test } of fresh) console.log(`Would comment:\n${commentBody(record, key, test, repo)}\n`);
     return;
   }
   // a write is not repeated on a server error: it may have been done
   const number = action.kind === "update"
     ? action.number
     : (JSON.parse(await gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], { attempts: 1, input: JSON.stringify({ title: ISSUE_TITLE, body: ISSUE_BODY }) })) as { number: number }).number;
-  for (const { record, keys } of fresh) {
-    await gh(["api", "-X", "POST", `repos/${repo}/issues/${number}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: commentBody(record, keys, repo) }) });
+  for (const { record, key, test } of fresh) {
+    await gh(["api", "-X", "POST", `repos/${repo}/issues/${number}/comments`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ body: commentBody(record, key, test, repo) }) });
   }
   console.log(`Commented ${fresh.length} times on https://github.com/${repo}/issues/${number}`);
 }

@@ -2,8 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commentBody, newFlakes, recordOf, seenKeys } from "./queue-flakes-issue.ts";
-import { FLAKE_TITLE, failedTests, flakeRecord, passed, type FlakeRecord } from "./queue-flakes.ts";
+import { ISSUE_AUTHOR } from "./ci-flakes-issue.ts";
+import { commentBody, newFlakes, recordsOf, seenKeys } from "./queue-flakes-issue.ts";
+import { FLAKE_TITLE, MAX_MESSAGE, MAX_NAME, failedTests, flakeRecord, flakeWarnings, passed, type FlakeRecord } from "./queue-flakes.ts";
 
 const CI_TESTS = join(import.meta.dir, "ci-tests.ts");
 
@@ -68,7 +69,7 @@ describe("a unit test file that passes only when run again", () => {
     expect(run.text).toContain("--- scripts/flaky.test.ts (run again alone,");
     expect(run.text).toContain("FLAKY scripts/flaky.test.ts: failed, then passed when run again alone (failed first: grp > races)");
     expect(run.records).toEqual([FLAKY_RECORD]);
-    expect(annotationsIn(run.text).filter((annotation) => annotation.title === FLAKE_TITLE).map(recordOf)).toEqual([FLAKY_RECORD]);
+    expect(annotationsIn(run.text).flatMap((annotation) => recordsOf(annotation).records)).toEqual([FLAKY_RECORD]);
     expect(run.summary).toContain(`### ${FLAKE_TITLE}`);
     expect(run.summary).toContain("`scripts/flaky.test.ts`: `grp > races`");
   }, 70_000);
@@ -104,40 +105,62 @@ describe("reading a file's run", () => {
   });
 });
 
+describe("the warnings that carry the records", () => {
+  it("keeps every test of every record, packed under GitHub's limits, while the record itself keeps whole names", () => {
+    const long = (n: number) => `grp > case ${n} ${"x".repeat(400)}`;
+    const records = Array.from({ length: 12 }, (_, file) => flakeRecord("unit", `scripts/f${file}.test.ts`, Array.from({ length: 25 }, (_, n) => long(n)), {}));
+    expect(records[0]!.tests[24]).toBe(long(24));
+    const messages = flakeWarnings(records);
+    expect(messages.every((message) => message.length <= MAX_MESSAGE)).toBe(true);
+    const back = messages.flatMap((message) => recordsOf({ title: FLAKE_TITLE, message }).records);
+    expect(back.flatMap((record) => record.tests.map((test) => `${record.file} > ${test}`))).toEqual(
+      records.flatMap((record) => record.tests.map((test) => `${record.file} > ${test.slice(0, MAX_NAME - 3)}...`)),
+    );
+  });
+});
+
 describe("the tracking issue", () => {
   const record = flakeRecord("integration", "server/a.contract.test.ts", ["one", "two"], { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "9" });
+  const bot = (body: string) => ({ body, user: { login: ISSUE_AUTHOR } });
 
-  it("comments on a test once: a test a comment already names is left out, a new one is not", () => {
+  it("comments once on each test: one comment a test, and a test a comment already names is left out", () => {
     const first = newFlakes([record], seenKeys([]));
-    expect(first.map(({ keys }) => keys)).toEqual([["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"]]);
-    const comment = commentBody(first[0]!.record, first[0]!.keys, "o/r");
-    expect(newFlakes([record], seenKeys([{ body: comment }]))).toEqual([]);
+    expect(first.map(({ key }) => key)).toEqual(["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"]);
+    const comments = first.map(({ record: flake, key, test }) => bot(commentBody(flake, key, test, "o/r")));
+    expect(newFlakes([record], seenKeys(comments))).toEqual([]);
     const third = flakeRecord("integration", "server/a.contract.test.ts", ["two", "three"], {});
-    expect(newFlakes([third], seenKeys([{ body: comment }])).map(({ keys }) => keys)).toEqual([["server/a.contract.test.ts > three"]]);
+    expect(newFlakes([third], seenKeys(comments)).map(({ key }) => key)).toEqual(["server/a.contract.test.ts > three"]);
+  });
+
+  it("counts only its own comments: a key quoted by someone else hides nothing", () => {
+    const [flake] = newFlakes([record], new Set());
+    const quoted = { body: commentBody(flake!.record, flake!.key, flake!.test, "o/r"), user: { login: "someone" } };
+    expect(newFlakes([record], seenKeys([quoted])).map(({ key }) => key)).toEqual(["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"]);
   });
 
   it("comments once on a test that two jobs of one run both recorded, and keys a browser script by its file", () => {
     const browser = flakeRecord("browser", "scripts/x-regression.ts", [], {});
-    expect(newFlakes([record, record, browser, browser], new Set()).map(({ keys }) => keys)).toEqual([
-      ["server/a.contract.test.ts > one", "server/a.contract.test.ts > two"],
-      ["scripts/x-regression.ts"],
+    expect(newFlakes([record, record, browser, browser], new Set()).map(({ key, test }) => [key, test])).toEqual([
+      ["server/a.contract.test.ts > one", "one"],
+      ["server/a.contract.test.ts > two", "two"],
+      ["scripts/x-regression.ts", null],
     ]);
   });
 
-  it("reads only a well-formed record from a warning of its title", () => {
-    const message = (json: string) => `sentence\novis-flake: ${json}`;
-    expect(recordOf({ title: FLAKE_TITLE, message: message(JSON.stringify(record)) })).toEqual(record);
-    expect(recordOf({ title: "Flaky browser script", message: message(JSON.stringify(record)) })).toBeNull();
-    for (const bad of ["{", "null", JSON.stringify({ ...record, suite: "other" }), JSON.stringify({ ...record, tests: [1] }), JSON.stringify({ ...record, file: "" })]) {
-      expect(recordOf({ title: FLAKE_TITLE, message: message(bad) })).toBeNull();
-    }
+  it("reads only well-formed record lines from a warning of its title, and counts the others", () => {
+    const line = (json: string) => `ovis-flake: ${json}`;
+    const good = JSON.stringify(record);
+    expect(recordsOf({ title: FLAKE_TITLE, message: `head\n${line(good)}\n${line(good)}` })).toEqual({ records: [record, record], unreadable: 0 });
+    expect(recordsOf({ title: "Flaky browser script", message: line(good) })).toEqual({ records: [], unreadable: 0 });
+    const bad = ["{", "null", JSON.stringify({ ...record, suite: "other" }), JSON.stringify({ ...record, tests: [1] }), JSON.stringify({ ...record, file: "" })];
+    expect(recordsOf({ title: FLAKE_TITLE, message: bad.map(line).join("\n") })).toEqual({ records: [], unreadable: bad.length });
   });
 
   it("links only a run page of the repository, and keeps a test name to one code span", () => {
-    const forged = { ...record, run: "javascript:alert(1)", tests: ["a`b\nc"] };
-    const body = commentBody(forged, ["server/a.contract.test.ts > a`b\nc"], "o/r");
+    const forged = { ...record, run: "javascript:alert(1)" };
+    const body = commentBody(forged, "server/a.contract.test.ts > a`b\nc", "a`b\nc", "o/r");
     expect(body).toContain("- Run: `javascript:alert(1)`");
-    expect(body).toContain("- Tests: `a'b c`");
-    expect(commentBody(record, ["server/a.contract.test.ts > one"], "o/r")).toContain("- Run: https://github.com/o/r/actions/runs/9\n");
+    expect(body).toContain("- Test: `a'b c`");
+    expect(commentBody(record, "server/a.contract.test.ts > one", "one", "o/r")).toContain("- Run: https://github.com/o/r/actions/runs/9\n");
   });
 });

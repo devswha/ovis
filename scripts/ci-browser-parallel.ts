@@ -643,6 +643,8 @@ async function main(): Promise<void> {
     console.log(shown.join("\n"));
   };
 
+  // first: GitHub keeps only a step's first 10 warnings, and the records are what the tracking issue reads
+  if (queueRun) reportFlakes("browser", notQuarantined.map((r) => flakeRecord("browser", r.script, [])));
   for (const result of flaky) {
     const detail = failureDetail(result);
     console.log(`\n${"=".repeat(80)}\nFLAKY ${result.script}: failed, then passed when run again; first log: ${result.firstLog}${detail ? `; ${detail}` : ""}. ${note(result.script)}`);
@@ -653,7 +655,6 @@ async function main(): Promise<void> {
   if (flaky.length > 0 && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Flaky browser scripts\n\nFailed once, passed when run again:\n\n${flaky.map((r) => `- \`${r.script}\`${failureDetail(r) ? `: ${failureDetail(r)}` : ""} (first log \`${basename(r.firstLog!)}\`). ${note(r.script)}`).join("\n")}\n`);
   }
-  if (queueRun) reportFlakes("browser", notQuarantined.map((r) => flakeRecord("browser", r.script, [])));
 
   for (const result of failed) {
     const detail = failureDetail(result);

@@ -566,7 +566,7 @@ describe("browser flake quarantine", () => {
   });
 
   /** The lane over one script that is not quarantined, whose stand-in fails its first run and passes after, or fails both. */
-  async function flakyLane(event: string, failsTwice = false) {
+  async function flakyLane(event: string, failsTwice = false, actions = false) {
     const script = serialBrowserScripts().find((name) => !(name in QUARANTINE))!;
     const name = script.replace(/^scripts\//, "").replace(/\.ts$/, "");
     const dir = mkdtempSync(join(tmpdir(), "browser-parallel-test-"));
@@ -577,7 +577,7 @@ describe("browser flake quarantine", () => {
     try {
       const child = Bun.spawn([process.execPath, "scripts/ci-browser-parallel.ts"], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BROWSER_SCRIPTS: script, BROWSER_EXCLUDE: "", BROWSER_SHARD: "", BROWSER_RETRY: "", CHECK_DIR: dir, GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: "", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "", RUNNER_NAME: "", GITHUB_JOB: "" },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, BROWSER_SCRIPTS: script, BROWSER_EXCLUDE: "", BROWSER_SHARD: "", BROWSER_RETRY: "", CHECK_DIR: dir, GITHUB_ACTIONS: actions ? "true" : "", GITHUB_STEP_SUMMARY: "", GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: "", RUNNER_NAME: "", GITHUB_JOB: "" },
         stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
       });
       const [text, , code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -605,9 +605,12 @@ describe("browser flake quarantine", () => {
     expect(records).toBeNull();
   });
 
-  it("passes a merge queue run's lane over such a script, and records it", async () => {
-    const { script, code, text, summary, records } = await flakyLane("merge_group");
+  it("passes a merge queue run's lane over such a script, and records it in a warning ahead of the lane's own", async () => {
+    const { script, code, text, summary, records } = await flakyLane("merge_group", false, true);
     expect(code).toBe(0);
+    // GitHub keeps a step's first 10 warnings: the record, which the tracking issue reads, comes first
+    expect(text.indexOf("::warning title=Flaky test in the merge queue::")).toBeGreaterThan(-1);
+    expect(text.indexOf("::warning title=Flaky test in the merge queue::")).toBeLessThan(text.indexOf("::warning title=Flaky browser script::"));
     expect(text).toContain("In a merge queue run that does not fail the lane");
     expect(parseLaneLog(text)).toEqual([{ script, outcome: "flaky", site: null, message: "AssertionError: a stub race" }]);
     expect(summary.notQuarantined).toEqual([script]);

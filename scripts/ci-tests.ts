@@ -6,7 +6,7 @@
  *
  * In a merge queue run, a file that failed (or printed no result) runs once more, alone, after every file has run: one
  * that passes then is a flake, recorded and not failed (scripts/queue-flakes.ts). Anywhere else a failed file fails the
- * run.
+ * run. The one-process unit run (no `sh`, or one worker; CI's Fast checks runs four) runs none again.
  */
 import { availableParallelism } from "node:os";
 import { probeRustHost, RUST_HOST_FIX, rustSidecarPath } from "../server/pty/host.ts";

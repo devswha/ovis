@@ -12,10 +12,16 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const FLAKE_TITLE = "Flaky test in the merge queue";
-/** The warning's last line: the record as JSON, which scripts/queue-flakes-issue.ts reads back. */
+/** A line of a warning that holds a record as JSON, which scripts/queue-flakes-issue.ts reads back. */
 export const RECORD_PREFIX = "ovis-flake: ";
-/** Test names kept per record, each cut to MAX_NAME characters: a warning's message stays far below GitHub's limit. */
-export const MAX_TESTS = 20;
+/**
+ * GitHub keeps 10 warnings of a step and 4,096 characters of each, so the records go out first (a browser lane's own
+ * warnings follow them) and packed: each warning holds as many record lines as fit in MAX_MESSAGE characters, each line
+ * at most MAX_LINE (a record of many tests takes several), each test name at most MAX_NAME. The JSON file keeps every
+ * record whole.
+ */
+export const MAX_MESSAGE = 3500;
+export const MAX_LINE = 1000;
 export const MAX_NAME = 300;
 
 type Env = Record<string, string | undefined>;
@@ -39,7 +45,7 @@ export function flakeRecord(suite: Suite, file: string, tests: readonly string[]
   return {
     suite,
     file,
-    tests: tests.slice(0, MAX_TESTS).map((name) => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 3)}...` : name)),
+    tests,
     run: server && repo && run ? `${server}/${repo}/actions/runs/${run}${attempt ? `/attempts/${attempt}` : ""}` : null,
     runner: env["RUNNER_NAME"] || null,
     job: env["GITHUB_JOB"] || null,
@@ -55,12 +61,42 @@ export function failedTests(output: string): string[] {
 export const workflowData = (message: string): string =>
   message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
 
-const what = (record: FlakeRecord): string =>
-  `${record.file}${record.tests.length > 0 ? ` (${record.tests.join("; ")})` : ""}`;
+/** A record as warning lines: its tests, names cut to MAX_NAME, split over as many lines as MAX_LINE needs. */
+export function recordLines(record: FlakeRecord): string[] {
+  const line = (tests: readonly string[]): string => `${RECORD_PREFIX}${JSON.stringify({ ...record, tests })}`;
+  const names = record.tests.map((name) => (name.length > MAX_NAME ? `${name.slice(0, MAX_NAME - 3)}...` : name));
+  if (names.length === 0) return [line([])];
+  const lines: string[] = [];
+  let chunk: string[] = [];
+  for (const name of names) {
+    if (chunk.length > 0 && line([...chunk, name]).length > MAX_LINE) {
+      lines.push(line(chunk));
+      chunk = [];
+    }
+    chunk.push(name);
+  }
+  return [...lines, line(chunk)];
+}
+
+const WARNING_HEAD = "Failed, then passed when run again. In a merge queue run that does not fail the job; recorded so that it gets fixed:";
+
+/** The warnings' messages: the records' lines packed under MAX_MESSAGE characters each. */
+export function flakeWarnings(records: readonly FlakeRecord[]): string[] {
+  const messages: string[] = [];
+  let message = WARNING_HEAD;
+  for (const line of records.flatMap(recordLines)) {
+    if (message !== WARNING_HEAD && message.length + 1 + line.length > MAX_MESSAGE) {
+      messages.push(message);
+      message = WARNING_HEAD;
+    }
+    message += `\n${line}`;
+  }
+  return message === WARNING_HEAD ? messages : [...messages, message];
+}
 
 /**
- * Writes the records down: `<CHECK_DIR or .ci>/queue-flakes/<suite>.json`, one warning each (the record as JSON on its
- * last line) and the job summary. Returns the file's path, or null when there is nothing to record.
+ * Writes the records down: `<CHECK_DIR or .ci>/queue-flakes/<suite>.json`, the warnings of flakeWarnings and the job
+ * summary. Returns the file's path, or null when there is nothing to record.
  */
 export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env: Env = process.env, log: (line: string) => void = console.log): string | null {
   if (records.length === 0) return null;
@@ -68,10 +104,7 @@ export function reportFlakes(suite: Suite, records: readonly FlakeRecord[], env:
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${suite}.json`);
   writeFileSync(path, `${JSON.stringify({ records }, null, 2)}\n`);
-  for (const record of records) {
-    const sentence = `${what(record)} failed, then passed when run again. In a merge queue run that does not fail the job; it is recorded so that it gets fixed.`;
-    if (env["GITHUB_ACTIONS"]) log(`::warning title=${FLAKE_TITLE}::${workflowData(`${sentence}\n${RECORD_PREFIX}${JSON.stringify(record)}`)}`);
-  }
+  if (env["GITHUB_ACTIONS"]) for (const message of flakeWarnings(records)) log(`::warning title=${FLAKE_TITLE}::${workflowData(message)}`);
   if (env["GITHUB_STEP_SUMMARY"]) {
     appendFileSync(env["GITHUB_STEP_SUMMARY"], `### ${FLAKE_TITLE}\n\nFailed, then passed when run again; in a merge queue run that does not fail the job. Recorded in \`${path}\` and on the tracking issue:\n\n${records.map((record) => `- \`${record.file}\`${record.tests.length > 0 ? `: ${record.tests.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}` : ""}`).join("\n")}\n`);
   }

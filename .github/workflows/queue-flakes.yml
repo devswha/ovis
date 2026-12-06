@@ -10,9 +10,10 @@ on:
     types: [completed]
 permissions:
   contents: read
-# one at a time: two runs ending together must not both open the issue or comment on one test twice
+# one group per CI run, never one for all: GitHub keeps one waiting run a group and cancels the one it replaces, which
+# would drop that run's flakes. Two runs that end together may then both comment on a test both saw, which loses nothing.
 concurrency:
-  group: queue-flakes
+  group: queue-flakes-${{ github.event.workflow_run.id }}
   cancel-in-progress: false
 jobs:
   record:
