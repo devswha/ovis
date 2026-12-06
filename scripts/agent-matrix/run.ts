@@ -61,6 +61,37 @@ const dirs = { home: join(root, "h"), config: join(root, "c"), state: join(root,
 for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
 chmodSync(dirs.run, 0o700);
 
+const NO_UNIX_DIAG = "host kernel has no UNIX_DIAG: peer sockets unreadable";
+/**
+ * Whether this host's kernel names a unix stream's peer, as Ovis's socket-peer session proofs need (they read
+ * `ss -xHn state established`, server/unix-peer.ts): null when it does, else why not. Asked of a connected pair of
+ * the run's own; a kernel built without CONFIG_UNIX_DIAG lists the pair with peer 0.
+ */
+async function peerLookup(): Promise<string | null> {
+  const path = join(dirs.run, "peer.sock");
+  let accepted!: () => void;
+  const connected = new Promise<void>((resolve) => { accepted = resolve; });
+  let listener: ReturnType<typeof Bun.listen> | null = null;
+  let client: Awaited<ReturnType<typeof Bun.connect>> | null = null;
+  try {
+    listener = Bun.listen({ unix: path, socket: { open: () => accepted(), data() {} } });
+    client = await Bun.connect({ unix: path, socket: { data() {} } });
+    await connected;
+    const ss = await Bun.$`ss -xHn state established`.quiet().nothrow();
+    if (ss.exitCode !== 0) return `ss exited ${ss.exitCode}: peer sockets unreadable`;
+    const rows = ss.stdout.toString().split("\n").filter((line) => line.includes(path));
+    if (rows.length === 0) return `ss lists no socket of ${path}: peer sockets unreadable`;
+    return rows.some((row) => /\*\s+-?[1-9]\d*\s*$/.test(row)) ? null : NO_UNIX_DIAG;
+  } catch (error) {
+    return `peer lookup check failed (${error instanceof Error ? error.message : String(error)}): peer sockets unreadable`;
+  } finally {
+    client?.end();
+    listener?.stop(true);
+  }
+}
+const peerProblem = await peerLookup();
+if (peerProblem) console.log(`[agent-matrix] ${peerProblem}`);
+
 const remote = join(process.env["HOME"] ?? "", "ovis-remote", "bin");
 const local = join(process.env["HOME"] ?? "", ".local", "bin");
 const hcBin = [join(remote, "herdr-core"), join(local, "herdr-core")].find(existsSync);
@@ -175,6 +206,7 @@ try {
     const started = Date.now();
     let result: { verdict: Verdict; note: string; evidence?: string[] };
     if (scenario.needsModel && !endpoint) result = { verdict: "SKIP", note: "needs a model reply; run with --model on" };
+    else if (scenario.readsChat && spec.chatNeedsPeerProof && peerProblem) result = { verdict: "SKIP", note: `${peerProblem} (Ovis binds ${kind}'s chat through a socket-peer proof)` };
     else if (!["boot", "launch"].includes(scenario.id) && !context.state.paneId) result = { verdict: "SKIP", note: "the agent did not start (see launch)" };
     else {
       const na = scenario.applies?.(spec) ?? null;
@@ -228,6 +260,7 @@ async function teardown(): Promise<void> {
     startedAt: new Date(t0).toISOString(),
     seconds: Math.round((Date.now() - t0) / 1000),
     setupError,
+    peerLookup: peerProblem,
     results,
     cleanup,
   };

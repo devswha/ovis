@@ -19,6 +19,8 @@ interface Run {
   startedAt: string;
   seconds: number;
   setupError: string | null;
+  /** why this host's kernel names no unix socket peer, or null (absent in runs made before the check) */
+  peerLookup?: string | null;
   results: { id: string; verdict: string; note: string; evidence: string[] }[];
 }
 
@@ -55,7 +57,7 @@ for (const run of [...latest.values()].sort((a, b) => a.agent.localeCompare(b.ag
 lines.push("", "## Runs in the matrix", "");
 for (const run of [...latest.values()].sort((a, b) => a.agent.localeCompare(b.agent))) {
   const count = (verdict: string) => run.results.filter((result) => result.verdict === verdict).length;
-  lines.push(`- ${run.agent}: \`${run.dir}\`, revision ${run.revision.slice(0, 10)}, ${run.host}, ${Math.round(run.seconds / 60)} min, ${count("PASS")} pass / ${count("FAIL")} fail / ${count("N/A")} N/A / ${count("SKIP")} skip${run.setupError ? `, setup error: ${cell(run.setupError.split("\n")[0]!.slice(0, 200))}` : ""}`);
+  lines.push(`- ${run.agent}: \`${run.dir}\`, revision ${run.revision.slice(0, 10)}, ${run.host}, ${Math.round(run.seconds / 60)} min, ${count("PASS")} pass / ${count("FAIL")} fail / ${count("N/A")} N/A / ${count("SKIP")} skip${run.peerLookup ? `, ${run.peerLookup}` : ""}${run.setupError ? `, setup error: ${cell(run.setupError.split("\n")[0]!.slice(0, 200))}` : ""}`);
 }
 lines.push("", "## Failures and N/A, with notes", "");
 for (const run of [...latest.values()].sort((a, b) => a.agent.localeCompare(b.agent))) {

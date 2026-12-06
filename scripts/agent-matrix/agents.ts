@@ -37,6 +37,11 @@ export interface AgentSpec {
   kind: string;
   /** why the agent cannot reach this run's model, when it cannot: its model scenarios are N/A with this reason */
   noModel?: string;
+  /**
+   * Ovis binds this agent's chat only by proving its session through unix socket peers (`ss`, server/unix-peer.ts),
+   * so on a host whose kernel names no peer its chat scenarios are skipped, not failed
+   */
+  chatNeedsPeerProof?: boolean;
   noUpdateEnv: Record<string, string>;
   setup(context: SetupContext): Promise<AgentSetup>;
 }
@@ -470,6 +475,8 @@ const droid: AgentSpec = {
 
 const primeAgent: AgentSpec = {
   kind: "prime-agent",
+  // server/prime.ts finds the TUI's daemon by its socket peer
+  chatNeedsPeerProof: true,
   noUpdateEnv: {},
   async setup(context) {
     const version = await script(context, "https://app.primeintellect.ai/prime-agent/install.sh", { PRIME_AGENT_RUST_PREFIX: context.dirs.prefix, PRIME_AGENT_UV_BIN_DIR: join(context.dirs.prefix, "bin") }, [], prefixed(context, "prime-agent"));

@@ -34,6 +34,8 @@ export interface Scenario {
   id: string;
   title: string;
   needsModel?: boolean;
+  /** checked against the agent's chat (/api/pane/conversation), which some agents bind through a socket-peer proof */
+  readsChat?: boolean;
   timeoutMs?: number;
   /** why the scenario does not apply to this agent, or null */
   applies?(spec: AgentSpec): string | null;
@@ -387,6 +389,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "chat-first",
     title: "First message from the chat composer gets a streamed reply",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     async run(context) {
@@ -400,6 +403,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "status-working-ready",
     title: "Status reads working during a turn and ready after it",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     async run(context) {
@@ -423,6 +427,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "multi-turn",
     title: "Second turn remembers the first",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     run: (context) => ask(context, "What single word did I ask you to reply with in my first message? Reply with that word followed by -TWO, nothing else. Do not use any tools.", "MATRIXALPHA-TWO"),
@@ -431,6 +436,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "markdown",
     title: "Markdown table and code block render in the chat",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     async run(context) {
@@ -450,6 +456,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "long-output",
     title: "Long reply arrives whole and the chat follows the bottom",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     async run(context) {
@@ -474,6 +481,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "korean-chat",
     title: "Korean message and Korean reply through the chat",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 300_000,
     async run(context) {
@@ -544,6 +552,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "question-card",
     title: "Multiple-choice question card, answered through /api/pane/prompt/answer",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 360_000,
     async run(context) {
@@ -590,6 +599,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "queued-input",
     title: "Message sent while the agent works is delivered after the turn",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     timeoutMs: 420_000,
     async run(context) {
@@ -637,6 +647,7 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "history",
     title: "Session history lists this session",
     needsModel: true,
+    readsChat: true,
     applies: noModel,
     async run(context) {
       const { status: code, body } = await api(context, `/api/sessions/history?workspace_id=${encodeURIComponent(context.state.workspaceId ?? "")}&agent=${context.spec.kind}&pane_id=${encodeURIComponent(pane(context))}`);
