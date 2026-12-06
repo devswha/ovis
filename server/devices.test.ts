@@ -1380,7 +1380,7 @@ describe("paired device kind classification and storage", () => {
     expect(inferDeviceKind("Hako's pocket")).toBeUndefined();
   });
 
-  it("records kind at POST /api/devices/pair, persists it across reload and rename, and rejects malformed kind on disk", async () => {
+  it("records kind at POST /api/devices/pair, persists it across reload and rename, and drops an unknown kind on disk", async () => {
     const root = mkdtempSync(join(dir, "device-kind-"));
     const store = new DeviceStore(root);
     const localAccess = { level: "full" as const, via: "local" as const, role: "drive" as const };
@@ -1417,14 +1417,16 @@ describe("paired device kind classification and storage", () => {
     const reloaded = new DeviceStore(root);
     expect(reloaded.list(null).find((d) => d.id === phone.id)).toMatchObject({ label: "Work MacBook", kind: "phone" });
 
-    // A malformed kind in devices.json fails closed rather than dropping the gate.
+    // A kind this version does not know (a later version's, read after a downgrade) only labels the row: the row
+    // loads without it, so one display field never locks every paired device out.
     const path = join(root, "devices.json");
-    const bad = JSON.stringify({ gate_closed_at: new Date(0).toISOString(), devices: [{
-      id: "0123456789abcdef", label: "Bad", role: "drive", kind: "toaster", token_hash: "a".repeat(64),
+    const later = JSON.stringify({ gate_closed_at: new Date(0).toISOString(), devices: [{
+      id: "0123456789abcdef", label: "Later", role: "drive", kind: "tablet", token_hash: "a".repeat(64),
       created_at: new Date(0).toISOString(), last_seen_at: null,
     }] });
-    writeFileSync(path, bad, { mode: 0o600 });
-    expect(readDeviceRegistry(path)).toEqual({ kind: "bad" });
+    writeFileSync(path, later, { mode: 0o600 });
+    const read = readDeviceRegistry(path);
+    expect(read.kind === "ok" ? read.devices.map((d) => [d.id, d.label, d.kind]) : read).toEqual([["0123456789abcdef", "Later", undefined]]);
   });
 
   it("persists kind for relay pairings and marks vouched PCs as computers", async () => {

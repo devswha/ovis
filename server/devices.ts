@@ -423,7 +423,6 @@ export function parseDeviceRegistry(parsed: unknown, opensAll: boolean): Exclude
     || !(parsed.gate_closed_at === null || typeof parsed.gate_closed_at === "string")
     || !parsed.devices.every((d) => isJsonObject(d) && typeof d.id === "string"
       && typeof d.token_hash === "string" && isDeviceRole(d.role)
-      && (d.kind === undefined || isDeviceKind(d.kind))
       && (d.relay_public_key === undefined || isRelayPublicKey(d.relay_public_key))
       && typeof d.label === "string" && typeof d.created_at === "string"
       && (d.last_seen_at === null || typeof d.last_seen_at === "string")
@@ -445,7 +444,9 @@ export function parseDeviceRegistry(parsed: unknown, opensAll: boolean): Exclude
       )) return { kind: "bad" };
   // an origin that cannot be read is no age (P22): the row stays, without it
   const devices = (parsed.devices as StoredDevice[]).map((d) => d.origin === undefined || isRowOrigin(d.origin) ? d
-    : (({ origin: _unreadable, ...rest }) => ({ ...rest, invalid_origin: true as const }))(d));
+    : (({ origin: _unreadable, ...rest }) => ({ ...rest, invalid_origin: true as const }))(d))
+    // a kind only labels the row (a later version may add one): an unknown one is dropped, never a reason to close the gate
+    .map((d) => d.kind === undefined || isDeviceKind(d.kind) ? d : (({ kind: _unknown, ...rest }) => rest)(d));
   return { kind: "ok", gateClosedAt: parsed.gate_closed_at, devices, placeholder: parsed.placeholder === true && parsed.devices.length === 0 };
 }
 
