@@ -7,6 +7,8 @@
   command palette (**Reopen closed panel**), or from the Files header.
 - Composer image attachments can now be clicked to preview in the lightbox before sending, and
   multi-image lightbox views include a bottom thumbnail filmstrip and click-outside-to-close backdrop.
+- Added a per-device **Working indicator** preset setting under **Settings → Appearance → More →
+  Chat** (`Wool`, `Spark`, `Minimal`, and `Dot`) with a live inline preview.
 
 ### Changed
 - Chat work blocks now stay folded by default while running or waiting behind an approval card
@@ -22,10 +24,11 @@
   cleaned 1-line outcome previews, non-zero exit code chips, preserved completion timestamps,
   monospace file-linked command output with copy buttons, smooth animated expansion, one-shot
   arrival fades, and multi-task pass/fail batch rollups.
-- Upgraded live `Working…` and sidebar/task activity indicators with a calm GPU shimmer sweep, a
-  shared zero-rerender 1s elapsed clock across work headers, activity lines, and the background
-  tasks popover, smooth breathing/spinner curves with synchronized sidebar phase, and calm
-  opacity-only aliveness under `prefers-reduced-motion: reduce`.
+- Upgraded live `Working…` and sidebar/task activity indicators with a default billowing cloud-like
+  Ovis `Wool` puff (plus `Spark`, `Minimal`, and `Dot` presets), a calm GPU shimmer sweep, a shared
+  zero-rerender 1s elapsed clock across work headers, activity lines, and the background tasks
+  popover, smooth breathing/spinner curves with synchronized sidebar phase, and calm opacity-only
+  aliveness under `prefers-reduced-motion: reduce`.
 - Streaming chat replies now push coalesced real-time `conversation-delta` WebSocket frames from
   ACP sessions, Codex app-server threads, and OpenCode SSE streams into a zero-flicker live preview
   overlay, split settled Markdown blocks with subtle fade-in arrival, apply a zero-latency 180ms
