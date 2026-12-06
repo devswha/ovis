@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createNativeScroller } from "./nativeScroller.ts";
+import { LAYOUT_SCROLL_END, LAYOUT_SCROLL_START } from "../layoutScroll.ts";
 import { GhosttyVt, type GhosttyRun } from "./vt.ts";
 
 interface FakeEl {
@@ -553,5 +554,27 @@ test("a window that moves down and back up keeps one row per line, in line order
   const rows = mounted();
   expect(rows.map(lineOf)).toEqual(Array.from({ length: 92 }, (_, i) => 164 + i));
   expect(rows.map((el) => el.innerHTML)).toEqual(Array.from({ length: 92 }, (_, i) => lines[164 + i]!));
+  scroller.dispose();
+});
+
+test("tells its own scroll writes as layout scrolls, so a drawer swipe begun on the terminal keeps its stroke while output is followed", () => {
+  const { scroller, container } = setup({ clientHeight: 320, totalLines: 225 });
+  const told: string[] = [];
+  Object.assign(container, { dispatchEvent: (event: Event) => { told.push(event.type); return true; } });
+  const scrollTo = container.scrollTo.bind(container);
+  container.scrollTo = (opts) => {
+    told.push("write");
+    scrollTo(opts);
+  };
+  scroller.activate();
+  const atBottom = { hidden: 0, rows: 20, cellH: 16, fromBottom: 0, subRow: 0, hadOutput: true, selection: () => null };
+  scroller.sync({ ...atBottom, baseY: 200, syncScrollTop: true });
+  expect(told).toEqual([LAYOUT_SCROLL_START, "write", LAYOUT_SCROLL_END]);
+
+  // Five new lines while the view follows the bottom: the move to the new end is told too.
+  told.length = 0;
+  scroller.sync({ ...atBottom, baseY: 205, syncScrollTop: false });
+  expect(container.scrollTop).toBe(205 * 16);
+  expect(told).toEqual([LAYOUT_SCROLL_START, LAYOUT_SCROLL_END]);
   scroller.dispose();
 });

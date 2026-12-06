@@ -9,6 +9,7 @@
  * off-screen overscan rows carrying `.ghostty-row-buffer` (identical CSS), preserving `.ghostty-row`
  * selectors and hit-testing.
  */
+import { layoutScroll } from "../layoutScroll.ts";
 import type { GhosttyRun } from "./vt.ts";
 import type { RowSelection } from "./renderer.ts";
 
@@ -229,12 +230,18 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
   );
 
   const applyScrollTop = (target: number, instant: boolean): void => {
-    if (instant && typeof container.scrollTo === "function") {
-      // `scrollTo` with `behavior: "instant"` cancels any active Chromium compositor fling.
-      container.scrollTo({ top: target, behavior: "instant" });
-    } else {
-      container.scrollTop = target;
-    }
+    const write = (): void => {
+      if (instant && typeof container.scrollTo === "function") {
+        // `scrollTo` with `behavior: "instant"` cancels any active Chromium compositor fling.
+        container.scrollTo({ top: target, behavior: "instant" });
+      } else {
+        container.scrollTop = target;
+      }
+    };
+    // Told as a layout scroll (layoutScroll.ts): the drawer swipe reads a move of its origin it was not told of as
+    // the reader's own scroll and gives the stroke back, so it would not open while output is followed.
+    if (typeof container.dispatchEvent === "function") layoutScroll(container, write);
+    else write();
   };
 
   const setScrollTopSilently = (target: number, cancelFling = false): void => {
