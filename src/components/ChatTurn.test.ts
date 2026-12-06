@@ -385,6 +385,17 @@ describe("an agent turn's folded work, drawn again", () => {
     await remount([tool("ls"), commentary("One shelf."), answer("Checking it.")]);
     expect(opened()).toEqual(["false"]);
   });
+
+  it("marks an answer as arriving once: the row the list draws again is not marked", async () => {
+    const arrived = () => createElement(ChatRowMemoryContext.Provider, { value: memory, children: createElement(SettingsProvider, { children: createElement(Turn, {
+      paneId: "w1:p1", turn: { role: "assistant", ts: "2026-01-01T12:00:00Z", parts: [text("Done.")] }, rowKey: "turn:1", live: false, waiting: false, fresh: true, showThinking: false,
+    }) }) });
+    await page.render(arrived());
+    expect(page.one(".chat-turn-agent").getAttribute("data-fresh")).toBe("true");
+    await page.render(null);
+    await page.render(arrived());
+    expect(page.one(".chat-turn-agent").getAttribute("data-fresh")).toBeNull();
+  });
 });
 
 describe("a user message's images", () => {

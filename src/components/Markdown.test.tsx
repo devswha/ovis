@@ -298,3 +298,16 @@ test("streaming Markdown marks fresh streams with data-streaming, suppresses re-
   }));
   expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
 });
+
+test("the seen-streaming memory keeps the 64 replies seen last and forgets the oldest", async () => {
+  const mount = async (text: string) => {
+    await page.render(createElement(SettingsProvider, { children: createElement(Markdown, { children: text, streaming: true }) }));
+    const marked = page.one(".markdown").getAttribute("data-streaming");
+    await page.render(null);
+    return marked;
+  };
+  for (let i = 1; i <= 65; i += 1) expect(await mount(`reply ${i}`)).toBe("true");
+  expect(seenStreamingRetentionForTest().entries).toBe(64);
+  expect(await mount("reply 65")).toBeNull();
+  expect(await mount("reply 1")).toBe("true");
+});

@@ -853,8 +853,8 @@ export const InlineMarkdown = memo(function InlineMarkdown({ children }: { child
   return <Inline nodes={nodes} interactive={false} />;
 });
 
-export const ParsedMarkdown = memo(function ParsedMarkdown({ blocks, className, streaming = false }: { blocks: MarkdownBlock[]; className?: string; streaming?: boolean }) {
-  return <div className={className === undefined ? "markdown" : `markdown ${className}`} data-streaming={streaming ? "true" : undefined}><Blocks blocks={blocks} /></div>;
+export const ParsedMarkdown = memo(function ParsedMarkdown({ blocks, className }: { blocks: MarkdownBlock[]; className?: string }) {
+  return <div className={className === undefined ? "markdown" : `markdown ${className}`}><Blocks blocks={blocks} /></div>;
 });
 
 const BlockChunk = memo(function BlockChunk({ blocks }: { blocks: MarkdownBlock[] }) {
