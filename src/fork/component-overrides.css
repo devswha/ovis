@@ -246,13 +246,6 @@
 .workspace-agents:not([data-more]) > .workspace-agent:not([data-depth]):not(:has(~ .workspace-agent:not([data-depth]))) > .workspace-agent-select::before { bottom: 50%; }
 .workspace-agents:not([data-more]) > .workspace-agent:not([data-depth]):not(:has(~ .workspace-agent:not([data-depth]))) ~ .workspace-agent > .workspace-agent-select::before { display: none; }
 
-/* src/components/TabStrip.css */
-:is([data-fork-agents-view="friends"], [data-fork-agents-view="office"]) .tab-strip-faces {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-}
-
 /* src/components/UsageSettings.css */
 [data-fork-square-corners="true"] .usage-account-status::before {
   border-radius: var(--radius-circle);

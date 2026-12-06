@@ -2,7 +2,6 @@ import type { TailnetPcsOptions } from "../tailnet-pcs.ts";
 import type { SshCandidatesOptions } from "../ssh-candidates.ts";
 import { createAlertWebhook } from "../alert-webhook.ts";
 import { forgetBuiltInBrowserToken, keepBuiltInBrowserTokens, moveBuiltInBrowserToken } from "../agent-launch.ts";
-import type { FriendLookup } from "../fork/friends.ts";
 import { closeSync, openSync, readSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { RelaySocket } from "../../shared/relay-channel.ts";
@@ -98,8 +97,6 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     alertTiming?: Partial<AlertTiming>;
     serverId?: () => string | undefined;
     pushLoopbackHttp?: boolean;
-    /** the friend an agent pane wears (FriendStore.friendOf), named in push alerts */
-    friendOf?: FriendLookup;
     backgroundWait?: { grace: number; limit: number };
     statusNow?: () => number;
     desktopActivity?: boolean;
@@ -139,7 +136,6 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
     timing: options.alertTiming,
     now: options.statusNow,
     loopbackHttp: options.pushLoopbackHttp === true,
-    friendOf: options.friendOf,
     canDeliver,
     // a device paired to watch gets the alert, never its answer buttons
     canAnswer: (id) => id === null || (id === undefined ? !devices.gated : devices.canDrive(id)),
@@ -153,7 +149,7 @@ export function createStatusHub<Owner, Lease>({ options, devices, preferences, c
       return { title: pushPaneTitle(pane), ...(kind ? { agent_kind: kind } : {}) };
     },
     onAlertDelivered: () => options.telemetry?.tally("alerts_delivered"),
-  }), { stateDir: options.stateDir ?? defaultStateDir(), friendOf: options.friendOf, serverId: options.serverId, now: options.statusNow, lastWords: paneLastWords(options, (id) => machines?.endpoint(id)) });
+  }), { stateDir: options.stateDir ?? defaultStateDir(), serverId: options.serverId, now: options.statusNow, lastWords: paneLastWords(options, (id) => machines?.endpoint(id)) });
   const stopMutes = preferences.subscribe(() => push.mutesChanged());
 
   // on herdr-core every status is the program's own report (completion.ts reportedOnly)

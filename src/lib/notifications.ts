@@ -1,5 +1,5 @@
 import type { AgentStatus } from "../../shared/protocol.ts";
-import { forkAlert, forkNotificationIcon, forkNotificationState, refreshForkNotificationState, requestForkNotificationPermission } from "../fork/friends/notifications.ts";
+import { forkAlert, forkNotificationState, refreshForkNotificationState, requestForkNotificationPermission } from "../fork/notifications.ts";
 import { alertBodyIn, ENDED_NOTIFICATION_BODY, paneNotificationTag, pcNotificationTag, statusNotificationBody, TERMINALS_LOST_NOTIFICATION_BODY } from "../../shared/notify-policy.ts";
 import { currentLanguage } from "./i18n.ts";
 import { callNative, hasNativePlugin, nativeAlerts, PUSH_PLUGIN } from "./nativeApp.ts";
@@ -91,7 +91,7 @@ async function show(paneId: string | null, title: string, body: string, onClick?
   if (typeof document !== "undefined" && !document.hidden) return;
   const tag = paneId === null ? pcNotificationTag(machineId) : paneNotificationTag(paneId, machineId);
   const alertId = crypto.randomUUID();
-  const options: NotificationOptions = { body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId }, icon: forkNotificationIcon(machineId, paneId) };
+  const options: NotificationOptions = { body, tag, data: { pane_id: paneId, machine_id: machineId, ...(workspaceId ? { workspace_id: workspaceId } : {}), alert_id: alertId }, icon: "/icons/icon-192.png?v=mono1" };
   try {
     const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
     if (registration?.active) {

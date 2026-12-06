@@ -43,7 +43,7 @@ import { recentDirectories } from "../lib/recent-directories.ts";
 
 import { availableTarget, groupMachinePanes, loadRecentTargets, rankMachinePanes, recentTargets, rememberTarget, targetKey, RECENT_KEY, RECENT_SHOWN, type MachineBranches, type MachinePane, type RecentPane } from "../lib/machinePalette.ts";
 import { worktreeWorkspaceSignature, type WorkspaceBranch } from "../lib/worktreeBranches.ts";
-import { AgentAvatar } from "../fork/friends/AgentAvatar.tsx";
+import { AgentAvatar } from "../fork/office/AgentAvatar.tsx";
 const FOLDERS_SHOWN = 5;
 
 interface CommandPaletteProps {
@@ -748,7 +748,7 @@ export function CommandPalette({ open, initialQuery = "", onClose, machines, onS
                 const status = statusOf(row.machineId, pane);
                 return (
                   <button key={targetKey(row)} data-machine={row.machineId} data-pane={pane.pane_id} id={`palette-item-${index}`} type="button" role="option" className="menu-item palette-pane" aria-selected={activeIndex === index} aria-current={selected ? "true" : undefined} title={title} onFocus={() => select(index)} onMouseMove={() => select(index)} onClick={() => runPane(row)}>
-                    <span className="palette-mark"><AgentAvatar agent={pane.agent ?? "shell"} paneId={pane.agent ? pane.pane_id : null} machineId={row.machineId} status={status} /></span>
+                    <span className="palette-mark"><AgentAvatar agent={pane.agent ?? "shell"} paneId={pane.agent ? pane.pane_id : null} status={status} /></span>
                     <span className="menu-item-main"><span className="palette-row-title"><span className="palette-row-name">{title}</span>{selected && <span className="palette-selected">{t("Selected")}</span>}</span><span className="palette-row-subtitle">{place}</span></span>
                     <StatusBadge status={status} />
                   </button>

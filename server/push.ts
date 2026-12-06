@@ -62,7 +62,7 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import webpush from "web-push";
 
-import { forkAlertFriends, type FriendLookup } from "./fork/friends.ts";
+import { forkAlertPanes } from "./fork/alert-panes.ts";
 import { paneStorageId } from "../shared/machines.ts";
 import type { AgentStatus, DevicePairedEvent, HerdrPane, InteractivePrompt, PushAction, PushDeliveryFailure, PushPayload, PushSubscriptionStatus, TabInfo } from "../shared/protocol.ts";
 import {
@@ -254,8 +254,6 @@ export interface PushServiceOptions {
   muted?: (machineId: string, paneId: string, pane?: Pick<HerdrPane, "parent_pane_id">) => boolean;
   /** accept plain-http loopback endpoints: only for the tests' fake push service (push.fake.ts) */
   loopbackHttp?: boolean;
-  /** The friend an agent pane wears (FriendStore.friendOf), named in its alert. */
-  friendOf?: FriendLookup;
   onAlertDelivered?: () => void;
   webhook?: Pick<AlertWebhook, "prefs" | "wants" | "generation" | "send">;
 }
@@ -428,9 +426,8 @@ export function createPushService(options: PushServiceOptions): PushService {
   // the workspace a pane was last seen in: an alert names it, so the tap of an ended pane can open
   // its workspace (src/lib/deepLink.ts resolveLink) once herdr has dropped the pane
   const workspaces = new Map<string, string>();
-  // the panes seen running an agent: only theirs wear their workspace's friend, as in the sidebar
-  const agentPanes = new Set<string>();
-  const friends = forkAlertFriends(options.friendOf);
+  // each PC's panes as last seen, for whether another agent started a pane (its alert's mute)
+  const alertPanes = forkAlertPanes();
   // what a blocked pane last said it waits for (herdr-core's agent_kind), for a PC whose pane is not looked up
   const kinds = new Map<string, string>();
   const pcNames = new Map<string, string>();
@@ -764,10 +761,9 @@ export function createPushService(options: PushServiceOptions): PushService {
     );
   }
 
-  function where(key: string, machineId: string, paneId: string): Pick<PushPayload, "machine_id" | "workspace_id" | "friend"> {
+  function where(key: string, machineId: string): Pick<PushPayload, "machine_id" | "workspace_id"> {
     const workspace = workspaces.get(key);
-    const friend = agentPanes.has(key) ? friends.friendOf(machineId, paneId) : undefined;
-    return { ...(machineId === "local" ? {} : { machine_id: machineId }), ...(workspace ? { workspace_id: workspace } : {}), ...(friend ? { friend } : {}) };
+    return { ...(machineId === "local" ? {} : { machine_id: machineId }), ...(workspace ? { workspace_id: workspace } : {}) };
   }
 
   /** `pane` is the alert's own record: a move while the pane is read rekeys it, and its window is under the new key. */
@@ -889,7 +885,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     }
   }
 
-  const muted = (machineId: string, paneId: string): boolean => options.muted?.(machineId, paneId, friends.pane(machineId, paneId)) === true;
+  const muted = (machineId: string, paneId: string): boolean => options.muted?.(machineId, paneId, alertPanes.pane(machineId, paneId)) === true;
   // A web push the device received has to be shown (iOS takes the subscription away from a page
   // that shows none), so a device's alert choices are applied here, not on the device.
   const wants = (subscription: PushSubscriptionRecord, kind: AlertKind, machineId: string): boolean => {
@@ -1028,7 +1024,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const message = statusMessage(pane.paneId, title, status, kind);
       if (hook) tellWebhook(pane.key, machineId, pane.paneId, message, hookAt, ignorePresence ? statusAt : undefined);
       if (live.length === 0) return;
-      const alert: PushPayload = { ...message, ...where(pane.key, machineId, pane.paneId), tag: paneNotificationTag(pane.paneId, machineId) };
+      const alert: PushPayload = { ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) };
       const urgency = status === "blocked" ? "high" : "normal";
       const answering = answer === null ? [] : live.filter((subscription) => options.canAnswer?.(subscription.device_id) ?? true);
       await Promise.all([
@@ -1124,7 +1120,7 @@ export function createPushService(options: PushServiceOptions): PushService {
     },
 
     seed(panes, machineId = "local", machineName, serverId, seedOptions) {
-      friends.seed(panes, machineId);
+      alertPanes.seed(panes, machineId);
       if (machineName) pcNames.set(machineId, machineName);
       if (serverId) pcIds.set(machineId, serverId);
       for (const pane of panes) {
@@ -1134,8 +1130,6 @@ export function createPushService(options: PushServiceOptions): PushService {
         titles.set(key, `${machineName ? machineName + " · " : ""}${withWindowName(pushPaneTitle(pane), window)}`);
         if (window !== null) windows.set(key, window); else windows.delete(key);
         workspaces.set(key, pane.workspace_id);
-        if (pane.agent) agentPanes.add(key);
-        else agentPanes.delete(key);
         if (pane.agent_kind) kinds.set(key, pane.agent_kind); else kinds.delete(key);
         if (!lastStatus.has(key)) lastStatus.set(key, pane.agent_status);
         if (!lastReported.has(key)) lastReported.set(key, seedOptions?.reported?.get(pane.pane_id) ?? pane.agent_status);
@@ -1243,9 +1237,8 @@ export function createPushService(options: PushServiceOptions): PushService {
         state.set(after, state.get(before));
         state.delete(before);
       }
-      // the fork's own pane state goes with it too: whether it is an agent (its friend) and what is known of its parent
-      if (agentPanes.delete(before)) agentPanes.add(after);
-      friends.moved(machineId, from, to, workspaceId);
+      // the fork's own pane state goes with it too: what is known of its parent
+      alertPanes.moved(machineId, from, to, workspaceId);
       if (workspaceId !== undefined && workspaces.has(after)) workspaces.set(after, workspaceId);
       // its alert reads the pane it is for when it goes out: under way already, it goes out under the new ID too
       for (const entry of unsent) {
@@ -1297,7 +1290,7 @@ export function createPushService(options: PushServiceOptions): PushService {
         const message = failedMessage(pane.paneId, title);
         if (hook) tellWebhook(pane.key, machineId, pane.paneId, message, hookAt);
         if (live.length === 0) return;
-        await broadcast({ ...message, ...where(pane.key, machineId, pane.paneId), tag: paneNotificationTag(pane.paneId, machineId) }, "normal", live, true);
+        await broadcast({ ...message, ...where(pane.key, machineId), tag: paneNotificationTag(pane.paneId, machineId) }, "normal", live, true);
       });
       // told while a queued turn already runs: that turn's next status must not call this failure's alert off (a pane
       // that is forgotten still silences it)
@@ -1321,7 +1314,7 @@ export function createPushService(options: PushServiceOptions): PushService {
       const message = endedMessage(paneId, titles.get(key) ?? paneId);
       if (hook) tellWebhook(key, machineId, paneId, message);
       if (to.length === 0) return;
-      await broadcast({ ...message, ...where(key, machineId, paneId), tag: paneNotificationTag(paneId, machineId) }, "normal", to);
+      await broadcast({ ...message, ...where(key, machineId), tag: paneNotificationTag(paneId, machineId) }, "normal", to);
     },
 
     async onTerminalsLost(machineId = "local") {

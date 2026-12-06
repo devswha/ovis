@@ -408,8 +408,6 @@ self.addEventListener("push", (event) => {
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const watching = windows.some((client) => client.visibilityState === "visible" && ofThisPc(client.url));
-      // the friend the agent pane wears (shared/friends.ts friendPicturePath), else the app's icon
-      const friend = typeof payload.friend === "string" && /^[a-z]+$/.test(payload.friend) ? payload.friend : null;
       const earlier = await earlierAlerts(tag);
       const answers = answerButtons(payload);
       await self.registration.showNotification(payload.title || "Ovis", {
@@ -422,7 +420,7 @@ self.addEventListener("push", (event) => {
           pane_id: payload.pane_id || null, machine_id: payload.machine_id || "local", workspace_id: payload.workspace_id || null, alert_id: alertId,
           ...(answers ? { prompt_id: payload.prompt_id, actions: answers, title: payload.title || "Ovis", tag } : {}),
         },
-        icon: friend ? `/friends/${friend}.png` : "/icons/icon-192.png?v=mono1",
+        icon: "/icons/icon-192.png?v=mono1",
         // Android's status bar and small icon: white on transparent, or Chrome's bell
         badge: "/icons/badge-96.png?v=mono1",
       });

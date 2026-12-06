@@ -23,7 +23,7 @@ describe("fork settings compatibility", () => {
     expect(DEFAULT_SETTINGS.phoneTabs).toBe("row");
     expect(loadSettings().keyBarItems).not.toContainEqual({ type: "modifier", modifier: "super" });
     expect(loadSettings()).toMatchObject({ phoneTabs: "row",
-      squareCorners: false, moreViewToggle: false, agentsView: "default", friendBadge: false, foldSubAgents: false, hideBrand: false,
+      squareCorners: false, moreViewToggle: false, agentsView: "default", foldSubAgents: false, hideBrand: false,
       chatMotion: false, piLiveVoice: false,
       computerView: false, pullRequests: false, readAloud: false });
   });
@@ -32,7 +32,7 @@ describe("fork settings compatibility", () => {
     const raw = JSON.stringify({ contextCircle: true, speechVoice: "george" });
     records.set("ovis:settings", raw);
     expect(loadSettings()).toMatchObject({ phoneTabs: "row",
-      squareCorners: true, moreViewToggle: true, agentsView: "friends", friendBadge: true, foldSubAgents: true, hideBrand: true,
+      squareCorners: true, moreViewToggle: true, agentsView: "default", foldSubAgents: true, hideBrand: true,
       chatMotion: true, piLiveVoice: true,
       computerView: true, pullRequests: true, readAloud: true });
     expect(loadSettings().keyBarItems).toContainEqual({ type: "modifier", modifier: "super" });
@@ -94,21 +94,14 @@ describe("fork settings compatibility", () => {
     expect(Object.hasOwn(settings, "composerExtras")).toBe(false);
   });
 
-  it("turns the Agent friends switch into the Default | Friends | Pixel office choice, and keeps that choice", () => {
-    records.set("ovis:settings", JSON.stringify({ contextCircle: true, agentFriends: false }));
-    expect(loadSettings()).toMatchObject({ agentsView: "default", officeThisWorkspace: false });
+  it("loads a device that stored the removed Friends choice as Default, and keeps the office", () => {
     records.set("ovis:settings", JSON.stringify({ contextCircle: true, agentFriends: true }));
-    expect(loadSettings()).toMatchObject({ agentsView: "friends" });
-    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: false, agentsView: "list" }));
+    expect(loadSettings()).toMatchObject({ agentsView: "default", officeThisWorkspace: false });
+    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: true, agentsView: "friends", friendBadge: true }));
     expect(loadSettings().agentsView).toBe("default");
-    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: true, agentsView: "list" }));
-    expect(loadSettings().agentsView).toBe("friends");
-    records.set("ovis:fork-settings", JSON.stringify({ agentFriends: false, agentsView: "office", officeThisWorkspace: true }));
+    expect(loadSettings()).not.toHaveProperty("friendBadge");
+    records.set("ovis:fork-settings", JSON.stringify({ agentsView: "office", officeThisWorkspace: true }));
     expect(loadSettings()).toMatchObject({ agentsView: "office", officeThisWorkspace: true });
-    const settings = loadSettings();
-    expect(saveSettings({ ...settings, agentsView: "friends" })).toBe(true);
-    expect(loadSettings().agentsView).toBe("friends");
-    expect(loadSettings()).not.toHaveProperty("agentFriends");
     expect(sanitizeSettings({ agentsView: "floor", officeThisWorkspace: "yes" })).toMatchObject({ agentsView: "default", officeThisWorkspace: false });
   });
 

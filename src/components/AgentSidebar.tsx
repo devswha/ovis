@@ -29,11 +29,7 @@ import { pruneSidebarPins, sidebarPinKey } from "../lib/sidebarPins.ts";
 import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { PanePressContext } from "../lib/paneSubmitContext.ts";
 import { hasAgentMark } from "./AgentMark.tsx";
-import { AgentFriend } from "./AgentFriend.tsx";
-import type { Friend } from "../../shared/friends.ts";
-import { friendKey } from "../../shared/friends.ts";
-import { useFriends } from "../lib/friends.ts";
-import { ForkRolePicture } from "../fork/friends/AgentRole.tsx";
+import { ForkRolePicture } from "../fork/sidebar/AgentRole.tsx";
 import { ForkFoldCount, ForkHelpersFace } from "../fork/sidebar/HelpersFace.tsx";
 import { forkAgentsRoster } from "../fork/sidebar/treeRows.ts";
 import { ForkSpeaksMark } from "../fork/voice/speakReplies.tsx";
@@ -51,8 +47,6 @@ import "./AgentSidebar.css";
 
 interface AgentRowBodyProps {
   mark: string | null;
-  /** the friend the agent wears, drawn in place of its mark */
-  friend?: Friend;
   markKind: string | null;
   title: string;
   name: string | null;
@@ -103,11 +97,11 @@ export function blockedLabel(pane: Pick<HerdrPane, "agent_kind" | "agent_message
 }
 
 /** The picture, words and state of an agent row; the fork's Hidden agents draw theirs with it. */
-export function AgentRowBody({ mark, friend, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0, forkSpeaks }: AgentRowBodyProps & { forkFolded?: number; forkSpeaks?: string }) {
+export function AgentRowBody({ mark, markKind, title, name, context, tokens, backgroundTasks, plan, paneContext, status, note = null, muted, locked = false, blockedNote: blocked = null, blockedLabel: blockedShort = null, progress, helper = false, since = null, held = false, role, forkFolded = 0, forkSpeaks }: AgentRowBodyProps & { forkFolded?: number; forkSpeaks?: string }) {
   const t = useT();
   const showProgress = progress !== undefined && (status === "working" || status === "blocked");
   return <>
-    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role}>{mark === null ? <Terminal /> : friend ? <AgentFriend friend={friend} agent={mark} status={status} /> : <AgentFace agent={mark} size={18} status={status} />}</ForkRolePicture></span>
+    <span className="sidebar-mark" aria-hidden="true"><ForkRolePicture role={role}>{mark === null ? <Terminal /> : <AgentFace agent={mark} size={18} status={status} />}</ForkRolePicture></span>
     <span className="agent-copy">
       {markKind && <span className="visually-hidden">{markKind}: </span>}
       <span className="agent-main">
@@ -288,7 +282,6 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
   // which `$name` tokens herdr's own sidebar draws, from this server's herdr config (server/herdr-sidebar.ts)
   const rowTokens = useSyncExternalStore(subscribeAgentRowTokens, currentAgentRowTokens, currentAgentRowTokens);
   const activity = useSidebarActivity();
-  const friends = useFriends();
   // Settings → Agents order: herdr's order, or Activity across PCs using the hub's change times;
   // the pinned rows stand first, in the order they were pinned (lib/agentRoster.ts)
   // Settings → Agents order's By state, or the list alone (the switch's Agents)
@@ -643,7 +636,7 @@ export function AgentSidebar({ machines, selectedMachineId, selectedPaneId, stat
           event.dataTransfer.setData(PANE_DRAG_TYPE, paneDragData({ machineId: machine.id, paneId: pane.pane_id }));
         }}>
         {missingContext && <span className="visually-hidden">{missingContext} · </span>}
-        <AgentRowBody mark={mark} friend={friends[friendKey(machine.id, entry.pane.pane_id)]} markKind={markKind} title={title} name={name} context={context} tokens={tokens} backgroundTasks={online ? pane.background_tasks : 0} plan={online ? pane.plan : undefined} paneContext={online && settings.sidebarContext ? pane.context : undefined} status={status} note={filterContext && selected ? t("Selected") : null} muted={muted?.includes(paneMuteKey(machine.id, pane.pane_id)) === true} locked={locked.has(pinKey)} blockedNote={blocked} blockedLabel={blockedShort} progress={online ? pane.agent_progress : undefined} helper={depth > 0} since={since} held={online && pane.acp_hold !== undefined} role={pane.agent_role} forkFolded={forkFace ? forkHelpers.filter((helper) => foldedHelpers.has(helper)).length : 0} forkSpeaks={pinKey} />
+        <AgentRowBody mark={mark} markKind={markKind} title={title} name={name} context={context} tokens={tokens} backgroundTasks={online ? pane.background_tasks : 0} plan={online ? pane.plan : undefined} paneContext={online && settings.sidebarContext ? pane.context : undefined} status={status} note={filterContext && selected ? t("Selected") : null} muted={muted?.includes(paneMuteKey(machine.id, pane.pane_id)) === true} locked={locked.has(pinKey)} blockedNote={blocked} blockedLabel={blockedShort} progress={online ? pane.agent_progress : undefined} helper={depth > 0} since={since} held={online && pane.acp_hold !== undefined} role={pane.agent_role} forkFolded={forkFace ? forkHelpers.filter((helper) => foldedHelpers.has(helper)).length : 0} forkSpeaks={pinKey} />
       </button>
       <div className="agent-actions">
         <button type="button" className="sidebar-row-action row-menu-toggle" aria-label={t("More for {title}", { title })} aria-haspopup={sheet ? "dialog" : "menu"} aria-expanded={menuOpen} onClick={(event) => toggleMenu(event.currentTarget)}>

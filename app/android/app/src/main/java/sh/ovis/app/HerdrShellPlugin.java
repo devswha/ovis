@@ -90,8 +90,8 @@ public class HerdrShellPlugin extends Plugin {
     }
 
     /**
-     * title, body, tag (one alert per pane, replaced), the pane a tap opens (pane_id, machine_id,
-     * workspace_id), and friend: the workspace's friend, the notification's picture
+     * title, body, tag (one alert per pane, replaced), and the pane a tap opens (pane_id, machine_id,
+     * workspace_id)
      */
     @PluginMethod
     public void alert(PluginCall call) {
@@ -117,8 +117,6 @@ public class HerdrShellPlugin extends Plugin {
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(tap);
-        android.graphics.Bitmap face = sh.ovis.push.FriendIcon.of(getContext(), call.getString("friend"));
-        if (face != null) notification.setLargeIcon(face);
         NotificationManagerCompat.from(getContext()).notify(tag, 0, notification.build());
         call.resolve();
     }

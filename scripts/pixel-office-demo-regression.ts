@@ -94,14 +94,12 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         interns: node.querySelectorAll(".fork-office-intern").length,
         more: node.querySelector(".fork-office-more")?.textContent ?? null,
         board: node.querySelector(".fork-office-board-text")?.textContent ?? "",
-        friends: document.querySelectorAll(".agent-friend:not(.is-pet) img").length,
       }));
       assert.equal(seen.sideways, 0, `${label}: the office does not scroll sideways`);
       assert.ok(seen.rects > 200, `${label}: the room is drawn`);
       assert.equal(seen.interns, 3, `${label}: three interns at the api desk`);
       assert.equal(seen.more, "+1", `${label}: then +1`);
       assert.match(seen.board, /NEEDS YOU|SHIPPED/, `${label}: the board says who needs you or who shipped`);
-      assert.equal(seen.friends, 0, `${label}: no agent friend's face while the office is on`);
       if (evidence) await shell.screenshot({ path: join(evidence, `office-${screen.name}-${theme}-unfolded.png`) });
       if (screen.phone) {
         await page.locator("button.fork-office-board").tap();
@@ -117,7 +115,7 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
         // every endless motion of the office runs by the Web Animations API, on the GPU: no CSS animation, whose laps would
         // wake the main thread through React's animationiteration listener (office/loop.ts)
         const loops = () => page.evaluate(() => {
-          const all = document.getAnimations().filter((each) => ((each.effect as KeyframeEffect | null)?.target as Element | null)?.closest(".fork-office, .office-pet, .agent-friend"));
+          const all = document.getAnimations().filter((each) => ((each.effect as KeyframeEffect | null)?.target as Element | null)?.closest(".fork-office, .office-pet, .agent-pet"));
           return { css: all.filter((each) => each instanceof CSSAnimation).length, gpu: all.filter((each) => !(each instanceof CSSAnimation)).length };
         });
         const moving = await loops();
@@ -275,7 +273,7 @@ await withDemoBrowser({ tempPrefix: "ovis-pixel-office-", prefix: "/", afterTran
   const context = await newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   try {
     await context.addInitScript(() => {
-      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", agentsView: "office", followOmarchy: true, friendBadge: true }));
+      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ language: "en", theme: "dark", agentsView: "office", followOmarchy: true }));
     });
     const page = await context.newPage();
     const errors: string[] = [];

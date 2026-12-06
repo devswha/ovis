@@ -5,14 +5,12 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import webpush from "web-push";
 
-import type { Friend } from "../shared/friends.ts";
 import { paneAlertsMuted, type AlertPrefs } from "../shared/notify-policy.ts";
 import { paneStorageId } from "../shared/machines.ts";
 import type { AgentStatus, HerdrPane, InteractivePrompt, SessionSnapshot } from "../shared/protocol.ts";
 import { CompletionTracker } from "./completion.ts";
 import { handlePreferencesRequest, PreferenceStore } from "./preferences.ts";
 import { DeviceStore } from "./devices.ts";
-import { FriendStore } from "./fork/friends.ts";
 import { createPushService, handlePushRequest, parseSubscription, RELAY_MAX_BODY_BYTES, type PushService } from "./push.ts";
 import { startFakePushService, type FakePushService } from "./push.fake.ts";
 import { privateStateFs } from "./private-state.ts";
@@ -255,21 +253,6 @@ describe("push delivery", () => {
       { pane_id: "w1:p1", workspace_id: "w1", title: "claude: fix the build", body: "응답 필요", tag: "herdr-pane-w1:p1", kind: "input" },
       { pane_id: "w1:p1", workspace_id: "w1", title: "claude: fix the build", body: "작업 완료", tag: "herdr-pane-w1:p1", kind: "done" },
     ]);
-  });
-
-  it("names the friend of an agent pane, and none for a plain terminal", async () => {
-    const asked: string[] = [];
-    const worn: Record<string, Friend> = { "local:w1:p1": "kuma", "pc-a:w2:p1": "neko" };
-    const push = subscribed({ friendOf: (machineId, paneId) => { asked.push(`${machineId}:${paneId}`); return worn[`${machineId}:${paneId}`]!; } });
-    push.seed([{ ...pane("w1:p1", "working", "claude: x"), agent: "claude" }, pane("w1:p2", "working", "bash")]);
-    push.seed([{ ...pane("w2:p1", "working", "pi"), workspace_id: "w2", agent: "pi" }], "pc-a", "Work PC");
-    await push.onStatus("w1:p1", "blocked");
-    await push.onStatus("w2:p1", "blocked", "pc-a");
-    await push.onEnded("w1:p2");
-
-    expect(fake.received.map((r) => r.payload.friend)).toEqual(["kuma", "neko", undefined]);
-    expect("friend" in fake.received[2]!.payload).toBe(false);
-    expect(asked).toEqual(["local:w1:p1", "pc-a:w2:p1"]);
   });
 
   it("keeps equal pane IDs, titles, status baselines and push links separated by PC", async () => {
@@ -1658,11 +1641,9 @@ describe("the shared pane mute (shared/preferences.ts muted_panes)", () => {
     return { push, list };
   }
 
-  it("a moved agent pane keeps its parent and friend for the alert still waiting, so muting sub-agents still catches it", async () => {
+  it("a moved agent pane keeps its parent for the alert still waiting, so muting sub-agents still catches it", async () => {
     let helpersMuted = false;
-    const asked: string[] = [];
     const push = createPushService({ loopbackHttp: true, stateDir, timing: { short: 10_000, long: 10_000, longTurn: 0 },
-      friendOf: (machineId, paneId) => { asked.push(`${machineId}:${paneId}`); return "kuma"; },
       muted: (_machineId, _paneId, known) => helpersMuted && known?.parent_pane_id !== undefined && known.parent_pane_id !== null });
     push.subscribe(fake.subscription, { input: true, done: "always" });
     push.seed([{ ...pane("w1:p1", "working", "claude"), agent: "claude" }, { ...pane("w1:p2", "working", "helper"), agent: "claude", parent_pane_id: "w1:p1" }]);
@@ -1672,7 +1653,6 @@ describe("the shared pane mute (shared/preferences.ts muted_panes)", () => {
     push.mutesChanged();
     await push.settled();
     expect(fake.received).toHaveLength(0);
-    expect(asked).not.toContain("local:w1:p2");
   });
 
   it("mute cancels delayed push", async () => {
@@ -1842,27 +1822,6 @@ describe("answer buttons on a question's alert (#2916)", () => {
     slow.resolve();
     await push.settled();
     expect(fake.received.map((r) => r.payload.prompt_id)).toEqual(["prompt-2"]);
-  });
-
-  it("an alert under way when its pane moves to another workspace wears that workspace's friend", async () => {
-    fake.received.length = 0;
-    const slow = deferred();
-    const started = deferred();
-    const store = new FriendStore(mkdtempSync(join(tmpdir(), "push-friends-")));
-    const panes = [{ ...pane("w1:p1", "working", "claude"), workspace_id: "w1", agent: "claude" }, { ...pane("w2:p1", "working", "claude"), workspace_id: "w2", agent: "claude" }];
-    const sources = [{ id: "local", snapshot: { panes } }];
-    const [first, second] = [store.friendOf("local", "w1:p1", sources), store.friendOf("local", "w2:p1", sources)];
-    expect(first).not.toBe(second);
-    const push = createPushService({ loopbackHttp: true, stateDir, timing: { short: 0, long: 0, longTurn: 0 }, friendOf: store.friendOf.bind(store),
-      lookupPrompt: async () => { started.resolve(); await slow.promise; return onScreen(prompt()); } });
-    push.subscribe(fake.subscription, { input: true, done: "always" });
-    push.seed(panes);
-    await push.onStatus("w1:p1", "blocked");
-    await started.promise;
-    push.moved("w1:p1", "w2:p2", "blocked", "local", "w2");
-    slow.resolve();
-    await push.settled();
-    expect(fake.received.map((r) => r.payload.friend)).toEqual([second]);
   });
 
   it("never lets a question's slow read send it after the finish that followed", async () => {

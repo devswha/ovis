@@ -5,10 +5,9 @@ import { useContext, useEffect, useState } from "react";
 
 import { useT } from "../../lib/i18n.ts";
 import { useSettings } from "../../lib/settings.ts";
-import { AudioLines, BadgeCheck, BellOff, Building2, GitPullRequest, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BellOff, Building2, GitPullRequest, ListTree, Monitor, Notebook, PanelLeft, PanelTopClose, Smile, Sparkles, Square, SquareTerminal, Volume2, type LucideIcon } from "lucide-react";
 import { Segmented, SettingsGroup, SettingsQuery, SettingsRow, SettingsSelect, Toggle } from "../../components/SettingsControls.tsx";
 import { AssistantSettings } from "../assistant/AssistantSettings.tsx";
-import { RepoFriendsRows } from "../friends/RepoFriends.tsx";
 import { AGENTS_VIEWS, NAVIGATIONS, type ForkSettings } from "./settings.ts";
 import { FORK_TABS, forkPageLabel, forkPageNote, forkTab, onForkTab, pickForkTab, type ForkTab } from "./page.ts";
 
@@ -21,7 +20,7 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
   </SettingsRow>;
   // a search finds both Agents section tabs' rows, not only the picked one's, and every tab's groups
   const searching = useContext(SettingsQuery).length > 0;
-  const friends = searching || settings.agentsView === "friends", office = searching || settings.agentsView === "office";
+  const office = searching || settings.agentsView === "office";
   // tabs as Memory's: one group at a time
   const [tab, setTab] = useState<ForkTab>(forkTab);
   useEffect(() => { onForkTab(setTab); return () => onForkTab(null); }, []);
@@ -49,13 +48,11 @@ export function ForkPage({ assistantMachines }: { assistantMachines?: readonly M
       {assistantMachines && <AssistantSettings machines={assistantMachines} />}
     </SettingsGroup>}
     {shows("fork-agents") && <SettingsGroup title={t("Agents")} section="fork-agents">
-      <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, with a friend's face and name, or at their desks in a pixel office, with their pets in the lists and tabs.")} wide reset={["agentsView"]}
-        keywords={[t("Default|fork"), t("Friends|fork"), t("Pixel office"), t("Agent friends")].join(" ")}>
+      <SettingsRow icon={Smile} label={t("Agents section|fork")} description={t("How your agents are drawn: with their harness marks, or at their desks in a pixel office, with their pets in the lists and tabs.")} wide reset={["agentsView"]}
+        keywords={[t("Default|fork"), t("Pixel office")].join(" ")}>
         <Segmented label={t("Agents section|fork")} value={settings.agentsView} onChange={(agentsView) => update({ agentsView })}
-          options={AGENTS_VIEWS.map((view) => ({ value: view, label: t(view === "default" ? "Default|fork" : view === "friends" ? "Friends|fork" : "Pixel office") }))} />
+          options={AGENTS_VIEWS.map((view) => ({ value: view, label: t(view === "default" ? "Default|fork" : "Pixel office") }))} />
       </SettingsRow>
-      {friends && toggle("friendBadge", t("Harness badge"), BadgeCheck, t("Each friend wears its agent's harness logo on its corner."))}
-      {friends && <RepoFriendsRows />}
       {office && toggle("officeFullHeight", t("Full height"), PanelLeft, t("Fill the sidebar with the Pixel office."))}
       {office && !settings.officeFullHeight && toggle("officeThisWorkspace", t("Only this workspace"), Building2, t("The office shows only the selected workspace's agents. Off, choose a workspace or all workspaces from the office sign."))}
       {toggle("foldSubAgents", t("Fold sub-agents"), ListTree, t("Sub-agents fold under the agent that started them in the tabs and sidebar, and show only their title."))}

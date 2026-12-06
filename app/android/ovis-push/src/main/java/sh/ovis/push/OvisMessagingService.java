@@ -6,7 +6,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
@@ -82,7 +81,6 @@ public class OvisMessagingService extends FirebaseMessagingService {
         return value.isEmpty() ? null : value;
     }
 
-    /** `alert`'s `friend`: the pane's workspace's friend, the notification's picture (FriendIcon). */
     private void show(String title, String body, String tag, JSONObject alert) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         getSystemService(NotificationManager.class).createNotificationChannel(
@@ -120,8 +118,6 @@ public class OvisMessagingService extends FirebaseMessagingService {
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(tap);
-        Bitmap face = FriendIcon.of(this, field(alert, "friend"));
-        if (face != null) notification.setLargeIcon(face);
         NotificationManagerCompat.from(this).notify(tag, 0, notification.build());
     }
 }

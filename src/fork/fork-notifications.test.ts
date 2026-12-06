@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { notificationState, refreshNotificationState, requestNotificationPermission, showPaneStatusNotification } from "../../lib/notifications.ts";
+import { notificationState, refreshNotificationState, requestNotificationPermission, showPaneStatusNotification } from "../lib/notifications.ts";
 
 const originals = new Map<string, PropertyDescriptor | undefined>();
 const calls: { method: string; options?: Record<string, unknown> }[] = [];

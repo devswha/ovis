@@ -5,7 +5,6 @@ import { useT } from "../lib/i18n.ts";
 import { useSettings } from "../lib/settings.ts";
 import { STATUS_WORD } from "../lib/status.ts";
 import { StatusMark } from "./StatusMark.tsx";
-import { AgentFriend } from "./AgentFriend.tsx";
 import { AgentFace } from "../fork/office/PetFace.tsx";
 import "./Droplet.css";
 
@@ -188,7 +187,7 @@ export function Droplet({ onOpen }: { onOpen: (machineId: string, paneId: string
         onPointerCancel={(event) => endPress(event, true)}
       >
         <span className="droplet-mark">{current.agent
-          ? current.friend ? <AgentFriend friend={current.friend} agent={current.agent} status={current.kind === "ended" ? undefined : current.kind} /> : <AgentFace agent={current.agent} size={22} status={current.kind === "ended" ? undefined : current.kind} />
+          ? <AgentFace agent={current.agent} size={22} status={current.kind === "ended" ? undefined : current.kind} />
           : <span className="droplet-mark-blank" />}</span>
         <span className="droplet-text">
           <span className="droplet-title">{current.title}</span>

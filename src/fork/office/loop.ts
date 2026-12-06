@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 /**
- * An endless motion of the office, its pets and the friends, run by the Web Animations API, not a CSS animation: a CSS
+ * An endless motion of the office and its pets, run by the Web Animations API, not a CSS animation: a CSS
  * animation fires animationiteration at every lap, and React listens for it at the root, so the browser wakes the main
  * thread and restyles at each lap of each loop. Animated this way, a loop of transform or opacity runs on the GPU alone.
  * None runs under reduced motion; one off the screen holds still until it shows again (a hidden page draws nothing).

@@ -8,11 +8,8 @@ import { openPage, type Page } from "../../lib/page.fixture.ts";
 import { SettingsProvider } from "../../lib/settings.ts";
 import { SettingsQuery } from "../../components/SettingsControls.tsx";
 import { ForkPage } from "../settings/SettingsRows.tsx";
-import { AgentAvatar } from "../friends/AgentAvatar.tsx";
+import { AgentAvatar } from "./AgentAvatar.tsx";
 import { paneStatus } from "../../lib/status.ts";
-import { friendKey } from "../../../shared/friends.ts";
-import { useAgentFriends } from "../friends/friends.ts";
-import { TabFriends } from "../friends/TabFriends.tsx";
 import { boardFrames, deskPlan } from "./layout.ts";
 import { phaseOf, sceneLayout } from "./scene.ts";
 import { seatRows } from "./Office.tsx";
@@ -312,13 +309,11 @@ describe("the office's layout and board", () => {
 
 describe("Settings → Fork → Agents section", () => {
   it("finds either tab's rows in settings search, whichever tab is picked", async () => {
-    for (const agentsView of ["default", "friends", "office"]) {
+    for (const agentsView of ["default", "office"]) {
       localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView }));
-      for (const word of ["workspace", "badge"]) {
-        await page.render(<SettingsProvider><SettingsQuery.Provider value={[word]}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
-        expect([agentsView, word, page.container.textContent?.includes(word === "badge" ? "Harness badge" : "Only this workspace")]).toEqual([agentsView, word, true]);
-        await page.render(null);
-      }
+      await page.render(<SettingsProvider><SettingsQuery.Provider value={["workspace"]}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
+      expect([agentsView, page.container.textContent?.includes("Only this workspace")]).toEqual([agentsView, true]);
+      await page.render(null);
     }
   });
 
@@ -328,8 +323,8 @@ describe("Settings → Fork → Agents section", () => {
     expect(page.container.textContent).not.toContain("Only this workspace");
   });
 
-  it("finds the Agents section choice by its tabs' names and the Agent friends switch it replaced", async () => {
-    for (const words of [["agent", "friends"], ["default"], ["pixel", "office"]]) {
+  it("finds the Agents section choice by its tabs' names", async () => {
+    for (const words of [["default"], ["pixel", "office"]]) {
       await page.render(<SettingsProvider><SettingsQuery.Provider value={words}><ForkPage /></SettingsQuery.Provider></SettingsProvider>);
       expect([words, page.container.textContent?.includes("Agents section")]).toEqual([words, true]);
       await page.render(null);
@@ -340,35 +335,32 @@ describe("Settings → Fork → Agents section", () => {
 describe("one identity with Pixel office", () => {
   const panes = machines[0]!.snapshot!.panes;
   const pane = panes.find((candidate) => candidate.pane_id === "w1C:p1")!;
-  async function face(agentsView: string, friendBadge = false) {
-    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView, friendBadge }));
+  async function face(agentsView: string) {
+    localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView }));
     await page.render(<SettingsProvider>
-      <span className="test-agent-face"><AgentAvatar agent="claude" size={32} paneId={pane.pane_id} machineId="local" status={paneStatus(pane)} /></span>
-      <TabFriends panes={[pane]}><span className="tab-mark" /></TabFriends>
+      <span className="test-agent-face"><AgentAvatar agent="claude" size={32} paneId={pane.pane_id} status={paneStatus(pane)} /></span>
     </SettingsProvider>);
   }
 
-  it("draws the agent's harness pet, in its mood, in the shared avatar, and keeps the tab's mark as Pixel HQ's tabs do", async () => {
+  it("draws the agent's harness pet, in its mood, in the shared avatar, and the harness mark by default", async () => {
     await face("office");
-    const pets = all(".agent-friend.is-pet > .office-pet");
-    expect(pets.map((pet) => [pet.closest(".test-agent-face, .tab-strip-faces")?.className, pet.dataset["species"]]))
+    const pets = all(".agent-pet > .office-pet");
+    expect(pets.map((pet) => [pet.closest(".test-agent-face")?.className, pet.dataset["species"]]))
       .toEqual([["test-agent-face", "crab"]]);
-    expect(all(".agent-friend img")).toEqual([]);
-    expect(all(".tab-mark")).toHaveLength(1);
     expect(pets[0]!.dataset["mood"]).toBe("stab");
     await page.render(null);
 
     await face("default");
     expect(all(".office-pet")).toEqual([]);
-    expect(all(".test-agent-face .agent-mark, .tab-mark")).toHaveLength(2);
+    expect(all(".test-agent-face .agent-mark")).toHaveLength(1);
   });
 
-  it("draws the desk's pet with its laptop, as Pixel HQ's rows draw duckMood, with no harness badge even when Harness badge is on", async () => {
-    await face("office", true);
-    const pets = all(".agent-friend.is-pet > .office-pet");
+  it("draws the desk's pet with its laptop, as Pixel HQ's rows draw duckMood, with no harness mark", async () => {
+    await face("office");
+    const pets = all(".agent-pet > .office-pet");
     // the desk pet's own frame, room for its props to the left
     expect(pets.map((pet) => pet.querySelector("svg")?.getAttribute("viewBox"))).toEqual(["-118 0 368 240"]);
-    expect(all(".agent-friend-badge, .agent-friend .agent-mark")).toEqual([]);
+    expect(all(".agent-pet .agent-mark")).toEqual([]);
     // typing behind its laptop, whose screen light and lid glow blink as at the desk
     expect([pets[0]!.dataset["mood"], pets[0]!.querySelectorAll(".office-blink").length]).toEqual(["stab", 2]);
     await page.render(null);
@@ -389,35 +381,6 @@ describe("one identity with Pixel office", () => {
     } finally {
       delete proto.animate;
       await page.render(null);
-    }
-  });
-
-  it("keeps a split tab's marks with the office even when the server has told a friend for one", async () => {
-    const lead = { ...pane, agent: "claude" }, second = { ...pane, pane_id: "w1C:p9", agent: "codex" };
-    const known: Machine[] = structuredClone(machines);
-    known[0]!.snapshot!.panes.push(second);
-    const real = globalThis.fetch;
-    globalThis.fetch = (async () => Response.json({ friends: { [friendKey("local", lead.pane_id)]: "neko" } })) as unknown as typeof fetch;
-    try {
-      // with Friends on, the browser hears the friend of the lead pane...
-      const Probe = () => { useAgentFriends(known); return <TabFriends panes={[lead, second]}><span className="tab-mark" /></TabFriends>; };
-      localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "friends" }));
-      await page.render(<SettingsProvider><Probe /></SettingsProvider>);
-      const deadline = Date.now() + 5_000;
-      while (all(".tab-strip-faces .agent-friend img").length === 0) {
-        if (Date.now() > deadline) throw new Error("the friend never arrived");
-        await Bun.sleep(10);
-        await act(async () => { await Promise.resolve(); });
-      }
-      expect(all(".tab-strip-faces .agent-friend img")).toHaveLength(1);
-      await page.render(null);
-      // ...and keeps it when the office is chosen, yet draws no friend there: the tab keeps its marks
-      localStorage.setItem("ovis:fork-settings", JSON.stringify({ agentsView: "office" }));
-      await page.render(<SettingsProvider><Probe /></SettingsProvider>);
-      expect(all(".tab-strip-faces, .agent-friend")).toEqual([]);
-      expect(all(".tab-mark")).toHaveLength(1);
-    } finally {
-      globalThis.fetch = real;
     }
   });
 });

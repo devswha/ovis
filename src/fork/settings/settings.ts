@@ -7,11 +7,8 @@ import { KEY_BAR_FULL_ITEMS, type KeyBarItem } from "../../lib/keyBar.ts";
 export const NAVIGATIONS = ["upstream", "rail"] as const;
 export type Navigation = typeof NAVIGATIONS[number];
 
-/**
- * How agents are drawn: upstream's list with each agent's harness mark, the list with friend faces
- * (src/fork/friends/), or Pixel HQ's pixel office (src/fork/office/) with the harness pets elsewhere.
- */
-export const AGENTS_VIEWS = ["default", "friends", "office"] as const;
+/** How agents are drawn: upstream's list with each agent's harness mark, or Pixel HQ's pixel office (src/fork/office/) with the harness pets elsewhere. */
+export const AGENTS_VIEWS = ["default", "office"] as const;
 export type AgentsView = typeof AGENTS_VIEWS[number];
 
 const legacyKeyBarItems: KeyBarItem[] = KEY_BAR_FULL_ITEMS.filter((item) => item.type === "key" || item.type === "modifier").flatMap((item): KeyBarItem[] =>
@@ -24,7 +21,6 @@ export interface ForkSettings {
   liveVoice: PiVoice | "pi";
   squareCorners: boolean;
   moreViewToggle: boolean;
-  friendBadge: boolean;
   foldSubAgents: boolean;
   hideBrand: boolean;
   chatMotion: boolean;
@@ -48,7 +44,7 @@ export interface ForkSettings {
 export const FORK_DEFAULTS: ForkSettings = {
   followOmarchy: false,
   speechVoice: SPEECH_DEFAULT_VOICE, liveVoice: "pi",
-  squareCorners: false, moreViewToggle: false, friendBadge: false,
+  squareCorners: false, moreViewToggle: false,
   foldSubAgents: false, hideBrand: false,
   chatMotion: false, piLiveVoice: false,
   computerView: false, pullRequests: false, navigation: "upstream", readAloud: false, speakingAgents: [],
@@ -74,22 +70,13 @@ export function sanitizeForkSettings(record: Record<string, unknown>): ForkSetti
   settings.speechVoice = SPEECH_VOICES.find((voice) => voice === record["speechVoice"]) ?? FORK_DEFAULTS.speechVoice;
   settings.liveVoice = isPiVoice(record["liveVoice"]) ? record["liveVoice"] : FORK_DEFAULTS.liveVoice;
   settings.navigation = NAVIGATIONS.find((navigation) => navigation === withNavigation(record)["navigation"]) ?? FORK_DEFAULTS.navigation;
-  settings.agentsView = AGENTS_VIEWS.find((view) => view === withAgentsView(record)["agentsView"]) ?? FORK_DEFAULTS.agentsView;
+  settings.agentsView = AGENTS_VIEWS.find((view) => view === record["agentsView"]) ?? FORK_DEFAULTS.agentsView;
   return settings;
-}
-
-/** Agent friends was a switch beside a List | Pixel office choice: off is Default, on is Friends, the office stays. */
-function withAgentsView(record: Record<string, unknown>): Record<string, unknown> {
-  if (AGENTS_VIEWS.some((view) => view === record["agentsView"]) || (typeof record["agentFriends"] !== "boolean" && record["agentsView"] !== "list")) return record;
-  return { ...record, agentsView: record["agentFriends"] === true ? "friends" : "default" };
 }
 
 export function fullHeightOffice(settings: Pick<ForkSettings, "agentsView" | "officeFullHeight">): boolean {
   return settings.agentsView === "office" && settings.officeFullHeight;
 }
-
-/** Whether an agent's friend face stands for it: only with Friends chosen. */
-export const friendFaces = (settings: Pick<ForkSettings, "agentsView">): boolean => settings.agentsView === "friends";
 
 /** Inbox footer was a switch before Navigation, and Footer a Navigation choice until it was dropped: both are the rail now. */
 function withNavigation(record: Record<string, unknown>): Record<string, unknown> {
@@ -108,7 +95,7 @@ export function migrateForkSettings(raw: unknown): unknown {
     ? {} : { keyBarItems: legacyKeyBarItems };
   // Once a new setting is explicit it always wins, including false and a reset to upstream defaults.
   return { ...keyBarDefaults, squareCorners: true, moreViewToggle: true,
-    agentFriends: true, friendBadge: true, foldSubAgents: true, hideBrand: true, chatMotion: true,
+    foldSubAgents: true, hideBrand: true, chatMotion: true,
     piLiveVoice: true, computerView: true, pullRequests: true, navigation: "rail", readAloud: true, notes: true, ...withNavigation(record) };
 }
 
@@ -117,7 +104,7 @@ const STORAGE_KEY = "ovis:fork-settings";
 export function loadForkSettings(fallback: ForkSettings): ForkSettings {
   try {
     const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withAgentsView(withNavigation(raw as Record<string, unknown>)) }) : fallback;
+    return typeof raw === "object" && raw !== null ? sanitizeForkSettings({ ...fallback, ...withNavigation(raw as Record<string, unknown>) }) : fallback;
   } catch { return fallback; }
 }
 

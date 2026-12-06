@@ -1,6 +1,5 @@
 import type { AgentStatus } from "../../shared/protocol.ts";
 import { alertsAllow, shouldNotifyStatus, type AlertPrefs } from "../../shared/notify-policy.ts";
-import type { Friend } from "../../shared/friends.ts";
 import { LOCAL_MACHINE, paneStorageId } from "../../shared/machines.ts";
 
 function machineOfKey(key: string): string {
@@ -14,8 +13,6 @@ export interface DropletNotice {
   machineId: string;
   paneId: string;
   agent: string | null;
-  /** the friend the pane's workspace wears (lib/friends.ts), drawn in place of the agent's mark */
-  friend?: Friend;
   title: string;
   machine: string | null;
   kind: DropletKind;

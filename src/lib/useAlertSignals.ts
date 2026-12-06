@@ -7,7 +7,6 @@ import { alertPaneTitle } from "../components/Sidebar.tsx";
 import type { Settings } from "./settings.ts";
 import type { SelectionMark } from "./selectionMark.ts";
 import { alertPcAllowed, shouldNotifyStatus, alertStatus, alertsAllow, paneAlertsMuted, showPaneEndedNotification, showPaneStatusNotification, showTerminalsLostNotification } from "./notifications.ts";
-import { paneFriend } from "./friends.ts";
 import { currentPaneMutes, subscribePaneMutes } from "./paneMutes.ts";
 import { helperAlertsMuted } from "../../shared/fork/alerts.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -61,7 +60,6 @@ export function useAlertSignals({ settings, selectionRef, drawerOpenRef, splitRe
       machineId: machine.id,
       paneId: pane.pane_id,
       agent: pane.agent ?? null,
-      friend: pane.agent ? paneFriend(machine.id, pane.pane_id) : undefined,
       title: alertName(machine, pane),
       machine: machinesRef.current.length > 1 ? machine.name : null,
       kind,

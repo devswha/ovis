@@ -1,4 +1,3 @@
-import type { Friend } from "./friends.ts";
 import type { AlertKind } from "./notify-policy.ts";
 import type { InboxDigest } from "./fork/inbox-widget.ts";
 
@@ -18,8 +17,6 @@ export interface PushPayload {
   pane_id: string | null;
   /** The workspace the pane was last seen in, so the tap of an ended pane opens that workspace. Absent when not known. */
   workspace_id?: string;
-  /** The friend the pane's workspace wears (shared/friends.ts), shown as the notification's picture. Absent for a pane without an agent or a workspace not known. */
-  friend?: Friend;
   title: string;
   body: string;
   tag: string;

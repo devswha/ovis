@@ -203,7 +203,7 @@ const MANUAL_BROWSER_SCRIPTS = [
   "scripts/output-browser-qa.ts",
   "scripts/reconnect-header-demo-regression.ts", // upstream's connection line in the header's crumb: this fork's header has tabs and no crumb
   "scripts/skill-activity-browser-qa.ts",
-  "scripts/tab-agent-mark-demo-regression.ts", // upstream's agent logo in a header tab (.tab-strip-agent): this fork's tabs show the agent's friend in .tab-strip-faces
+  "scripts/tab-agent-mark-demo-regression.ts", // upstream's agent logo in a header tab (.tab-strip-agent): this fork's header tabs differ from upstream's (fork tabs, src/fork/tabs)
   "scripts/update-browser-qa.ts", // a private Git remote and install (docs/app-updates.md)
   "scripts/windows-terminal-browser-qa.ts", // native Windows: .github/workflows/windows-terminal-qa.yml
 ];

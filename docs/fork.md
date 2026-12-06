@@ -16,7 +16,7 @@ This fork is `ricardofelixb/ovis`. Its upstream moved from `devswha/ovis` to `ov
 | `server/dispatch.ts` | Keep Omarchy themes alongside upstream's serialized input settlement. |
 | `server/machine-api.ts` | Keep Omarchy events and the hidden-page heartbeat interval. Send upstream's named heartbeat event instead of the previous SSE comment. |
 | `src/App.tsx` | Keep the desktop title contract, Computer guard and optional View in More setting. Mount the lens in upstream's foldable header and use upstream's badge ownership guard. |
-| `src/components/ChatView.tsx` | Keep the friend avatar and show upstream's last-seen OpenCode notice. |
+| `src/components/ChatView.tsx` | Show upstream's last-seen OpenCode notice. |
 | `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Pass upstream's native scroll synchronizer alongside the fork's drag pass-through. |
 | `src/components/SettingsAppearancePage.tsx`, `src/components/SettingsDialog.tsx` | Keep Follow Omarchy and the fork page inside upstream's settings search groups. |
 | `src/components/Sidebar.tsx` | Keep helper folds and fork faces with upstream's shell rows and labels. |
@@ -34,13 +34,12 @@ No fork feature was replaced. The heartbeat wire format now follows upstream, wh
 | `scripts/background-agent-detail-demo-run.ts`, `scripts/sidebar-agent-tree-demo-regression.ts`, `scripts/sidebar-split-access-demo-regression.ts`, `scripts/workspace-touch-reorder-demo-regression.ts`, `scripts/ci-browser-timings.json` | Follow upstream's script retirement and timing table. The fork's edits to those scripts were fixture updates; the fork's separate regressions stay registered. |
 | `server/account/account-dispatch.contract.test.ts`, `server/account/pc-binding.ts` | Retain the Pi voice argument check. Use upstream's stale-lock identity check and its race regression. |
 | `server/core/status.ts`, `server/machine-events.ts` | Keep inbox attribution and the moved pane's workspace alongside upstream's question and move handling. Refresh the fork roster when its visible panes change. |
-| `server/push.ts`, `src/lib/notifications.ts` | Adopt localized alert text. Keep friend identity, native delivery and the widget topic. |
+| `server/push.ts`, `src/lib/notifications.ts` | Adopt localized alert text. Keep native delivery and the widget topic. |
 | `server/static.ts` | Keep the Computer view's outbound `frame-src` separate from upstream's opt-in inbound `frame-ancestors`. |
 | `src/App.tsx`, `src/lib/useSelection.ts` | Keep Computer and fork navigation resets, the New workspace drawer button and held selection. Use upstream's pane timings, waiting count and icon badge. `src/fork/useForkApp.tsx` adds the waiting count without changing the Screen prefix or host and pane suffix desktop scripts read. |
 | `src/components/AgentSidebar.tsx` | Reconcile reorder state against upstream's shown groups and keep fork folder folds. |
-| `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx`, `src/components/Markdown.tsx` | Adopt upstream's chat cards and Markdown controls. Keep friend avatars, streaming fades and Pi edit pairs in the upstream diff cards. |
+| `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx`, `src/components/Markdown.tsx` | Adopt upstream's chat cards and Markdown controls. Keep streaming fades and Pi edit pairs in the upstream diff cards. |
 | `src/components/KeyBar.tsx`, `src/components/PaneTerminal.tsx`, `src/lib/useTerminalMount.ts` | Adopt upstream's direct paste and input composition. Keep Super and the OpenCode and zoe drag pass-through. |
-| `vite.config.ts` | Bundle upstream's PDF viewer assets alongside fork friend pictures. |
 
 `a7e592eef` replaces the fork's `995912732` stale binding lock fix. Upstream's lock identity includes the recorded holder, inode and ctime. Its regression covers reuse of the same inode and ctime by a different holder. `af5ad518e` retires the four browser scripts above. `1cbeb35b1` retires account join timing state; the fork's WebSocket guard remains. Bun regenerated the upstream lockfile with the fork's Notes dependencies.
 
@@ -49,10 +48,10 @@ No fork feature was replaced. The heartbeat wire format now follows upstream, wh
 | Conflicts | Resolution |
 | --- | --- |
 | `DESIGN.md` | Describe the shared state mark and retain the closable-only tab button and optional phone tab-sheet arrow. |
-| `src/components/Droplet.tsx` | Draw the shared state mark beside the fork's friend or office face. |
+| `src/components/Droplet.tsx` | Draw the shared state mark beside the fork's office face. |
 | `src/components/Sidebar.tsx` | Use the shared state mark and keep fork avatar, pane-status and pull request hooks. |
 
-`7d1db2995` replaces the old upstream tab spinner and desktop toast dots. It does not replace any fork feature. The tab strip keeps its `TabFriends` and grouped-tab hooks; agent state and agent identity are separate marks.
+`7d1db2995` replaces the old upstream tab spinner and desktop toast dots. It does not replace any fork feature. The tab strip keeps its grouped-tab hooks; agent state and agent identity are separate marks.
 
 ## Upstream sync to d3924b310
 
@@ -63,7 +62,7 @@ No fork feature was replaced. The heartbeat wire format now follows upstream, wh
 | `server/core/status.ts` | Use upstream's shared broadcast helper alongside the fork's inbox widget status hooks. |
 | `server/dispatch.ts`, `server/index.ts` | Use upstream's account admission. Keep local-only Omarchy themes and fork service registration. |
 | `server/static.ts` | Keep same-tailnet screen framing inside upstream's bounded CSP cache. |
-| `src/App.tsx` | Keep office connection errors, friend avatars and the unfiltered assistant roster alongside upstream's lazy screens. Remove retired device approvals. |
+| `src/App.tsx` | Keep office connection errors and the unfiltered assistant roster alongside upstream's lazy screens. Remove retired device approvals. |
 | `src/components/Markdown.tsx` | Keep streamed word fade and PR link routing; read link choices from upstream's stable settings ref. |
 | `src/components/SettingsDialog.tsx` | Register the fork page in the shared `src/lib/settingsPages.ts` list and keep the fork page's search, deep links and assistant settings. |
 | `src/lib/settings.ts` | Keep Follow Omarchy in the context alongside upstream's settings ref, cached custom theme key and grapheme-safe quick replies. |
@@ -111,13 +110,13 @@ The older inbox entries below are history. Agent Inbox and its hooks, phone sett
 | --- | --- |
 | `changelog.d/chat-image-labels.md`, `src/components/ChatTurn.test.ts`, `src/components/ChatTurn.tsx`, `src/components/ChatWork.tsx`, `src/components/Composer.tsx`, `src/components/Markdown.tsx`, `src/components/SentWaiting.tsx`, `src/lib/uploadedImages.test.ts`, `src/lib/uploadedImages.ts` | Use upstream's image labels, preview cache and tests. Keep reply speech, streaming word fade and send motion, including the pending row's height. |
 | `scripts/ci-browser-timings.json`, `scripts/ci-browser.test.ts` | Take the new timing order and drop upstream's retired checks. Keep the fork's manual tab mark check out of the timed lane. |
-| `server/collector.ts`, `server/core/status.ts` | Keep friend attribution and the workspace of a moved pane, alongside terminal keeper loss events. |
+| `server/collector.ts`, `server/core/status.ts` | Keep the workspace of a moved pane, alongside terminal keeper loss events. |
 | `server/dispatch.ts`, `server/index.ts`, `server/machine-api.ts`, `server/machine-events.ts`, `server/machines.ts` | Keep device-scoped theme and open events, Pi voice, pane views, PR routes and source bundle identity. Keep window-scoped PC admission and redaction separate from the fork's background event filter, which also passes terminal loss. |
 | `shared/preferences.ts`, `src/components/SettingsDialog.tsx`, `src/lib/settings.legacy-fixture.ts`, `src/lib/settings.ts` | Keep fork settings and their migrations beside the browser and terminal restore settings. Use upstream's Hide the Agents list setting as it is. |
 | `site/demo/transport.ts` | Keep fork demo routes with upstream's route table and fictional PC data. |
 | `src/App.tsx`, `src/lib/useMachineRoster.ts` | Keep the fork's hidden pane roster, Computer view, office and assistant, alongside upstream PC rows and browser controls. |
-| `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx`, `src/components/Sidebar.tsx` | Keep Computer, footer, helper folds, office and friend faces with upstream's list switch, PC reorder and workspace agent menus. The shared agent menu now hooks up Hide and Speak replies for both lists. |
-| `src/lib/notifications.ts`, `src/lib/useAlertSignals.ts` | Keep friend icons, native notices and helper mutes. Use upstream window names and the PC-wide terminal loss alert, with the app icon for pane-less alerts. |
+| `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx`, `src/components/Sidebar.tsx` | Keep Computer, footer, helper folds and office faces with upstream's list switch, PC reorder and workspace agent menus. The shared agent menu now hooks up Hide and Speak replies for both lists. |
+| `src/lib/notifications.ts`, `src/lib/useAlertSignals.ts` | Keep native notices and helper mutes. Use upstream window names and the PC-wide terminal loss alert, with the app icon for pane-less alerts. |
 
 `f4da96f94` (devswha/ovis#5216) replaces the fork's image labels and immediate sent previews from `30fd31e57`, `31df3e19e` and `916698ed4`, and the fork's changelog fragment `changelog.d/composer-image-labels.md`. Upstream wins where it behaves differently too: only an uploaded image becomes an `[Image #N]` chip, and a path typed by hand stays as typed, on every device. The fork carries no image label setting, migration or hook. `src/fork/chat/fork-imageLabels.test.tsx` checks that a device with saved fork settings, a saved receipt or a remembered pane gets upstream's labels. `src/components/SentWaiting.tsx` keeps `origin/main`'s three-line hook for the pending row's height, covered by `src/fork/chat/fork-sentWaiting.test.tsx`. `239b661fb` (devswha/ovis#5237) replaces the fork's automatic hiding of the Agents list while Fold helpers and Agents under workspaces are both on. Upstream wins: Hide the Agents list is off until chosen, on every device, and the fork carries no fallback, live update or Reset for it. `src/fork/sidebar/fork-MachineSidebar.test.tsx` checks that a device with both fork settings on keeps the list until the setting is chosen. The root lockfile came from upstream and passes a frozen Bun install.
 
@@ -129,7 +128,7 @@ The machine profile's route walk scans all server files, including the fork, and
 | --- | --- |
 | `THIRD_PARTY_NOTICES.md` | Keep the fork's voice orb attribution. Upstream removed the Orca-derived file and its notice in `92bc6cd5a`. |
 | `integrations/pi-ask.test.ts`, `server/agent-tools/drivers/pi-model.test.ts`, `server/agent-tools/drivers/pi-model.ts`, `server/agent-tools/drivers/terminal-model.ts` | Upstream's `79a31edc4` replaces the fork's plain Pi picker, including Pi's terminal redraw. It also checks for process replacement across requests and confirms changes that answer late or leave no choices. Keep upstream's Claude model error from `dcf89da16`. |
-| `server/core/status.ts` | Keep friend lookups and the moved pane's workspace for alerts. Move the built-in browser token with the pane and use upstream's shared task resolver. |
+| `server/core/status.ts` | Keep the moved pane's workspace for alerts. Move the built-in browser token with the pane and use upstream's shared task resolver. |
 | `server/dispatch.ts`, `server/machine-api.ts` | Register upstream's GJC tasks and side questions alongside Follow Omarchy and the fork's Pi voice and pull request proxy routes. |
 | `server/herdr-core/adapter.ts`, `server/herdr-core/machine-bridge.ts`, `server/herdr-core/snapshot.ts`, `shared/protocol.ts` | Keep hidden-workspace filtering, PC target and host, and fork pane labels alongside the core's status timestamps, PC logout warnings, browser launch environment and draft handling. |
 | `site/demo/transport.ts` | Keep the fork's pull request responses alongside the side question demo. |
@@ -152,9 +151,9 @@ Upstream's root lockfile is unchanged from the merge base. Bun validated the ret
 | --- | --- |
 | `DESIGN.md` | Kept the phone-tab preference and documented upstream's route, waiting count and menu locations. |
 | `app/android/app/src/main/java/sh/ovis/app/MainActivity.java` | Open account rings while retaining the window's PC, its scoped links, and the fork's call and assistant hooks. |
-| `public/sw.js`, `src/lib/notifications.ts` | Keep friend pictures and native permission support. Use the monochrome icon as the fallback and notify upstream listeners when native permission is granted. |
+| `public/sw.js`, `src/lib/notifications.ts` | Keep native permission support. Use the monochrome icon as the fallback and notify upstream listeners when native permission is granted. |
 | `scripts/ci-browser-timings.json`, `server/account/review-ssh-p8.test.ts` | Retire the signed-list timings and fixture. Omit the timing for the tab-mark script the fork already keeps off the browser lane. Keep the source bundle identity in the surviving `server/machine-account-add.test.ts` fixture. |
-| `server/core/status.ts` | Move sidebar turn hints and friend workspace metadata together. Stop both the turn hints and the widget scheduler. |
+| `server/core/status.ts` | Move sidebar turn hints and the pane's workspace metadata together. Stop both the turn hints and the widget scheduler. |
 | `server/dispatch.ts`, `server/index.ts` | Register upstream task agents and retained fork services, including Follow Omarchy. Use the upstream Pi approval setting. |
 | `server/machine-api.ts`, `server/machines.ts` | Keep Pi voice and worktree PR proxy routes beside upstream's agent routes. Keep source-bundle identity and upstream PC identifiers. |
 | `server/transcript-records.ts` | Clear completed tools' running flag and keep upstream background-task titles and run IDs. |
@@ -162,13 +161,13 @@ Upstream's root lockfile is unchanged from the merge base. Bun validated the ret
 | `src/App.tsx` | Keep the fork drawer, inbox places, hidden selection and Computer view alongside the PC switch and carrier status. |
 | `src/components/AgentSidebar.tsx`, `src/components/MachineSidebar.tsx` | Keep the office, helper folds and Computer button with upstream's resting-row focus and PC menus. |
 | `src/components/Sidebar.tsx`, `src/components/TabStrip.tsx` | Keep checkout actions, job tabs and hidden-pane actions alongside upstream fold controls and rename cleanup. Deduplicate actions only for the selected pane's own single-pane tab. |
-| `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx` | Keep live replies, sent motion, friend marks and Pi edit diffs alongside touch metadata, background wait and Antigravity details. |
+| `src/components/ChatTurn.tsx`, `src/components/ChatView.tsx`, `src/components/ChatWork.tsx` | Keep live replies, sent motion and Pi edit diffs alongside touch metadata, background wait and Antigravity details. |
 | `src/components/Composer.tsx`, `src/components/PaneTerminal.tsx` | Use upstream's model pill and context ring. Keep Pi voice and custom terminal drags with upstream interrupt support. |
 | `src/components/KeyBar.tsx`, `src/components/KeyBarSettings.tsx`, `src/lib/keyBar.ts` | Preserve Super and saved modifier chords. The settings wrapper follows upstream, with the Computer view option carried into `KeyBarNewKey.tsx` and `KeyBarPalette.tsx`. `KeyBarEditor.tsx` recognizes Super for reordering. |
 | `src/components/SettingsDialog.tsx`, `src/lib/paletteSettings.ts` | Keep the Fork page, search aliases and assistant settings in upstream's grouped Settings. |
 | `src/lib/settings.ts`, `src/lib/settings.test.ts`, `src/lib/settings.legacy-fixture.ts` | Preserve existing fork migrations, including Return, alongside upstream's dedicated key bar records and old-client fixtures. |
 | `src/lib/i18n.test.ts` | Keep dictionary ownership checks for both sets of components. Restore Closed for fork PRs and share the empty agent label with the office. |
-| `vite.config.ts` | Keep bundled friend icons and use upstream's tagged build version. |
+| `vite.config.ts` | Use upstream's tagged build version. |
 
 Upstream replacements:
 
@@ -178,7 +177,7 @@ Upstream replacements:
 - `532fbcae4` and `2de31c871` retire signed-list pairing and its fixtures. `67a0ccd68` moves the new-PC notice into Settings.
 - `8b933593f` moves text folding and find behavior into a shared helper. The fork's tool detail still uses it.
 - `6c70790bc` removes the composer path strip. `420680e32` shows the waiting count once, and `4e4fc6639` places PC routes and controls on the sidebar row.
-- `a3dbaed3d` replaces the stock icon used as the notification fallback. The fork's friend icons still take precedence.
+- `a3dbaed3d` replaces the stock icon used as the notification fallback.
 
 Upstream did not change the lockfile from the previous merge base. The fork's existing Notes lock entries remain.
 
@@ -195,7 +194,7 @@ The offline Bun cache was incomplete. The merged checkout now has dependencies f
 | `scripts/conventions.test.ts` | Speech tests now wait for a request or a playback state. The rerun passed with the unit runner's timeout. TypeScript needed the resolver type inferred from Bun's API. |
 | `scripts/ci-browser-parallel.test.ts` | Removed the stray tab-mark timing. The rerun passed. |
 | `scripts/ci-browser.test.ts` | Registered Pixel Office in the browser lane. The rerun passed. |
-| `src/pwa-notification.test.ts` | Expected the monochrome fallback from `a3dbaed3d`. Friend icon coverage stayed in place. The rerun passed. |
+| `src/pwa-notification.test.ts` | Expected the monochrome fallback from `a3dbaed3d`. The rerun passed. |
 | `src/components/RowMenu.test.tsx` | The keyboard handler now checks whether the event came from an actual footer. All menu tests passed on rerun. |
 | `server/account/pc-binding.test.ts` | The stale-lock race passed on rerun and on plain upstream. |
 | `server/shell-agent.test.ts`, `server/lan-https.test.ts` | Both failures repeated on the merge and on plain upstream `857ecf526`. The bash login lost the fixture PATH and LAN HTTPS returned 403 where the test expected 401. The branch stays local under the stop rule. |
@@ -206,13 +205,9 @@ The follow-up fast run reproduced the PC binding lock race when a deleted lock's
 
 ## Pixel office
 
-Upstream candidate (A), behind Settings → Fork → Agents → **Agents section**, a Default | Friends |
-Pixel office choice (`agentsView`, device scope, `"default"` on a new device). It replaces the Agent
-friends switch: `withAgentsView` in `src/fork/settings/settings.ts` reads a stored `agentFriends`
-off as Default and on as Friends, and a stored office stays Pixel office; `friendFaces()` is the one
-reader of "show friends" (friends.ts and the alerts follow it; the server never read the switch).
-Default is upstream's harness marks, Friends the friend faces (Harness badge and Repository friends
-under it), Pixel office the office. Full height (`officeFullHeight`, device scope, off by default)
+Upstream candidate (A), behind Settings → Fork → Agents → **Agents section**, a Default | Pixel office
+choice (`agentsView`, device scope, `"default"` on a new device; a stored value it no longer knows,
+such as the removed Friends, loads as Default). Default is upstream's harness marks, Pixel office the office. Full height (`officeFullHeight`, device scope, off by default)
 replaces the workspace tree, divider and Agents heading with the office. The header controls sit
 on the wall. In both office sizes, the footer and folded hidden-agent count sit over the floor,
 with clearance under the last desks. The opened hidden list has a panel background and scrolls
@@ -221,7 +216,7 @@ rail stays beside the office with its places, as beside the workspace tree. Full
 (`officeThisWorkspace`) until the normal layout returns. When the office is free to show every
 workspace, the sign offers All workspaces and a workspace filter that leaves the open pane alone.
 With Only this workspace on, the sign still opens a workspace and the office follows it. Settings
-search finds either tab's rows, and the choice by "agent friends" or a tab's name.
+search finds either tab's rows, and the choice by a tab's name.
 `src/fork/office/Office.tsx` (`ForkAgentsOffice`) replaces the Agents section's list with Pixel HQ's
 room (`scene.ts`, `Room.tsx`: its windows, skyline and sky by the local clock, wall clock, plant, water
 cooler, server rack, tech corner, tiled floor, the dot-matrix board saying who needs you or who
@@ -232,7 +227,7 @@ whose `parent_pane_id` is the agent's) sit at the front of its desk as small pet
 each its own button. Rectangles and colours are the original's, pulled toward the theme's
 `--bg-elevated`; motions step with the Web Animations API and stay still under reduced motion. Under Pixel office every
 agent face (inbox, sidebar, droplet) is its desk's harness pet with its laptop or mug, in its desk's mood and moving as
-there, resting too (each loop off screen or on a hidden page holds still), as Pixel HQ's rows draw `duckMood`, with no Harness badge (`PetFace.tsx`, `AgentFace`); tabs and the inbox's chat header keep upstream's
+there, resting too (each loop off screen or on a hidden page holds still), as Pixel HQ's rows draw `duckMood` (`PetFace.tsx`, `AgentFace`, drawn through `AgentAvatar.tsx`); tabs and the inbox's chat header keep upstream's
 harness marks, and push alerts keep their harness icons (pets there would need server work). Helper bots
 are left out: Ovis does not know a pane's shell jobs. Credit: THIRD_PARTY_NOTICES.md "Pixel HQ office".
 While Speak replies reads an agent's reply, its pet shows a pixel speech bubble over its head and
@@ -258,8 +253,10 @@ Only the second tap sends: words from a take the engine ends by itself (page hid
 recognition ending) wait unsent with Send now and Discard, as do words a pane cannot take yet (input a disconnect held
 there, read from its `ovis:terminal-draft:` entry as the composer refuses it, or the PC not connected).
 Upstream hooks: `src/components/AgentSidebar.tsx` the list body wrapped in `<ForkAgentsOffice>` and
-`AgentFace` for a row without a friend; `src/components/Droplet.tsx` `AgentFace` for the mark;
-`src/components/Sidebar.tsx` `forkWorktreeMark` given `agentsView !== "default"`;
+`AgentFace` for a row's mark; `src/components/Droplet.tsx` `AgentFace` for the mark;
+`src/components/Sidebar.tsx` `forkWorktreeMark` (`src/fork/office/worktreeMark.ts`) given `agentsView === "office"`: a linked
+worktree row shows upstream's branch icon instead of its agent's pet, so it reads as a worktree; the inbox, tabs, palette,
+header and chat draw an agent through `src/fork/office/AgentAvatar.tsx` (its pet under Pixel office, else upstream's mark);
 `src/lib/paletteSettings.ts` the rows' names in the Fork page's search entry.
 Regression coverage: `src/fork/office/Office.test.tsx`, `src/fork/settings/settings.test.ts`,
 `src/fork/tabs/fork-TabStrip.test.tsx`, `scripts/pixel-office-demo-regression.ts` (demo only).
@@ -309,31 +306,9 @@ for the visible parent, including from the sheet while its child is selected).
 desktop/phone "+N", the right-click and touch-hold menus, the phone sheet, the More overflow, a
 child's selection and title, and the setting disabled. No real session or user state is used.
 
-## Project friends and inbox clarity
+## Inbox clarity
 
-Reusable upstream candidate, behind **Agents section → Friends** (formerly the Agent friends opt-in; Default on new devices).
-`server/fork/friends.ts` now assigns one friend per machine + workspace ID, not per pane. A workspace
-ID survives bridge/runtime restarts and renames without following a pane's changing cwd; separate
-workspaces intentionally remain separate projects. Descendants resolve their conductor's workspace,
-even across workspaces. The browser/alert response stays `{ friends: { [machine:pane]: friend } }`;
-avatars and notification callers keep that shape and add no child tint. `src/fork/friends/friends.ts` refreshes
-when workspace or parent metadata changes, including non-agent ancestors, even if pane IDs stay the
-same. Only its local refresh key carries metadata; the request remains `{ live, machines }`. Sorted
-keys avoid requests on unchanged snapshots or mere pane/machine reordering. A monotonic request
-generation fences publication after JSON decoding: a late response/body cannot replace a newer
-project's picks, and stale errors cannot clear its deduplication key. Deterministic out-of-order fetch
-and body regressions cover this. No new upstream hook or change to the hook counts below.
-
-`project-friends.json`, owned by FriendStore, is a new flat workspace-to-friend document beside the
-unchanged pane cache `friends.json`. A project's first observed pane/conductor inherits its old pick;
-other panes converge on it. Reads alone do not write. Old releases ignore the new file and can rewrite
-the pane cache without erasing project picks; a downgrade still reads the original pane-cache shape.
-Malformed, unreadable or future-shaped project documents are never overwritten. Project picks remain
-when the last agent exits so a new pane after a restart keeps the same friend. Missing snapshot
-metadata retains the legacy fallback until the next roster observation. No API request/response shape
-or auth/observe guard changes.
-
-`src/fork/inbox/inboxRows.ts` applies the sidebar's existing family ordering after inbox filters/search,
+Reusable upstream candidate. `src/fork/inbox/inboxRows.ts` applies the sidebar's existing family ordering after inbox filters/search,
 before held ordering: a waiting helper brings its conductor with it, siblings keep their input order, and a
 filtered-out conductor leaves a normal row. `forkInboxNesting` then decorates only families contiguous
 in the drawn order: held helpers cannot connect to a parent below them or across an unrelated row.
@@ -348,16 +323,7 @@ sidebar brand (no App hook), removing its flex gap while keeping New workspace a
 The footer's Open agent inbox entry and the menu remain reachable.
 
 Hooks added/changed by this task (upstream files only):
-- `server/index.ts`: one existing `friendOf` option binds the fork store. Alerts never consult the
-  machine manager's possibly absent/stale roster. Fork diff vs `upstream/main` before/after:
-  **+12/-5 → +12/-5** (unchanged hook footprint).
-- `server/push.ts`: existing friend import/type/lookup hooks plus one fork initializer and one seed
-  call. `forkAlertFriends` keeps the collector's pane/workspace/parent metadata, independently per
-  machine, before its roster is published. Alerts and the first browser listing agree even with
-  the machine manager off. Fork diff **+17/-6 → +19/-6** in the review fix.
-- `server/core/status.ts`: existing friend type import and option use the fork lookup type so the
-  collector can pass metadata; no new runtime hook. Fork diff **+4/-0 → +4/-0** in the review fix.
-- `src/components/InboxList.tsx`: one import, one `forkInboxRows(..., settings.agentFriends)`
+- `src/components/InboxList.tsx`: one import, one `forkInboxRows(...)`
   wrapper before the hold, one `forkInboxNesting` call after it, one carried nesting flag and one
   row-class suffix. Fork diff **+2/-1 → +8/-6** (first review **+7/-5**).
 - `src/App.tsx`: one import plus one `ForkInboxBack` mount in the existing inbox-only branch. The sidebar's foot is upstream's own, extracted from `MachineSidebar.tsx` into `src/components/SidebarFooter.tsx` (a move, a candidate upstream PR; its row sizes move from `.sidebar-shell` to a shared rule in `Sidebar.css`). The Footer navigation that reused it in the inbox's column was removed: a stored Footer, or the older Inbox footer switch on, reads as Rail (`withNavigation` in `src/fork/settings/settings.ts`).
@@ -384,15 +350,8 @@ Scoped nesting checks: `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity" bun t
 src/fork/inbox/inboxRows.test.ts src/lib/agentRoster.test.ts src/components/InboxList.test.tsx` exited 0
 (71 tests), after the test-only commit exited 1 with the fork function still absent.
 
-Scoped red/green evidence: `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity" bun test
-server/fork/fork-friends.test.ts` exited 1 (three meaningful project/migration failures) before
-implementation. Server conventions (`bun test server/conventions.test.ts`, same TMPDIR) exited 0
-(16 tests). `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity" bun test
-server/fork/fork-friends.test.ts server/friends.test.ts` exited 0 (6 tests). No Bigpowers timing or
-RED-isolation scripts exist in this checkout; the failing test-only commit records RED directly.
-
 Final scoped verification: `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity" bun test
-src/fork server/fork/fork-friends.test.ts server/friends.test.ts
+src/fork
 src/components/InboxList.test.tsx src/components/InboxMode.test.tsx src/components/InboxRail.test.tsx
 src/lib/agentRoster.test.ts src/conventions.test.ts server/conventions.test.ts` exited 0 (166 tests,
 18 files). Back-button RED exited 1 before implementation; its first GREEN attempt exposed an
@@ -404,11 +363,10 @@ config without that vendor reference checked upstream vendor sources under app s
 
 The three inbox browser regressions (`inbox-mode-demo-regression.ts`, `inbox-mode-panes-demo-regression.ts`,
 `inbox-mode-rail-demo-regression.ts`) each exited 0 in `herdr-ci-runner:local` as user `runner`, with no
-host network or credentials. A separate demo-only capture exited 0 at 1440px and 390px with Agent
-friends on: the desktop arrow leaves the inbox, classic has no arrow/logo or empty brand gap, the
+host network or credentials. A separate demo-only capture exited 0 at 1440px and 390px with nesting
+on: the desktop arrow leaves the inbox, classic has no arrow/logo or empty brand gap, the
 footer entry is visible, and phone home has no arrow/logo. Evidence remains under
-`$HOME/.cache/ovis-tmp/inbox-agent-clarity/screenshots/fork/` (the demo's per-pane friend fixtures are
-not evidence of server project assignment). All browser TMPDIRs were under the runner's home cache.
+`$HOME/.cache/ovis-tmp/inbox-agent-clarity/screenshots/fork/`. All browser TMPDIRs were under the runner's home cache.
 Whole-project typecheck, `bun run check fast` and `bun run build` were skipped per implementer scope;
 the browser regressions built their own disposable demo bundles. No push, PR, deployment or merge.
 
@@ -416,27 +374,12 @@ Self-audit: no auth/API shape changes, secrets, dependencies, generated-source e
 old cache format and protect unknown project documents. Ordering reuses upstream's cycle-safe helper.
 Minimal upstream hooks and disabled-state fallback verified. No Bigpowers state/plan files created.
 
-Review finding 1 reproduced with decrypted alerts before any browser request: both disabled-manager
-and stale-manager cases picked three different friends for one project. Collector metadata now feeds
-FriendStore directly, with no extra RPC, async delay or change to the alert payload. The new fork alert
-regression exited 1 before implementation, then `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity-review"
-bun test server/fork/fork-alert-friends.test.ts server/fork/fork-friends.test.ts server/friends.test.ts
-server/push.test.ts server/conventions.test.ts` exited 0 (109 tests). All tests use disposable state
-and a fake loopback push service, not a real herdr session or device.
-
 Review finding 2 reproduced in a focused InboxList: an orphan helper and another row moved when
 their conductor appeared. Nesting now precedes `heldOrder`, so the new conductor appends while the
 reader holds a place, and the family nests once focus leaves. The fork component regression exited
 1 before implementation; `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity-review" bun test
 src/fork/inbox/fork-InboxList.test.tsx src/fork/inbox/inboxRows.test.ts src/lib/agentRoster.test.ts
 src/components/InboxList.test.tsx src/conventions.test.ts` exited 0 (86 tests).
-
-Finding 3 describes intentional opt-in behavior, not an implementation regression: before code was
-written, the user explicitly chose **With Agent friends** when offered that or a **Separate inbox
-setting**. The selected option said "project friends, nesting and cleaner header turn on together;
-no new setting." Nesting, CSS and Back therefore stay behind that off-by-default setting. Existing
-fork tests cover disabled branding, ordering and styling. Separating these controls would revise
-that approved choice and is not part of the review fixes.
 
 Review verification: the combined touched/fork, push and conventions suites passed (254 tests,
 21 files); scoped TypeScript passed after correcting the new alert test's optional-value assertion
@@ -447,26 +390,18 @@ types, coverage and hook scope: no new dependency, generated source, wire contra
 Whole-project checks/build remain skipped; browser runs built only disposable demo bundles. No push,
 PR, deployment or merge. The Bigpowers churn/RED-isolation scripts are absent and were not recreated.
 
-Second review, friend refresh: the unchanged-ID workspace-move regression exited 1 (one request
-instead of two), then `TMPDIR="$HOME/.cache/ovis-tmp/inbox-agent-clarity-review2" bun test
-src/fork/friends/AgentAvatar.test.tsx src/fork/friends/notifications.test.ts src/fork/conventions.test.ts
-src/conventions.test.ts` exited 0 (22 tests). It also covers reparenting, a non-agent ancestor moving,
-unchanged-snapshot deduplication and the unchanged API payload. All changes are fork-owned; upstream
-hook counts are unchanged. No settings/default changes or deployment.
-
 Second review, held decoration: both focused-list orders reproduced the incorrect connector
 (exit 1). The fixture initially assumed snapshot order controlled activity ties; the existing inbox
 actually uses workspace order, so the regression now sets explicit activity ranks. The new pure
 `forkInboxNesting` test also went RED before its implementation. It walks the drawn ancestor path
 without sorting, breaking it at unrelated rows; `forkInboxRows` reuses it for unheld families. The
-only new upstream hook is the one-line decoration call before rendering. Agent friends remains the
-explicitly approved opt-in (the reviewer withdrew that finding).
+only new upstream hook is the one-line decoration call before rendering.
 
 Final second-review verification: 257 tests across 21 touched/fork/conventions files, scoped strict
 TypeScript, the three inbox browser regressions in the CI image and whitespace checks all exited 0.
 Exact commands/exits and audit checklist are under
 `$HOME/.cache/ovis-tmp/inbox-agent-clarity-review2/verification.md`; browser logs/screenshots are beside
-it. The combined run included the earlier server friend/push regressions. Full-suite typecheck,
+it. The combined run included the earlier server push regressions. Full-suite typecheck,
 `bun run check fast` and production `bun run build` remain skipped per scoped-check instructions;
 browser regressions build only disposable demo bundles. Self-audit covered correctness, security,
 performance, types, coverage and fork hook scope: no new dependency, payload, setting or poller.
@@ -551,13 +486,12 @@ A file can contain more than one pile. The inventory below lists every upstream-
 | Android inbox widget | `app/android/ovis-widget/`, `server/fork/inbox-widget.ts`, `shared/fork/inbox-widget.ts`, `src/fork/inboxWidget.ts` | Optional: add the widget from the Android launcher, then open Ovis with push set up. It shows agent status and recent snippets, waiting agents first; tapping a row opens its conversation. While a widget is placed, Ovis checks only the working rows within the digest’s row budget for new snippets every 30 seconds; unchanged digests are skipped except for the 10-minute keepalive. Hooks: `server/core/status.ts` wraps the existing push service and stops the widget scheduler, `server/push.ts` sends encrypted digests through it, and `src/fork/useForkApp.tsx` reports widget placement. `app/android/settings.gradle` links the module; `OvisMessagingService` hands digests to it instead of displaying an alert. For fork APKs set `OVIS_PUSH_RELAY=https://ovis-push-relay.ricardofelixb.workers.dev` at build time; the code default is unchanged. |
 | Reply read-aloud | `src/fork/voice/SpeakButton.tsx`, `src/fork/voice/speech.ts`, `src/fork/voice/speakReplies.tsx`, `server/fork/speech.ts` | Settings: Read aloud, with the existing voice selector. With it on, an agent row's menu (Agents list, workspace sidebar and Pixel office desks) offers Speak replies: that agent reads each reply it ends while this page watches aloud by itself, one voice at a time in a queue, on this device only; a reply read aloud, by the agent or the speaker button under a turn, is the turn's final message, the prose after its last work, not its progress notes, and never a failed request (`speakingAgents`, keyed like `lockedAgents`, gone panes dropped; every agent starts silent, sub-agents inherit nothing). A tap on a speaker button or Stop clears the queue; the agent working again stops its reply. The menu tap unlocks audio for later replies; a browser that still refuses shows the reply as failed. In the Pixel office the speaking agent's pet shows a speech bubble (see Pixel office). The office's talk mode makes an agent talked to by voice speak while it is open (see Pixel office). Speak everyone, a speaker button next to the office's talk mode toggle (`speakEveryone`, per device, off at first), makes every agent speak; the row's switch then reads Mute replies and mutes one (`mutedAgents`, a list of its own, so either choice survives the other mode). Job runners (`ovis.view=work`) are in no snapshot, so none speaks. A reply starts with "Hey, it's {harness} from {workspace}." when neither its agent's chat (not its terminal or a peek) nor its own pet in the office (its desk, or a sub-agent's pet not behind +N) shows on top on screen, or the page is hidden or unfocused, unless the reply before it was the same agent's or talk mode reads it. Hooks: `forkSpeakRepliesItem` in `src/components/agentOwnMenu.ts` supplies the item for both lists, `ForkSpeaksMark` in `src/components/AgentSidebar.tsx` shows the Agents list mark, and `src/fork/useForkApp.tsx` runs the watcher. Kyutai's Pocket TTS (English, pinned release binary checked by sha256, 21 voices), downloaded into `<stateDir>/pocket-tts` with its model weights on the first tap and stopped after 10 idle minutes; nothing before. A server that used Kokoro removes its old `<stateDir>/speech` install by itself. |
 | Word fade and send motion | `src/fork/chat/wordFade.ts`, `src/fork/chat/chatPresentation.ts`; the `MarkdownTextContext` hook in `src/components/Markdown.tsx` | Settings: Animated replies. The last reply's new words fade in as they arrive, Streamdown's way (a span and CSS fade per word, 250ms, staggered 60ms, an update's words started within 600ms; slower than Streamdown's 150/40/320); bullets, code, quotes, rules, tables and images fade too, each in its turn among the words, so none shows before the words ahead of it. Upstream accepted-send follow remains the default. `MarkdownTextContext` is a small extension point worth offering upstream. |
-| Agent friends | `src/fork/friends/AgentFriend.tsx`, `src/fork/friends/AgentAvatar.tsx`, `src/fork/friends/TabFriends.tsx`, `src/fork/friends/friends.ts`, `src/fork/friends/worktreeMark.ts`, `server/fork/friends.ts` | Settings: Agents section → Friends, Harness badge. With Friends chosen, every place that shows a running agent (inbox, sidebar, tabs, palette, header, chat) shows its friend through `AgentAvatar`, filling the largest box its slot has (`AgentFriend.css` names each slot's box); with Harness badge on (off by default, on in fork installs) the friend wears its agent's harness mark on its bottom-right corner, about 40% of its size and never under 11px; each agent wears its repository's friend (by repository name, so every worktree and PC shares it; a workspace outside git keeps its own), chosen in Settings → Fork → Repository friends (`RepoFriends.tsx`, `/api/friends/repos`); a sidebar row's friend is 24px on every device (a two-line Agents row's its whole column), while the agent inbox list draws friends larger than its marks (44px wide, 55px on a phone); the header's friend is a sidebar row's size (24px) in its mark's 22px column, so the title stays in place (`AgentFriend.css`); the harness `AgentMark` stays where it names a harness (picker, settings, usage, setup) and where a pane has no friend. A linked worktree row in the sidebar shows upstream's branch icon instead of its agent's friend, so it reads as a worktree (`forkWorktreeMark`, hooked once in `rowMark` in `src/components/Sidebar.tsx`); with Agent friends off it keeps upstream's agent mark. Fork-only. |
-| Fold sub-agents | `src/fork/tabs/groupAgentTabs.ts`, `src/fork/inbox/inboxRows.ts`, `src/fork/friends/AgentRole.tsx`, `src/fork/inbox/HelpersFace.tsx` | Settings: Fold sub-agents. Job agents fold under their parent in the tab strip, sidebar and inbox, and show only their title (no picture; hovering the parent's picture changes nothing, a click folds). Works with or without Agent friends, and folds the sidebar and inbox helpers by itself: upstream's Fold helpers setting is not needed (it still folds the Agents list alone and drives the workspace tree). Fork-only. |
+| Fold sub-agents | `src/fork/tabs/groupAgentTabs.ts`, `src/fork/inbox/inboxRows.ts`, `src/fork/sidebar/AgentRole.tsx`, `src/fork/inbox/HelpersFace.tsx` | Settings: Fold sub-agents. Job agents fold under their parent in the tab strip, sidebar and inbox, and show only their title (no picture; hovering the parent's picture changes nothing, a click folds). It folds the sidebar and inbox helpers by itself: upstream's Fold helpers setting is not needed (it still folds the Agents list alone and drives the workspace tree). Fork-only. |
 | Hide logo | `src/fork/inbox/InboxBack.tsx`, `src/fork/component-overrides.css` | Settings: Hide logo. The Ovis logo leaves the sidebar and the inbox header (a back arrow takes its place in the inbox). Fork-only. |
 | Generic runtime fixes | Conversation deltas, receipt whitespace, hidden-page throttling, independent machine reconnect, source bridges, favicon discovery, terminal/IME fixes | These fix transport or data interpretation, not personal layout. Their coupled upstream integrations and tests are retained; see limits below. |
 | Copilot partial-log truncation within one timestamp tick | `server/copilot-store.ts`; existing regression in `server/copilot.test.ts` | Compare truncations against both complete-line and observed sizes. Coarse file timestamps can stay unchanged when a partial line is appended and removed. Generic upstream bug fix, no setting or test exclusion. |
 | This PC's runtime in the machines list | `server/machines.ts` `list()`; regression in `server/machines.test.ts` | Generic upstream bug fix, no setting. `GET /api/machines` named the runtime of every connected remote PC but none for this PC, whose entry never went through that loop, so a check on `Machine.runtime` (here `forkHideItem`'s herdr-core test) never passed for this PC's agents. `list()` now names the runtime this server serves (`capabilities().runtime`) on this PC's entry while it is connected, absent otherwise, as for a remote PC; the PC menu's Runtime note now shows for this PC too. Hook: one import and one line in `server/machines.ts`, the field's comment in `shared/machines.ts`. |
-| Portable native improvements | Android call lifecycle, notification permissions, friend pictures and multi-window handling | Native-app contribution candidates. They are not Xiaomi-only changes. Native files were not rewritten by this refactor. |
+| Portable native improvements | Android call lifecycle, notification permissions and multi-window handling | Native-app contribution candidates. They are not Xiaomi-only changes. Native files were not rewritten by this refactor. |
 
 ### Preferences (pile B)
 
@@ -567,7 +501,6 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 | --- | --- | --- | --- |
 | Angular boxes | Rounded | Square | Square corners |
 | Lens control | Header buttons | Toggle in More | View toggle in More |
-| Sidebar pictures | Agent marks | Friend pictures | Agents section (Default, Friends, Pixel office) |
 | Chat previews and send-follow | Upstream transcript/follow rules | Live preview, word fade, pop animation and immediate follow | Animated replies |
 | Extra views/actions | Absent | Pi voice, Computer, PRs and read-aloud available | Their individual feature switches |
 | Terminal key bar | Upstream layout without Super | Existing saved layout, or the old fork layout including Super | The editor offers Super with Computer view. `src/fork/computer/fork-key-bar.test.tsx` checks custom chord creation and storage. |
@@ -592,6 +525,8 @@ New devices use upstream behavior. Migrated devices retain the previous fork beh
 
 Branch in the header, Collapse offline PCs, Taller prompt cards, Compact tab menus, Sidebar pane actions, Context circle and Open work while the agent runs were deleted, with no setting left behind: those screens behave as upstream's do (upstream's Collapse work alone folds running work). The tailnet presence pipeline (`server/tailnet.ts`, `tailnet_offline`) went with Collapse offline PCs: the fork no longer polls Tailscale presence. Upstream's own `server/tailscale.ts` (the `/api/access` reads) is untouched. A migrated device's stored values for those keys are ignored and dropped on the next save. The validation appendix below is a record of the earlier refactor and still names them.
 
+Agent friends (a character picture per repository in place of an agent's mark, its Harness badge and Repository friends, the Friends choice of the Agents section, friend pictures in push and Android alerts and the home-screen widget, `/api/friends`) was deleted too: an agent shows upstream's harness mark, or its pet under Pixel office. A stored `agentsView: "friends"` or `agentFriends` loads as Default; the server's old `friends.json` and `project-friends.json` state files are left unread.
+
 ## Settings and migration
 
 `src/fork/settings/settings.ts` owns fork settings, sanitization, migration, scopes, storage and root data attributes. `src/fork/settings/SettingsRows.tsx` owns the translated controls, rendered through a small Settings-panel insertion. Upstream settings extend `ForkSettings` and spread the defaults/scope/sanitizer rather than duplicating each field.
@@ -607,7 +542,7 @@ Translations added by fork features are collected in `src/fork/i18n/featureI18n.
 - `src/main.tsx` loads `src/fork/styles.css` after upstream styles. This imports fork chat/composer/component overrides. Presentation overrides use `data-fork-*="true"`; disabling a switch removes its styling immediately. Only two semantic radius variables are defined unconditionally, for fork-owned circular controls.
 - Upstream component stylesheets were restored instead of keeping radius, speech and view-toggle rules inside them. The obsolete fork files-panel overrides were removed: upstream already owns the docked panel and resizer. Those overrides overrode `[hidden]` and double-counted the panel's width when loaded as a later stylesheet. The upstream implementation supplies the panel behavior instead.
 - Fork-only public paths retain small compatibility re-exports where other fork code/tests already import them. Their implementations now live under `src/fork/` or `server/fork/`. Compatibility facades are intentionally not duplicated implementations.
-- `server/fork/services.ts` constructs optional services and composes their socket handlers. `server/fork/routes.ts` dispatches screens, Pi voice, friends and speech. An unmatched route returns `null`; a successful WebSocket upgrade can resolve to `undefined`. Confusing these would continue dispatch after an upgrade.
+- `server/fork/services.ts` constructs optional services and composes their socket handlers. `server/fork/routes.ts` dispatches screens, Pi voice and speech. An unmatched route returns `null`; a successful WebSocket upgrade can resolve to `undefined`. Confusing these would continue dispatch after an upgrade.
 - The screen hook remains after upstream authentication and observe checks, with its own origin check. The other hook remains after the API drive/origin/observe guards. No authorization, takeover, focus or queued-input rule was loosened. Device-local UI settings do not grant or revoke server API capabilities.
 - PR handling stays behind the existing workspace route matching and remote-PC proxy guard. Omarchy event streaming stays in the authenticated PC-event handler. Moving either to a global pre-guard router would change its security/remote-routing semantics.
 
@@ -615,7 +550,7 @@ Translations added by fork features are collected in `src/fork/i18n/featureI18n.
 
 A small import-and-call is possible for a self-contained component, not for every addition to an existing state machine. These remaining diffs are recorded rather than hidden behind new abstractions:
 
-1. `src/fork/useForkApp.tsx` now owns retained Computer state/rendering, phone voice, friend loading, native alert initialization, link routing and the desktop-script title contract. `src/App.tsx` calls it once and retains mount points, explicit `screenMachineId === null` guards and selection/menu callbacks. Existing `src/fork/HeaderLens.tsx` owns the header lens controls; upstream owns phone/header tab placement through `useTabSheet`. Sidebar, pane and terminal selection/focus integrations remain with their upstream owners. No Coding/Work browser split existed at this checkpoint; only the server-side runner filter remains.
+1. `src/fork/useForkApp.tsx` now owns retained Computer state/rendering, phone voice, native alert initialization, link routing and the desktop-script title contract. `src/App.tsx` calls it once and retains mount points, explicit `screenMachineId === null` guards and selection/menu callbacks. Existing `src/fork/HeaderLens.tsx` owns the header lens controls; upstream owns phone/header tab placement through `useTabSheet`. Sidebar, pane and terminal selection/focus integrations remain with their upstream owners. No Coding/Work browser split existed at this checkpoint; only the server-side runner filter remains.
 2. `src/components/Composer.tsx` draws upstream's model pill and switch for every agent, plain Pi included; its fork hooks are the context circle switch and Pi voice. The ring, plan marker and usage meter use upstream markup. Pi voice still receives the pane's working directory for the call label. A shared App view extension point could reduce the remaining hooks.
 3. `src/components/ChatView.tsx` and `src/components/ChatTimeline.tsx` retain live-row identity, read reconciliation, footer/scroll anchoring and transcript-layout fixes. Compact runs, speech, motion and reveal helpers are extracted. Moving the remaining timeline changes would require replacing the upstream reader/virtualizer, not a behavior-preserving module move. The upstream stopped-send effect and selection are restored verbatim, including their source-level test.
 4. Machine connection/retry/update code, source-bundle handling, herdr-core adapters, Pi transcript/receipt parsing, native notifications and terminal lifecycle fixes retain their existing upstream integration and tests. These are portable correctness changes, not fork visual defaults. They need separate upstream correctness PRs; no new transport, cache, session ownership or RPC mechanism was invented here.
@@ -641,10 +576,10 @@ Historical counts from the PR #84 extraction; `+/-` means insertions/deletions. 
 | `src/components/Composer.tsx` | +101/−39 | +31/−63 | One `useForkComposer` import/call plus `renderPill` mount; model/effort fit dependencies; existing voice/send integration remains |
 | `src/components/InboxList.tsx` | +5/−5 | +2/−1 | One import plus `<ForkInboxAvatar row={row} />`; original InboxAvatar restored |
 | `src/lib/api.ts` | +30/−7 | +7/−17 | Fork API compatibility re-export, delta-reader import/call, exported shared JSON helpers and delta-size cache guard |
-| `src/lib/notifications.ts` | +27/−12 | +9/−3 | Fork import, native permission hooks, one `forkAlert` call and friend-icon lookup; upstream signatures restored |
+| `src/lib/notifications.ts` | +27/−12 | +9/−3 | Fork import, native permission hooks, one `forkAlert` call; upstream signatures restored |
 | `src/lib/useNotifications.ts` | +12/−3 | +3/−2 | Native permission-source predicate only; upstream signature restored, auto-request owned by useForkApp |
-| `src/lib/useAlertSignals.ts` | +4/−2 | +2/−0 | No friend arguments on upstream notification calls; existing friend lookup for chimes/drop-ins stays |
-| `src/lib/notifications.test.ts` | +11/−3 | +3/−3 | Friend characterization moved under src/fork; existing return-Promise assertions retained |
+| `src/lib/useAlertSignals.ts` | +4/−2 | +2/−0 | No extra arguments on upstream notification calls |
+| `src/lib/notifications.test.ts` | +11/−3 | +3/−3 | Native alert characterization moved under src/fork; existing return-Promise assertions retained |
 | `server/pi.ts` | +82/−2 | +53/−1 | Removed Pi-name-only function/imports; other existing Pi integrations unchanged |
 | `server/herdr-core/adapter.test.ts` | +19/−1 | +0/−0 | Removed fork-only naming test; upstream file restored |
 | `server/herdr-core/snapshot.test.ts` | +44/−1 | +21/−0 | Removed naming tests and their unused import; runner-hiding tests remain |
@@ -652,7 +587,7 @@ Historical counts from the PR #84 extraction; `+/-` means insertions/deletions. 
 | `src/components/AgentSidebar.test.tsx` | +32/−7 | +7/−7 | Removed the fork-only Pi session name test and its snapshot import |
 | `src/lib/i18n.test.ts` | +0/−0 | +1/−1 | Register the extracted pill as a composer dictionary owner; translations unchanged |
 
-`src/fork/api.ts` owns incremental turn fetching/merging, PR checkout and Pi live voice requests. It reuses upstream's authenticated JSON/error helpers: remote-machine routing, cancellation, conditional reads and cache accounting remain unchanged. `src/fork/friends/notifications.ts` owns Android shell alerts/permission state and friend-picture lookup; callers no longer thread a friend through upstream APIs. Browser and native alerts still honor permission, visibility and the existing Agent friends setting. The App hook also supplies the live agent-pane set: a cached assignment must not decorate a shell after its agent exits, matching the old callers' `pane.agent` guard.
+`src/fork/api.ts` owns incremental turn fetching/merging, PR checkout and Pi live voice requests. It reuses upstream's authenticated JSON/error helpers: remote-machine routing, cancellation, conditional reads and cache accounting remain unchanged. `src/fork/notifications.ts` owns Android shell alerts and permission state. Browser and native alerts still honor permission and visibility.
 
 Follow-up validation (local, no browser, push, deployment or merge):
 
@@ -660,9 +595,9 @@ Follow-up validation (local, no browser, push, deployment or merge):
 TMPDIR="$HOME/.cache/ovis-tmp/fork-hooks" bun test src/fork server/fork/core-terminals.test.ts server/herdr-core/adapter.test.ts server/herdr-core/snapshot.test.ts server/pi.test.ts src/conventions.test.ts server/conventions.test.ts src/lib/notifications.test.ts src/lib/useNotifications.hook.test.ts src/lib/api.test.ts src/lib/api-request-id.test.ts src/lib/api-signin.test.ts src/lib/conversationFetch.test.ts src/lib/sentWaiting.test.ts src/lib/compose.test.ts src/components/Composer*.test.tsx src/components/InboxList.test.tsx src/components/InboxMode.test.tsx src/components/TabStrip.appLayout.test.tsx src/components/PaneCanvas.appLayout.test.tsx scripts/changelog-fold.test.ts
 ```
 
-Exit 0: 675 tests across 32 files, including both upstream conventions suites and fork conventions. Core naming followed a red/green regression; browser extraction reused existing tests and added pill/default/observe and Android alert characterization tests. A first test fixture lacked a browser language; setting its language explicitly fixed the fixture, not production code. An earlier notification run exposed stale friend arguments and a SettingsProvider dependency in the upstream notification hook; moving initialization into useForkApp and restoring the signatures fixed both. No known-flaky allowance was used. Final self-audit also found and migrated InboxMode's two shared-avatar callers. The new stale-friend regression failed first (`TMPDIR="$HOME/.cache/ovis-tmp/fork-hooks" bun test src/fork/friends/AgentAvatar.test.tsx`, exit 1: an agentless pane still showed `/friends/neko.png`), then passed with the fork-local eligibility check (`TMPDIR="$HOME/.cache/ovis-tmp/fork-hooks" bun test src/fork/friends/AgentAvatar.test.tsx src/components/InboxMode.test.tsx`, exit 0, 18 tests).
+Exit 0: 675 tests across 32 files, including both upstream conventions suites and fork conventions. Core naming followed a red/green regression; browser extraction reused existing tests and added pill/default/observe and Android alert characterization tests. A first test fixture lacked a browser language; setting its language explicitly fixed the fixture, not production code. An earlier notification run exposed a SettingsProvider dependency in the upstream notification hook; moving initialization into useForkApp and restoring the signatures fixed it. No known-flaky allowance was used. Final self-audit also found and migrated InboxMode's two shared-avatar callers.
 
-Self-audit: correctness (naming fallback, exact runner label, upstream disabled/observe pill, stale friends), security (unchanged JSON/origin/auth/remote-routing helpers; no new endpoints/dependencies/secrets), performance (incremental merge/cache bounds and retained viewer preserved), clarity/conventions and diff whitespace reviewed. New tests exercise public notification/pill/avatar behavior. The generic Bigpowers audit output/state-file instructions were not used: this task forbids new planning/state artifacts. At this implementation checkpoint, no independent review had run; the subsequent review is recorded below.
+Self-audit: correctness (naming fallback, exact runner label, upstream disabled/observe pill), security (unchanged JSON/origin/auth/remote-routing helpers; no new endpoints/dependencies/secrets), performance (incremental merge/cache bounds and retained viewer preserved), clarity/conventions and diff whitespace reviewed. New tests exercise public notification/pill/avatar behavior. The generic Bigpowers audit output/state-file instructions were not used: this task forbids new planning/state artifacts. At this implementation checkpoint, no independent review had run; the subsequent review is recorded below.
 
 At the implementation checkpoint, `bun run check fast`, `bun run build` and project-wide type checking were deliberately skipped under the implementer's scoped-check restriction. Browser/native/device checks were not run. Required browser regressions remain for the review gate; the maintainer deploys and tests before merging.
 
@@ -801,7 +736,7 @@ The merge brings in 161 upstream commits since `70c68e28`. Upstream [#4865](http
 
 - Settings use upstream's typed readers and split settings pages. `SettingsDialog.tsx` keeps the Fork page, `paletteSettings.ts` its palette entry, and `SettingsAppearancePage.tsx` now mounts Follow Omarchy. The preferences, local migration and translations remain fork-owned.
 - `ChatView.tsx` passes the fork's word fade and send motion into upstream's split `ChatTurn.tsx` and `ChatWork.tsx`; read-aloud and compact work still render there.
-- `InboxList.tsx` keeps the fold, places and row-menu hooks; `PaneCanvas.tsx`, `PaneTerminal.tsx` and the Agents list retain the pane menu and friend marks. The new bring-pane menu uses the same agent friend. `App.tsx` keeps the workspace rail and the sidebar's Inbox entry follows resolved navigation; `Rail.css` covers the wide top safe-area strip. Phones still use Default even if Rail is stored.
+- `InboxList.tsx` keeps the fold, places and row-menu hooks; `PaneCanvas.tsx`, `PaneTerminal.tsx` and the Agents list retain the pane menu and agent marks. `App.tsx` keeps the workspace rail and the sidebar's Inbox entry follows resolved navigation; `Rail.css` covers the wide top safe-area strip. Phones still use Default even if Rail is stored.
 - Browser fixtures now use upstream's shared demo build. The demo transport keeps its synthetic Hidden workspace last even after creation, like the herdr-core projection, so it does not shift workspace reorder indices. React fixture tests use the upstream DOM fixture instead of `react-test-renderer`; the fork's tab behavior stays in its own test.
 
 Net upstream-file footprint vs `211b76579`, including deletions and existing hooks in each file:
@@ -811,8 +746,8 @@ Net upstream-file footprint vs `211b76579`, including deletions and existing hoo
 | `src/App.tsx` | +84/-81 | Fork app, hidden selection, inbox and rail mounts, sidebar and drawer hooks; the full-height office's header slot (`ForkOfficeHeaderSlot`) in the logo's place |
 | `src/components/InboxList.tsx` | +36/-16 | Fork inbox rows, places, pictures, hold/menu hooks |
 | `src/components/InboxRail.tsx` | +5/-2 | Back and place mounts |
-| `src/components/Sidebar.tsx` | +39/-22 | Workspace tree helper rows and friend marks |
-| `src/components/AgentSidebar.tsx` | +36/-27 | Roster and helper folding, friend and pane-menu hooks, Speak replies item and mark |
+| `src/components/Sidebar.tsx` | +39/-22 | Workspace tree helper rows and agent marks |
+| `src/components/AgentSidebar.tsx` | +36/-27 | Roster and helper folding, pane-menu hooks, Speak replies item and mark |
 | `src/components/MachineSidebar.tsx` | +18/-19 | Workspace tree replaces redundant agent list; shared footer |
 | `src/components/SettingsDialog.tsx` | +8/-2 | Fork page id, label, help text and page render |
 | `src/components/SettingsAppearancePage.tsx` | +2/-0 | Omarchy row import and mount |
@@ -822,12 +757,12 @@ Net upstream-file footprint vs `211b76579`, including deletions and existing hoo
 | `src/components/ChatWork.tsx` | +4/-8 | Compact work slot |
 | `src/components/VoiceInput.tsx` | +1/-1 | `errorNote` exported for the office's talk mode |
 | `src/components/Composer.tsx` | +31/-61 | Fork pill, model picker and voice integration |
-| `src/components/PaneCanvas.tsx` | +6/-3 | Hide and friend hooks |
-| `src/components/PaneTerminal.tsx` | +29/-8 | Voice, links, friend and input hooks |
+| `src/components/PaneCanvas.tsx` | +6/-3 | Hide and avatar hooks |
+| `src/components/PaneTerminal.tsx` | +29/-8 | Voice, links and input hooks |
 | `server/core/terminals.ts` | +8/-0 | Conversation-live delivery to interested attached clients |
-| `server/index.ts` | +13/-6 | Fork services and friend lookup |
-| `server/push.ts` | +32/-10 | Friend icon, muted helper and widget digest hooks |
-| `server/core/status.ts` | +13/-6 | Friend/mute options and widget lifecycle |
+| `server/index.ts` | +13/-6 | Fork services |
+| `server/push.ts` | +32/-10 | Muted helper and widget digest hooks |
+| `server/core/status.ts` | +13/-6 | Mute options and widget lifecycle |
 
 ## Local validation
 
@@ -844,7 +779,7 @@ TMPDIR=$HOME/.cache/ovis-tmp/fork-sep bun test src/fork src/lib/settings.test.ts
 The isolated CI-image server command (exit 0, 84 tests across 9 files):
 
 ```sh
-bun run check run bun test --timeout 15000 server/pi-voice.test.ts server/pi-voice.contract.test.ts server/start-screen.test.ts server/start-screen.contract.test.ts server/speech.test.ts server/friends.test.ts server/route-envelope.contract.test.ts server/pull-requests.test.ts server/conventions.test.ts
+bun run check run bun test --timeout 15000 server/pi-voice.test.ts server/pi-voice.contract.test.ts server/start-screen.test.ts server/start-screen.contract.test.ts server/speech.test.ts server/route-envelope.contract.test.ts server/pull-requests.test.ts server/conventions.test.ts
 ```
 
 The initial host attempt at the server command was refused by preflight (exit 1: `this needs herdr on PATH (or OVIS_HERDR_BIN)`); it ran no server tests. The same check wrapper was then used successfully in the image. No real herdr or hc session was substituted on the host.

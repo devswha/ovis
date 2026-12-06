@@ -10,7 +10,7 @@ export function useForkRole(role: AgentRole | undefined): AgentRole | undefined 
   return settings.foldSubAgents ? role : undefined;
 }
 
-/** The sidebar row's picture: none for a job agent, whose title says enough (its parent row wears the friend), else the row's own (children). */
+/** The sidebar row's picture: none for a job agent, whose title says enough (its parent row shows the agent), else the row's own (children). */
 export function ForkRolePicture({ role, children }: { role: AgentRole | undefined; children: ReactNode }) {
   return useForkRole(role) ? null : <>{children}</>;
 }

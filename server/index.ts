@@ -390,7 +390,6 @@ export function createServer(
   if (options.profile === "machine") devices.closeGate();
   const preferences = new PreferenceStore(stateDir);
   const forkServices = createForkServices(stateDir, devices, options.speech);
-  const { friends } = forkServices;
   readOmpHeldFilesSetting(() => preferences.get().settings.ompHeldFiles === true);
   // the desktop app names the file its built-in browser's endpoint is in (app/electron/src/children.ts serverEnv); the
   // agent's browser tool starts through this same program's browser-cdp entry (server/browser-cdp.ts). Without the app,
@@ -595,7 +594,7 @@ export function createServer(
   let agentTools: AgentToolHub | null = null;
   /** the agent tools' browser calls, whose steps the right panel tells (GET /api/browser/steps) */
   let browserCalls: BrowserCalls | null = null;
-  const core = createCore({ options: { ...options, acp, codexServers, stateDir, serverBrowser, serverBrowserFeature: () => ownChoice() !== null ? "server-browser" : !runsOvisBrowser ? null : browserProgram() === null ? "server-browser-download" : "server-browser", serverBrowserOff: () => !serverBrowser.enabled, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), friendOf: friends.friendOf.bind(friends), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  const core = createCore({ options: { ...options, acp, codexServers, stateDir, serverBrowser, serverBrowserFeature: () => ownChoice() !== null ? "server-browser" : !runsOvisBrowser ? null : browserProgram() === null ? "server-browser-download" : "server-browser", serverBrowserOff: () => !serverBrowser.enabled, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     chatLeft: () => approvals.releaseUnwatched(),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),

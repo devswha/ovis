@@ -4,7 +4,6 @@ import { sameOrigin } from "../machine-security.ts";
 import { PI_VOICE_PATH, PI_VOICE_STATUS_PATH } from "../../shared/pi-voice.ts";
 import { handleScreenOpen, handleScreenRequest, isScreenPath } from "./screen.ts";
 import { handlePiVoiceRequest } from "./pi-voice.ts";
-import { handleFriendReposRequest, handleFriendsRequest } from "./friends.ts";
 import { handleSpeechRequest } from "./speech.ts";
 import { handleGithubAction, handleGithubFiles, handleGithubMerged, handleGithubPull, handleGithubPulls } from "./github.ts";
 import { handleGithubClone } from "./github-clone.ts";
@@ -42,8 +41,6 @@ export function routeForkApi(request: Request, url: URL, ctx: ServerContext, cal
   if (pathname === "/api/fork/notes" || pathname === "/api/fork/notes/file") { setRequestRoute(pathname); return handleNotes(request, url, caller.readOnly); }
   if (pathname === FORK_PANE_VIEW_PATH) { setRequestRoute(pathname); return handlePaneView(request, caller.readOnly, (id) => ctx.services.core.machines?.endpoint(id)); }
   if (pathname === INBOX_WIDGET_PATH) { setRequestRoute(pathname); return handleInboxWidget(request, ctx.services.core.push, caller.deviceId ?? null); }
-  if (pathname === "/api/friends/repos") { setRequestRoute(pathname); return handleFriendReposRequest(request, ctx.services.friends, caller.readOnly); }
-  if (pathname === "/api/friends") { setRequestRoute(pathname); return handleFriendsRequest(request, ctx.services.friends, async () => ctx.services.core.machines?.list() ?? [{ id: "local", snapshot: await ctx.services.core.clientSnapshot() }]); }
   if (pathname === "/api/speech") { ctx.timeout(request, 0); return handleSpeechRequest(request, ctx.services.speech); }
   if (pathname !== PI_VOICE_PATH && pathname !== PI_VOICE_STATUS_PATH) return null;
   return (async () => {

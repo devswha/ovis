@@ -4,25 +4,24 @@ import { agentGroup } from "../../lib/agentRoster.ts";
 import { useSettings } from "../../lib/settings.ts";
 import type { KnownStatus } from "../../lib/status.ts";
 import { moodOf, Pet, speciesOf } from "./Pet.tsx";
-import "../friends/AgentFriend.css";
 import "./office.css";
 
-/** With Pixel office chosen, an agent's harness pet stands for it everywhere, as its friend does with Friends. */
+/** With Pixel office chosen, an agent's harness pet stands for it everywhere. */
 export const useOfficeFaces = (): boolean => useSettings().settings.agentsView === "office";
 
 /**
  * A running agent's pet as at its desk, laptop or mug included, in the mood its desk shows (Office.tsx), as Pixel HQ's rows
- * draw duckMood: across a friend's slot (AgentFriend.css), so a row, a tab or the droplet keeps its geometry (office.css).
- * Its species names the harness, so it wears no Harness badge; it moves as at its desk in every mood, resting too, each
- * loop held still off screen (loop.ts), and an offline row dims it as it does a friend.
+ * draw duckMood: across the mark's slot, so a row, a tab or the droplet keeps its geometry (office.css).
+ * Its species names the harness; it moves as at its desk in every mood, resting too, each
+ * loop held still off screen (loop.ts), and an offline row dims it.
  */
 export function PetFace({ agent, status }: { agent: string; status?: KnownStatus | AgentStatus }) {
-  return <span className="agent-friend is-pet">
+  return <span className="agent-pet">
     <Pet species={speciesOf(agent)} mood={moodOf(agentGroup(status))} />
   </span>;
 }
 
-/** What stands for a running agent without a friend: its pet in the office mode, else its harness mark. */
+/** What stands for a running agent: its pet in the office mode, else its harness mark. */
 export function AgentFace({ agent, size, status }: { agent: string; size: number; status?: KnownStatus | AgentStatus }) {
   return useOfficeFaces() ? <PetFace agent={agent} status={status} /> : <AgentMark agent={agent} size={size} />;
 }

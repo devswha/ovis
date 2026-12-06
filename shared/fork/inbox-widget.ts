@@ -1,5 +1,3 @@
-import type { Friend } from "../friends.ts";
-
 /** POST: `{ subscription, placed }` from the phone app, which holds that subscription's keys. */
 export const INBOX_WIDGET_PATH = "/api/fork/inbox-widget";
 
@@ -13,7 +11,6 @@ export interface InboxWidgetRow {
   w?: string;
   /** name */
   n: string;
-  f?: Friend;
   /** b waiting on you, d finished, w working, i idle */
   s: "b" | "d" | "w" | "i";
   /** since when, in seconds since the epoch */

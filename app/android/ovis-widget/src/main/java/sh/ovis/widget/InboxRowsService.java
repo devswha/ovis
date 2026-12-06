@@ -2,7 +2,6 @@ package sh.ovis.widget;
 
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.net.Uri;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
@@ -10,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
 import sh.ovis.push.AlertProof;
-import sh.ovis.push.FriendIcon;
 import sh.ovis.push.OvisMessagingService;
 
 /** The widget's rows, from InboxStore. */
@@ -82,8 +80,6 @@ public class InboxRowsService extends RemoteViewsService {
             views.setTextViewText(R.id.ovis_widget_time, ago(since));
             views.setTextColor(R.id.ovis_widget_name, held.stale ? DIM : TEXT);
             views.setInt(R.id.ovis_widget_dot, "setColorFilter", held.stale ? IDLE : color);
-            Bitmap face = FriendIcon.of(context, row.isNull("f") ? null : row.optString("f", null));
-            if (face != null) views.setImageViewBitmap(R.id.ovis_widget_face, face);
 
             String pane = row.optString("p", "");
             String machine = row.optString("m", "");

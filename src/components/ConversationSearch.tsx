@@ -15,7 +15,7 @@ import { useMachineApi } from "../lib/machineContext.tsx";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
 import { useFocusTrap } from "../lib/useFocusTrap.ts";
-import { AgentAvatar } from "../fork/friends/AgentAvatar.tsx";
+import { AgentAvatar } from "../fork/office/AgentAvatar.tsx";
 
 const MIN_QUERY = 2;
 const TYPING_MS = 250;

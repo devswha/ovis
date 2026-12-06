@@ -44,15 +44,10 @@ await withDemoBrowser({ tempPrefix: "ovis-fork-preferences-" }, async ({ newCont
       await page.reload();
       await page.locator(".conn-live").waitFor({ state: "attached" });
       assert.equal(await page.evaluate(() => document.documentElement.dataset["forkSquareCorners"]), String(!legacy), "the explicit choice survives reload without being migrated again");
-      // Agent friends: the saved fork device shows each running agent as its friend, with its harness mark only as the
-      // friend's corner badge (Harness badge, on there by default); upstream defaults keep the marks
-      const faces = (selector: string) => page.locator(selector).evaluateAll((nodes) => nodes.map((node) => ({ friend: node.querySelector(".agent-friend img") !== null, mark: node.querySelector(".agent-mark:not(.agent-friend-badge .agent-mark)") !== null, badge: node.querySelector(".agent-friend-badge .agent-mark") !== null })));
+      // Agent rows keep their harness marks on both devices (Agents section: Default)
       const checkFaces = async (what: string, selector: string) => {
-        if (legacy) await page.waitForFunction((css) => [...document.querySelectorAll(css)].some((node) => node.querySelector(".agent-friend")), selector);
-        const seen = (await faces(selector)).filter((face) => face.friend || face.mark);
-        assert.ok(seen.length > 0, `${what}: has agent rows`);
-        assert.ok(seen.every((face) => (face.friend && !face.mark) === legacy && (face.mark && !face.friend) === !legacy), `${what}: ${legacy ? "the friend with its badge, no other .agent-mark" : "the harness mark, no friend"}`);
-        assert.ok(seen.every((face) => face.badge === (legacy && face.friend)), `${what}: the badge is on the saved fork device's friends only`);
+        const marks = await page.locator(selector).evaluateAll((nodes) => nodes.map((node) => node.querySelector(".agent-mark") !== null));
+        assert.ok(marks.length > 0 && marks.some(Boolean), `${what}: has agent rows with their harness marks`);
       };
       await page.evaluate(() => localStorage.setItem("ovis:sidebar-agent-tree", "true"));
       await page.goto(`${baseUrl}?pane=${encodeURIComponent(panes.omp)}&view=chat`);

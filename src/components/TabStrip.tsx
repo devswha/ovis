@@ -30,7 +30,6 @@ import { knownStatus, paneStatus, rollupStatus, STATUS_WORD, type KnownStatus } 
 import { StatusMark } from "./StatusMark.tsx";
 import { useSidebarActivity } from "../lib/sidebarActivity.tsx";
 import { useSettings } from "../lib/settings.ts";
-import { TabFriends } from "../fork/friends/TabFriends.tsx";
 import { groupAgentTabs } from "../fork/tabs/groupAgentTabs.ts";
 import { forkHideItem, isForkHideItem } from "../fork/hidden/hideItem.ts";
 import { forkJobCount, forkJobItems } from "../fork/tabs/jobMenu.tsx";
@@ -41,7 +40,7 @@ import { displayPaneTitle } from "./Sidebar.tsx";
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { paneDrag } from "../lib/paneDrag.ts";
 import { lastViewedPane, rememberViewedPane } from "../lib/lastViewedPane.ts";
-import { AgentAvatar } from "../fork/friends/AgentAvatar.tsx";
+import { AgentAvatar } from "../fork/office/AgentAvatar.tsx";
 
 let focusHandoff: { workspaceId: string; wide: boolean; at: number } | null = null;
 const renameDraftStore = new Map<string, string>();
@@ -799,11 +798,9 @@ export function TabStrip({ snapshot, workspace, selectedPane, onSelectPane, onNe
                   // the middle button closes a tab, as it does a browser's
                   onAuxClick={(event) => { if (event.button === 1 && closable) { event.preventDefault(); requestClose(tab); } }}
                 >
-                  <TabFriends panes={own}>
-                    {busyStatus(status) && statusMark(status)}
-                    {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
-                      : (browserTabs || phoneRow) && <span className="tab-strip-agent is-shell" aria-hidden="true"><Terminal /></span>}
-                  </TabFriends>
+                  {busyStatus(status) && statusMark(status)}
+                  {agent ? <span className="tab-strip-agent" aria-hidden="true"><AgentMark agent={agent} size={14} /></span>
+                    : (browserTabs || phoneRow) && <span className="tab-strip-agent is-shell" aria-hidden="true"><Terminal /></span>}
                   <span className="tab-strip-label">{shownName}</span>
                   <ForkFoldCount count={forkJobCount(forkTabs.folded.get(tab.tab_id))} />
                   {(phoneRow || soloPanes) && active && own.length > 1 && (() => {

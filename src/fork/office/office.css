@@ -343,9 +343,46 @@
   .fork-office-board-still { display: block; }
 }
 
-/* A pet where a friend would stand (PetFace.tsx): the desk's pet with its props, as Pixel HQ's rows draw duckMood, across
-   the friend's slot and centred in it, on the row's own background. Its frame keeps the desk pet's proportions. */
-.agent-friend.is-pet > .office-pet {
+/* A pet in place of an agent's mark (PetFace.tsx) fills its slot. The slot names the largest square it has in --pet-box
+   (the 22px is for a slot that names none); a slot narrower than that (a glyph, the header's mark) also names its width
+   in --pet-slot, and the pet spills evenly into the padding and gap around it, so the text beside it stays where it was. */
+.agent-pet {
+  --pet-size: var(--pet-box, 22px);
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: var(--pet-size);
+  height: var(--pet-size);
+  margin: calc((var(--pet-slot, var(--pet-size)) - var(--pet-size)) / 2);
+}
+
+.is-offline .agent-pet { opacity: 0.45; filter: grayscale(1); }
+
+/* Slots: where a pet stands, and the largest square each has from its own row or glyph geometry. */
+
+/* a sidebar row's picture and the header's: a little larger than a row's icons and the same on every device, so a
+   phone's taller touch row or header bar does not draw it larger; a two-line Agents row, taller than its column is
+   wide, has its whole column */
+:is(.sidebar-mark, .context) { --pet-box: calc(var(--control-h) - var(--space-2) - var(--hairline) * 2); }
+.agents-sidebar:not(.is-one-line) .agent-row > .sidebar-mark { --pet-box: var(--side-box); }
+
+/* a round or square avatar box is the pet's whole box */
+:is(.droplet-mark, .palette-mark) > .agent-pet { width: 100%; height: 100%; }
+/* the header's pet keeps the 22px column its mark always had, so the title stays where it was; the header clips
+   what leaves its line, so the line is at least the pet's height */
+.context { --pet-slot: 22px; }
+.context:has(> .context-title > .agent-pet) { --context-line: max(calc(var(--fs-lg) * var(--lh-base)), var(--pet-box)); }
+.context-title > .agent-pet { align-self: center; }
+
+/* a glyph beside text keeps its width and spills 3px each way into the padding and gap around it */
+.tab-sheet-marks, .menu-item, .row-sheet-item { --pet-box: calc(var(--pet-slot) + 2 * var(--space-px-3)); }
+.tab-sheet-marks { --pet-slot: 18px; }
+.menu-item, .row-sheet-item { --pet-slot: var(--icon-size-md); }
+.chat-empty { --pet-slot: var(--avatar-size); --pet-box: calc(var(--pet-slot) + 2 * var(--space-2)); }
+
+/* the desk's pet with its props, as Pixel HQ's rows draw duckMood, across the slot and centred in it, on the row's
+   own background. Its frame keeps the desk pet's proportions. */
+.agent-pet > .office-pet {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -355,7 +392,7 @@
 }
 
 /* a list's icon sizing never reaches the pet's layers */
-.agent-friend.is-pet .office-pet-layer { width: 100%; height: 100%; }
+.agent-pet .office-pet-layer { width: 100%; height: 100%; }
 
 /* talk mode (talk.tsx): the office over the whole screen, out of the sidebar, under the desks' menus */
 .fork-office.is-talking {

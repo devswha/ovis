@@ -179,7 +179,7 @@ import { catchTypeAhead } from "./lib/typeAhead.ts";
 import { goalStatusWord, sessionMenuLines, sizeWords, useSessionStats, workedWords } from "./lib/sessionStats.ts";
 import { LazyFilesHost, LazySurface } from "./components/LazySurface.tsx";
 import { FileViewer, FilesDialog, RepoDiffViewer, SettingsDialog, SetupGuide } from "./components/lazySurfaces.ts";
-import { AgentAvatar } from "./fork/friends/AgentAvatar.tsx";
+import { AgentAvatar } from "./fork/office/AgentAvatar.tsx";
 import { paneStatus } from "./lib/status.ts";
 
 const KEY_FOCUS_MS = 1000;
@@ -1075,7 +1075,7 @@ export function App() {
         ) : selectedPane && crumb ? (
           <div className={`context${headerConnection === null ? "" : " has-connection"}${tabsInHeader && selectedWorkspace && !guideShown ? " has-tabs" : ""}`} title={crumb.tooltip}>
             <div className="context-title">
-              {selectedAgent && <AgentAvatar agent={selectedAgent} size={18} paneId={selectedPane.pane_id} machineId={selectedMachineId} status={paneStatus(selectedPane)} />}
+              {selectedAgent && <AgentAvatar agent={selectedAgent} size={18} paneId={selectedPane.pane_id} status={paneStatus(selectedPane)} />}
               <span className="context-title-text" role="group" aria-label={[selectedAgent ? agentName(selectedAgent) : null, crumb.fullContext].filter((part) => part !== null).join(" · ")}>{selectedTitle}</span>
               {position && <span className="context-position" title={position.words}>
                 <span aria-hidden="true">{position.index}/{position.count}</span>
