@@ -29,3 +29,11 @@ it("color-codes the composer pill by foreground state: working, blocked, quiet b
   await page.render(<SettingsProvider><BackgroundTasks paneId="p1" count={0} omo={true} agentStatus="idle" /></SettingsProvider>);
   expect(page.one(".bg-tasks-toggle").getAttribute("data-state")).toBe("idle");
 });
+
+it("leaves a pill with nothing running and no plan idle, whatever the agent does: an agent that asks colors no empty chip", async () => {
+  for (const agentStatus of ["blocked", "working"] as const) {
+    await page.render(<SettingsProvider><BackgroundTasks paneId="p1" count={0} omo={true} agentStatus={agentStatus} /></SettingsProvider>);
+    const pill = page.one(".bg-tasks-toggle");
+    expect([agentStatus, pill.getAttribute("data-state"), pill.classList.contains("is-idle")]).toEqual([agentStatus, "idle", true]);
+  }
+});

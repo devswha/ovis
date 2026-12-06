@@ -269,12 +269,12 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const hasIncompletePlan = plan !== null && plan.done < plan.total;
   const busy = hasRunningBackground || hasIncompletePlan;
   // Color-code the pill by foreground input availability: blocked (needs approval), working (session busy),
-  // background (session idle & ready to type while background tasks run quietly), or idle.
-  const pillState = agentStatus === "blocked" ? "blocked"
-    : agentStatus === "working" ? (busy ? "working" : "idle")
-      : hasRunningBackground ? "background"
-        : hasIncompletePlan ? "working"
-          : "idle";
+  // background (session idle & ready to type while background tasks run quietly), or idle. A chip with nothing
+  // running and no plan step left is idle whatever the agent does: an agent that asks colors no empty chip.
+  const pillState = !busy ? "idle"
+    : agentStatus === "blocked" ? "blocked"
+      : agentStatus === "working" || !hasRunningBackground ? "working"
+        : "background";
   const dotRef = useVisibleAnimation((planShown || tasksShown) && pillState === "working" && count > 0);
 
   useEffect(() => { if (open && !planShown && !tasksShown) setOpen(false); }, [open, planShown, tasksShown]);
