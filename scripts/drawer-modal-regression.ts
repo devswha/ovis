@@ -189,10 +189,10 @@ try {
   // Observe the browser's real events after the drawer's capture listener: a claimed move is
   // cancelled before it reaches the pane. A diagonal stroke must remain the browser's to scroll.
   const observeMoves = () => page.evaluate(() => {
-    const moves: { trusted: boolean; cancelled: boolean; drawerMoved: boolean; x: number }[] = [];
+    const moves: { trusted: boolean; cancelled: boolean; cancelable: boolean; drawerMoved: boolean; x: number }[] = [];
     Object.assign(window, { drawerTouchMoves: moves });
     document.addEventListener("touchmove", (event) => {
-      moves.push({ trusted: event.isTrusted, cancelled: event.defaultPrevented, x: event.touches[0]?.clientX ?? 0,
+      moves.push({ trusted: event.isTrusted, cancelled: event.defaultPrevented, cancelable: event.cancelable, x: event.touches[0]?.clientX ?? 0,
         drawerMoved: (document.getElementById("workspace-drawer")?.style.transform ?? "") !== "" });
     }, { capture: true, passive: true });
   });
@@ -211,13 +211,14 @@ try {
         scroll: view && { top: view.scrollTop, height: view.scrollHeight, client: view.clientHeight, overflowY: getComputedStyle(view).overflowY, inline: view.style.cssText },
         drawer: sheet && { className: sheet.className, left: box?.left, right: box?.right, transform: sheet.style.transform },
         hitAt170x240: at(170, 240), hitAt170x330: at(170, 330),
-        moves: (window as unknown as { drawerTouchMoves?: unknown[] }).drawerTouchMoves?.length ?? null,
+        moves: ((list) => list && { count: list.length, cancelled: list.filter((move) => move.cancelled).length, uncancelable: list.filter((move) => !move.cancelable).length,
+          drawerMoved: list.filter((move) => move.drawerMoved).length, x: list.map((move) => Math.round(move.x)).join(",") })((window as unknown as { drawerTouchMoves?: { cancelled: boolean; cancelable: boolean; drawerMoved: boolean; x: number }[] }).drawerTouchMoves),
       };
     }).catch((reason: unknown) => String(reason));
     throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`);
   };
   await swipe(170, 370);
-  await page.locator("#workspace-drawer.is-open[aria-modal='true']").waitFor();
+  await page.locator("#workspace-drawer.is-open[aria-modal='true']").waitFor().catch(named("a mid-screen swipe opens the drawer"));
   assert.equal(await ringless(), true, "a drawer opened from mid-screen keeps its modal focus");
   const openingMoves = await moves();
   assert.ok(openingMoves.some((move) => move.trusted && move.drawerMoved), "a decided native interior swipe takes hold of the drawer");
