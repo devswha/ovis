@@ -2854,7 +2854,6 @@ button.markdown-image-chip {
   line-height: var(--lh-base);
 }
 
-
 .chat-goal-wait {
   display: flex;
   align-items: center;
@@ -2883,7 +2882,6 @@ button.markdown-image-chip {
   min-width: 0;
   text-align: center;
 }
-
 
 .chat-tool-more {
   margin-top: var(--space-1);
@@ -2970,7 +2968,6 @@ button.markdown-image-chip {
 .chat-goal-text { white-space: pre-wrap; }
 .chat-goal-reason, .chat-goal-spent { color: var(--text-dim); }
 
-
 .chat-ask-questions {
   margin: 0;
   padding-left: var(--space-5);
@@ -2993,7 +2990,6 @@ button.markdown-image-chip {
   font-size: var(--fs-xs);
   white-space: pre-wrap;
 }
-
 
 .chat-task-calls {
   display: flex;

@@ -64,7 +64,8 @@ function cleanLine(raw: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function extractPreviewLine(raw: string): string | null {
+/** The first meaningful line of a work-log delivery, without transport boilerplate. */
+export function workLogPreview(raw: string): string | null {
   if (raw.trim().length === 0) return null;
   const withoutBoilerplate = raw.replace(BOILERPLATE_BLOCK, "\n");
   for (const line of withoutBoilerplate.split(/\r?\n/)) {
@@ -79,16 +80,6 @@ function extractPreviewLine(raw: string): string | null {
     return capPreview(cleaned);
   }
   return null;
-}
-
-/** Cleans a background task result and returns the first meaningful 1-line outcome preview (~140 chars). */
-export function extractTaskPreview(task: OmoTaskResult): string | null {
-  return extractPreviewLine(task.result);
-}
-
-/** Cleans a notice body and returns the first meaningful 1-line outcome preview (~140 chars). */
-export function extractNoticePreview(text: string): string | null {
-  return extractPreviewLine(text);
 }
 
 /** Summarizes a batch of ended background tasks into status counts and total known duration. */
