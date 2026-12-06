@@ -1065,7 +1065,7 @@ function codexScreenParts(screen: string): { prompt: boolean; tool?: true; text:
     // Codex 0.174 folds calls below commentary into an indented summary. Its wrapped rows
     // belong to the tool, not to the complete assistant message immediately above it.
     const tool = !prompt && (/^\s+\u2514(?:\s|$)/.test(line)
-      || /^\s+\u25b8 \d+ tool calls? \u00b7(?:\s|$)/.test(line) || CODEX_TOOL_CALL.test(line));
+      || /^\s+\u25b8 (?:\d+ tool calls? \u00b7(?:\s|$)|Ran \d+ commands?\s*$)/.test(line) || CODEX_TOOL_CALL.test(line));
     if (prompt || tool) parts.push({ prompt, ...(tool ? { tool } : {}), text: line });
     else if (last !== undefined && (last.prompt || last.tool) && /^(?:\s|$)/.test(line)) last.text += `\n${line}`;
     else if (last !== undefined && !last.prompt && !last.tool) last.text += `\n${line}`;

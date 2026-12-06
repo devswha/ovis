@@ -74,8 +74,8 @@ describe("collapsed Codex tool summaries", () => {
   ].join("\n");
 
   it("binds complete commentary before a collapsed tool summary", () => {
-    for (const label of ["1 tool call", "4 tool calls"]) {
-      expect(matchCodexTranscript(collapsed(`    ▸ ${label} · Ran inspect-records`), [candidate("own", progress)])).toBe("own");
+    for (const summary of ["1 tool call · Ran inspect-records", "4 tool calls · Ran inspect-records", "Ran 1 command", "Ran 5 commands"]) {
+      expect(matchCodexTranscript(collapsed(`    ▸ ${summary}`), [candidate("own", progress)])).toBe("own");
     }
   });
 
