@@ -735,6 +735,18 @@ const BASE: Record<string, string> = {
   "The clipboard could not be read. Use the keyboard's own paste in the input line.": "クリップボードを読み取れませんでした。入力行でキーボードの貼り付けを使ってください。",
   "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未貼り付け: その間に入力行かターミナルが変わりました。もう一度貼り付けてください。",
   "Nothing to paste: the clipboard is empty.": "貼り付けるものがありません: クリップボードが空です。",
+  "Last seen {when}": "最終アクセス {when}",
+  "Offline · last seen {when}": "オフライン · 最終接続 {when}",
+  "Connection error": "接続エラー",
+  "Setup needed": "セットアップが必要です",
+  "Waiting for Windows sign-in": "Windows へのサインインを待機中",
+  "Windows desktop startup failed": "Windows デスクトップでの起動に失敗しました",
+  "Bridge update needed": "ブリッジの更新が必要です",
+  "Update this PC's Ovis": "この PC の Ovis を更新",
+  "Bridge connection conflict": "ブリッジ接続の競合",
+  "Choose what to connect to": "接続先を選んでください",
+  "Saved in herdr": "herdr に保存済み",
+  "Install Ovis there": "その PC に Ovis をインストール",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {

@@ -733,6 +733,18 @@ const BASE: Record<string, string> = {
   "The clipboard could not be read. Use the keyboard's own paste in the input line.": "클립보드를\u00a0읽지\u00a0못했습니다. 입력창에서\u00a0키보드의\u00a0붙여넣기를\u00a0쓰세요.",
   "Not pasted: the line or the terminal changed meanwhile. Paste again.": "붙여넣지\u00a0못했습니다: 그\u00a0사이\u00a0입력창이나\u00a0터미널이\u00a0바뀌었습니다. 다시\u00a0붙여넣으세요.",
   "Nothing to paste: the clipboard is empty.": "붙여넣을\u00a0내용이\u00a0없습니다: 클립보드가\u00a0비어\u00a0있습니다.",
+  "Last seen {when}": "마지막 접속 {when}",
+  "Offline · last seen {when}": "오프라인 · 마지막 접속 {when}",
+  "Connection error": "연결 오류",
+  "Setup needed": "설정 필요",
+  "Waiting for Windows sign-in": "Windows 로그인 대기 중",
+  "Windows desktop startup failed": "Windows 데스크톱에서 시작하지 못했습니다",
+  "Bridge update needed": "브리지 업데이트 필요",
+  "Update this PC's Ovis": "이 PC의 Ovis 업데이트",
+  "Bridge connection conflict": "브리지 연결 충돌",
+  "Choose what to connect to": "연결할 대상을 선택하세요",
+  "Saved in herdr": "herdr에 저장됨",
+  "Install Ovis there": "그 PC에 Ovis 설치",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {
