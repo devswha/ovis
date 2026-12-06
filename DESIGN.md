@@ -1210,10 +1210,12 @@ The values are the ones in `src/styles.css`.
 - Under reduced motion the voice pill swaps its bars for one level bar updated at 4 Hz and drops
   the ring and the morph; the **Recording** label and the timer stay.
 - The chat's working indicator moves only in steps, on `transform` and `opacity`, and the words beside it
-  never move. Each puff of the Wool is an SVG of its own over the still body, so it moves as a box on a
-  layer of its own: as shapes inside one SVG, the puffs had that SVG laid out again on the main thread.
-  The mark stops while it is off screen or its pane is hidden (`src/lib/visibleAnimation.ts`), and under
-  reduced motion every choice is its still drawing.
+  never move. The mark stops while it is off screen or its pane is hidden (`src/lib/visibleAnimation.ts`),
+  and under reduced motion every choice is its still drawing.
+- What moves in a mark is an HTML box with its drawing standing still inside: the span around each puff of
+  the Wool, the span around the Spark. Chrome moves a box by itself, on a layer of its own, but not an SVG
+  element, the outer `<svg>` included, once the page is zoomed, and every screen with a pixel ratio above 1
+  zooms it: there a `transform` animation on an SVG element runs on the main thread at every frame.
 - The parts of one endless mark end their iterations together: a part that leads another does so through
   its keyframes, never through `animation-delay`. The page listens for animation events, so the browser
   wakes the main thread at every iteration's end, and the Wool's four puffs, a quarter of a cycle apart by

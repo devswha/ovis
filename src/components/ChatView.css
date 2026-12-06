@@ -1319,11 +1319,12 @@ ol.markdown-list {
 }
 
 /* The tuft is five drawings of one 24-unit square, laid over each other (WorkingSpark.tsx): the
-   still body, and four puffs that are each an SVG of their own. Such a puff moves as a box, on a
-   layer of its own; as shapes inside one SVG the puffs had that SVG laid out again on the main
-   thread. All five share one box, so they land on the same pixels and the tuft is drawn as one
-   SVG would draw it. */
-.work-wool-body,
+   still body, and four puffs. A puff's drawing stands still in a span, and the span moves. Chrome
+   moves a box by itself, on a layer of its own, but it does not do so for an SVG element, the outer
+   <svg> included, once the page is zoomed, and every screen with a pixel ratio above 1 zooms it:
+   there such an animation runs on the main thread at every frame. All the parts share one box, so
+   they land on the same pixels and the tuft is drawn as one SVG would draw it. */
+.work-wool-part,
 .work-wool-p1,
 .work-wool-p2,
 .work-wool-p3,
@@ -1344,15 +1345,15 @@ ol.markdown-list {
    cycle ahead of the one before it. That lead is written into each puff's own keyframes, not as
    a delay, so the four end every iteration together: the page listens for animation events
    (React does, at its root), the main thread wakes at each iteration's end to fire them, and
-   four staggered ends woke it four times as often. */
+   four staggered ends woke it four times as often. A keyframe stands at each quarter of the
+   cycle, three steps apart, so one steps() serves all four. The shift is a share of the puff's own
+   box, which is the whole square: low is 0.5 of the 24 units down, high 1.4 up, and the
+   keyframe between them halfway. */
 .work-wool-p1,
 .work-wool-p2,
 .work-wool-p3,
 .work-wool-p4 {
-  --work-wool-low: translateY(calc(var(--work-wool-size) * 0.5 / 24)) scale(0.86);
-  --work-wool-mid: translateY(calc(var(--work-wool-size) * -0.45 / 24)) scale(1.01);
-  --work-wool-high: translateY(calc(var(--work-wool-size) * -1.4 / 24)) scale(1.16);
-  animation: work-wool-billow var(--dur-wool) steps(6, end) infinite;
+  animation: work-wool-billow var(--dur-wool) steps(3, end) infinite;
   animation-play-state: var(--visible-animation-state, running);
   will-change: transform;
 }
@@ -1363,43 +1364,37 @@ ol.markdown-list {
 
 @keyframes work-wool-billow {
   0%,
-  100% { transform: var(--work-wool-low); }
-  50% { transform: var(--work-wool-high); }
+  100% { transform: translateY(2.0833%) scale(0.86); }
+  25%,
+  75% { transform: translateY(-1.875%) scale(1.01); }
+  50% { transform: translateY(-5.8333%) scale(1.16); }
 }
 
-/* a quarter ahead starts halfway up: three steps to the top, six down, three back up */
 @keyframes work-wool-billow-quarter {
   0%,
-  100% {
-    transform: var(--work-wool-mid);
-    animation-timing-function: steps(3, end);
-  }
-  25% { transform: var(--work-wool-high); }
-  75% {
-    transform: var(--work-wool-low);
-    animation-timing-function: steps(3, end);
-  }
+  50%,
+  100% { transform: translateY(-1.875%) scale(1.01); }
+  25% { transform: translateY(-5.8333%) scale(1.16); }
+  75% { transform: translateY(2.0833%) scale(0.86); }
 }
 
 @keyframes work-wool-billow-half {
   0%,
-  100% { transform: var(--work-wool-high); }
-  50% { transform: var(--work-wool-low); }
+  100% { transform: translateY(-5.8333%) scale(1.16); }
+  25%,
+  75% { transform: translateY(-1.875%) scale(1.01); }
+  50% { transform: translateY(2.0833%) scale(0.86); }
 }
 
 @keyframes work-wool-billow-three-quarters {
   0%,
-  100% {
-    transform: var(--work-wool-mid);
-    animation-timing-function: steps(3, end);
-  }
-  25% { transform: var(--work-wool-low); }
-  75% {
-    transform: var(--work-wool-high);
-    animation-timing-function: steps(3, end);
-  }
+  50%,
+  100% { transform: translateY(-1.875%) scale(1.01); }
+  25% { transform: translateY(2.0833%) scale(0.86); }
+  75% { transform: translateY(-5.8333%) scale(1.16); }
 }
 
+/* the span turns and its drawing stands still in it, as with the Wool's puffs */
 .work-block-spark,
 .chat-activity-spark {
   flex: none;
@@ -1410,6 +1405,12 @@ ol.markdown-list {
   transform-origin: center;
   animation: work-spark-orbit var(--dur-spark) steps(8, end) infinite;
   animation-play-state: var(--visible-animation-state, running);
+}
+
+.work-spark-rays {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 @keyframes work-spark-orbit {

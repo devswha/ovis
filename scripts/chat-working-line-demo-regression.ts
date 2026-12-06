@@ -379,6 +379,7 @@ await withDemoBrowser({ tempPrefix: "herdr-working-line-demo-", afterTransport: 
         return {
           counts: node.querySelector(".work-block-summary")?.getBoundingClientRect().width ?? 0,
           mark: mark.length,
+          drawings: mark.filter((animation) => (animation.effect as KeyframeEffect).target instanceof SVGElement).map((animation) => (animation as CSSAnimation).animationName),
           ends: [...new Set(mark.map((animation) => { const timing = animation.effect!.getComputedTiming(); return `${String(timing.delay)}/${String(timing.duration)}`; }))],
           moving: endless(node).map((animation) => {
             const effect = animation.effect as KeyframeEffect;
@@ -395,6 +396,9 @@ await withDemoBrowser({ tempPrefix: "herdr-working-line-demo-", afterTransport: 
       assert.deepEqual(seen.moving.filter((move) => !move.timings.every((timing) => timing.startsWith("steps("))), [], `${style}: what moves in the working head moves in steps, not at every display refresh`);
       assert.deepEqual(seen.moving.filter((move) => move.words !== ""), [], `${style}: the working head's words hold still`);
       assert.equal(seen.mark > 0, !still, `${style}: ${still ? "nothing moves beside the words" : "the mark beside the words moves"}`);
+      // on a zoomed page, which every screen with a pixel ratio above 1 has, Chrome moves a box by itself but runs a
+      // transform animation on an SVG element on the main thread at every frame
+      assert.deepEqual(seen.drawings, [], `${style}: what moves in the mark is a box around its drawing, not the SVG element itself`);
       // the page listens for animation events, so every iteration that ends wakes the main thread to fire them
       assert.ok(seen.ends.length <= 1, `${style}: the mark's animations end each iteration together, one wake of the main thread for them all (delay/duration: ${seen.ends.join(", ")})`);
       console.log(`PASS ${style}: the working head keeps its counts, its words hold still and ${still ? "nothing moves beside them" : "its mark moves in steps"}`);
