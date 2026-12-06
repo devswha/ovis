@@ -208,6 +208,8 @@ export class GhosttyTerminal {
   private nativeScrollWanted = false;
   private nativeScrollOn = false;
   private nativeScrollNeedsTop = false;
+  /** the rows the engine kept above the screen when the native scroller last laid them out */
+  private nativeLaidOut = 0;
   private readonly cleanups: (() => void)[] = [];
 
   constructor(options: Partial<GhosttyTerminalOptions> & { cols?: number; rows?: number } = {}) {
@@ -306,8 +308,20 @@ export class GhosttyTerminal {
     };
   }
 
-  private handleNativeScroll(nextFromBottom: number, nextSub: number): void {
+  private handleNativeScroll(laidOutFromBottom: number, nextSub: number): void {
     if (this.disposed || this.failed !== null || !this.vt || !this.nativeScrollOn) return;
+    let nextFromBottom = laidOutFromBottom;
+    // The scroller counts from the bottom it last laid out. Output parsed since stands under that bottom until the
+    // next frame lays it out, so a view a row or more above it is that many rows further from the newest row: taken
+    // as it is read, that frame would move the view down by every row written. At that old bottom, or a strip of a
+    // row above it, the view goes on following the output.
+    if (nextFromBottom > 0) {
+      try {
+        const history = this.vt.history();
+        const unlaid = Math.max(0, history.scrollback - this.nativeLaidOut);
+        nextFromBottom = Math.min(history.scrollback, this.vt.scrollback, nextFromBottom + unlaid);
+      } catch (error) { this.fail(error); return; }
+    }
     const prevFromBottom = this.fromBottom;
     const rowChanged = nextFromBottom !== prevFromBottom;
     this.fromBottom = nextFromBottom;
@@ -1045,6 +1059,7 @@ export class GhosttyTerminal {
       if (this.nativeScrollOn && !vt.alternate()) {
         vt.scrollFromBottom(this.fromBottom);
         const history = vt.history();
+        this.nativeLaidOut = history.scrollback;
         const hidden = Math.max(0, history.scrollback - vt.scrollback);
         const baseY = Math.max(0, history.scrollback - hidden);
         const viewportY = drawn ? Math.max(0, history.viewportTop - hidden) : 0;
