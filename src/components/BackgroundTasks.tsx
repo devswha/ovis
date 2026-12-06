@@ -12,7 +12,7 @@ import { useT } from "../lib/i18n.ts";
 import { useLiveElapsedRef } from "../lib/liveClock.ts";
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
-import type { OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../shared/protocol.ts";
+import type { AgentStatus, OmoRun, OmoRunNode, OmoTask, PlanStep, PlanSummary } from "../../shared/protocol.ts";
 
 const POLL_MS = 3000;
 
@@ -47,7 +47,7 @@ const NODE_ICONS: Record<OmoRunNode["state"], ComponentType<LucideProps>> = {
  * keeps (Claude Code's task list, Codex's checklist: `plan`, read again while open) and its
  * background tasks. A Claude Code, OpenCode, pi or agy pane's tasks are its subagents or background tasks (`subagents`).
  */
-export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, openRequest = 0 }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; openRequest?: number }) {
+export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = null, agentStatus, backgroundWait = false, openRequest = 0 }: { paneId: string; count: number; omo: boolean; subagents?: boolean; plan?: PlanSummary | null; agentStatus?: AgentStatus; backgroundWait?: boolean; openRequest?: number }) {
   const t = useT();
   const { fetchPaneOmoActivity, fetchPanePlan } = useMachineApi();
   const machineId = useMachineId();
@@ -89,8 +89,8 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   usePhoneSheetBack(() => setOpen(false), open && detail === null);
   useEffect(() => { if (!open) setDetail(null); }, [open]);
   useEffect(() => { setDetail(null); }, [paneId, machineId]);
-  const [seen, setSeen] = useState(count > 0);
-  useEffect(() => { if (count > 0) setSeen(true); }, [count]);
+  const [seen, setSeen] = useState(count > 0 || backgroundWait);
+  useEffect(() => { if (count > 0 || backgroundWait) setSeen(true); }, [count, backgroundWait]);
   useEffect(() => {
     if (!subagents || count > 0) return;
     let alive = true;
@@ -109,7 +109,6 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const [runs, setRuns] = useState<OmoRun[]>([]);
   const [moreRunning, setMoreRunning] = useState(0);
   const [failed, setFailed] = useState(false);
-  const dotRef = useVisibleAnimation(count > 0);
   const [offset, setOffset] = useState(0);
   const [showEnded, setShowEnded] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
@@ -119,7 +118,7 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const endedId = useId();
   useEffect(() => { if (!open) setShowEnded(false); }, [open]);
 
-  const tasksShown = count > 0 || seen || omo;
+  const tasksShown = count > 0 || backgroundWait || seen || omo;
   useEffect(() => {
     if (!open || !tasksShown) return;
     let alive = true;
@@ -266,13 +265,24 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
   const endedRuns = runs.filter((run) => !runGoing(run));
   const summary = endedSummary(tasks ?? [], runs);
 
+  const hasRunningBackground = count > 0 || backgroundWait;
+  const hasIncompletePlan = plan !== null && plan.done < plan.total;
+  const busy = hasRunningBackground || hasIncompletePlan;
+  // Color-code the pill by foreground input availability: blocked (needs approval), working (session busy),
+  // background (session idle & ready to type while background tasks run quietly), or idle.
+  const pillState = agentStatus === "blocked" ? "blocked"
+    : agentStatus === "working" ? (busy ? "working" : "idle")
+      : hasRunningBackground ? "background"
+        : hasIncompletePlan ? "working"
+          : "idle";
+  const dotRef = useVisibleAnimation((planShown || tasksShown) && pillState === "working" && count > 0);
+
   useEffect(() => { if (open && !planShown && !tasksShown) setOpen(false); }, [open, planShown, tasksShown]);
   if (!planShown && !tasksShown) return null;
   const tasksLabel = count === 0 ? t("Background tasks") : t(count === 1 ? "{n} background task" : "{n} background tasks", { n: count });
   const planLabel = plan ? t("Plan: {done} of {total} done", { done: plan.done, total: plan.total }) : null;
   const current = plan?.current ? plan.current : null;
   const name = [planLabel, current, tasksShown ? tasksLabel : null].filter((part) => part !== null).join(" · ");
-  const busy = count > 0 || (plan !== null && plan.done < plan.total);
   const stepWords: Record<PlanStep["status"], string> = { pending: t("waiting"), in_progress: t("running"), completed: t("done") };
   const stepRow = (step: PlanStep) => {
     const Icon = STEP_ICONS[step.status];
@@ -287,10 +297,10 @@ export function BackgroundTasks({ paneId, count, omo, subagents = false, plan = 
     </li>;
   };
   return <span className="bg-tasks" ref={root}>
-    <button type="button" ref={toggle} className={`bg-tasks-toggle${busy ? "" : " is-idle"}`} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <button type="button" ref={toggle} className={`bg-tasks-toggle${busy ? "" : " is-idle"}`} data-state={pillState} aria-label={name} title={name} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       {plan && <><ListChecks aria-hidden="true" /><span className="bg-tasks-label">{t("Plan")}</span><span className="bg-tasks-plan" aria-hidden="true">{plan.done}/{plan.total}</span>{current && <span className="bg-tasks-current" aria-hidden="true">{current}</span>}</>}
-      {plan && tasksShown && count > 0 && <span className="bg-tasks-sep" aria-hidden="true" />}
-      {(!plan || count > 0) && tasksShown && <>{count > 0 && <span ref={dotRef} className="bg-tasks-dot" aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
+      {plan && tasksShown && hasRunningBackground && <span className="bg-tasks-sep" aria-hidden="true" />}
+      {(!plan || hasRunningBackground) && tasksShown && <>{count > 0 && <span ref={pillState === "working" ? dotRef : undefined} className="bg-tasks-dot" aria-hidden="true" />}<Layers aria-hidden="true" /><span className={`bg-tasks-label${plan ? " is-secondary" : ""}`}>{tasksLabel}</span>{count > 0 && <span className="bg-tasks-count" aria-hidden="true">{count}</span>}</>}
     </button>
     {open && <div id={id} ref={menu} className="menu bg-tasks-menu" role="dialog" tabIndex={-1} aria-live="off" aria-label={planShown && tasksShown ? t("Plan and background tasks") : planShown ? t("Plan") : t("Background tasks")}>
       {planShown && <>
