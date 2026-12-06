@@ -361,8 +361,9 @@ const dsh: AgentSpec = {
   kind: "dsh-tui",
   noUpdateEnv: { DSH_TELEMETRY_MODE: "DISABLED", DSH_TUI_UPDATE_LAUNCHER: "0", DSH_TUI_UPDATE_ENGINE: "0" },
   async setup(context) {
-    // its engine needs Node >= 24.9, newer than the VMs' Node 22: a Node 24 of the run's own goes first on PATH
-    await must(context, ["npm", "install", "-g", "--no-audit", "--no-fund", "node@24", "pnpm@10", "@deepseek-ai/dsh", "@deepseek-harness-tui/dsh-tui"], "npm install dsh");
+    // its engine needs Node >= 24.9, newer than the VMs' Node 22: a Node 24 of the run's own goes first on PATH;
+    // the engine publishes prereleases only, so `@deepseek-ai/dsh` alone matches no version: the pair dsh-tui names is pinned
+    await must(context, ["npm", "install", "-g", "--no-audit", "--no-fund", "node@24", "pnpm@10", "@deepseek-ai/dsh@0.2.2-rc.5", "@deepseek-harness-tui/dsh-tui@0.20.2"], "npm install dsh");
     const version = await versionOf(context, prefixed(context, "dsh-tui"));
     const dshHome = join(context.dirs.home, ".dsh");
     put(join(dshHome, "profiles", "dsh-tui", "cordis.patch.yml"), [
@@ -481,7 +482,8 @@ const muse: AgentSpec = {
   noUpdateEnv: { MUSE_NO_AUTO_UPDATE: "1" },
   async setup(context) {
     const version = await script(context, "https://dev.meta.ai/install.sh", { MUSE_INSTALL_DIR: join(context.dirs.prefix, "bin"), MUSE_NO_MODIFY_PATH: "1" }, [], prefixed(context, "muse"));
-    return { version, launchEnv: {} };
+    // its first start asks to trust the run's folder: Enter picks "Trust and continue"
+    return { version, launchEnv: {}, startKeys: [{ when: "Do you trust this workspace", keys: ["Enter"] }] };
   },
 };
 
