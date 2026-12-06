@@ -84,6 +84,7 @@ run_script scripts/key-bar-hold-repeat-regression.ts
 run_script scripts/key-bar-pinned-history-regression.ts
 run_script scripts/settings-pages-demo-regression.ts
 run_script scripts/settings-rows-demo-regression.ts
+run_script scripts/alignment-demo-regression.ts
 run_script scripts/agent-entry-points-demo-regression.ts
 run_script scripts/setup-dialog-demo-regression.ts
 run_script scripts/setup-row-demo-regression.ts
@@ -144,6 +145,7 @@ run_script scripts/composer-send-demo-regression.ts
 run_script scripts/composer-draft-demo-regression.ts
 run_script scripts/chat-working-line-demo-regression.ts
 run_script scripts/replay-clipboard-demo-regression.ts
+run_script scripts/idle-secret-demo-regression.ts
 run_script scripts/prompt-card-lifetime-browser-qa.ts
 run_script scripts/sidebar-activity-demo-regression.ts
 run_script scripts/sidebar-filter-demo-regression.ts

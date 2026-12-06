@@ -205,6 +205,9 @@ export async function checkSplitView(browser: Browser, origin: string): Promise<
       await splitRight(page, right);
       const kept = (await half(page, "right").locator(".pane-terminal").elementHandle())!;
       await half(page, "right").locator(`.pane-frame[data-layout-pane="${right}"]`).getByRole("log").waitFor();
+      // The chat log shows without the half's terminal connection, which opens its socket only once its own
+      // mount has set up, possibly after the log: wait for that socket itself.
+      if (sockets.length < 2) await page.waitForEvent("websocket", { predicate: () => sockets.length >= 2, timeout: 10_000 });
       assert.equal(sockets.length, 2, "the second half opens a second socket to the PC");
       await half(page, "left").getByRole("button", { name: "Close this half", exact: true }).click();
       await page.waitForFunction(() => document.querySelectorAll(".pane-slot").length === 1);
@@ -775,31 +778,8 @@ export async function checkSplitView(browser: Browser, origin: string): Promise<
       const [pane] = await panesFor("mobile-glass") as [string];
       const { page, errors } = await open([pane], "chat");
       await page.setViewportSize({ width: 700, height: 500 });
-      await page.evaluate(() => {
-        const app = document.createElement("div");
-        app.id = "split-css-fixture";
-        app.className = "app";
-        app.style.cssText = "position:absolute;left:-2px;top:-2px;width:1px;height:1px;visibility:hidden;pointer-events:none";
-        const header = document.createElement("header");
-        header.className = "app-header";
-        const body = document.createElement("div");
-        body.className = "app-body";
-        const column = document.createElement("div");
-        column.className = "pane-column is-chat";
-        const split = document.createElement("div");
-        split.className = "pane-split";
-        const slot = document.createElement("div");
-        slot.className = "pane-slot";
-        const host = document.createElement("main");
-        host.className = "terminal-host";
-        slot.append(host);
-        split.append(slot);
-        column.append(split);
-        body.append(column);
-        app.append(header, body);
-        document.body.append(app);
-      });
-      const glassState = () => page.locator("#split-css-fixture").evaluate((app) => ({
+      await page.waitForFunction(() => document.querySelector(".app")?.classList.contains("has-glass-header") === true);
+      const glassState = () => page.locator(".app").evaluate((app) => ({
         over: getComputedStyle(app).getPropertyValue("--header-over").trim(),
         margin: getComputedStyle(app.querySelector(".app-header")!).marginBottom,
       }));
@@ -807,27 +787,32 @@ export async function checkSplitView(browser: Browser, origin: string): Promise<
       assert.notEqual(initialGlass.over, "", "the nested pane host enables phone glass-header overlap");
       assert.ok(Number.parseFloat(initialGlass.margin) < 0, "the header overlaps the chat when no row comes first");
 
-      await page.locator("#split-css-fixture .pane-column").evaluate((column) => {
+      await page.locator(".app > .app-body > .pane-column").evaluate((column) => {
         const notice = document.createElement("p");
         notice.className = "pane-notice";
+        notice.dataset["syntheticGlassCheck"] = "1";
         notice.textContent = "Synthetic notice";
         column.insertBefore(notice, column.firstElementChild);
       });
+      await page.waitForFunction(() => document.querySelector(".app")?.classList.contains("has-glass-header") === false);
       const noticeState = await glassState();
       assert.equal(noticeState.over, "", "a visible notice keeps the header in flow");
-      assert.notEqual(await page.locator("#split-css-fixture .pane-notice").evaluate((notice) => getComputedStyle(notice).display), "none",
+      assert.notEqual(await page.locator('.pane-notice[data-synthetic-glass-check="1"]').evaluate((notice) => getComputedStyle(notice).display), "none",
         "the notice remains visible");
 
-      await page.locator("#split-css-fixture .pane-notice").evaluate((notice) => notice.remove());
-      await page.locator("#split-css-fixture .pane-slot").evaluate((slot) => {
+      await page.locator('.pane-notice[data-synthetic-glass-check="1"]').evaluate((notice) => notice.remove());
+      await page.locator(".app .pane-slot").first().evaluate((slot) => {
         const tabs = document.createElement("div");
         tabs.className = "tab-strip";
+        tabs.dataset["syntheticGlassCheck"] = "1";
         slot.insertBefore(tabs, slot.firstElementChild);
       });
+      await page.waitForFunction(() => document.querySelector(".app")?.classList.contains("has-glass-header") === false);
       const tabState = await glassState();
       assert.equal(tabState.over, "", "a visible tab strip keeps the header in flow");
-      assert.notEqual(await page.locator("#split-css-fixture .tab-strip").evaluate((tabs) => getComputedStyle(tabs).display), "none",
+      assert.notEqual(await page.locator('.tab-strip[data-synthetic-glass-check="1"]').evaluate((tabs) => getComputedStyle(tabs).display), "none",
         "the tab strip remains visible");
+      await page.locator('.tab-strip[data-synthetic-glass-check="1"]').evaluate((tabs) => tabs.remove());
       assert.deepEqual(errors, []);
       console.log("PASS phone glass-header selectors follow pane-slot nesting without covering notices or tabs");
     }
