@@ -162,8 +162,10 @@ async function main(): Promise<void> {
     console.log(`No flake recorded in run ${run}, attempt ${attempt}.`);
     return;
   }
-  const commentsOf = async (number: number): Promise<IssueComment[]> =>
-    (JSON.parse(await gh(["api", `repos/${repo}/issues/${number}/comments?per_page=100`, "--paginate", "--slurp"])) as IssueComment[][]).flat();
+  const commentsOf = async (number: number, since?: string): Promise<IssueComment[]> =>
+    (JSON.parse(await gh(["api", `repos/${repo}/issues/${number}/comments?per_page=100${since ? `&since=${since}` : ""}`, "--paginate", "--slurp"])) as IssueComment[][]).flat();
+  // what the comments read next were: a comment older than that read already carried its key, so this run posted none for it
+  let readAt = new Date(Date.now() - 5_000).toISOString();
   const open: ListedIssue[][] = JSON.parse(await gh(["api", `repos/${repo}/issues?state=open&per_page=100`, "--paginate", "--slurp"]));
   const action = issueAction(open.flat(), ISSUE_TITLE);
   let fresh = newFlakes(records, seenKeys(action.kind === "update" ? await commentsOf(action.number) : []));
@@ -185,6 +187,7 @@ async function main(): Promise<void> {
     if (number !== created) {
       await gh(["api", "-X", "PATCH", `repos/${repo}/issues/${created}`, "--input", "-", "--silent"], { attempts: 1, input: JSON.stringify({ state: "closed", state_reason: "not_planned", body: `${ISSUE_BODY}\n\nOpened at the same time as #${number}, which tracks these flakes.` }) });
       console.log(`Closed #${created}, opened at the same time as #${number}`);
+      readAt = new Date(Date.now() - 5_000).toISOString();
       fresh = newFlakes(records, seenKeys(await commentsOf(number)));
     }
   }
@@ -194,8 +197,9 @@ async function main(): Promise<void> {
     mine.add(posted.id);
   }
   // another run's reporter may have read the issue at the same moment and commented on the same test: of two, the
-  // newer goes, and each reporter removes only its own
-  const repeated = repeatedComments(await commentsOf(number), mine);
+  // newer goes, and each reporter removes only its own. Only comments since the read that chose what to post can repeat
+  // one of ours, so the read stays short: no page of it shifts under another reporter's deletes
+  const repeated = repeatedComments(await commentsOf(number, readAt), mine);
   for (const id of repeated) await gh(["api", "-X", "DELETE", `repos/${repo}/issues/comments/${id}`, "--silent"], { attempts: 1 });
   if (repeated.length > 0) console.log(`Removed ${repeated.length} comments that another reporter had posted first`);
   console.log(`Commented ${fresh.length} times on https://github.com/${repo}/issues/${number}`);
