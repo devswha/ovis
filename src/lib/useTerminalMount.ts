@@ -532,8 +532,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         },
         onPan: () => { panned = true; },
       });
-      const prefersNativeScroll = (): boolean => typeof window !== "undefined"
-        && (window.matchMedia?.("(pointer: coarse)").matches ?? false)
+      // asked on every write (followCursor): the pointer is the component's own reading, so a desktop asks no media query
+      const prefersNativeScroll = (): boolean => coarseRef.current
         && ((window.matchMedia?.("(max-width: 768px)").matches ?? false) || /Android|iPhone|iPad/i.test(navigator.userAgent));
       const eligibleNativeScroll = (): boolean => prefersNativeScroll() && !adopted() && !fold.active && !scrollableMirror() && !wheelStateRef.current.omoQuestion;
       const usesNativeScroll = (): boolean => term.nativeScrollActive && eligibleNativeScroll();
