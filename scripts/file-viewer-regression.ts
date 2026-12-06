@@ -52,12 +52,11 @@ import { routeDrained } from "./drained-route.ts";
 /**
  * Two steps here timed out once each, in a merge queue run and under load (#5454), and did not repeat in ~50 runs:
  * a Close file click that never saw its button stable, and a tap whose chat link never showed. Such a step fails
- * with what the page held then, or with no snapshot when the page drew no frame to answer in 5 s: the button's
+ * with what the page held then, or says the page did not answer within 5 s: the button's
  * box, visibility and what covers it, the open dialogs, running animations and the chat scroller.
  */
 const pageStateOn = (page: Page, step: string, name: string) => async (error: unknown): Promise<never> => {
-  // polled on animation frames and bounded by Playwright's timeout: no answer means the page draws no frames
-  const state = await page.waitForFunction((wanted) => {
+  const snapshot = page.evaluate((wanted) => {
     const view = document.querySelector<HTMLElement>(".chat-view");
     const buttons = [...document.querySelectorAll("button")].filter((button) => (button.getAttribute("aria-label") ?? button.textContent ?? "").trim() === wanted);
     return {
@@ -72,8 +71,10 @@ const pageStateOn = (page: Page, step: string, name: string) => async (error: un
       dialogs: [...document.querySelectorAll("[role=dialog], .modal, .droplet")].map((node) => node.className).slice(0, 8),
       animations: document.getAnimations().map((animation) => (animation as CSSAnimation).animationName ?? (animation as CSSTransition).transitionProperty ?? "animation").slice(0, 10),
     };
-  }, name, { timeout: 5_000 }).then((handle) => handle.jsonValue()).catch((reason: unknown) => `no snapshot: ${String(reason)}`);
-  throw new Error(`${step}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`);
+  }, name).catch((reason: unknown) => `no snapshot: ${String(reason)}`);
+  // a page that no longer answers still lets the original failure through
+  const state = await Promise.race([snapshot, Bun.sleep(5_000).then(() => "the page did not answer within 5 s")]);
+  throw new Error(`${step}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`, { cause: error });
 };
 process.env["OVIS_MACHINE_EVENTS_WS"] = "0";
 
