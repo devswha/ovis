@@ -169,7 +169,8 @@ describe("owner decision #13: a device removed on the PC stays out over Tailscal
     expect(((await (await pc.nodes()).json()) as TailnetNodesAnswer).pending).toMatchObject({ id });
 
     // paired again with a code, after the block's millisecond: the node's block is lifted and its stream stays open
-    while (Date.now() <= blockedBy) { /* the clock reaches the next millisecond */ }
+    const deadline = performance.now() + 1000;
+    while (Date.now() <= blockedBy && performance.now() < deadline) { /* the clock reaches the next millisecond */ }
     const again = await pc.pair(address, via);
     const socket = new WebSocket(`${pc.base.replace("http", "ws")}/ws`, { headers: via(address, again.credential) } as unknown as string[]);
     try {
@@ -311,10 +312,12 @@ describe("the tailnet node list", () => {
     const setup = (name: string) => {
       const dir = stateDir(name);
       const store = new DeviceStore(dir);
-      const nodes = new TailnetNodes(dir);
+      // the row is paired a millisecond after the block: one in the block's own millisecond stays out
+      const at = Date.now();
+      const nodes = new TailnetNodes(dir, null, () => at);
       store.attachTailnetNodes(nodes);
       nodes.block([{ id: "nPhone1CNTRL", hostname: "pixel" }]);
-      const row = store.match(store.pair(store.startPairing().code, "Phone", "drive", Date.now(), [], false)!.token)!;
+      const row = store.match(store.pair(store.startPairing(at + 1).code, "Phone", "drive", at + 1, [], false)!.token)!;
       return { dir, store, nodes, row };
     };
     const gate = (input: ReturnType<typeof setup>, extra: { locked?: () => boolean; whois?: () => Promise<{ id: string; hostname: string; login: string | null } | null> } = {}) =>
