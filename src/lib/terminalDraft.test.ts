@@ -178,3 +178,23 @@ it("counts a line a herdr replacement took away, typed or not, so a paste that w
   expect(terminalDraftVersion("retire:w1:p1")).not.toBe(typed);
   expect(terminalDraftVersion("retire:w1:p2")).not.toBe(empty);
 });
+
+it("takes held terminal input an earlier release stored out of storage once, recovery and carried records too, and keeps what is held after", () => withStorage((data) => {
+  herdr("held", "held-herdr");
+  const pane = paneStorageId("held", "w1:p1");
+  data.delete("ovis:held-input-forgotten");
+  data.set("ovis:terminal-draft:" + pane, JSON.stringify({ text: "hunter2", truncated: false, leftOut: false, at: Date.now() }));
+  data.set("ovis:unsent:old-held", JSON.stringify({ machine_id: "held", pane_id: "w1:p2", kind: "held", text: "hunter2", at: 1 }));
+  data.set("ovis:unsent:old-line", JSON.stringify({ machine_id: "held", pane_id: "w1:p3", kind: "line", text: "make test", at: 1 }));
+  data.set("ovis:pane-carried:", JSON.stringify({ ["ovis:terminal-draft:" + paneStorageId("held", "w1:p4")]: JSON.stringify({ text: "hunter2", at: Date.now() }), ["ovis:terminal-line:" + paneStorageId("held", "w1:p5")]: "make release" }));
+  data.set("ovis:pane-carried:relay", JSON.stringify({ ["ovis:terminal-draft:" + paneStorageId("held", "w1:p6")]: JSON.stringify({ text: "hunter2", at: Date.now() }) }));
+  paneLifetimes.forgetHeldInput();
+  expect([...data.values()].some((value) => value.includes("hunter2"))).toBe(false);
+  expect(data.has("ovis:unsent:old-line")).toBe(true);
+  expect(data.get("ovis:pane-carried:")).toBe(JSON.stringify({ ["ovis:terminal-line:" + paneStorageId("held", "w1:p5")]: "make release" }));
+  expect(data.has("ovis:pane-carried:relay")).toBe(false);
+  // once only: input held after the fix is the user's to keep
+  data.set("ovis:terminal-draft:" + pane, JSON.stringify({ text: "echo held-once", truncated: false, leftOut: false, at: Date.now() }));
+  paneLifetimes.forgetHeldInput();
+  expect(data.has("ovis:terminal-draft:" + pane)).toBe(true);
+}));

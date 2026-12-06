@@ -45,7 +45,10 @@ const RETIRED_KEPT = 16;
 export const UNSENT_PREFIX = "ovis:unsent:";
 export const PAGE_LEAVING_EVENT = "ovis-page-leaving";
 /** the pane state a replaced page kept in memory, by key (carry); a relay PC's shares the hosted shell's origin, so it is its own */
-const carriedKey = (): string => `ovis:pane-carried:${typeof location === "undefined" ? "" : serverIdOfPath(location.pathname) ?? ""}`;
+const CARRIED_PREFIX = "ovis:pane-carried:";
+const carriedKey = (): string => `${CARRIED_PREFIX}${typeof location === "undefined" ? "" : serverIdOfPath(location.pathname) ?? ""}`;
+/** set once this browser profile's held input from before the masked-prompt fix was taken out of storage (forgetHeldInput) */
+const HELD_FORGOTTEN_KEY = "ovis:held-input-forgotten";
 type PaneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function paneStateKey(key: string): { machineId: string; paneId: string; kind: UnsentKind | null } | null {
@@ -441,6 +444,36 @@ export class PaneLifetimes {
         const line = key.startsWith(UNSENT_PREFIX) ? parseUnsent(key.slice(UNSENT_PREFIX.length), value) : null;
         if (line ? line.kind === "line" && looksLikeKey(line.text) : paneStateKey(key)?.kind === "line" && looksLikeKey(value)) storage.removeItem(key);
       }
+    } catch {}
+    this.notify();
+  }
+
+  /**
+   * Held terminal input an earlier release kept: a password typed at a masked prompt on a tab watching its pane while
+   * idle could be held as text, and nothing stored tells it from other held input. Once per browser profile all of it
+   * goes, its recovery records and what a replaced page carried too; input held since then stays.
+   */
+  forgetHeldInput(): void {
+    try {
+      const storage = this.storage();
+      if (storage.getItem(HELD_FORGOTTEN_KEY) !== null) return;
+      const keys: string[] = [];
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (key !== null) keys.push(key);
+      }
+      for (const key of keys) {
+        const value = storage.getItem(key) ?? "";
+        if (key.startsWith(UNSENT_PREFIX)) {
+          if (parseUnsent(key.slice(UNSENT_PREFIX.length), value)?.kind === "held") storage.removeItem(key);
+        } else if (key.startsWith(CARRIED_PREFIX)) {
+          const carried = Object.entries(readCarried(value));
+          const kept = carried.filter(([entry]) => paneStateKey(entry)?.kind !== "held");
+          if (kept.length === 0) storage.removeItem(key);
+          else if (kept.length < carried.length) storage.setItem(key, JSON.stringify(Object.fromEntries(kept)));
+        } else if (paneStateKey(key)?.kind === "held") storage.removeItem(key);
+      }
+      storage.setItem(HELD_FORGOTTEN_KEY, "1");
     } catch {}
     this.notify();
   }
