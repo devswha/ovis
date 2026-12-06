@@ -782,10 +782,7 @@ export const FILE_FONT_SIZE_STORAGE_KEY = "ovis:file-font-size";
 export const FILE_FONT_BASE_STORAGE_KEY = "ovis:file-font-base";
 export const COMPOSER_ARTIFACTS_STORAGE_KEY = "ovis:composer-artifacts";
 export const EXPAND_THINKING_STORAGE_KEY = "ovis:expand-thinking";
-/** A new key:
- *  the earlier `ovis:fold-work` held the old default (off) on every device that saved any setting before #5358,
- *  which no choice can be told from, so it is not read. */
-export const FOLD_WORK_STORAGE_KEY = "ovis:fold-work-v2";
+export const FOLD_WORK_STORAGE_KEY = "ovis:fold-work";
 /** Its own key: up to 0.5.0 every save wrote "ovis:terminal-images",
  *  false included, so a false there was not a choice; a true there was, and is still read. */
 export const TERMINAL_IMAGES_STORAGE_KEY = "ovis:terminal-pictures";

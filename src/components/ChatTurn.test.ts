@@ -5,7 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import * as clipboard from "../lib/clipboard.ts";
 
 import type { ConversationPart, ConversationTurn, OmoTaskResult } from "../../shared/protocol.ts";
-import { ChatRowMemoryContext, type ChatRowMemory } from "../lib/chatRowState.tsx";
+import { CHAT_DISCLOSURE_EVENT, ChatRowMemoryContext, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { SettingsProvider } from "../lib/settings.ts";
 import { imageMention } from "../lib/compose.ts";
 import { ImageViewerContext } from "./ChatWork.tsx";
@@ -763,6 +763,57 @@ describe("background task completions, notices, and teammate messages (B1-B3)", 
         expect(copied).toHaveBeenCalledWith("Verified **everything**.");
       } finally {
         copied.mockRestore();
+      }
+    });
+
+    it("notifies the timeline disclosure listener when task, notice, and teammate rows actually expand or collapse", async () => {
+      const events: boolean[] = [];
+      const onDisclosure = (event: Event): void => {
+        const opening = (event as CustomEvent<{ opening?: boolean }>).detail?.opening;
+        if (typeof opening === "boolean") events.push(opening);
+      };
+      page.container.addEventListener(CHAT_DISCLOSURE_EVENT, onDisclosure);
+      try {
+        const cases: { key: string; turn: ConversationTurn }[] = [
+          {
+            key: "turn:task-open",
+            turn: { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [makeTask({ id: "t-open", result: "long output" })] }] },
+          },
+          {
+            key: "turn:notice-open",
+            turn: { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "notice", source: "async-result", text: "Finished\nLine 2" }] },
+          },
+          {
+            key: "turn:mate-open",
+            turn: { role: "user", ts: "2026-01-01T12:00:00Z", parts: [text('<teammate-message teammate_id="qa" summary="Done">Output line</teammate-message>')] },
+          },
+        ];
+
+        for (const item of cases) {
+          events.length = 0;
+          await page.render(createElement(ChatRowMemoryContext.Provider, {
+            value: memory,
+            children: createElement(SettingsProvider, {
+              children: createElement(Turn, { paneId: "w1:p1", turn: item.turn, rowKey: item.key, live: false, waiting: false, showThinking: false }),
+            }),
+          }));
+          const head = page.container.querySelector<HTMLButtonElement>(".chat-task-result-head")!;
+          const selectionSpy = spyOn(window, "getSelection").mockImplementation(() => ({ isCollapsed: false } as unknown as Selection));
+          try {
+            await act(async () => { head.click(); });
+          } finally {
+            selectionSpy.mockRestore();
+          }
+          expect(events).toEqual([]);
+
+          await act(async () => { head.click(); });
+          expect(events).toEqual([true]);
+
+          await act(async () => { head.click(); });
+          expect(events).toEqual([true, false]);
+        }
+      } finally {
+        page.container.removeEventListener(CHAT_DISCLOSURE_EVENT, onDisclosure);
       }
     });
   });

@@ -89,4 +89,19 @@ describe("viewed state persistence and invalidation", () => {
     setHideTestDiffFiles(true);
     setHideTestDiffFiles(false);
   });
+
+  it("invalidates Viewed on same-count edits and edited untracked files when revision changes", () => {
+    const scope = diffReviewScopeKey("local", "/repo", { scope: "workspace", base: null, head: null, comparison: null });
+    const trackedV1 = file({ additions: 1, deletions: 1, revision: "abc:wt:10:hash1" });
+    const trackedV2 = file({ additions: 1, deletions: 1, revision: "abc:wt:10:hash2" });
+    setDiffFileViewed(scope, trackedV1.path, diffFileSignature(trackedV1), true);
+    expect(isDiffFileViewed(scope, trackedV1.path, diffFileSignature(trackedV1))).toBe(true);
+    expect(isDiffFileViewed(scope, trackedV2.path, diffFileSignature(trackedV2))).toBe(false);
+
+    const untrackedV1 = file({ path: "notes.txt", status: "untracked", additions: null, deletions: null, binary: null, revision: "wt:5:u1" });
+    const untrackedV2 = file({ path: "notes.txt", status: "untracked", additions: null, deletions: null, binary: null, revision: "wt:5:u2" });
+    setDiffFileViewed(scope, untrackedV1.path, diffFileSignature(untrackedV1), true);
+    expect(isDiffFileViewed(scope, untrackedV1.path, diffFileSignature(untrackedV1))).toBe(true);
+    expect(isDiffFileViewed(scope, untrackedV2.path, diffFileSignature(untrackedV2))).toBe(false);
+  });
 });

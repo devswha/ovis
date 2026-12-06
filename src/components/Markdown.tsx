@@ -622,25 +622,49 @@ function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
 }
 
 const MAX_SEEN_STREAMING = 64;
-const seenStreamingText = new Set<string>();
+const seenStreamingFingerprints = new Set<string>();
 
-function rememberSeenStreamingText(text: string): void {
-  if (text === "") return;
-  if (seenStreamingText.has(text)) {
-    seenStreamingText.delete(text);
-    seenStreamingText.add(text);
-    return;
+/**
+ * Fixed-size (~25-byte) content fingerprint so tracking visited streaming replies never retains
+ * full multi-kilobyte Markdown strings in module memory across renders or after pane closure.
+ */
+function streamingTextFingerprint(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
   }
-  if (seenStreamingText.size >= MAX_SEEN_STREAMING) {
-    const oldest = seenStreamingText.values().next().value;
-    if (oldest !== undefined) seenStreamingText.delete(oldest);
-  }
-  seenStreamingText.add(text);
+  return `${text.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
 }
 
-/** Clears remembered streaming texts so tests start from a clean slate. */
+function rememberSeenStreamingFingerprint(fingerprint: string, previous: string | null): void {
+  if (previous !== null && previous !== fingerprint) {
+    seenStreamingFingerprints.delete(previous);
+  }
+  if (seenStreamingFingerprints.has(fingerprint)) {
+    seenStreamingFingerprints.delete(fingerprint);
+    seenStreamingFingerprints.add(fingerprint);
+    return;
+  }
+  if (seenStreamingFingerprints.size >= MAX_SEEN_STREAMING) {
+    const oldest = seenStreamingFingerprints.values().next().value;
+    if (oldest !== undefined) seenStreamingFingerprints.delete(oldest);
+  }
+  seenStreamingFingerprints.add(fingerprint);
+}
+
+/** Clears remembered streaming fingerprints so tests start from a clean slate. */
 export function clearSeenStreamingText(): void {
-  seenStreamingText.clear();
+  seenStreamingFingerprints.clear();
+}
+
+/** Returns bounded retention stats of remembered streaming fingerprints for regression tests. */
+export function seenStreamingRetentionForTest(): { readonly entries: number; readonly chars: number } {
+  let chars = 0;
+  for (const entry of seenStreamingFingerprints) chars += entry.length;
+  return { entries: seenStreamingFingerprints.size, chars };
 }
 
 /**
@@ -680,16 +704,22 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
 
   // If this mount starts on streaming text already rendered before (e.g. switching back to an
   // in-progress pane), suppress entry fade until new text arrives so existing blocks stay still.
-  const mountSeenText = useRef<string | null | undefined>(undefined);
-  if (mountSeenText.current === undefined) {
-    mountSeenText.current = streaming && children !== "" && seenStreamingText.has(children) ? children : null;
+  const streamingFingerprint = streaming && children !== "" ? streamingTextFingerprint(children) : null;
+  const mountSeenFingerprint = useRef<string | null | undefined>(undefined);
+  if (mountSeenFingerprint.current === undefined) {
+    mountSeenFingerprint.current = streamingFingerprint !== null && seenStreamingFingerprints.has(streamingFingerprint)
+      ? streamingFingerprint
+      : null;
   }
-  if (mountSeenText.current !== null && children !== mountSeenText.current) {
-    mountSeenText.current = null;
+  if (mountSeenFingerprint.current !== null && streamingFingerprint !== mountSeenFingerprint.current) {
+    mountSeenFingerprint.current = null;
   }
+  const lastRecordedFingerprint = useRef<string | null>(null);
   useEffect(() => {
-    if (streaming && children !== "") rememberSeenStreamingText(children);
-  }, [streaming, children]);
+    if (streamingFingerprint === null) return;
+    rememberSeenStreamingFingerprint(streamingFingerprint, lastRecordedFingerprint.current);
+    lastRecordedFingerprint.current = streamingFingerprint;
+  }, [streamingFingerprint]);
 
   // Once a mounted instance renders via block-splitting while streaming, keep that tree shape
   // when streaming finishes so settled text nodes never unmount and drop an active selection.
@@ -712,7 +742,7 @@ export const Markdown = memo(function Markdown({ children, className, html = fal
   // load after its text, and a tree that changed shape then would mount every message again, a decoded image
   // dropping back to its loading slot
   const around = useContext(SkillMatcherContext);
-  const animateStreaming = streaming && mountSeenText.current === null;
+  const animateStreaming = streaming && mountSeenFingerprint.current === null;
   const wrapperClass = className === undefined ? "markdown" : `markdown ${className}`;
   return (
     <SkillMatcherContext.Provider value={skills ?? around}>

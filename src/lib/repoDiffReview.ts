@@ -39,11 +39,11 @@ export function isTestDiffFile(path: string): boolean {
   return false;
 }
 
-export type DiffFileFingerprint = Pick<RepoDiffFile, "status" | "old_path" | "additions" | "deletions" | "binary">;
+export type DiffFileFingerprint = Pick<RepoDiffFile, "status" | "old_path" | "additions" | "deletions" | "binary" | "revision">;
 
 /** Compact fingerprint so a file edited after being marked Viewed automatically becomes unviewed again. */
 export function diffFileSignature(file: DiffFileFingerprint): string {
-  return `${file.status}:${file.old_path ?? ""}:${file.additions ?? ""}:${file.deletions ?? ""}:${file.binary === true ? 1 : 0}`;
+  return `${file.status}:${file.old_path ?? ""}:${file.additions ?? ""}:${file.deletions ?? ""}:${file.binary === true ? 1 : 0}:${file.revision ?? ""}`;
 }
 
 export function diffReviewScopeKey(

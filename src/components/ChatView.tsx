@@ -21,8 +21,8 @@ import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTim
 import { ChatMinimap } from "./ChatMinimap.tsx";
 import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
-import { continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots } from "../lib/chatRows.ts";
-import { applyConversationDelta, mergeLiveStreamTurns, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
+import { continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots, type ChatRowScope } from "../lib/chatRows.ts";
+import { applyConversationDelta, mergeLiveStreamTurns, needsLiveStreamSync, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
 import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex, paneCovered } from "../lib/panePresentation.ts";
@@ -453,7 +453,18 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const [state, setState] = useState<ChatState>(EMPTY_STATE);
   const [liveStream, setLiveStream] = useState<LiveStreamOverlay | null>(null);
   const liveStreamRef = useRef<LiveStreamOverlay | null>(null);
-  liveStreamRef.current = liveStream;
+  /** Tracks a predicted slot key handed to a synthetic live row so if that row disappears without
+   *  an authoritative turn claiming it, `nextSlot` advances and LegendList (recycleItems=false)
+   *  never sees a removed key re-added later. */
+  const syntheticSlotRef = useRef<{ scope: ChatRowScope; slot: number } | null>(null);
+  const burnUnclaimedSyntheticSlot = (): void => {
+    const used = syntheticSlotRef.current;
+    if (used === null) return;
+    syntheticSlotRef.current = null;
+    if (slots.current.scope === used.scope && slots.current.nextSlot === used.slot) {
+      slots.current = { ...slots.current, nextSlot: slots.current.nextSlot + 1 };
+    }
+  };
   const settledScopeRef = useRef<{ scope: string; initialLastKey: string | null } | null>(null);
   const [screenRead, setScreenRead] = useState(false);
   // Native Grok/Agy events can arrive while Herdr still reports ready/done. This is display
@@ -664,6 +675,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         liveStatus: liveNow,
       });
       if (reconciled.overlay !== liveStreamRef.current) {
+        if (reconciled.overlay === null) burnUnclaimedSyntheticSlot();
         liveStreamRef.current = reconciled.overlay;
         setLiveStream(reconciled.overlay);
       }
@@ -924,23 +936,37 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [visible, workStatus, activity, conversationRefresh]);
 
   useEffect(() => {
-    if (!visible || covered || ended || onConversationDelta === undefined) return;
+    if (!visible || covered || ended || onConversationDelta === undefined) {
+      burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = null;
+      setLiveStream(null);
+      return;
+    }
     onConversationDelta((frame) => {
-      setLiveStream((current) => {
-        const next = applyConversationDelta(current, frame, {
-          historyId: history.current,
-          turnCount: renderedState.current?.turns.length ?? 0,
-        });
-        liveStreamRef.current = next;
-        return next;
+      const currentTurns = renderedState.current?.turns ?? [];
+      const next = applyConversationDelta(liveStreamRef.current, frame, {
+        historyId: history.current,
+        turnCount: currentTurns.length,
+        lastTurn: currentTurns.at(-1),
       });
-      if (frame.reset === true && frame.final === true) conversationRefresh.invalidate();
+      if (next === null) burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = next;
+      setLiveStream(next);
+      if ((frame.reset === true && frame.final === true) || needsLiveStreamSync(currentTurns, next)) {
+        conversationRefresh.invalidate();
+      }
     });
-    return () => onConversationDelta(null);
+    return () => {
+      onConversationDelta(null);
+      burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = null;
+      setLiveStream(null);
+    };
   }, [visible, covered, ended, onConversationDelta, conversationRefresh]);
 
   useEffect(() => {
     if (connected && !ended) return;
+    burnUnclaimedSyntheticSlot();
     liveStreamRef.current = null;
     setLiveStream(null);
   }, [connected, ended]);
@@ -948,6 +974,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useEffect(() => {
     if (liveStream === null || !liveStream.settling) return;
     const timer = window.setTimeout(() => {
+      burnUnclaimedSyntheticSlot();
       liveStreamRef.current = null;
       setLiveStream(null);
     }, 2500);
@@ -1548,6 +1575,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     });
     if (mergedLive.syntheticAssistant) {
       const index = displayedTurns.length - 1;
+      syntheticSlotRef.current = { scope: slots.current.scope, slot: slots.current.nextSlot };
       rows.push({ key: nextChatRowSlotKey(slots.current), turn: displayedTurns[index]!, index, outcome: null, beforeUser: false });
     }
     return rows.map((row, index) => {

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 
 import type { ConversationTurn } from "../../shared/protocol.ts";
-import { ChatRowMemoryContext, chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
+import { CHAT_DISCLOSURE_EVENT, ChatRowMemoryContext, chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { layoutScroll } from "../lib/layoutScroll.ts";
 import { dropPendingListScroll, listEndPadded, unpaddedScrollHeight } from "../lib/followScroll.ts";
 import { chatSelectionClipboardPayload } from "../lib/markdownClipboard.ts";
@@ -173,6 +173,16 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
         dropPendingListScroll(listRef.current);
       }
     };
+    const disclosureToggle = (event: Event) => {
+      const opening = (event as CustomEvent<{ opening?: boolean }>).detail?.opening;
+      if (opening === true) {
+        manualLayout.current = false;
+        onOpen();
+      } else if (opening === false && following.current) {
+        manualLayout.current = true;
+        dropPendingListScroll(listRef.current);
+      }
+    };
     const pressed = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || event.button !== 0) return;
       pressing.current = rowFor(event.target as Node | null) ?? "";
@@ -194,6 +204,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     node.addEventListener("focusin", focusChanged);
     node.addEventListener("focusout", focusOut);
     node.addEventListener("click", interaction, true);
+    node.addEventListener(CHAT_DISCLOSURE_EVENT, disclosureToggle);
     const copy = (event: ClipboardEvent) => {
       const selection = getSelection();
       if (event.defaultPrevented || !event.clipboardData || !selection) return;
@@ -215,6 +226,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
       node.removeEventListener("focusin", focusChanged);
       node.removeEventListener("focusout", focusOut);
       node.removeEventListener("click", interaction, true);
+      node.removeEventListener(CHAT_DISCLOSURE_EVENT, disclosureToggle);
       document.removeEventListener("copy", copy);
     };
   }, [scroller, listRef, positions, rowKeys, onOpen, following, manualLayout]);

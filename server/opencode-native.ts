@@ -356,7 +356,10 @@ export async function openCodePaneService(pane: Pick<HerdrPane, "agent" | "agent
   }
   if (paneId === undefined || superseded) return { service: service!, sessionID };
   const live = ensureStream(service!);
-  if (verifiedPanes.delete(paneId)) publishConversationDelta(paneId, { reset: true });
+  const previous = verifiedPanes.get(paneId);
+  const bindingChanged = previous !== undefined && (previous.sessionID !== sessionID || previous.key !== live.key || previous.pid !== pid);
+  verifiedPanes.delete(paneId);
+  if (bindingChanged) publishConversationDelta(paneId, { reset: true });
   verifiedPanes.set(paneId, { sessionID, key: live.key, until: Date.now() + PANE_VERIFIED_MS, generation: ++verificationGeneration, pid, started: verification.started });
   for (const [track, { handed }] of paneTrackers) handOver(track, handed, paneId);
   scheduleRecheck();

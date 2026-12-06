@@ -506,14 +506,14 @@ describe("saved theme migration", () => {
       records.set(stored, "not json");
       expect(loadSettings()[key]).toBe(initial);
     }
-    // Stale pre-migration ovis:fold-work="false" must not override the new folded default
+    // Upgrading from origin/main preserves an explicit opt-out in ovis:fold-work while defaulting fresh devices to true
     records.delete(FOLD_WORK_STORAGE_KEY);
-    records.set("ovis:fold-work", "false");
     expect(loadSettings().foldWork).toBe(true);
-    // An explicit toggle going forward is honored under the v2 key
-    saveSettings({ ...loadSettings(), foldWork: false });
-    expect(records.get(FOLD_WORK_STORAGE_KEY)).toBe("false");
+    records.set("ovis:fold-work", "false");
     expect(loadSettings().foldWork).toBe(false);
+    saveSettings({ ...loadSettings(), foldWork: true });
+    expect(records.get("ovis:fold-work")).toBe("true");
+    expect(loadSettings().foldWork).toBe(true);
   });
 
   it("keeps Reuse tab for external links in its own key, out of an old tab's whole-record save", () => {

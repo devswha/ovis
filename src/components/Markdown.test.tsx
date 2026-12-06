@@ -9,7 +9,7 @@ import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { clearKatexCache, clearSeenStreamingText, loadKatex, Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
+import { clearKatexCache, clearSeenStreamingText, loadKatex, Markdown, ProgressiveMarkdown, seenStreamingRetentionForTest } from "./Markdown.tsx";
 
 let page: Page;
 
@@ -242,4 +242,52 @@ test("MathExpression caches rendered KaTeX markup across remounts, separates inl
   } finally {
     renderSpy.mockRestore();
   }
+});
+
+test("streaming Markdown bounds seen-streaming memory across long streams and after unmount", async () => {
+  const base = "a".repeat(65_000);
+  for (let i = 1; i <= 64; i += 1) {
+    await page.render(createElement(SettingsProvider, {
+      children: createElement(Markdown, { children: `${base} rev-${i}`, streaming: true }),
+    }));
+  }
+  await page.render(null);
+
+  const retention = seenStreamingRetentionForTest();
+  expect(retention.entries).toBe(1);
+  expect(retention.chars).toBeLessThan(100);
+
+  // Revisiting the latest streaming revision still suppresses entry fade until new text arrives.
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: `${base} rev-64`, streaming: true }),
+  }));
+  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+});
+
+test("streamed, settled, and remounted code blocks render identical contents with a four-backtick line", async () => {
+  const doc = "```markdown\nexample\n````\n\nFollowing paragraph.";
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: true }),
+  }));
+  const streamedCode = page.container.querySelector("pre code")?.textContent;
+  const streamedParas = page.container.querySelectorAll("p").length;
+
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: false }),
+  }));
+  const settledCode = page.container.querySelector("pre code")?.textContent;
+  const settledParas = page.container.querySelectorAll("p").length;
+
+  await page.render(null);
+  await page.render(createElement(SettingsProvider, {
+    children: createElement(Markdown, { children: doc, streaming: false }),
+  }));
+  const remountedCode = page.container.querySelector("pre code")?.textContent;
+  const remountedParas = page.container.querySelectorAll("p").length;
+
+  expect(streamedCode).toBe(remountedCode);
+  expect(settledCode).toBe(remountedCode);
+  expect(streamedParas).toBe(remountedParas);
+  expect(settledParas).toBe(remountedParas);
+  expect(remountedCode).toContain("Following paragraph.");
 });

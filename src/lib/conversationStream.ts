@@ -6,6 +6,11 @@ export type ConversationDeltaFrame = Extract<ServerMessage, { type: "conversatio
 export interface LiveStreamOverlay {
   readonly historyId: string | undefined;
   readonly baseTurnCount: number;
+  readonly baseAssistantText?: string;
+  readonly baseAssistantThinking?: string;
+  readonly baseLastEnded?: boolean;
+  readonly baseLastTs?: string | null;
+  readonly baseLastEndTs?: string;
   readonly text: string;
   readonly thinking: string;
   readonly textItemId?: string;
@@ -16,7 +21,11 @@ export interface LiveStreamOverlay {
 export function applyConversationDelta(
   current: LiveStreamOverlay | null,
   frame: ConversationDeltaFrame,
-  context: { readonly historyId: string | undefined; readonly turnCount: number },
+  context: {
+    readonly historyId: string | undefined;
+    readonly turnCount: number;
+    readonly lastTurn?: ConversationTurn;
+  },
 ): LiveStreamOverlay | null {
   if (frame.reset === true) {
     if (current === null) return null;
@@ -36,9 +45,17 @@ export function applyConversationDelta(
   if (typeof delta !== "string" || delta === "" || (kind !== "text" && kind !== "thinking")) return current;
 
   if (current === null || current.settling || current.historyId !== context.historyId) {
+    const baseAssistant = context.lastTurn?.role === "assistant" ? context.lastTurn : undefined;
     return {
       historyId: context.historyId,
       baseTurnCount: context.turnCount,
+      ...(baseAssistant !== undefined ? {
+        baseAssistantText: assistantTailText(baseAssistant, "text"),
+        baseAssistantThinking: assistantTailText(baseAssistant, "thinking"),
+        baseLastEnded: endedOnAnswer(baseAssistant),
+        baseLastTs: baseAssistant.ts,
+        ...(baseAssistant.end_ts !== undefined ? { baseLastEndTs: baseAssistant.end_ts } : {}),
+      } : {}),
       text: kind === "text" ? delta : "",
       thinking: kind === "thinking" ? delta : "",
       ...(kind === "text" && frame.item_id !== undefined ? { textItemId: frame.item_id } : {}),
@@ -81,6 +98,29 @@ function textCovers(authoritative: string, streamed: string): boolean {
 }
 
 /**
+ * True when an item-ID-less delta arrived while the trailing assistant turn already has visible
+ * text/thinking whose prefix does not match the overlay (e.g. joining an ACP stream mid-reply),
+ * so the caller should refresh the authoritative transcript before applying suffix deltas.
+ */
+export function needsLiveStreamSync(
+  turns: readonly ConversationTurn[],
+  overlay: LiveStreamOverlay | null,
+  finishedBeforeSend: ConversationTurn | null = null,
+): boolean {
+  if (overlay === null || overlay.settling) return false;
+  const last = turns.at(-1);
+  if (last === undefined || last.role !== "assistant" || last === finishedBeforeSend || endedOnAnswer(last)) return false;
+  const tail = last.parts.at(-1);
+  if (overlay.text !== "" && overlay.textItemId === undefined && tail?.kind === "text" && tail.text !== "") {
+    if (!overlay.text.startsWith(tail.text) && !textCovers(tail.text, overlay.text)) return true;
+  }
+  if (overlay.thinking !== "" && overlay.thinkingItemId === undefined && tail?.kind === "thinking" && tail.text !== "") {
+    if (!overlay.thinking.startsWith(tail.text) && !textCovers(tail.text, overlay.thinking)) return true;
+  }
+  return false;
+}
+
+/**
  * Reconciles an active or settling live WebSocket overlay against an authoritative
  * `/api/pane/conversation` snapshot so the handoff is atomic with zero flicker or duplicate text.
  */
@@ -101,16 +141,64 @@ export function reconcileLiveStreamOverlay(
   const textCaughtUp = textCovers(authoritativeText, overlay.text);
   const thinkingCaughtUp = textCovers(authoritativeThinking, overlay.thinking);
   const newAssistantLanded = context.turns.length > overlay.baseTurnCount && last?.role === "assistant";
+  const sameBaseCompleted = last?.role === "assistant"
+    && overlay.baseLastEnded === true
+    && context.turns.length <= overlay.baseTurnCount
+    && last.ts === overlay.baseLastTs
+    && last.end_ts === overlay.baseLastEndTs;
+  const freshAssistant = last?.role === "assistant" && !sameBaseCompleted;
+  const confirmedCompletion = freshAssistant && endedOnAnswer(last);
+  const partialPrefix = (overlay.text !== "" && authoritativeText !== "" && overlay.text.startsWith(authoritativeText) && authoritativeText.length < overlay.text.length)
+    || (overlay.thinking !== "" && authoritativeThinking !== "" && overlay.thinking.startsWith(authoritativeThinking) && authoritativeThinking.length < overlay.thinking.length);
 
   if (overlay.settling) {
-    if (newAssistantLanded || (last?.role === "assistant" && (textCaughtUp && thinkingCaughtUp)) || (last?.role === "assistant" && endedOnAnswer(last)) || !context.liveStatus) {
+    if (freshAssistant && textCaughtUp && thinkingCaughtUp) {
       return { overlay: null, absorbedText: overlay.text !== "" ? overlay.text : null };
+    }
+    if (confirmedCompletion && !partialPrefix) {
+      return { overlay: null, absorbedText: textCaughtUp && overlay.text !== "" ? overlay.text : null };
     }
     return { overlay, absorbedText: null };
   }
 
-  if (!context.liveStatus && last?.role === "assistant" && textCaughtUp && thinkingCaughtUp) {
-    return { overlay: null, absorbedText: overlay.text !== "" ? overlay.text : null };
+  if (!context.liveStatus && freshAssistant) {
+    if (textCaughtUp && thinkingCaughtUp) {
+      return { overlay: null, absorbedText: overlay.text !== "" ? overlay.text : null };
+    }
+    if (!partialPrefix && (confirmedCompletion || last.end_ts !== undefined || newAssistantLanded)) {
+      return { overlay: null, absorbedText: textCaughtUp && overlay.text !== "" ? overlay.text : null };
+    }
+  }
+
+  // Once an authoritative refresh incorporates a mid-reply item-ID-less suffix, rebase the overlay
+  // onto the full authoritative prefix so subsequent deltas stream seamlessly in place.
+  if (freshAssistant && !endedOnAnswer(last)) {
+    let rebasedText = overlay.text;
+    let rebasedThinking = overlay.thinking;
+    if (
+      overlay.text !== ""
+      && overlay.textItemId === undefined
+      && authoritativeText.length > overlay.text.length
+      && authoritativeText.endsWith(overlay.text)
+      && (overlay.baseAssistantText === undefined || authoritativeText.length > overlay.baseAssistantText.length)
+    ) {
+      rebasedText = authoritativeText;
+    }
+    if (
+      overlay.thinking !== ""
+      && overlay.thinkingItemId === undefined
+      && authoritativeThinking.length > overlay.thinking.length
+      && authoritativeThinking.endsWith(overlay.thinking)
+      && (overlay.baseAssistantThinking === undefined || authoritativeThinking.length > overlay.baseAssistantThinking.length)
+    ) {
+      rebasedThinking = authoritativeThinking;
+    }
+    if (rebasedText !== overlay.text || rebasedThinking !== overlay.thinking) {
+      return {
+        overlay: { ...overlay, text: rebasedText, thinking: rebasedThinking },
+        absorbedText: null,
+      };
+    }
   }
 
   return { overlay, absorbedText: null };
@@ -156,8 +244,8 @@ export function mergeLiveStreamTurns(
       if (overlay.thinking.length > tail.text.length && overlay.thinking.startsWith(tail.text)) {
         parts[parts.length - 1] = { ...tail, text: overlay.thinking };
         changed = true;
-      } else if (!textCovers(tail.text, overlay.thinking)) {
-        parts[parts.length - 1] = { ...tail, text: overlay.thinking };
+      } else if (!textCovers(tail.text, overlay.thinking) && overlay.thinkingItemId !== undefined) {
+        parts.push({ kind: "thinking", text: overlay.thinking });
         changed = true;
       }
     } else if (overlay.text === "" && !textCovers(assistantTailText(last, "thinking"), overlay.thinking)) {
@@ -172,12 +260,8 @@ export function mergeLiveStreamTurns(
       if (overlay.text.length > tail.text.length && overlay.text.startsWith(tail.text)) {
         parts[parts.length - 1] = { ...tail, text: overlay.text };
         changed = true;
-      } else if (!textCovers(tail.text, overlay.text)) {
-        if (overlay.textItemId !== undefined) {
-          parts.push({ kind: "text", text: overlay.text });
-        } else {
-          parts[parts.length - 1] = { ...tail, text: overlay.text };
-        }
+      } else if (!textCovers(tail.text, overlay.text) && overlay.textItemId !== undefined) {
+        parts.push({ kind: "text", text: overlay.text });
         changed = true;
       }
     } else {

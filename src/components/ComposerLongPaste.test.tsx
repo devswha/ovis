@@ -117,3 +117,90 @@ it("leaves short pastes inline without creating an attachment", async () => {
   expect(event.defaultPrevented).toBe(false);
   expect(uploaded).toHaveLength(0);
 });
+
+it("replaces selected draft text on long paste and keeps 'Paste as text' free of the replaced selection", async () => {
+  const uploaded: File[] = [];
+  await page.render(
+    <Composer
+      paneId={pane}
+      agent="claude"
+      agentStatus="idle"
+      connected={true}
+      autoFocus={false}
+      onSend={() => true}
+      onAbort={() => {}}
+      onUploadImage={async (file) => {
+        uploaded.push(file as File);
+        return ".ovis/paste.txt";
+      }}
+    />,
+  );
+  const box = page.one<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+  await act(async () => {
+    composerDrafts.set(draftKey, "Before REMOVE after", "replace");
+  });
+  box.focus();
+  box.setSelectionRange(7, 13); // "REMOVE"
+  const longText = "x".repeat(1500);
+
+  await act(async () => {
+    box.dispatchEvent(pasteEvent(longText));
+  });
+  await act(async () => { await Promise.resolve(); });
+
+  expect(uploaded).toHaveLength(1);
+  expect(composerDrafts.read(draftKey).text).not.toContain("REMOVE");
+  expect(composerDrafts.read(draftKey).text).toContain("@.ovis/paste.txt");
+
+  const inlineBtn = page.one<HTMLButtonElement>(".composer-note-action");
+  expect(inlineBtn.textContent).toBe("Paste as text");
+  await act(async () => { inlineBtn.click(); });
+
+  expect(composerDrafts.read(draftKey).text).toBe(`Before ${longText} after`);
+  expect(composerDrafts.read(draftKey).text).not.toContain("REMOVE");
+});
+
+it("keeps long-pasted text recoverable via 'Paste as text' when upload fails", async () => {
+  await page.render(
+    <Composer
+      paneId={pane}
+      agent="claude"
+      agentStatus="idle"
+      connected={true}
+      autoFocus={false}
+      onSend={() => true}
+      onAbort={() => {}}
+      onUploadImage={async () => { throw new Error("upload interrupted"); }}
+    />,
+  );
+  const box = page.one<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+  await act(async () => {
+    composerDrafts.set(draftKey, "REMOVE", "replace");
+  });
+  box.focus();
+  box.setSelectionRange(0, 6);
+  const longText = "y".repeat(1500);
+
+  await act(async () => {
+    box.dispatchEvent(pasteEvent(longText));
+  });
+  const deadline = Date.now() + 2_000;
+  while (page.container.querySelector('.composer-note[role="alert"]') === null) {
+    if (Date.now() > deadline) throw new Error("Upload failure alert did not render");
+    await Bun.sleep(10);
+    await act(async () => {});
+  }
+
+  expect(composerDrafts.read(draftKey).text).toBe("");
+  expect(page.container.querySelector('.composer-note[role="alert"]')).not.toBeNull();
+  const buttons = [...page.container.querySelectorAll<HTMLButtonElement>(".composer-note-action")];
+  const labels = buttons.map((button) => button.textContent);
+  expect(labels).toContain("Try again");
+  expect(labels).toContain("Paste as text");
+
+  const pasteBtn = buttons.find((button) => button.textContent === "Paste as text")!;
+  await act(async () => { pasteBtn.click(); });
+
+  expect(composerDrafts.read(draftKey).text).toBe(longText);
+  expect(page.container.querySelector(".composer-attachments")).toBeNull();
+});

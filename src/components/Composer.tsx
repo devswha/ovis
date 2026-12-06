@@ -155,9 +155,10 @@ type Attachment = {
   leftOut: string | null;
 };
 
-type UploadFailure = { attachment: Attachment; failure: UserFailure };
 type PastedAttachmentNote = { readonly pastedAttachment: Attachment; readonly text: string; readonly place: number; readonly lines: number; readonly chars: number };
-type ComposerNote = string | DraftRefusal | UploadFailure | PastedAttachmentNote;
+type UploadFailure = { attachment: Attachment; failure: UserFailure; readonly pastedFallback?: PastedAttachmentNote };
+type TooLargePasteNote = { readonly attachment: Attachment; readonly message: string; readonly pastedFallback: PastedAttachmentNote };
+type ComposerNote = string | DraftRefusal | UploadFailure | TooLargePasteNote | PastedAttachmentNote;
 
 /** The browser's undo or redo that made the box's input, if one did. */
 function undone(event: Event): BoxEdit["history"] {
@@ -333,6 +334,7 @@ export function Composer({
     for (const id of ids) {
       placed.current.delete(id);
       places.current.delete(id);
+      pastedTexts.current.delete(id);
       removedAttachments.current.add(id);
       releasePreview(id);
     }
@@ -442,6 +444,7 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<ComposerNote | null>(null);
   const pastedTextCount = useRef(0);
+  const pastedTexts = useRef(new Map<number, PastedAttachmentNote>());
   // the card's own refusal (a reply that is none of its options) is about that card: it goes once the card is answered
   // or another takes its place, and one that comes back after that is not shown. Any other note stays
   const openCard = useRef(card);
@@ -1057,12 +1060,14 @@ export function Composer({
             setAttachments((current) =>
               current.map((item) => (item.id === attachment.id ? { ...item, state: "error" } : item)),
             );
+            const pastedFallback = pastedTexts.current.get(attachment.id);
             if (error instanceof AttachmentTooLargeError) {
-              setNote(attachment.leftOut ? `${error.message} ${attachment.leftOut}` : error.message);
+              const message = attachment.leftOut ? `${error.message} ${attachment.leftOut}` : error.message;
+              setNote(pastedFallback !== undefined ? { attachment, message, pastedFallback } : message);
               return;
             }
             const failure = uploadFailure(error);
-            setNote({ attachment, failure });
+            setNote(pastedFallback !== undefined ? { attachment, failure, pastedFallback } : { attachment, failure });
           },
         )
         .finally(() => {
@@ -1118,7 +1123,7 @@ export function Composer({
   }, [machineId, paneId, uploadImages, viewOnly]);
 
   const retryUpload = useCallback((attachment: Attachment) => {
-    setNote(null);
+    setNote(pastedTexts.current.get(attachment.id) ?? null);
     setAttachments((current) => current.map((item) => (item.id === attachment.id ? { ...item, state: "uploading" } : item)));
     unfinished.current.add(attachment.id);
     uploadQueue.current.push(attachment);
@@ -1132,10 +1137,11 @@ export function Composer({
     removedAttachments.current.add(attachment.id);
     places.current.delete(attachment.id);
     placed.current.delete(attachment.id);
+    pastedTexts.current.delete(attachment.id);
     releasePreview(attachment.id);
     setAttachments((current) => current.filter((item) => item.id !== attachment.id));
     setNote((current) => typeof current === "object" && current !== null
-      && (("failure" in current && current.attachment.id === attachment.id) || ("pastedAttachment" in current && current.pastedAttachment.id === attachment.id))
+      && ((("failure" in current || "message" in current) && current.attachment.id === attachment.id) || ("pastedAttachment" in current && current.pastedAttachment.id === attachment.id))
       ? null : current);
     if (inserted) {
       setText((current) => {
@@ -1219,6 +1225,7 @@ export function Composer({
           releasePreview(id);
           places.current.delete(id);
           placed.current.delete(id);
+          pastedTexts.current.delete(id);
         }
         forgetErased();
         movePlaces({ start: 0, removed: sent.length, inserted: 0 }, rest);
@@ -1491,9 +1498,13 @@ export function Composer({
   );
 
   const pasteAttachmentAsText = useCallback((entry: PastedAttachmentNote) => {
+    syncPlaces(textRef.current);
+    const placedNow = placed.current.get(entry.pastedAttachment.id);
+    const pendingPlace = places.current.get(entry.pastedAttachment.id);
+    const insertAt = placedNow?.start ?? pendingPlace ?? entry.place;
     removeAttachment(entry.pastedAttachment);
     const current = textRef.current;
-    const at = Math.min(Math.max(0, entry.place), current.length);
+    const at = Math.min(Math.max(0, insertAt), current.length);
     const over = pasteOverflow(current, at, at, entry.text, MAX_COMPOSER_CHARS);
     const room = Math.max(0, MAX_COMPOSER_CHARS - current.length);
     const chunk = entry.text.slice(0, room);
@@ -1505,7 +1516,7 @@ export function Composer({
       setNote(null);
     }
     textareaRef.current?.focus();
-  }, [removeAttachment, setTextAndCaret, t]);
+  }, [removeAttachment, setTextAndCaret, syncPlaces, t]);
 
   const onPaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1522,11 +1533,25 @@ export function Composer({
       const pasted = event.clipboardData.getData("text");
       if (!viewOnly && !secretUp?.() && shouldAttachLongPaste(pasted)) {
         event.preventDefault();
-        const place = placeHere();
+        const selected = readSelection();
+        const start = composingRef.current ? compositionStart.current : selected.start;
+        const end = composingRef.current ? start : selected.end;
+        if (end > start) {
+          const current = textRef.current;
+          setTextAndCaret(current.slice(0, start) + current.slice(end), start);
+        }
         const file = createPastedTextFile(pasted, ++pastedTextCount.current);
-        const [attached] = uploadImages([file], place);
+        const [attached] = uploadImages([file], start);
         if (attached) {
-          setNote({ pastedAttachment: attached, text: pasted, place, lines: countPasteLines(pasted), chars: pasted.length });
+          const entry: PastedAttachmentNote = {
+            pastedAttachment: attached,
+            text: pasted,
+            place: start,
+            lines: countPasteLines(pasted),
+            chars: pasted.length,
+          };
+          pastedTexts.current.set(attached.id, entry);
+          setNote(entry);
         }
         return;
       }
@@ -1539,7 +1564,7 @@ export function Composer({
         setTimeout(() => { pasteCutNote.current = null; }, 0);
       }
     },
-    [placeHere, secretUp, t, uploadImages, viewOnly],
+    [placeHere, readSelection, secretUp, setTextAndCaret, t, uploadImages, viewOnly],
   );
 
   const onDrop = useCallback(
@@ -1597,6 +1622,8 @@ export function Composer({
   const noteLine = note === null ? null : typeof note === "string" ? note
     : "failure" in note
       ? [failedReason === null ? t("{name} could not be attached", { name: note.attachment.file.name }) : t("{name} could not be attached: {reason}", { name: note.attachment.file.name, reason: failedReason }), note.attachment.leftOut].filter((part) => part !== null).join(" ")
+    : "message" in note
+      ? note.message
     : "pastedAttachment" in note
       ? t("Attached {lines} lines ({chars} chars) as {name}.", { lines: formatChars(note.lines), chars: formatChars(note.chars), name: note.pastedAttachment.file.name })
     : note.note;
@@ -1681,7 +1708,12 @@ export function Composer({
           {/* the draft named above, never what has replaced it since: the server checks; a box it could
               not tell empty, sent over only in the same Claude terminal the refusal was for */}
           {typeof note === "object" && ("failure" in note
-            ? offersRetry(note.failure) && <button type="button" className="composer-note-action" disabled={!connected} onClick={() => retryUpload(note.attachment)}>{t("Try again")}</button>
+            ? (offersRetry(note.failure) || note.pastedFallback !== undefined) && <div className="composer-note-actions">
+              {offersRetry(note.failure) && <button type="button" className="composer-note-action" disabled={!connected} onClick={() => retryUpload(note.attachment)}>{t("Try again")}</button>}
+              {note.pastedFallback !== undefined && <button type="button" className="composer-note-action" onClick={() => pasteAttachmentAsText(note.pastedFallback!)}>{t("Paste as text")}</button>}
+            </div>
+            : "message" in note
+              ? <button type="button" className="composer-note-action" onClick={() => pasteAttachmentAsText(note.pastedFallback)}>{t("Paste as text")}</button>
             : "pastedAttachment" in note
               ? <button type="button" className="composer-note-action" onClick={() => pasteAttachmentAsText(note)}>{t("Paste as text")}</button>
             : <div className="composer-note-actions">

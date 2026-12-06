@@ -81,8 +81,8 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     if (!replace && webPage !== null) pushClosedPanel({ kind: "web", uri: webPage });
     closeWebPanel(replace);
   }, [webPage, pushClosedPanel, closeWebPanel]);
-  const openWebPage = useCallback((uri: string, shiftKey: boolean, machineId: string) =>
-    openWebPanel(uri, shiftKey, machineId, viewing !== null && fileDocked ? releaseFile : undefined),
+  const openWebPage = useCallback((uri: string, shiftKey: boolean, machineId: string, forcePanel = false) =>
+    openWebPanel(uri, shiftKey, machineId, viewing !== null && fileDocked ? releaseFile : undefined, forcePanel),
   [openWebPanel, viewing, fileDocked, releaseFile]);
   const openFile = useCallback((preview: Parameters<typeof openPreview>[0], replace = false) => {
     const docks = filePanelAvailable && (preview.presentation ?? openPresentation(preview.path, settings.fileOpen)) === "panel";
@@ -201,17 +201,17 @@ export function useFilePanels({ settings, filePanelAvailable, selectedPaneId, se
     const stack = closedPanelsRef.current;
     const entry = stack.at(-1);
     if (entry === undefined) return false;
-    const remaining = stack.slice(0, -1);
-    closedPanelsRef.current = remaining;
-    setClosedPanels(remaining);
     if (entry.kind === "file") {
       if (!filesDocked && filePanelAvailable && (entry.preview.presentation ?? openPresentation(entry.preview.path, settings.fileOpen)) === "panel") setFilesOpen(false);
       openFile(entry.preview);
     } else if (entry.kind === "diff") {
       openDiff(entry.target);
     } else {
-      openWebPage(entry.uri, false, LOCAL_MACHINE);
+      if (!openWebPage(entry.uri, false, LOCAL_MACHINE, true)) return false;
     }
+    const remaining = stack.slice(0, -1);
+    closedPanelsRef.current = remaining;
+    setClosedPanels(remaining);
     return true;
   }, [filesDocked, filePanelAvailable, settings.fileOpen, openFile, openDiff, openWebPage]);
   const canReopenPanel = closedPanels.length > 0;

@@ -24,7 +24,7 @@ describe("splitStreamingMarkdownBlocks", () => {
     ]);
   });
 
-  it("keeps blank lines inside backtick and tilde fences without splitting", () => {
+  it("keeps blank lines inside 3-backtick fences without splitting, and falls back to whole-document parse on tilde or 4+-backtick fences", () => {
     const backtick = [
       "Intro paragraph.",
       "",
@@ -53,33 +53,33 @@ describe("splitStreamingMarkdownBlocks", () => {
       "",
       "After",
     ].join("\n");
-    expect(splitStreamingMarkdownBlocks(tilde)).toEqual([
-      "Before",
-      "~~~python\ndef f():\n\n    return 1\n~~~",
-      "After",
-    ]);
+    expect(splitStreamingMarkdownBlocks(tilde)).toBeNull();
   });
 
-  it("matches fence character and length so nested fences cannot close an outer fence early", () => {
-    const nested = [
+  it("matches parseMarkdown strictly for four-backtick lines so streamed and remounted ASTs never diverge", () => {
+    const fourTickOpener = [
       "````markdown",
       "Example:",
       "",
       "```ts",
       "const x = 1;",
       "```",
-      "",
-      "~~~",
-      "tilde line",
-      "~~~",
       "````",
       "",
       "Done.",
     ].join("\n");
-    expect(splitStreamingMarkdownBlocks(nested)).toEqual([
-      "````markdown\nExample:\n\n```ts\nconst x = 1;\n```\n\n~~~\ntilde line\n~~~\n````",
-      "Done.",
-    ]);
+    expect(splitStreamingMarkdownBlocks(fourTickOpener)).toBeNull();
+
+    const fourTickInsideThree = [
+      "```markdown",
+      "example",
+      "````",
+      "",
+      "Following paragraph.",
+    ].join("\n");
+    const blocks = splitStreamingMarkdownBlocks(fourTickInsideThree);
+    expect(blocks).not.toBeNull();
+    expect(blocks!.flatMap((chunk) => parseMarkdown(chunk))).toEqual(parseMarkdown(fourTickInsideThree));
   });
 
   it("keeps an unclosed streaming fence intact while splitting settled prefix blocks", () => {

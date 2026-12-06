@@ -10,14 +10,16 @@
 
 const RE_REF_DEF = /^\s*\[[^\]]+\]:(?:\s|$)/;
 const RE_FOOTNOTE_DEF = /^\s*\[\^[^\]]+\]:/;
-const RE_FENCE_OPEN = /^(\s*)(`{3,}|~{3,})(.*)$/;
+const RE_AMBIGUOUS_FENCE = /^\s*(?:`{4,}|~{3,})/;
+const RE_TOP_FENCE_OPEN = /^( {0,3})```(.*)$/;
+const RE_INDENTED_FENCE_OPEN = /^(\s*)```(.*)$/;
+const RE_TOP_FENCE_CLOSE = /^\s{0,3}```\s*$/;
+const RE_INDENTED_FENCE_CLOSE = /^\s*```\s*$/;
 const RE_LIST_ITEM = /^(\s*)([-*]|\d+\.)\s+/;
 const RE_INDENTED_CONTINUATION = /^(?:  |\t)/;
 const RE_QUOTE_LINE = /^\s*>/;
 
 interface OpenFence {
-  readonly char: "`" | "~";
-  readonly len: number;
   readonly indented: boolean;
 }
 
@@ -37,30 +39,37 @@ function visualIndent(line: string): number {
   return cols;
 }
 
-function tryOpenFence(line: string, inList: boolean): OpenFence | null {
-  const match = RE_FENCE_OPEN.exec(line);
-  if (match === null) return null;
-  const indent = match[1]!;
-  const marker = match[2]!;
-  const rest = match[3]!;
-  const isTopLevelIndent = !indent.includes("\t") && indent.length <= 3;
-  if (!isTopLevelIndent && !inList) return null;
-  const char = marker[0] as "`" | "~";
-  // CommonMark: backtick fence info strings may not contain backticks (avoids inline ```code```).
-  if (char === "`" && rest.includes("`")) return null;
-  return { char, len: marker.length, indented: !isTopLevelIndent };
+/**
+ * Matches `shared/markdown.ts`'s `parseMarkdown` code-fence openers strictly (3-backtick fences only):
+ * - Top-level: 0-3 spaces before ``` (closes only on `^\s{0,3}```\s*$`).
+ * - List-item: indented past 3 spaces and at least `listState.indent + 2` (closes on `^\s*```\s*$`).
+ * Returns `"ambiguous"` for 4+-backtick fences, tilde fences, or backtick-containing info strings so
+ * callers fall back to whole-document `parseMarkdown` and never diverge across stream/settle/remount.
+ */
+function tryOpenFence(line: string, listState: ListState | null): OpenFence | "ambiguous" | null {
+  if (RE_AMBIGUOUS_FENCE.test(line)) return "ambiguous";
+  const top = RE_TOP_FENCE_OPEN.exec(line);
+  if (top !== null) {
+    const rest = top[2]!;
+    if (rest.includes("`")) return "ambiguous";
+    return { indented: false };
+  }
+  if (listState !== null) {
+    const indented = RE_INDENTED_FENCE_OPEN.exec(line);
+    if (indented !== null) {
+      const indentLen = indented[1]!.length;
+      const rest = indented[2]!;
+      if (indentLen > 3 && indentLen >= listState.indent + 2) {
+        if (rest.includes("`")) return "ambiguous";
+        return { indented: true };
+      }
+    }
+  }
+  return null;
 }
 
 function isClosingFence(line: string, fence: OpenFence): boolean {
-  const indentMatch = /^( *)/.exec(line);
-  const indent = indentMatch?.[1]?.length ?? 0;
-  if (!fence.indented && (indent > 3 || line.startsWith("\t"))) return false;
-  const trimmed = line.trimStart();
-  if (!trimmed.startsWith(fence.char)) return false;
-  let count = 0;
-  while (trimmed[count] === fence.char) count += 1;
-  if (count < fence.len) return false;
-  return /^[ \t]*$/.test(trimmed.slice(count));
+  return fence.indented ? RE_INDENTED_FENCE_CLOSE.test(line) : RE_TOP_FENCE_CLOSE.test(line);
 }
 
 function updateHtmlCommentState(line: string, inComment: boolean): boolean {
@@ -159,7 +168,8 @@ export function splitStreamingMarkdownBlocks(source: string): string[] | null {
 
     if (RE_FOOTNOTE_DEF.test(line) || RE_REF_DEF.test(line)) return null;
 
-    const openedFence = tryOpenFence(line, listState !== null);
+    const openedFence = tryOpenFence(line, listState);
+    if (openedFence === "ambiguous") return null;
     if (openedFence !== null) {
       fence = openedFence;
       currentLines.push(line);

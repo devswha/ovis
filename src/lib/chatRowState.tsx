@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent } from "react";
 
+/** Bubbling event dispatched when a selection-guarded row disclosure actually opens or closes. */
+export const CHAT_DISCLOSURE_EVENT = "ovis:chat-disclosure";
+
 export interface ChatRowMemory {
   readonly toggles: Map<string, boolean | null>;
   readonly outputs: Map<string, string>;
