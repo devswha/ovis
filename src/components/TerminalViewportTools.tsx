@@ -33,6 +33,18 @@ interface Props {
 const HELD_PAGE_MS = 1000;
 const HELD_PAGE_RETURN_MS = 3 * HELD_PAGE_MS;
 
+/**
+ * Jump to bottom takes a touch at its start, so no click follows the tap onto the terminal the button leaves bare.
+ * Its end stays unhandled: Chrome on Android raises the keyboard of a focused field (the terminal's, left focused when
+ * Back put the keyboard away) for every touchend a page handles. React's own touchstart listener is passive.
+ */
+function claimTouchStart(node: HTMLButtonElement | null): (() => void) | undefined {
+  if (!node) return undefined;
+  const claim = (event: TouchEvent): void => { if (event.cancelable) event.preventDefault(); };
+  node.addEventListener("touchstart", claim, { passive: false });
+  return () => node.removeEventListener("touchstart", claim);
+}
+
 export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageScroll, lineScroll, onApplicationPage, onApplicationWheel, enabled, interactive, search, onError }: Props) {
   const t = useT();
   const api = useMachineApi();
@@ -362,16 +374,16 @@ export function TerminalViewportTools({ viewportIntent, terminal, paneId, pageSc
       style={{ left: box.left + hit.col * box.width / box.cols, top: box.top + hit.row * box.height / box.rows, width: hit.width * box.width / box.cols, height: box.height / box.rows }} />)}
     {enabled && interactive && box && (localBack || (validScroll(scroll) && scroll.offset_from_bottom > 0)) && <button type="button" className="btn terminal-jump-bottom"
       aria-label={t("Jump to bottom")} title={t("Jump to bottom")} style={{ left: box.anchorX, top: box.anchorY }}
-      onPointerDown={(event) => event.preventDefault()}
+      ref={claimTouchStart} onPointerDown={(event) => event.preventDefault()}
       onTouchEnd={(event) => {
         // Chromium's native fling-cancel suppresses synthetic click on a mid-fling tap: honour a tap
         // whose finger lifted inside the button immediately so one tap always jumps to the bottom.
+        // The touch is taken at its start (claimTouchStart), never here.
         const touch = event.changedTouches[0];
         if (touch) {
           const rect = event.currentTarget.getBoundingClientRect();
           if (touch.clientX < rect.left || touch.clientX > rect.right || touch.clientY < rect.top || touch.clientY > rect.bottom) return;
         }
-        event.preventDefault();
         dropTouchRef.current();
         if (localBack) terminal?.scrollToBottom();
         if (validScroll(scroll) && scroll.offset_from_bottom > 0) writeRef.current(0);
