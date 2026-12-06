@@ -1062,7 +1062,10 @@ function codexScreenParts(screen: string): { prompt: boolean; tool?: true; text:
     const prompt = /^(?:[\u203a\u00bb]|\s*\u21b3(?:\s|$))/.test(line);
     // "You ran": a shell command the user ran from the composer, as Codex 0.163 titles it. An answer that
     // starts with one of these words is taken for a call too: telling them apart could show another's chat
-    const tool = !prompt && (/^\s+\u2514(?:\s|$)/.test(line) || CODEX_TOOL_CALL.test(line));
+    // Codex 0.174 folds calls below commentary into an indented summary. Its wrapped rows
+    // belong to the tool, not to the complete assistant message immediately above it.
+    const tool = !prompt && (/^\s+\u2514(?:\s|$)/.test(line)
+      || /^\s+\u25b8 (?:\d+ tool calls? \u00b7(?:\s|$)|Ran \d+ commands?\s*$)/.test(line) || CODEX_TOOL_CALL.test(line));
     if (prompt || tool) parts.push({ prompt, ...(tool ? { tool } : {}), text: line });
     else if (last !== undefined && (last.prompt || last.tool) && /^(?:\s|$)/.test(line)) last.text += `\n${line}`;
     else if (last !== undefined && !last.prompt && !last.tool) last.text += `\n${line}`;

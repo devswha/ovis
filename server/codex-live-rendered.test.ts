@@ -59,3 +59,36 @@ describe("whole rendered assistant messages during a tool run", () => {
     expect(matchCodexTranscript(screen("확인했습니다."), [candidate("short", "**확인했습니다.**")])).toBeNull();
   });
 });
+
+describe("collapsed Codex tool summaries", () => {
+  const progress = "I will inspect the saved conversation and compare its messages with the terminal output before changing the matcher.";
+  const collapsed = (summary: string, text = progress) => [
+    "› Investigate the missing chat",
+    `• ${text}`,
+    summary,
+    "      wrapped-command-argument",
+    "",
+    "• Working (4s • esc to interrupt)",
+    "",
+    "› Ask Codex to do anything",
+  ].join("\n");
+
+  it("binds complete commentary before a collapsed tool summary", () => {
+    for (const summary of ["1 tool call · Ran inspect-records", "4 tool calls · Ran inspect-records", "Ran 1 command", "Ran 5 commands"]) {
+      expect(matchCodexTranscript(collapsed(`    ▸ ${summary}`), [candidate("own", progress)])).toBe("own");
+    }
+  });
+
+  it("does not count the collapsed summary or its wrapped rows as an answer", () => {
+    const quoted = `    ▸ 4 tool calls · ${progress}`;
+    expect(matchCodexTranscript(collapsed(quoted, "Checking."), [candidate("other", progress)])).toBeNull();
+    expect(matchCodexTranscript(collapsed("    ▸ 4 tool calls · Ran inspect-records", "Checking.").replace("wrapped-command-argument", progress), [candidate("other", progress)])).toBeNull();
+  });
+
+  it("preserves ambiguity, partial-message rejection and ordinary triangle text", () => {
+    const summary = "    ▸ 4 tool calls · Ran inspect-records";
+    expect(matchCodexTranscript(collapsed(summary), [candidate("own", progress), candidate("other", progress)])).toBeNull();
+    expect(matchCodexTranscript(collapsed(summary, progress.slice(12)), [candidate("own", progress)])).toBeNull();
+    expect(matchCodexTranscript(collapsed("    ▸ additional answer text"), [candidate("own", progress)])).toBeNull();
+  });
+});
