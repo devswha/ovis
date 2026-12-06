@@ -187,15 +187,21 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   // one that rests through a restart of Ovis still shows its session; an empty entry is a terminal
   // seen without OpenCode, whose label is cleared and never read again.
   const sessions = new Map<string, string[]>();
+  // terminals whose last records named several sessions at once (OpenCode's tabs on): none of them is known to be on
+  // screen until a single one is named again
+  const severalNamed = new Set<string>();
   const sessionLabels = sessionLabeler(hc);
   const noteSession = (address: string, status: HcStatus | null | undefined, records: unknown, labels: Readonly<Record<string, string>> | undefined): readonly string[] => {
     const kept = labels?.[OPENCODE_SESSIONS_LABEL] ?? "";
     if (agentOfStatus(status) !== "opencode") {
       sessions.set(address, []);
+      severalNamed.delete(address);
       sessionLabels.label(address, kept, []);
       return [];
     }
     const pending = opencodeRecords(records);
+    if (pending.length > 1) severalNamed.add(address);
+    else if (pending.length === 1) severalNamed.delete(address);
     const before = sessions.get(address) ?? kept.split(" ").filter((id) => id !== "");
     const named = [...before.filter((id) => !pending.includes(id)), ...pending].slice(-NAMED_SESSIONS);
     sessions.set(address, named);
@@ -206,14 +212,15 @@ export async function startHerdrCoreAdapter(hc: HcConnection, socketPath: string
   const sessionOf: SessionOf = (terminal) => {
     const named = noteSession(terminal.address, terminal.status, terminal.records, terminal.labels);
     const titled = named.length === 0 || !terminal.title || !options.opencodeTitled ? [] : options.opencodeTitled(terminal.title);
-    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots ? undefined : options.opencodeRoots(named);
-    return paneSession(agentOfStatus(terminal.status), { named, titled, ...(untitledShown ? { untitledShown } : {}) });
+    const untitledShown = named.length === 0 || terminal.title !== OPENCODE_UNTITLED_TITLE || !options.opencodeRoots || severalNamed.has(terminal.address) ? undefined : options.opencodeRoots(named);
+    return paneSession(agentOfStatus(terminal.status), { named, titled, pending: opencodeRecords(terminal.records), ...(untitledShown ? { untitledShown } : {}) });
   };
   const forgetTurns = (live: ReadonlySet<string>) => {
     for (const address of firstTurns.keys()) if (!live.has(address)) firstTurns.delete(address);
     for (const address of sessions.keys()) {
       if (live.has(address)) continue;
       sessions.delete(address);
+      severalNamed.delete(address);
       sessionLabels.forget(address);
     }
   };

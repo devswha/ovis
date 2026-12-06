@@ -1,6 +1,7 @@
 import nodePath from "node:path";
 import { AGENT_CATALOG, CATALOG_PLATFORMS, type CatalogPlatform } from "../shared/agent-catalog.ts";
 import type { AgentSessionInfo, AgentStatus } from "../shared/herdr-api.generated.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../shared/opencode-session.ts";
 
 /**
  * Today herdr-core's snapshot names its panes here (herdr's TUI names its own); sessions and status
@@ -181,6 +182,8 @@ export interface SessionFacts {
    * sessions that are top-level ones in the store, in `named`'s order, each with whether it has no title of its own
    */
   untitledShown?: readonly { id: string; untitled: boolean }[];
+  /** the sessions the terminal's OpenCode records name right now (snapshot.ts `opencodeRecords`) */
+  pending?: readonly string[];
 }
 
 /**
@@ -188,14 +191,19 @@ export interface SessionFacts {
  * null when the facts do not settle it. OpenCode: a record names a busy tab, not the one on screen,
  * so the session is the one it named that alone carries the terminal's title. Under the plain `OpenCode` title (OpenCode
  * 2.4.5 titles no session, so every one of its sessions shows that way) it is the newest top-level session the terminal
- * named, while that one has no title: a titled one on screen would put its title there instead (#5423).
+ * named, while that one has no title: a titled one on screen would put its title there instead (#5423). With OpenCode's
+ * tabs off, as under hc by default, a record names only the session on screen and is cleared when the TUI leaves it, so
+ * one present now places that session on screen; at rest nothing does, and the binding is the session last seen there
+ * (`OPENCODE_LAST_SEEN_SOURCE`): read for Chat, never written to. Several records at once name no one.
  */
 export function paneSession(agent: string | null, facts: SessionFacts): AgentSessionInfo | null {
   if (agent !== "opencode") return null;
   const titled = facts.titled ?? [];
   if (titled.length === 1 && (facts.named ?? []).includes(titled[0]!)) return { agent: "opencode", source: "herdr:opencode", kind: "id", value: titled[0]! };
+  const pending = facts.pending ?? [];
   const newest = facts.untitledShown?.at(-1);
-  return newest?.untitled ? { agent: "opencode", source: "herdr:opencode", kind: "id", value: newest.id } : null;
+  if (pending.length > 1 || !newest?.untitled) return null;
+  return { agent: "opencode", source: pending[0] === newest.id ? "herdr:opencode" : OPENCODE_LAST_SEEN_SOURCE, kind: "id", value: newest.id };
 }
 
 /**

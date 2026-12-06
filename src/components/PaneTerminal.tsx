@@ -103,6 +103,8 @@ export interface PaneTerminalProps {
   agent?: string | null;
   agentStatus?: AgentStatus;
   agentSession?: string | null;
+  /** the session is only the one last seen on the pane's screen (shared/opencode-session.ts) */
+  agentSessionLastSeen?: boolean;
   acpChild?: boolean;
   /** a person stopped this ACP child (HerdrPane `acp_hold`) */
   acpHold?: AcpHold;
@@ -166,6 +168,7 @@ export function PaneTerminal({
   title = null,
   agentStatus,
   agentSession = null,
+  agentSessionLastSeen = false,
   acpChild = false,
   acpHold,
   backgroundTasks = 0,
@@ -1393,6 +1396,7 @@ export function PaneTerminal({
             backgroundTasks={backgroundTasks}
             onOpenBackgroundTasks={backgroundTasks > 0 ? openBackgroundTasks : undefined}
             agentSession={agentSession}
+            agentSessionLastSeen={agentSessionLastSeen}
             onMetadata={onChatMetadata}
             onRead={onChatRead}
             greeted={greeted || sending}

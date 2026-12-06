@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../shared/opencode-session.ts";
 import { paneAgent, paneSession, reportedStatus, titleStatus } from "./agent-identity.ts";
 import { earlierHermesLauncher, hermesLauncherArgv } from "./fixtures/hermes-installed-launcher.ts";
 
@@ -94,9 +95,13 @@ describe("which agent a pane runs", () => {
     expect(paneSession("opencode", { named: ["ses_a"], titled: ["ses_c"] })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a"] })).toBeNull();
     expect(paneSession("claude", { named: ["ses_a"], titled: ["ses_a"] })).toBeNull();
-    // under the plain "OpenCode" title: the newest named top-level session, while it has no title of its own (#5423)
+    // under the plain "OpenCode" title: the newest named top-level session, while it has no title of its own; on screen
+    // while its record names it now, only the one last seen there at rest; nobody while several records name sessions (#5423)
     const shown = (untitled: [string, boolean][]) => untitled.map(([id, flag]) => ({ id, untitled: flag }));
-    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: shown([["ses_a", true], ["ses_b", true]]) })?.value).toBe("ses_b");
+    const both = shown([["ses_a", true], ["ses_b", true]]);
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both, pending: ["ses_b"] })).toEqual({ agent: "opencode", source: "herdr:opencode", kind: "id", value: "ses_b" });
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both })).toEqual({ agent: "opencode", source: OPENCODE_LAST_SEEN_SOURCE, kind: "id", value: "ses_b" });
+    expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: both, pending: ["ses_a", "ses_b"] })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a", "ses_b"], untitledShown: shown([["ses_a", true], ["ses_b", false]]) })).toBeNull();
     expect(paneSession("opencode", { named: ["ses_a"], untitledShown: [] })).toBeNull();
     expect(paneSession("claude", { named: ["ses_a"], untitledShown: shown([["ses_a", true]]) })).toBeNull();

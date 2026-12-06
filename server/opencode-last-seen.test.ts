@@ -1,0 +1,65 @@
+import { afterAll, expect, it, spyOn } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { HerdrPane, SessionSnapshot } from "../shared/protocol.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../shared/opencode-session.ts";
+import { sendCommandAsData } from "./command-data-send.ts";
+import { paneTranscript } from "./conversation.ts";
+import * as herdr from "./herdr/client.ts";
+import { closeOpenCodeNative } from "./opencode-native.ts";
+import { forgetOpenCodeService, openCodeServiceOptions } from "./opencode-service.ts";
+
+// An untitled OpenCode 2.4.5 session at rest is only the one last seen on the pane's screen (herdr-core): Chat reads it,
+// but not over OpenCode's home screen, and nothing is sent to it, as the TUI may show another by now (#5423)
+const session = "ses_db742ce65ffeE0cqaIO78a5Ld1";
+const recorded = (name: string) => readFileSync(join(import.meta.dir, "fixtures", `${name}.txt`), "utf8");
+const posts: string[] = [];
+const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+  const url = new URL(request.url);
+  if (request.method === "POST") { posts.push(url.pathname); return new Response(null, { status: 204 }); }
+  if (url.pathname === "/api/info") return Response.json({ version: "2.4.5", pid: process.pid });
+  if (url.pathname === `/api/session/${session}`) return Response.json({ data: { id: session } });
+  return new Response(null, { status: 404 });
+} });
+const dir = mkdtempSync(join(tmpdir(), "opencode-last-seen-"));
+writeFileSync(join(dir, "service.json"), JSON.stringify({ url: server.url.origin, pid: process.pid, password: "x", version: "2.4.5" }));
+openCodeServiceOptions.stateDir = dir;
+forgetOpenCodeService();
+let live: HerdrPane;
+let screen = "";
+const rpc = spyOn(herdr, "herdrRpc").mockImplementation((async (method: string) => {
+  if (method === "pane.get") return { pane: { ...live, scroll: { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 40 } } };
+  if (method === "pane.read") return { read: { text: screen } };
+  return { process_info: { foreground_processes: [] } };
+}) as never);
+afterAll(() => {
+  closeOpenCodeNative();
+  rpc.mockRestore();
+  delete openCodeServiceOptions.stateDir;
+  forgetOpenCodeService();
+  server.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const bound = (source: string): HerdrPane => ({ pane_id: "p_1", agent: "opencode", agent_status: "idle", cwd: "/home/user/project", agent_session: { agent: "opencode", source, kind: "id", value: session } }) as unknown as HerdrPane;
+const transcript = () => paneTranscript("p_1", undefined, { panes: [live] } as unknown as SessionSnapshot, undefined, join(dir, "opencode.db"));
+
+it("reads the session last seen in an OpenCode pane, but not while the pane shows OpenCode's home screen", async () => {
+  live = bound(OPENCODE_LAST_SEEN_SOURCE);
+  screen = recorded("opencode-permission-2.4.5-a");
+  expect(await transcript()).toMatchObject({ source: "opencode-transcript", session });
+  screen = recorded("opencode-home-2.4.5");
+  await expect(transcript()).rejects.toThrow("no_session_id");
+});
+
+it.skipIf(process.platform === "win32")("sends /compact to an OpenCode session only while the pane shows it, never to one only last seen there", async () => {
+  live = bound(OPENCODE_LAST_SEEN_SOURCE);
+  expect(await sendCommandAsData(live, { agent: "opencode", kind: "compact" }, () => true)).toBeNull();
+  expect(await sendCommandAsData(live, { agent: "opencode", kind: "command", name: "review", text: "/review" }, () => true)).toBeNull();
+  expect(posts).toEqual([]);
+  live = bound("herdr:opencode");
+  expect(await sendCommandAsData(live, { agent: "opencode", kind: "compact" }, () => true)).toMatchObject({ ran: false });
+  expect(posts).toEqual([`/api/session/${session}/compact`]);
+});

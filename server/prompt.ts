@@ -29,7 +29,7 @@ import { acpPrompt, answerAcpPrompt, type AcpCards } from "./approvals/acp.ts";
 import { answerCmdCard, cmdCard, cmdPending } from "./approvals/cmd-card.ts";
 import { crossPcCard, crossPcCards } from "./agent-tools/cards.ts";
 import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, replyOpenCodeForm, replyOpenCodePermission, withShellInput } from "./opencode-service.ts";
-import { opencodeSessionId } from "./opencode.ts";
+import { opencodeSessionOnScreen } from "./opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "./dialogs/registry.ts";
 import { ANSI_RE, type AnswerStep, KEY, type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, keySteps, navigationKeys, own, parsedByPublicPrompt, publicPrompt } from "./dialogs/shared.ts";
 import { executeInteractionPlan } from "./dialogs/interaction-plan.ts";
@@ -712,7 +712,7 @@ async function openCodePaneOn(paneId: string, sessionID: string, openCodeState: 
   if (!snapshot) return false;
   openCodeState.reconcile(snapshot.panes, before);
   const live = snapshot.panes.find((candidate) => candidate.pane_id === paneId);
-  return !!live && live.agent === "opencode" && opencodeSessionId(live) === sessionID;
+  return !!live && live.agent === "opencode" && opencodeSessionOnScreen(live) === sessionID;
 }
 
 /** Each pane's rollout, resolved for its collapsed queue: a poll every 2s would otherwise redo it. */
@@ -1070,7 +1070,8 @@ async function readKnownPrompt(
   // v1's own question prompt is read off the screen below (dialogs/opencode.ts, #1386), and the fallback card stands
   // for what no reader knows
   native: if (agent === "opencode") {
-    const sessionID = opencodeSessionId(pane);
+    // a card is answered into its session: only one the pane shows now, never one only last seen there
+    const sessionID = opencodeSessionOnScreen(pane);
     if (!sessionID) break native;
     const state = openCodeState.begin(paneId, sessionID);
     // only the process service.json names, as /api/info proves it; never a service started here

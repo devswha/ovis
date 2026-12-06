@@ -17,7 +17,8 @@ import type { HerdrPane } from "../../shared/protocol.ts";
 import type { ProcessRow } from "../windows-processes.ts";
 import { type HcTerminal, LAYOUT_DOC } from "./snapshot.ts";
 import { hermesLauncherArgv } from "../fixtures/hermes-installed-launcher.ts";
-import { opencodeRootSessions } from "../opencode.ts";
+import { opencodeRootSessions, opencodeSessionsTitled } from "../opencode.ts";
+import { OPENCODE_LAST_SEEN_SOURCE } from "../../shared/opencode-session.ts";
 
 type Handler = (params: Record<string, unknown>) => unknown;
 
@@ -138,7 +139,7 @@ for (const method of ["call", "open"] as const) {
     }
   });
 }
-async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv" | "opencodeRoots"> = {}) {
+async function setup(terminals: HcTerminal[], extra: Record<string, Handler> = {}, observeSeen?: SeenObserver, machine?: string, pc: Pick<AdapterOptions, "platform" | "processTable" | "terminalEnv" | "opencodeRoots" | "opencodeTitled"> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ovis-hc-"));
   const socket = join(dir, "herdr.sock");
   const cores: FakeCore[] = [];
@@ -892,29 +893,45 @@ it("asks for a fresh snapshot when a report's kind, message or progress changes,
     row(first, null);
     const [working, resting, asking, answered] = recorded.terminal as [HcTerminal, HcTerminal, HcTerminal, HcTerminal];
     const t1 = terminal("t1", { ...working });
-    const { socket } = await setup([t1], {}, undefined, undefined, { opencodeRoots: (ids) => opencodeRootSessions(path, ids) });
-    const session = async () => (await sessionSnapshot(socket)).panes[0]!.agent_session?.value ?? null;
+    const { socket } = await setup([t1], {}, undefined, undefined, { opencodeRoots: (ids) => opencodeRootSessions(path, ids), opencodeTitled: (title) => opencodeSessionsTitled(path, title) });
+    const session = async () => {
+      const bound = (await sessionSnapshot(socket)).panes[0]!.agent_session;
+      return bound ? `${bound.value} ${bound.source}` : null;
+    };
     const show = (state: HcTerminal) => { t1.title = state.title; t1.status = state.status; t1.records = state.records ?? {}; };
-    expect(await session()).toBe(first);
-    for (const state of [resting, asking, answered]) {
+    const busy = { app: "opencode", state: "working" };
+    // its record names it now: on screen (tabs are off under hc); at rest it is only the session last seen there
+    expect(await session()).toBe(`${first} herdr:opencode`);
+    for (const [state, source] of [[resting, OPENCODE_LAST_SEEN_SOURCE], [asking, "herdr:opencode"], [answered, OPENCODE_LAST_SEEN_SOURCE]] as const) {
       show(state);
-      expect(await session()).toBe(first);
+      expect(await session()).toBe(`${first} ${source}`);
     }
-    // a second session in the same pane (`/new`), named while its first turn runs, untitled like every 2.4.5 session
+    // home after `/new` looks the same here (no record, plain title): still only last seen; Chat reads the home screen
+    // (conversation.ts) and nothing is sent to it (opencode-last-seen.test.ts)
+    expect(await session()).toBe(`${first} ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // a second session in the same pane, untitled like every 2.4.5 session, while its first turn runs
     row("ses_second", "New session - 2026-12-06T00:30:00.000Z");
-    t1.records = { ses_second: { app: "opencode", state: "working" } };
-    expect(await session()).toBe("ses_second");
-    // a subagent's session is never the one on screen: the newest top-level one stays
+    t1.records = { ses_second: busy };
+    expect(await session()).toBe("ses_second herdr:opencode");
+    // a subagent's session is never the parent on screen: the parent shows only as the one last seen
     row("ses_child", null, "ses_second");
-    t1.records = { ses_child: { app: "opencode", state: "working" } };
-    expect(await session()).toBe("ses_second");
-    // the newest one has a title of its own: were it on screen its title would show, so the plain title shows none of them
-    row("ses_titled", "Fix the build");
-    t1.records = { ses_titled: { app: "opencode", state: "working" } };
+    t1.records = { ses_child: busy };
+    expect(await session()).toBe(`ses_second ${OPENCODE_LAST_SEEN_SOURCE}`);
+    // several records at once (OpenCode's tabs on) place none on screen, at work and at rest, until one alone is named again
+    t1.records = { [first]: busy, ses_second: busy };
     expect(await session()).toBeNull();
-    t1.title = "OC | Fix the build";
     t1.records = {};
     expect(await session()).toBeNull();
+    t1.records = { ses_second: busy };
+    expect(await session()).toBe("ses_second herdr:opencode");
+    // the newest one has a title of its own: were it on screen its title would show, so the plain title shows none of them
+    row("ses_titled", "Fix the build");
+    t1.records = { ses_titled: busy };
+    expect(await session()).toBeNull();
+    // and once its title shows, the titled rule binds it
+    t1.title = "OC | Fix the build";
+    t1.records = {};
+    expect(await session()).toBe("ses_titled herdr:opencode");
     db.close();
   });
 
