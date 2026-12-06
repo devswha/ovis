@@ -9,6 +9,7 @@
  * off-screen overscan rows carrying `.ghostty-row-buffer` (identical CSS), preserving `.ghostty-row`
  * selectors and hit-testing.
  */
+import { keyboardTypingField, keyboardUp } from "../keyboard.ts";
 import { layoutScroll } from "../layoutScroll.ts";
 import { FLING_STOPPED_MS } from "../touchFling.ts";
 import type { GhosttyRun } from "./vt.ts";
@@ -18,6 +19,8 @@ import type { RowSelection } from "./renderer.ts";
 const OVERSCAN = 36;
 /** Refill once the viewport comes within this many rows of the mounted overscan boundary. */
 const REFILL_MARGIN = 18;
+/** The mouse events a browser makes of a tap. */
+const TAP_MOUSE_EVENTS = ["mousedown", "mouseup", "click"] as const;
 
 interface PooledRow {
   el: HTMLDivElement;
@@ -229,11 +232,31 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     if (pinnedTarget !== null) clearPin();
   };
 
-  const startTouch = (event: TouchEvent): void => {
-    // Claim a fling-stopping touch before Chromium can generate a tap. Its tap can show the
-    // keyboard of the already-focused textarea even when we suppress the compatibility mouse events.
-    if ((userScrolling || performance.now() - lastUserScroll <= FLING_STOPPED_MS) && event.cancelable) event.preventDefault();
+  // A touch that lands while the history still moves (a fling, or the finger's last scroll a moment ago)
+  // stops it and is never claimed: Chrome scrolls no stroke whose touchstart was prevented, so the second
+  // swipe of a quick series did nothing. Should it end as a tap, the tap only stops the history, as on a
+  // native scroll view. Chromium shows the keyboard of the focused field for any tap
+  // (WebFrameWidgetImpl::DidHandleGestureEvent), and Back puts the keyboard away with the terminal's
+  // input still focused: with the keyboard down that field lets go of focus, and the tap's compatibility
+  // mouse events never reach the terminal, whose press would focus it again or open a link.
+  let stoppingTap = false;
+  const startTouch = (): void => {
+    stoppingTap = userScrolling || performance.now() - lastUserScroll <= FLING_STOPPED_MS;
+    const field = stoppingTap ? document.activeElement : null;
+    if (field && keyboardTypingField(field) && !keyboardUp()) (field as HTMLElement).blur();
     cancelPinOnGesture();
+  };
+  // a moved stroke is a scroll, never a tap; a pointer goes down before its touch starts
+  const leaveTap = (): void => { stoppingTap = false; };
+  const pointerDown = (): void => {
+    stoppingTap = false;
+    cancelPinOnGesture();
+  };
+  const swallowTap = (event: MouseEvent): void => {
+    if (!stoppingTap) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "click") stoppingTap = false;
   };
 
   const scrollEnded = (): void => {
@@ -348,8 +371,10 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
   if (typeof container.addEventListener === "function") {
     container.addEventListener("scroll", onScroll, { passive: true });
     container.addEventListener("scrollend", scrollEnded, { passive: true });
-    container.addEventListener("touchstart", startTouch, { passive: !tracksScrollEnd });
-    container.addEventListener("pointerdown", cancelPinOnGesture, { passive: true });
+    container.addEventListener("touchstart", startTouch, { passive: true });
+    container.addEventListener("touchmove", leaveTap, { passive: true });
+    container.addEventListener("pointerdown", pointerDown, { passive: true });
+    for (const type of TAP_MOUSE_EVENTS) container.addEventListener(type, swallowTap, { capture: true });
     container.addEventListener("wheel", cancelPinOnGesture, { passive: true });
   }
 
@@ -515,7 +540,9 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
         container.removeEventListener("scroll", onScroll);
         container.removeEventListener("scrollend", scrollEnded);
         container.removeEventListener("touchstart", startTouch);
-        container.removeEventListener("pointerdown", cancelPinOnGesture);
+        container.removeEventListener("touchmove", leaveTap);
+        container.removeEventListener("pointerdown", pointerDown);
+        for (const type of TAP_MOUSE_EVENTS) container.removeEventListener(type, swallowTap, { capture: true });
         container.removeEventListener("wheel", cancelPinOnGesture);
       }
       byLine.clear();
