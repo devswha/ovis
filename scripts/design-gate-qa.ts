@@ -866,18 +866,12 @@ function gateRuntime(): void {
       }
     }
     if (want.has("pcload") && surface.startsWith("pc-load-")) {
-      if (desktop || surface === "pc-load-off") {
-        for (const el of document.querySelectorAll(".sidebar-shell *, #workspace-drawer *")) {
-          if (/CPU|메모리|디스크/.test(ownText(el)) && el.getClientRects().length > 0) hit("pcload", el, "PC load shown in the sidebar or the drawer");
-        }
+      for (const el of document.querySelectorAll(".sidebar-shell *, #workspace-drawer *")) {
+        if (/CPU|메모리|디스크/.test(ownText(el)) && el.getClientRects().length > 0) hit("pcload", el, "PC load shown in the sidebar or the drawer");
       }
       if (surface === "pc-load-on" && desktop) {
         const bar = document.querySelector(".status-bar")?.textContent ?? "";
         if (!/CPU \d+%/.test(bar)) hit("pcload", null, `status bar shows no "CPU <n>%": ${bar.replace(/\s+/g, " ").trim().slice(0, 80) || "(no status bar)"}`, "status-bar");
-      }
-      if (surface === "pc-load-on" && !desktop) {
-        const foot = document.querySelector("#workspace-drawer .sidebar-footer")?.textContent ?? "";
-        if (!/CPU \d+%/.test(foot)) hit("pcload", null, `phone drawer footer shows no "CPU <n>%": ${foot.replace(/\s+/g, " ").trim().slice(0, 80) || "(no footer)"}`, "drawer-footer");
       }
     }
     return { hits, effective };

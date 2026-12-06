@@ -19,7 +19,6 @@ import { SidebarActivityProvider, type SidebarActivity } from "../lib/sidebarAct
 import { filterSuggestions, machineFilter, sidebarFilter, type SidebarBranchLabels } from "../lib/sidebarFilter.ts";
 import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterContext.ts";
 import { UsageMeters } from "./UsageMeters.tsx";
-import { PcLoadStatus } from "./MachineStats.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { otherPcRows, ShellPcs, shellPcOff, shownOf, unlistedShellPcs, useShellPcs } from "./ShellPcs.tsx";
 import { currentOtherPcs, otherPcServer, useAccountOtherPcs } from "../lib/relay/otherPcs.ts";
@@ -35,7 +34,7 @@ import "./Machines.css";
 import "./SidebarSections.css";
 import { t, useT } from "../lib/i18n.ts";
 import { asksChoice, FoundHerdrChoices } from "./FoundHerdrChoices.tsx";
-import { pcLoadOn, shownSidebarLists, useSettings } from "../lib/settings.ts";
+import { shownSidebarLists, useSettings } from "../lib/settings.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway, sshFailure } from "../lib/userError.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
@@ -105,7 +104,7 @@ export const STATE_WORD: Readonly<Record<MachineState, string>> = {
   error: "Connection error",
 };
 
-interface Props { machines: Machine[]; footerStart?: ReactNode; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; sidebarOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
+interface Props { machines: Machine[]; footerStart?: ReactNode; afterPcs?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity: SidebarActivity; actions: AppActions; watching?: boolean; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null): void; onNew(machineId: string): void; onSetup(machine: Machine, update?: boolean): void; onUsageLogin(paneId: string): void;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
   desktopKeyPcs?: DesktopKeyPcs | undefined;
@@ -132,7 +131,6 @@ export function MachineSidebar(props: Props) {
   const loneHost = props.machines.length === 1 && props.machines[0]!.kind === "local" ? props.machines[0]!.id : null;
 
   const drawerWidth = useMediaQuery(DRAWER_QUERY);
-  const coarsePointer = useMediaQuery("(pointer: coarse)");
   const listShown = drawerWidth ? props.drawerOpen === true : true;
   // a PC's page of the hosted app, in a browser or inside the phone apps: the other PCs this device is paired with are its own
   const relayPage = useMemo(() => shellMode() === "relay" && serverIdOfPath(window.location.pathname) !== null, []);
@@ -366,9 +364,6 @@ export function MachineSidebar(props: Props) {
   // the + opens the new-tab dialog for the open agent's workspace, the same target as that workspace row's New tab with agent… (explicit,
   // so it also works while the inbox is shown): none while nothing on a connected PC is open, or the device only watches
   const openMachine = props.machines.find((machine) => machine.id === props.selectedMachineId);
-  const statsMachine = openMachine ?? listedPcs.find((machine) => machine.id === props.selectedMachineId) ?? null;
-  const footerPcLoadShown = (drawerWidth || coarsePointer) && pcLoadOn(settings, listedPcs);
-  const footerPcLoadActive = drawerWidth ? drawerOpen : props.sidebarOpen !== false;
   const openPane = (openMachine?.snapshot?.panes ?? []).find((pane) => pane.pane_id === props.selectedPaneId);
   const newAgentBlocked = props.watching === true || openPane === undefined || openMachine?.state !== "connected" || openMachine.view_only === true;
   // Agents alone keeps nothing when no agent matched, even if a workspace with no agent did (the open one stays shown)
@@ -451,7 +446,6 @@ export function MachineSidebar(props: Props) {
           showing in every tab. */}
       <div className="sidebar-footer-row">
         <button className="btn btn-ghost sidebar-footer-action sidebar-footer-settings" aria-label={t("Settings")} title={t("Settings (⌘⇧,)")} onClick={() => { tally(() => props.actions.counted?.("settings", "button")); props.actions.openSettings(); }}><Settings aria-hidden="true" /></button>
-        {footerPcLoadShown && <PcLoadStatus key={statsMachine?.id ?? ""} machine={statsMachine} active={footerPcLoadActive} placement="footer" />}
         <UsageMeters watching={props.watching} onLocalLogin={props.watching ? undefined : props.onUsageLogin} />
       </div>
     </footer>

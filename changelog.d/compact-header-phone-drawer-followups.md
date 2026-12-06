@@ -1,7 +1,7 @@
 ### Fixed
-- PC load details (memory bytes, load averages, uptime and per-mount disks) now open in a popover
-  from the status bar on desktop, and phones show the selected PC's load and details popover in the
-  drawer footer when the PC load setting is enabled.
-- The command palette button now stays visible in the desktop header when the sidebar is open.
+- Clicking PC load in the desktop status bar now opens a details popover showing memory bytes,
+  1/5/15-minute load averages, CPU core count, uptime and per-mount disks.
+- The desktop command palette button now stays visible in the header when two-line sidebar rows omit
+  the New workspace `+` button.
 - Tab close confirmation dialogs now place the pane title or pane count inside the translated
   sentence across English, Korean, Japanese and Simplified Chinese.

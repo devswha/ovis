@@ -1,13 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import type { Machine } from "../../shared/machines.ts";
 import type { SystemDisk, SystemReport } from "../../shared/system.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { pcLoadOn, useSettings } from "../lib/settings.ts";
-import { usePhoneSheetBack } from "../lib/sheetHistory.ts";
 import { SettingsRow, Toggle } from "./SettingsControls.tsx";
 import { useSystemStats } from "../lib/system.ts";
 import { formatBytes, formatPercentValue, formatUptime, fullestDisk, SYSTEM_HIGH_PERCENT } from "../lib/systemReport.ts";
 import "./MachineStats.css";
+
+const POPOVER_MARGIN = 8;
+const POPOVER_GAP = 6;
 
 const high = (percent: number | null): string => percent !== null && Math.round(percent) >= SYSTEM_HIGH_PERCENT ? " is-high" : "";
 
@@ -75,20 +77,19 @@ export function formatPcLoad(t: Translate, report: SystemReport): string | null 
  * Asks only while `active` (lib/system.ts), and draws nothing for a herdr-core PC (whose server runs
  * on this PC and cannot read that machine's load: server/system-stats.ts) or a PC that cannot say.
  */
-export function PcLoadStatus({ machine, active = true, placement = "status-bar" }: { machine: Machine | null; active?: boolean; placement?: "status-bar" | "footer" }) {
+export function PcLoadStatus({ machine, active = true }: { machine: Machine | null; active?: boolean }) {
   const t = useT();
   const popoverId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [popoverStyle, setPopoverStyle] = useState<CSSProperties | undefined>(undefined);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const enabled = active && machine !== null && machine.state === "connected" && machine.kind !== "hc";
   const retryKey = machine ? `${machine.state}:${machine.source_boot_id ?? ""}:${machine.herdr?.version ?? ""}` : "";
   const { report, unavailable } = useSystemStats(machine?.id ?? "local", enabled, retryKey);
   const line = enabled && !unavailable && report !== null ? formatPcLoad(t, report) : null;
   const shown = line !== null && machine !== null && report !== null;
 
-  usePhoneSheetBack(() => setOpen(false), open && shown);
   useEffect(() => { if (!shown) setOpen(false); }, [shown]);
   useEffect(() => {
     if (!open) return;
@@ -111,20 +112,27 @@ export function PcLoadStatus({ machine, active = true, placement = "status-bar" 
   }, [open]);
 
   useLayoutEffect(() => {
-    if (!open || placement !== "status-bar") { setPopoverStyle(undefined); return; }
+    if (!open) return;
     const place = (): void => {
-      const box = triggerRef.current?.getBoundingClientRect();
-      if (!box || (box.width === 0 && box.height === 0)) { setPopoverStyle(undefined); return; }
-      const margin = 8;
-      const width = Math.min(320, Math.max(200, window.innerWidth - margin * 2));
-      const left = Math.max(margin, Math.min(box.left, window.innerWidth - width - margin));
-      const bottom = Math.max(margin, window.innerHeight - box.top + 6);
-      setPopoverStyle({ left: `${Math.round(left)}px`, bottom: `${Math.round(bottom)}px`, width: `${Math.round(width)}px` });
+      const trigger = triggerRef.current;
+      const popover = popoverRef.current;
+      if (!trigger || !popover) return;
+      const box = trigger.getBoundingClientRect();
+      const pop = popover.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) {
+        popover.style.removeProperty("--pc-load-left");
+        popover.style.removeProperty("--pc-load-bottom");
+        return;
+      }
+      const left = Math.max(POPOVER_MARGIN, Math.min(box.left, window.innerWidth - pop.width - POPOVER_MARGIN));
+      const bottom = Math.max(POPOVER_MARGIN, window.innerHeight - box.top + POPOVER_GAP);
+      popover.style.setProperty("--pc-load-left", `${Math.round(left)}px`);
+      popover.style.setProperty("--pc-load-bottom", `${Math.round(bottom)}px`);
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, placement]);
+  }, [open]);
 
   const onBlur = (event: FocusEvent<HTMLDivElement>): void => {
     if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
@@ -132,22 +140,21 @@ export function PcLoadStatus({ machine, active = true, placement = "status-bar" 
 
   if (!shown) return null;
   const label = t(open ? "Hide system details for {name}" : "Show system details for {name}", { name: machine.name });
-  const triggerClass = placement === "footer" ? "pc-load-footer-trigger" : "status-bar-item status-bar-load";
-  return <div className={`pc-load ${placement === "footer" ? "pc-load-footer" : "pc-load-status"}`} ref={rootRef} onBlur={onBlur}>
+  return <div className="pc-load" ref={rootRef} onBlur={onBlur}>
     <button
       ref={triggerRef}
       type="button"
-      className={triggerClass}
+      className="status-bar-item status-bar-load"
       aria-expanded={open}
       aria-controls={open ? popoverId : undefined}
-      aria-haspopup="dialog"
       aria-label={`${label}. ${spoken(t, report)}`}
       title={label}
       onClick={() => setOpen((was) => !was)}
     >
       <span className="status-bar-text">{line}</span>
     </button>
-    {open && <div id={popoverId} className="pc-load-popover" role="dialog" aria-label={machine.name} style={popoverStyle}>
+    {/* region, not dialog: a read-only details card holds no focus and must not match PANE_COVER_SELECTOR */}
+    {open && <div id={popoverId} ref={popoverRef} className="pc-load-popover" role="region" aria-label={machine.name}>
       <header className="pc-load-popover-head">
         <span className="pc-load-popover-name">{machine.name}</span>
       </header>
@@ -159,7 +166,7 @@ export function PcLoadStatus({ machine, active = true, placement = "status-bar" 
 export function PcLoadSetting({ machines }: { machines: readonly Machine[] }) {
   const t = useT();
   const { settings, update } = useSettings();
-  return <SettingsRow label={t("PC load in the status bar")} description={t("The selected PC's CPU, memory and fullest disk in the status bar, or in the drawer on a phone, on this device only.")}>
+  return <SettingsRow label={t("PC load in the status bar")} description={t("The selected PC's CPU, memory and fullest disk in the status bar, on this device only.")}>
     <Toggle label={t("PC load in the status bar")} checked={pcLoadOn(settings, machines)} onChange={(pcLoad) => update({ pcLoad })} />
   </SettingsRow>;
 }
