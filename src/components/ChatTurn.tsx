@@ -351,7 +351,7 @@ function TaskResultRow({ task, time = null, onOpenChange }: { task: OmoTaskResul
   </div>;
 }
 
-function TaskResultsSection({ tasks, time, fresh }: { tasks: readonly OmoTaskResult[]; time: ReactNode; fresh: boolean }) {
+function TaskResultsSection({ tasks, time }: { tasks: readonly OmoTaskResult[]; time: ReactNode }) {
   const t = useT();
   const memory = useContext(ChatRowMemoryContext);
   const [openOverrides, setOpenOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
