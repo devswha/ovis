@@ -660,6 +660,12 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   built-in fonts, never in place of them: the terminal's (after the bundled Symbols Nerd Font Mono,
   which only draws icons) and `--font-ui` in the chat's prose (as `--font-chat`).
 - Composer Enter behavior and folded thinking visibility are preferences, not typography tokens.
+- Attach long pastes is off by default and applies only on this device. When enabled, pastes of
+  1,500 characters or 25 lines become a text attachment. The note above the composer offers **Paste
+  as text** even if the upload fails; there is no new control in the empty composer.
+- Composer images open the existing image viewer. With more than one image, a scrollable thumbnail
+  strip sits below the caption and marks the current image. Files without an image preview stay in
+  the attachment row and do not appear in the viewer. Remove stays separate from Preview.
 - File viewer: `wrapCode` (wrap long lines instead of scrolling sideways; default off),
   `diffStyle`: `unified` (default) or `split` for a repository diff, set by the diff viewer's own
   Unified and Split switch (a phone draws one column whatever it says, and the viewer says so). The
@@ -884,6 +890,11 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   its shell glyph, open-tab close (×), `+` and More overflow, dimming the inactive half's open tab
   to a hairline outline so the active half stays clear. The Herdr app's Changes button is not carried over:
   Files holds the changes as one of its tabs.
+- Diff review layout: the Changes list is the scroll area, with a Hide test files toggle and its
+  count and Show action above the list. File rows keep the trailing Viewed checkbox separate
+  from the file-opening action. The check indicates completion without fading the change counts.
+  In a narrow diff viewer, Viewed sits by the file title above the layout and patch tools; the
+  patch scrolls below the header, and the tools never need a sideways scroll at phone width.
 - The Chat/Terminal switch (`.view-switch`) shows both lenses as Apple's segmented control: a
   track with the open lens on a raised thumb that slides to it in 180ms (`--ease-out`; no motion
   under reduced motion), each lens `aria-pressed`. The chat's label is in the rounded face beside
@@ -1175,6 +1186,11 @@ The values are the ones in `src/styles.css`.
   still under reduced motion. React's first frame replaces it. It follows T3 Code's `index.html`
   boot shell, which React also replaces; Ovis draws a spinner rather than a still logo, because
   on a slow link a still picture is what looked frozen.
+- The connection map (Settings → PCs & devices, opened from its row under the list) is still until
+  **Agents & motion** is switched on. Then a working agent's mark and a connecting PC's line pulse as
+  the working and reconnecting dots do (`--dur-pulse`, `--ease-pulse`); nothing else in it moves by
+  itself. A dragged node follows the pointer and springs back when let go; under reduced motion it
+  returns at once and nothing pulses.
 
 ## 7. Depth & Surface
 
@@ -1209,6 +1225,9 @@ until then the card's hairline is its edge in light.
   Ctrl+key still reaches the terminal.
 - Close pane (#3286) and Close tab (#3751) have no default key: ⌘W and Ctrl+W close the browser tab, and Record
   refuses them.
+- Reopen closed panel is offered in the Files header and command palette only when a closed file,
+  diff, or web panel is available. It has no default key: Mod+Shift+T is the browser's restore-tab key.
+  Users can assign their own shortcut in Settings.
 - A Markdown task box (`.markdown-task-box`) is a read-only indicator, not a control: the agent's text owns the
   task, so the box is exempt from the target-size floors and a design-gate `target` hit on it is allowlisted.
 - On a touch screen the app's chrome is not selectable and opens no link callout, while the transcript, code,

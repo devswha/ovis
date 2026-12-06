@@ -332,6 +332,7 @@ const BASE: Record<string, string> = {
   "Files": "ファイル",
   "This image is {size}; download it to view.": "この画像は {size} です。表示するにはダウンロードしてください。",
   "Download": "ダウンロード",
+  "Attached files": "添付ファイル",
   "Saved to Downloads.": "ダウンロードに保存しました。",
   "Open {path}": "{path} を開く",
 
@@ -735,6 +736,9 @@ const BASE: Record<string, string> = {
   "The clipboard could not be read. Use the keyboard's own paste in the input line.": "クリップボードを読み取れませんでした。入力行でキーボードの貼り付けを使ってください。",
   "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未貼り付け: その間に入力行かターミナルが変わりました。もう一度貼り付けてください。",
   "Nothing to paste: the clipboard is empty.": "貼り付けるものがありません: クリップボードが空です。",
+  "Reopen closed panel": "閉じたパネルを再度開く",
+  "Last seen {when}": "最終アクセス {when}",
+  "Offline · last seen {when}": "オフライン · 最終接続 {when}",
 };
 
 export const JA_PARTS: Record<string, Record<string, string>> = {
