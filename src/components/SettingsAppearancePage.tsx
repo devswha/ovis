@@ -16,6 +16,7 @@ import { FONT_FAMILY_MAX_CHARS, sanitizeFontFamily } from "../lib/fontFamily.ts"
 import { UI_FONT_MAX, UI_FONT_MIN, UI_FONT_PRESET_FAMILY, uiFontPreset, type UiFontPreset } from "../lib/typography.ts";
 import { canListInstalledFonts, filterFamilies, isMonospaceFamily, queryInstalledFonts } from "../lib/installedFonts.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
+import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 
 const FONT_LIST_LIMIT = 150;
 const FONT_FAMILY_PLACEHOLDER = 'D2Coding, "Cascadia Mono"';
@@ -162,8 +163,9 @@ function workingStyleName(t: Translate, style: WorkingStyle): string {
 }
 
 function WorkingStylePreview({ style }: { style: WorkingStyle }) {
+  const visibleRef = useVisibleAnimation();
   return (
-    <span className={`working-style-preview is-${style}`}>
+    <span ref={visibleRef} className={`working-style-preview is-${style}`}>
       {style === "wool" && <WorkingWool className="working-style-preview-wool" />}
       {style === "spark" && <WorkingSpark className="working-style-preview-spark" />}
       {style === "dot" && <span className="working-style-preview-dot" />}
@@ -412,7 +414,7 @@ export function AppearancePage() {
         <FileTextSizeRow />
       </SettingsGroup>
       <SettingsGroup title={t("Chat")} section="chat-more">
-        <SettingsRow icon={Sparkles} preview={<WorkingStylePreview style={settings.workingStyle} />} label={t("Working indicator")} description={t("How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal gently pulses only the text; Dot keeps a quiet blue pulse with full counts.")} keywords={t("working indicator animation wool fleece spark minimal dot progress motion")} wide reset={["workingStyle"]}>
+        <SettingsRow icon={Sparkles} preview={<WorkingStylePreview style={settings.workingStyle} />} label={t("Working indicator")} description={t("How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal shows only the text, with nothing moving; Dot keeps the quiet blinking dot.")} keywords={t("working indicator animation wool fleece spark minimal dot progress motion")} wide reset={["workingStyle"]}>
           <Segmented label={t("Working indicator")} value={settings.workingStyle} onChange={(workingStyle) => update({ workingStyle })} options={WORKING_STYLES.map((style) => ({ value: style, label: workingStyleName(t, style) }))} />
         </SettingsRow>
       </SettingsGroup>

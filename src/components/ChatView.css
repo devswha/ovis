@@ -1309,47 +1309,94 @@ ol.markdown-list {
    Stepped timing matches DESIGN.md's endless-motion rule so active indicators avoid 60Hz repaints. */
 .work-block-wool,
 .chat-activity-wool {
+  --work-wool-size: var(--icon-size-md);
   flex: none;
+  position: relative;
   display: inline-block;
-  width: 17px;
-  height: 17px;
+  width: var(--work-wool-size);
+  height: var(--work-wool-size);
   color: var(--accent);
 }
 
+/* The tuft is five drawings of one 24-unit square, laid over each other (WorkingSpark.tsx): the
+   still body, and four puffs that are each an SVG of their own. Such a puff moves as a box, on a
+   layer of its own; as shapes inside one SVG the puffs had that SVG laid out again on the main
+   thread. All five share one box, so they land on the same pixels and the tuft is drawn as one
+   SVG would draw it. */
+.work-wool-body,
 .work-wool-p1,
 .work-wool-p2,
 .work-wool-p3,
 .work-wool-p4 {
-  animation: work-wool-billow 1.8s steps(6, end) infinite;
-  animation-play-state: var(--visible-animation-state, running);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.work-wool-p1 {
-  transform-origin: 6.4px 14.6px;
-}
+/* a puff swells about the centre of its circle */
+.work-wool-p1 { transform-origin: calc(6.4 / 24 * 100%) calc(14.6 / 24 * 100%); }
+.work-wool-p2 { transform-origin: calc(9.6 / 24 * 100%) calc(10.2 / 24 * 100%); }
+.work-wool-p3 { transform-origin: calc(14.8 / 24 * 100%) calc(10.5 / 24 * 100%); }
+.work-wool-p4 { transform-origin: calc(17.8 / 24 * 100%) calc(14.5 / 24 * 100%); }
 
-.work-wool-p2 {
-  transform-origin: 9.6px 10.2px;
-  animation-delay: -0.45s;
-}
-
-.work-wool-p3 {
-  transform-origin: 14.8px 10.5px;
-  animation-delay: -0.9s;
-}
-
+/* A puff billows from low to high in six steps and back in six, and each is a quarter of the
+   cycle ahead of the one before it. That lead is written into each puff's own keyframes, not as
+   a delay, so the four end every iteration together: the page listens for animation events
+   (React does, at its root), the main thread wakes at each iteration's end to fire them, and
+   four staggered ends woke it four times as often. */
+.work-wool-p1,
+.work-wool-p2,
+.work-wool-p3,
 .work-wool-p4 {
-  transform-origin: 17.8px 14.5px;
-  animation-delay: -1.35s;
+  --work-wool-low: translateY(calc(var(--work-wool-size) * 0.5 / 24)) scale(0.86);
+  --work-wool-mid: translateY(calc(var(--work-wool-size) * -0.45 / 24)) scale(1.01);
+  --work-wool-high: translateY(calc(var(--work-wool-size) * -1.4 / 24)) scale(1.16);
+  animation: work-wool-billow var(--dur-wool) steps(6, end) infinite;
+  animation-play-state: var(--visible-animation-state, running);
+  will-change: transform;
 }
+
+.work-wool-p2 { animation-name: work-wool-billow-quarter; }
+.work-wool-p3 { animation-name: work-wool-billow-half; }
+.work-wool-p4 { animation-name: work-wool-billow-three-quarters; }
 
 @keyframes work-wool-billow {
   0%,
+  100% { transform: var(--work-wool-low); }
+  50% { transform: var(--work-wool-high); }
+}
+
+/* a quarter ahead starts halfway up: three steps to the top, six down, three back up */
+@keyframes work-wool-billow-quarter {
+  0%,
   100% {
-    transform: translateY(0.5px) scale(0.86);
+    transform: var(--work-wool-mid);
+    animation-timing-function: steps(3, end);
   }
-  50% {
-    transform: translateY(-1.4px) scale(1.16);
+  25% { transform: var(--work-wool-high); }
+  75% {
+    transform: var(--work-wool-low);
+    animation-timing-function: steps(3, end);
+  }
+}
+
+@keyframes work-wool-billow-half {
+  0%,
+  100% { transform: var(--work-wool-high); }
+  50% { transform: var(--work-wool-low); }
+}
+
+@keyframes work-wool-billow-three-quarters {
+  0%,
+  100% {
+    transform: var(--work-wool-mid);
+    animation-timing-function: steps(3, end);
+  }
+  25% { transform: var(--work-wool-low); }
+  75% {
+    transform: var(--work-wool-high);
+    animation-timing-function: steps(3, end);
   }
 }
 
@@ -1357,11 +1404,11 @@ ol.markdown-list {
 .chat-activity-spark {
   flex: none;
   display: none;
-  width: 15px;
-  height: 15px;
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
   color: var(--accent);
   transform-origin: center;
-  animation: work-spark-orbit 2.4s steps(8, end) infinite;
+  animation: work-spark-orbit var(--dur-spark) steps(8, end) infinite;
   animation-play-state: var(--visible-animation-state, running);
 }
 
@@ -1415,19 +1462,9 @@ ol.markdown-list {
   display: inline-block;
 }
 
-:root[data-working-style="minimal"] .work-block.is-live:not(.is-waiting) .work-block-title-text,
-:root[data-working-style="minimal"] .chat-activity-line .chat-activity-text {
-  animation: pulse var(--dur-pulse) var(--ease-pulse) infinite;
-  animation-play-state: var(--visible-animation-state, running);
-}
-
 :root[data-working-style="dot"] .work-block.is-live:not(.is-waiting) .work-block-title::before,
 :root[data-working-style="dot"] .chat-activity-dot {
   display: inline-block;
-}
-
-:root:not([data-working-style="dot"]) .work-block.is-live:not(.is-waiting) .work-block-summary {
-  display: none;
 }
 
 .work-block-summary {
@@ -2450,8 +2487,6 @@ button.chat-turn-file-btn:focus-visible {
 [hidden] .work-wool-p4,
 [hidden] .work-block-spark,
 [hidden] .chat-activity-spark,
-[hidden] .work-block-title-text,
-[hidden] .chat-activity-text,
 .pane-frame.is-hidden .chat-activity-dot,
 .pane-frame.is-hidden .work-row-spinner,
 .pane-frame.is-hidden .work-block.is-live .work-block-title::before,
@@ -2460,9 +2495,7 @@ button.chat-turn-file-btn:focus-visible {
 .pane-frame.is-hidden .work-wool-p3,
 .pane-frame.is-hidden .work-wool-p4,
 .pane-frame.is-hidden .work-block-spark,
-.pane-frame.is-hidden .chat-activity-spark,
-.pane-frame.is-hidden .work-block-title-text,
-.pane-frame.is-hidden .chat-activity-text {
+.pane-frame.is-hidden .chat-activity-spark {
   animation-play-state: paused;
 }
 
@@ -2645,8 +2678,6 @@ button.chat-turn-file-btn:focus-visible {
   .work-wool-p4,
   .work-block-spark,
   .chat-activity-spark,
-  .work-block-title-text,
-  .chat-activity-text,
   .work-row-spinner { animation: none; }
 }
 

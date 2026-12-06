@@ -613,7 +613,7 @@ export function ElapsedBadge({ startTs }: { startTs: string | null }) {
 
 export function WorkBlockView({ paneId, parts, work, memoryKey, duration, startedAt = null, live, waiting, defaultOpen, showThinking, expandThinking, pendingHead }: { paneId: string; parts: ConversationPart[]; work: TurnWork; memoryKey: string; duration: string | null; startedAt?: string | null; live: boolean; waiting: boolean; defaultOpen: boolean; showThinking: boolean; expandThinking: boolean; pendingHead: boolean }) {
   const t = useT();
-  const visibleRef = useVisibleAnimation(live && !waiting);
+  const visibleRef = useVisibleAnimation();
   const [chosenOpen, setOpen] = useChatRowToggle(memoryKey, null);
   const open = chosenOpen ?? defaultOpen;
   // reading or working inside the block is a choice to keep it: the fold at the end of the turn
@@ -638,7 +638,7 @@ export function WorkBlockView({ paneId, parts, work, memoryKey, duration, starte
   const summary = workSummary(parts);
   const failed = workFailed(parts);
   const title = waiting ? t("Needs you") : live ? t("Working…") : duration !== null ? t("Worked for {duration}", { duration }) : t("Worked");
-  return <section ref={live && !waiting ? visibleRef : undefined} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
+  return <section ref={visibleRef} className={`work-block${live ? " is-live" : ""}${waiting ? " is-waiting" : ""}${open ? "" : " is-folded"}`}>
     <div className="work-block-line">
       <button type="button" className="work-block-head" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-row-caret" aria-hidden="true">{open ? <ChevronDown /> : <ChevronRight />}</span>

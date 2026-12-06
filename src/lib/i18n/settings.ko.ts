@@ -106,7 +106,7 @@ export const SETTINGS_KO: Record<string, string> = {
   "Dots": "점",
   "Symbols": "기호",
   "Working indicator": "작업 중 표시",
-  "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal gently pulses only the text; Dot keeps a quiet blue pulse with full counts.": "이 기기의 채팅에서 진행 중인 턴의 작업 상태를 표시하는 방식입니다. 양털은 구름처럼 몽글몽글 움직이는 양털을, 스파크는 회전하는 선버스트를, 미니멀은 텍스트만 은은하게 깜빡이고, 점은 파란 점과 전체 작업 요약을 유지합니다.",
+  "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal shows only the text, with nothing moving; Dot keeps the quiet blinking dot.": "이 기기의 채팅에서 진행 중인 턴의 작업 상태를 표시하는 방식입니다. 양털은 구름처럼 몽글몽글 움직이는 양털을, 스파크는 회전하는 선버스트를, 미니멀은 움직임 없이 텍스트만 보여 주고, 점은 조용히 깜빡이는 점을 유지합니다.",
   "working indicator animation wool fleece spark minimal dot progress motion": "작업 중 표시 애니메이션 양털 스파크 미니멀 점 진행 모션",
   "Wool": "양털",
   "Spark": "스파크",

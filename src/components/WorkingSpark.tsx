@@ -6,24 +6,30 @@ const SECONDARY_RAY = "M 11.25 10.2 Q 11.46 7.5 11.10 4.45 A 0.90 0.90 0 0 1 12.
 
 /**
  * Crisp solid cloud-like Ovis sheep-wool tuft whose four outer puffs swell and billow
- * sequentially in a stepped wave, with zero blurry shadow layers.
+ * sequentially in a stepped wave, with zero blurry shadow layers. The body and each puff are
+ * SVGs of their own over one 24-unit square (ChatView.css): a puff then moves as a box, on a
+ * layer of its own, where shapes moving inside one SVG had it laid out again on the main thread.
  */
 export function WorkingWool({ className }: { className?: string }) {
   return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <circle cx="12.0" cy="14.2" r="4.4" />
-      <rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" />
-      <circle className="work-wool-p1" cx="6.4" cy="14.6" r="3.9" />
-      <circle className="work-wool-p2" cx="9.6" cy="10.2" r="4.3" />
-      <circle className="work-wool-p3" cx="14.8" cy="10.5" r="4.2" />
-      <circle className="work-wool-p4" cx="17.8" cy="14.5" r="3.7" />
-    </svg>
+    <span className={className} aria-hidden="true">
+      <svg className="work-wool-body" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+        <circle cx="12.0" cy="14.2" r="4.4" />
+        <rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" />
+      </svg>
+      <svg className="work-wool-p1" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+        <circle cx="6.4" cy="14.6" r="3.9" />
+      </svg>
+      <svg className="work-wool-p2" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+        <circle cx="9.6" cy="10.2" r="4.3" />
+      </svg>
+      <svg className="work-wool-p3" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+        <circle cx="14.8" cy="10.5" r="4.2" />
+      </svg>
+      <svg className="work-wool-p4" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+        <circle cx="17.8" cy="14.5" r="3.7" />
+      </svg>
+    </span>
   );
 }
 
