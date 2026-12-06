@@ -33,6 +33,7 @@ import terminalFixture from "./fixtures/terminal.json";
 // the client reads this to know it is the demo (src/lib/demo.ts)
 Reflect.set(window, "__ovisDemo", true);
 
+const STREAM_DEMO = new URLSearchParams(location.search).get("streamDemo") === "1";
 const DEMO_RUNTIME_FACTS = new URLSearchParams(location.search).get("demo_runtime") === "both" ? {
   herdr_runtime: { serving: "herdr" as const, source: "detected" as const, tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core" as const, locked: null },
   herdr_core: { version: "0.1.17", session: "default", running: true },
@@ -83,7 +84,22 @@ const FINISH_EPOCH = new URLSearchParams(location.search).get("demo_finish_epoch
 for (const machine of machines) if (machine.snapshot) {
   machine.snapshot.finish_epoch = FINISH_EPOCH ?? crypto.randomUUID();
   machine.snapshot.herdr_lifetime = `demo-${machine.id}`;
-  for (const pane of machine.snapshot.panes) pane.finish_id = pane.agent_status === "done" ? 1 : 0;
+  for (const pane of machine.snapshot.panes) {
+    pane.finish_id = pane.agent_status === "done" ? 1 : 0;
+    const streamReadyPane = STREAM_DEMO && (
+      (pane.pane_id === (panesFixture as Record<string, string>).web && pane.agent_status === "blocked")
+      || (pane.pane_id === (panesFixture as Record<string, string>).api && pane.agent_status === "working")
+    );
+    if (streamReadyPane) {
+      pane.agent_status = "idle";
+      const agent = machine.snapshot.agents.find((entry) => entry.pane_id === pane.pane_id);
+      if (agent) agent.agent_status = "idle";
+      const tab = machine.snapshot.tabs.find((entry) => entry.tab_id === pane.tab_id);
+      if (tab) tab.agent_status = "idle";
+      const ws = machine.snapshot.workspaces.find((entry) => entry.workspace_id === pane.workspace_id);
+      if (ws) ws.agent_status = "idle";
+    }
+  }
 }
 const keyOfPane = new Map<string, string>(Object.entries(panesFixture as Record<string, string>).map(([key, paneId]) => [paneId, key]));
 const chats = new Map<string, { turns: ConversationTurn[]; metadata: { model: string; reasoning_effort: string } }>(
@@ -99,8 +115,12 @@ const chats = new Map<string, { turns: ConversationTurn[]; metadata: { model: st
     const last = turn.parts.at(-1);
     if (turn.role === "assistant" && turn.end_ts && last?.kind === "text") last.phase = "final_answer";
   }
+  if (STREAM_DEMO) {
+    const apiTurn = chats.get("api")?.turns.at(-1);
+    if (apiTurn && apiTurn.role === "assistant" && !apiTurn.end_ts) apiTurn.end_ts = new Date(Date.now() - 2 * 60_000).toISOString();
+  }
 }
-let promptOpen = true;
+let promptOpen = !STREAM_DEMO;
 let promptId = PROMPT.id;
 let nextWorkspace = 100;
 let nextPending = 1;
@@ -368,6 +388,82 @@ function conversationChanged(paneId: string): void {
   const revision = (conversationVersions.get(paneId) ?? 0) + 1;
   conversationVersions.set(paneId, revision);
   for (const socket of sockets) socket.push({ type: "conversation-changed", pane_id: paneId, signature: `demo:${revision}` });
+}
+
+function conversationDelta(paneId: string, frame: Omit<Extract<ServerMessage, { type: "conversation-delta" }>, "type" | "pane_id">): void {
+  for (const socket of sockets) socket.push({ type: "conversation-delta", pane_id: paneId, ...frame });
+}
+
+const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copilot", "agy", "kimi", "kiro", "qwen", "prime-agent"]);
+
+function demoAnswerText(agent: string, userText: string): string {
+  const base = `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.`;
+  if (!STREAM_DEMO) return base;
+  const isDelta = DELTA_STREAM_AGENTS.has(agent);
+  const mode = isDelta
+    ? "Real-time WebSocket `conversation-delta` streaming (ACP / Codex app-server / OpenCode SSE)"
+    : "Instant zero-latency delivery + soft CSS fade for one-shot JSONL answers (Terminal Claude Code / Pi / Omp)";
+  const topic = userText.trim().slice(0, 60) || "live streaming walkthrough";
+  return [
+    `### ${mode}`,
+    "",
+    `Here is a full-length streaming walkthrough for **"${topic}"** so you can watch headings, paragraphs, fenced code blocks, tables, and lists arrive cleanly in real time. ${base}`,
+    "",
+    "### 1. How the streaming pipeline works",
+    "",
+    isDelta
+      ? "As soon as the server receives live token chunks from the agent process (ACP `agent_message_chunk`, Codex `item/agentMessage/delta`, or OpenCode SSE `message.part.delta`), a **40ms coalescer** batches bursts into compact `conversation-delta` frames on the existing WebSocket. The chat renders every chunk immediately without waiting for `/api/pane/conversation` HTTP round-trips."
+      : "Terminal harnesses such as Claude Code, Pi, and Omp write each completed assistant reply to `.jsonl` in a single block rather than exposing a live token socket. Instead of adding artificial typing delay, Ovis displays the complete answer immediately with a soft 180ms CSS opacity fade-in so there is zero fake latency.",
+    "",
+    "```ts",
+    "export interface ConversationDeltaFrame {",
+    "  type: \"conversation-delta\";",
+    "  pane_id: string;",
+    "  kind?: \"text\" | \"thinking\";",
+    "  delta?: string;",
+    "  reset?: true;",
+    "  final?: true;",
+    "}",
+    "",
+    "export function reconcileStream(overlay: string, snapshot: string): string {",
+    "  // Keep the exact same row key and split-block DOM tree so active text",
+    "  // selections survive the handoff from live deltas to the final transcript.",
+    "  return snapshot.length >= overlay.length ? snapshot : overlay;",
+    "}",
+    "```",
+    "",
+    "### 2. Streaming coverage by harness",
+    "",
+    "| Harness / transport | Streaming path | First-token latency | Selection stability |",
+    "| --- | --- | --- | --- |",
+    "| Codex (`codex app-server`) | Option B (`item/agentMessage/delta` -> WS) | ~40ms | Zero-unmount handoff |",
+    "| ACP (`claude-agent-acp`, `gemini`, `agy`, etc.) | Option B (`agent_message_chunk` -> WS) | ~40ms | Zero-unmount handoff |",
+    "| OpenCode v2 (`GET /api/event` SSE) | Option B (`message.part.delta` + lifecycle) | ~40ms | Zero-unmount handoff |",
+    "| Terminal Claude Code / Pi / Omp | Instant JSONL delivery + 180ms CSS opacity fade | Zero fake latency | No remounts |",
+    "",
+    "### 3. Rendering and regression guardrails",
+    "",
+    "1. **Never animates stale history**: initial pane load, tab switching, background completions, and loading older pages always render immediately at 100%.",
+    "2. **Selection stays anchored**: settled Markdown blocks stay cached in place while only the active trailing block re-parses, so dragging to select text mid-stream never detaches when the turn ends.",
+    "3. **Respects reading position**: stick-to-bottom follows smoothly while you stay at the end of the chat, and immediately yields if you scroll up to read earlier messages.",
+    "",
+    "```diff",
+    "- const streaming = live && !waiting ? turn.parts.at(-1) : undefined;",
+    "+ const streaming = (live || liveStreamActive) && !waiting ? turn.parts.at(-1) : undefined;",
+    "+ const [fadeArrival] = useState(() => fresh && !live);",
+    "```",
+    "",
+    "Watch the headings, syntax-highlighted blocks, table rows, and final settlement transition — there should be zero flash when the authoritative transcript lands.",
+  ].join("\n");
+}
+
+function chunkStreamText(text: string, targetChunks: number): string[] {
+  const tokens = text.match(/\S+\s*|\s+/g) ?? [text];
+  if (tokens.length <= targetChunks) return tokens;
+  const perChunk = Math.ceil(tokens.length / targetChunks);
+  const chunks: string[] = [];
+  for (let i = 0; i < tokens.length; i += perChunk) chunks.push(tokens.slice(i, i + perChunk).join(""));
+  return chunks;
 }
 
 interface DemoOrder { epoch: string; seq: number; legacy: boolean; accepted: string; cached: SessionSnapshot | null }
@@ -812,13 +908,45 @@ function submitToChat(paneId: string, text: string): void {
   if (replying.has(paneId)) return;
   replying.add(paneId);
   setStatus(paneId, "working");
+  const answerText = demoAnswerText(agent, text);
+  const streamsViaDelta = DELTA_STREAM_AGENTS.has(agent);
+  const thoughtText = STREAM_DEMO && streamsViaDelta
+    ? "Reviewing the live WebSocket conversation-delta pipeline, harness streaming matrix, and zero-unmount reconciliation path before composing the walkthrough..."
+    : null;
+  const finishDelay = STREAM_DEMO ? (streamsViaDelta ? 7200 : 800) : CHAT_ANSWER_MS;
+  if (streamsViaDelta) {
+    conversationDelta(paneId, { reset: true });
+    if (thoughtText !== null) {
+      const thoughtChunks = chunkStreamText(thoughtText, 10);
+      thoughtChunks.forEach((delta, index) => {
+        setTimeout(() => {
+          if (!replying.has(paneId)) return;
+          conversationDelta(paneId, { kind: "thinking", delta });
+        }, 120 + index * 55);
+      });
+    }
+    const chunks = chunkStreamText(answerText, STREAM_DEMO ? 105 : 18);
+    const startDelay = STREAM_DEMO ? 740 : 260;
+    const spanMs = Math.max(400, finishDelay - startDelay - 220);
+    const stepMs = Math.max(35, Math.floor(spanMs / Math.max(1, chunks.length)));
+    chunks.forEach((delta, index) => {
+      setTimeout(() => {
+        if (!replying.has(paneId)) return;
+        conversationDelta(paneId, { kind: "text", delta });
+      }, startDelay + index * stepMs);
+    });
+  }
   setTimeout(() => {
-    chat.turns.push({ role: "assistant", ts: now(), end_ts: now(), parts: [{ kind: "text", phase: "final_answer", text: `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.` }] });
+    if (streamsViaDelta) conversationDelta(paneId, { reset: true, final: true });
+    const parts: ConversationTurn["parts"] = thoughtText !== null
+      ? [{ kind: "thinking", text: thoughtText }, { kind: "text", phase: "final_answer", text: answerText }]
+      : [{ kind: "text", phase: "final_answer", text: answerText }];
+    chat.turns.push({ role: "assistant", ts: now(), end_ts: now(), parts });
     conversationChanged(paneId);
     for (const settle of settleAtTurnEnd.get(paneId) ?? []) settle();
     settleAtTurnEnd.delete(paneId);
     finishDemoTurn(paneId);
-  }, CHAT_ANSWER_MS);
+  }, finishDelay);
 }
 
 function answerPrompt(paneId: string, optionIndex: number | undefined): void {
@@ -2360,7 +2488,8 @@ class DemoSocket extends EventTarget {
 
   push(message: ServerMessage): void {
     if (this.readyState !== 1) return;
-    if (message.type === "conversation-changed" && (!this.attached.has(message.pane_id) || !this.conversationInterests.has(message.pane_id))) return;
+    if ((message.type === "conversation-changed" || message.type === "conversation-delta")
+      && (!this.attached.has(message.pane_id) || !this.conversationInterests.has(message.pane_id))) return;
     if (message.type === "pty-exit") {
       this.attached.delete(message.pane_id);
       this.conversationInterests.delete(message.pane_id);
@@ -2874,7 +3003,7 @@ function finishOpeningTurn(): void {
   finishDemoTurn(paneId);
 }
 if (Reflect.get(window, "__ovisDemoHoldTurn") === true) Reflect.set(window, "__ovisDemoFinishTurn", finishOpeningTurn);
-else setTimeout(finishOpeningTurn, 4500);
+else if (!STREAM_DEMO) setTimeout(finishOpeningTurn, 4500);
 
 
 for (const pane of snapshot().panes) {

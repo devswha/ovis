@@ -20,7 +20,8 @@ import { loadChatTimeline, loadedChatTimeline, useChatTimeline } from "./chatTim
 import { ChatMinimap } from "./ChatMinimap.tsx";
 import { minimapTurns } from "../lib/chatMinimap.ts";
 import type { LegendListRef } from "@legendapp/list/react";
-import { continuesHistory, createChatRowSlots, growChatRowSlots, prependChatRowSlots } from "../lib/chatRows.ts";
+import { continuesHistory, createChatRowSlots, growChatRowSlots, nextChatRowSlotKey, prependChatRowSlots, type ChatRowScope } from "../lib/chatRows.ts";
+import { applyConversationDelta, mergeLiveStreamTurns, needsLiveStreamSync, reconcileLiveStreamOverlay, type ConversationDeltaFrame, type LiveStreamOverlay } from "../lib/conversationStream.ts";
 import { chatRowMemory, type ChatRowMemory } from "../lib/chatRowState.tsx";
 import { turnRevision } from "../lib/turnRevision.ts";
 import { conversationFinishEvidence, conversationFinishPresented, finalAnswerIndex, paneCovered } from "../lib/panePresentation.ts";
@@ -144,6 +145,7 @@ export interface ChatViewProps {
   refreshKey: number;
   invalidationKey?: number;
   onConversationWatch?: (paneId: string, enabled: boolean) => void;
+  onConversationDelta?: (listener: ((frame: ConversationDeltaFrame) => void) | null) => void;
   conversationPushes?: boolean;
   onTerminalOutput?: (listener: (() => void) | null) => void;
   sentKey?: number;
@@ -411,7 +413,7 @@ function TerminalFallback({ paneId, visible, explained = false }: { paneId: stri
   </details>;
 }
 
-export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundTasks = 0, onOpenBackgroundTasks, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
+export const ChatView = memo(function ChatView({ paneId, presentationKey, finishEpoch, finishId, active = true, visible: paneVisible = true, pageScroll, refreshKey, invalidationKey = 0, onConversationWatch, onConversationDelta, conversationPushes = false, onTerminalOutput, sentKey = 0, unsentKey = 0, pendingRows = NO_ROWS, localSend, navigation, connected, ended, agent, agentStatus, backgroundWait = false, backgroundTasks = 0, onOpenBackgroundTasks, agentSession = null, agentSessionLastSeen = false, onMetadata, onRead, greeted = false, onPrompt, onSuggestion, onRestored, promptRefreshKey = 0, approvalReflowRevision = 0, approvalReflowPromptId, refreshingApproval = false, onApprovalReflowRead, pendingAnswer = null, onPendingAnswerDone, promptDock = null, onPromptAnswered, title = null, onOpenTerminal, covered = false, peek = null, onCommandScreenClosed, onOutcomes, interactive = false, watching = false, quotable = false, cwd = null, promptContext = null, searchRequest = 0 }: ChatViewProps) {
   const t = useT();
   const { fetchPaneConversation, peekPaneConversation, fetchPanePromptState, fetchPaneTranscript } = useMachineApi();
   const { settings } = useSettings();
@@ -439,6 +441,21 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const onMetadataRef = useRef(onMetadata);
   onMetadataRef.current = onMetadata;
   const [state, setState] = useState<ChatState>(EMPTY_STATE);
+  const [liveStream, setLiveStream] = useState<LiveStreamOverlay | null>(null);
+  const liveStreamRef = useRef<LiveStreamOverlay | null>(null);
+  /** Tracks a predicted slot key handed to a synthetic live row so if that row disappears without
+   *  an authoritative turn claiming it, `nextSlot` advances and LegendList (recycleItems=false)
+   *  never sees a removed key re-added later. */
+  const syntheticSlotRef = useRef<{ scope: ChatRowScope; slot: number } | null>(null);
+  const burnUnclaimedSyntheticSlot = (): void => {
+    const used = syntheticSlotRef.current;
+    if (used === null) return;
+    syntheticSlotRef.current = null;
+    if (slots.current.scope === used.scope && slots.current.nextSlot === used.slot) {
+      slots.current = { ...slots.current, nextSlot: slots.current.nextSlot + 1 };
+    }
+  };
+  const settledScopeRef = useRef<{ scope: string; initialLastKey: string | null } | null>(null);
   const [screenRead, setScreenRead] = useState(false);
   // Native Grok/Agy events can arrive while Herdr still reports ready/done. This is display
   // feedback only: sending, queuing and stopping retain the server's input authority.
@@ -451,6 +468,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const shownStatus = settledBackgroundWait ? "idle" : awaitingAnswer ? "working" : agentStatus;
   const activity = settledBackgroundWait ? "idle" : state.activity ?? (shownStatus === "working" ? "working" : "idle");
   const workStatus = state.activity !== undefined && agentStatus !== "blocked" ? activity === "idle" ? "idle" : "working" : shownStatus;
+  const workStatusRef = useRef<AgentStatus | undefined>(workStatus);
+  workStatusRef.current = workStatus;
   const [error, setError] = useState<UserFailure | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [failures, setFailures] = useState(0);
@@ -622,7 +641,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     setTranscriptBytes(conversation.transcript_bytes ?? null);
   };
 
-  const showAnswer = (conversation: ConversationResponse, next: ChatState, moved: readonly ConversationTurn[] = []): void => {
+  const showAnswer = (conversation: ConversationResponse, next: ChatState, moved: readonly ConversationTurn[] = [], fromCache = false): void => {
     setStale(false);
     if (next.source === "conversation") {
       const count = olderCount.current + next.turns.length;
@@ -635,6 +654,20 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         slots.current = growChatRowSlots(slots.current, olderCount.current - moved.length, shown, moved, next.turns);
       } else if (count < slots.current.rows.length) {
         slots.current = { ...slots.current, rows: slots.current.rows.slice(0, count) };
+      }
+    }
+    if (!fromCache && liveStreamRef.current !== null) {
+      const liveNow = workStatusRef.current === "working" || workStatusRef.current === "waiting"
+        || next.activity === "thinking" || next.activity === "working";
+      const reconciled = reconcileLiveStreamOverlay(liveStreamRef.current, {
+        historyId: history.current,
+        turns: next.turns,
+        liveStatus: liveNow,
+      });
+      if (reconciled.overlay !== liveStreamRef.current) {
+        if (reconciled.overlay === null) burnUnclaimedSyntheticSlot();
+        liveStreamRef.current = reconciled.overlay;
+        setLiveStream(reconciled.overlay);
       }
     }
     const compared = sameChatState(renderedState.current, next);
@@ -656,7 +689,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     history.current = undefined; setHistoryId(undefined); enteredMoves.current = null; shownAt.current = Date.now();
     pagingAway.current = restoring.current !== null;
     stickToBottom.current = !pagingAway.current;
-    renderedState.current = null; setState(EMPTY_STATE); setNewMessages(false); setAway(pagingAway.current); setLoaded(false); setError(null); setErrorStatus(null); setFailures(0); setPrompt(agentStatus === "blocked" ? keptPrompt(lastPrompts.get(paneStorageId(machineId, paneId)), agentSession) : null); setAbandoned(null); setRestored(null); setOutcomes([]); setOutcomesRead(false); setScreenRead(false);
+    renderedState.current = null; setState(EMPTY_STATE); liveStreamRef.current = null; setLiveStream(null); setNewMessages(false); setAway(pagingAway.current); setLoaded(false); setError(null); setErrorStatus(null); setFailures(0); setPrompt(agentStatus === "blocked" ? keptPrompt(lastPrompts.get(paneStorageId(machineId, paneId)), agentSession) : null); setAbandoned(null); setRestored(null); setOutcomes([]); setOutcomesRead(false); setScreenRead(false);
     dropOlder();
     lastAnswer.current = null;
     setSentOver(null);
@@ -666,7 +699,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     if (cached !== undefined && cached.source !== "scrollback" && loadedChatTimeline() !== null) {
       history.current = cached.history_id; setHistoryId(cached.history_id);
       showAnswerDetails(cached);
-      showAnswer(cached, conversationState(cached));
+      showAnswer(cached, conversationState(cached), [], true);
     }
   }, [paneId, machineId]);
 
@@ -887,6 +920,56 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   useEffect(() => {
     conversationRefresh.setPushes(conversationPushes && (agent !== "copilot" || state.source !== "scrollback"));
   }, [conversationPushes, state.source, conversationRefresh, agent]);
+
+  useEffect(() => {
+    conversationRefresh.setLive(visible && (workStatus === "working" || activity !== "idle"));
+  }, [visible, workStatus, activity, conversationRefresh]);
+
+  useEffect(() => {
+    if (!visible || covered || ended || onConversationDelta === undefined) {
+      burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = null;
+      setLiveStream(null);
+      return;
+    }
+    onConversationDelta((frame) => {
+      const currentTurns = renderedState.current?.turns ?? [];
+      const next = applyConversationDelta(liveStreamRef.current, frame, {
+        historyId: history.current,
+        turnCount: currentTurns.length,
+        lastTurn: currentTurns.at(-1),
+      });
+      if (next === null) burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = next;
+      setLiveStream(next);
+      if ((frame.reset === true && frame.final === true) || needsLiveStreamSync(currentTurns, next)) {
+        conversationRefresh.invalidate();
+      }
+    });
+    return () => {
+      onConversationDelta(null);
+      burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = null;
+      setLiveStream(null);
+    };
+  }, [visible, covered, ended, onConversationDelta, conversationRefresh]);
+
+  useEffect(() => {
+    if (connected && !ended) return;
+    burnUnclaimedSyntheticSlot();
+    liveStreamRef.current = null;
+    setLiveStream(null);
+  }, [connected, ended]);
+
+  useEffect(() => {
+    if (liveStream === null || !liveStream.settling) return;
+    const timer = window.setTimeout(() => {
+      burnUnclaimedSyntheticSlot();
+      liveStreamRef.current = null;
+      setLiveStream(null);
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [liveStream]);
 
   useEffect(() => {
     if ((state.source !== "scrollback" && !screenRead && !stale) || !visible || onTerminalOutput === undefined) return;
@@ -1126,7 +1209,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (state.source === "conversation") timeline.current?.scrollToEnd({ animated: false, layoutScroll: true });
       else layoutScroll(node, () => { node.scrollTop = node.scrollHeight; });
     }
-  }, [state, prompt, agentStatus, connected, ended, fallbackWaitVisible]);
+  }, [state, liveStream, prompt, agentStatus, connected, ended, fallbackWaitVisible]);
 
   // A resized composer, a raised keyboard or a narrower window shrinks the view
   // without a scroll event; a reader at the end stays at the end, at once. So does a
@@ -1406,7 +1489,13 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const shownTurns = useMemo(() => hiddenTurn !== null ? turns.slice(0, -1) : turns, [turns, hiddenTurn]);
   heldPage.current = state.turns;
   const finishedBeforeSend = sentOver !== null && sentOver.page === state.turns ? sentOver.turn : null;
-  const lastShownTurn = state.source === "conversation" ? shownTurns.at(-1) : undefined;
+  const mergedLive = useMemo(
+    () => state.source === "conversation" ? mergeLiveStreamTurns(shownTurns, liveStream, finishedBeforeSend) : { turns: shownTurns, syntheticAssistant: false },
+    [state.source, shownTurns, liveStream, finishedBeforeSend],
+  );
+  const displayedTurns = mergedLive.turns;
+  const liveStreamActive = liveStream !== null && (liveStream.text !== "" || liveStream.thinking !== "");
+  const lastShownTurn = state.source === "conversation" ? displayedTurns.at(-1) : undefined;
   const stats = useMemo(() => loaded && state.source === "conversation" ? sessionStats(shownTurns, olderCursor === null, transcriptBytes) : null,
     [loaded, state.source, shownTurns, olderCursor, transcriptBytes]);
   const statsView = useRef(Symbol("chat view")).current;
@@ -1429,7 +1518,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     const timer = window.setTimeout(() => setAnswerWait(null), ANSWER_READ_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, [answerWait, awaitedPage]);
-  const lastSplit = lastShownTurn !== undefined && isLiveWorkTurn(lastShownTurn, true, workStatus, finishedBeforeSend) ? splitTurn(lastShownTurn.parts) : null;
+  const lastSplit = lastShownTurn !== undefined && (isLiveWorkTurn(lastShownTurn, true, workStatus, finishedBeforeSend) || liveStreamActive) ? splitTurn(lastShownTurn.parts) : null;
   const workBlockLive = lastSplit !== null && (visibleWorkParts(lastSplit.work, settings.showThinking).length > 0 || lastSplit.answer.length === 0);
   const answerOnlyLive = lastSplit !== null && !workBlockLive;
   const answeredRow = lastShownTurn?.role === "assistant" && endedOnAnswer(lastShownTurn) ? slots.current.rows[shownTurns.length - 1]?.key ?? null : null;
@@ -1474,13 +1563,18 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
       const slot = rowSlots[row.index];
       if (!slot) throw new Error("A loaded chat turn has no row identity");
-      return { key: slot.key, turn: shownTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
+      return { key: slot.key, turn: displayedTurns[row.index]!, index: row.index, outcome: row.outcome, beforeUser: false };
     });
+    if (mergedLive.syntheticAssistant) {
+      const index = displayedTurns.length - 1;
+      syntheticSlotRef.current = { scope: slots.current.scope, slot: slots.current.nextSlot };
+      rows.push({ key: nextChatRowSlotKey(slots.current), turn: displayedTurns[index]!, index, outcome: null, beforeUser: false });
+    }
     return rows.map((row, index) => {
       const next = rows[index + 1];
       return { ...row, beforeUser: row.turn?.role === "assistant" && next !== undefined && (next.turn === null || next.turn.role === "user") };
     });
-  }, [withOutcomes, shownTurns, rowSlots]);
+  }, [withOutcomes, displayedTurns, mergedLive.syntheticAssistant, rowSlots]);
   const timelineRowByKey = useMemo(() => new Map(timelineRows.map((row) => [row.key, row])), [timelineRows]);
   const placeRow = (list: LegendListRef, node: HTMLDivElement, position: { readonly index: number; readonly offset: number; readonly layoutScroll?: boolean }): void => {
     const { index, offset, layoutScroll } = position;
@@ -1617,7 +1711,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     }
     return match.row !== undefined ? revealNewest() : reveal();
   };
-  useLayoutEffect(() => { measureEnd(); }, [state, older, outcomes, visible, presentationKey, prompt, error, loaded, ended, ChatTimeline, away]);
+  useLayoutEffect(() => { measureEnd(); }, [state, liveStream, older, outcomes, visible, presentationKey, prompt, error, loaded, ended, ChatTimeline, away]);
   useEffect(() => () => stopRestore.current?.(), []);
   const minimap = useMemo(() => {
     const rowOfTurn = new Map(timelineRows.flatMap((row, index) => row.turn === null ? [] : [[row.index, index] as const]));
@@ -1654,15 +1748,23 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [peek, outcomes, turns, agent, onCommandScreenClosed]);
   const openTerminal = useMemo(() => onOpenTerminal ? () => onOpenTerminal("") : undefined, [onOpenTerminal]);
   const outcomeActions = useMemo((): OutcomeActions => ({ answer: promptUp ? focusPrompt : null, terminal: onOpenTerminal ?? null, commands }), [promptUp, focusPrompt, onOpenTerminal, commands]);
+  useEffect(() => {
+    if (loaded && ChatTimeline !== null && state.source === "conversation" && settledScopeRef.current?.scope !== timelineScope) {
+      settledScopeRef.current = { scope: timelineScope, initialLastKey: timelineRows.at(-1)?.key ?? null };
+    }
+  }, [loaded, ChatTimeline, state.source, timelineScope, timelineRows]);
   const renderTurn = useCallback((row: ChatRow) => {
     if (row.turn === null) return <OutcomeRow outcome={row.outcome} actions={outcomeActions} skills={skillMatcher} />;
     const { turn } = row;
-    const live = isLiveWorkTurn(turn, row.index === shownTurns.length - 1, workStatus, finishedBeforeSend);
+    const isLast = row.index === displayedTurns.length - 1;
+    const live = isLiveWorkTurn(turn, isLast, workStatus, finishedBeforeSend) || (isLast && liveStreamActive);
+    const settled = settledScopeRef.current;
+    const fresh = isLast && !live && settled !== null && settled.scope === timelineScope && row.key !== settled.initialLastKey;
     return <RenderBoundary resetKey={turnRevision(turn, true)} fallback={() => <p className="chat-inline-state chat-inline-error" data-pane-content-error>{t("This message can't be shown here. The terminal has it.")}</p>}>
       <Turn paneId={paneId} agent={agent} turn={turn} rowKey={row.key} live={live} waiting={isWaitingWorkTurn(live, agentStatus)} showThinking={settings.showThinking}
-        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} />
+        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} fresh={fresh} />
     </RenderBoundary>;
-  }, [shownTurns.length, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
+  }, [displayedTurns.length, liveStreamActive, timelineScope, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
   const shownTitle = title?.trim() ?? "";
   const logLabel = shownTitle !== "" && shownTitle !== paneId ? t("conversation of {pane}", { pane: shownTitle }) : t("Conversation");
   const header = <>

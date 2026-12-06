@@ -1,8 +1,12 @@
 const BACKSTOP_MS = 10_000;
 
-/** Pushes start newest-page reads at least 1s apart: a streaming answer moves every second, and
- * a bridge's transcript reads stay bounded while an agent writes continuously. */
-const INVALIDATION_MS = 1000;
+/** Pushes start newest-page reads at least 1s apart while idle so a bridge's transcript reads
+ * stay bounded when an agent is not actively streaming. */
+export const INVALIDATION_MS = 1000;
+
+/** Pushes start newest-page reads every 250ms while a turn is actively streaming so live replies
+ * arrive smoothly without waiting a full second between updates. */
+export const LIVE_INVALIDATION_MS = 250;
 
 const POLL_MS = 2000;
 
@@ -17,6 +21,7 @@ export class ConversationRefresh {
   private newestAt = -Infinity;
   private pushes = false;
   private waiting = false;
+  private live = false;
   private readonly pages: (() => Promise<void>)[] = [];
   private readonly waiters: (() => void)[] = [];
 
@@ -46,6 +51,16 @@ export class ConversationRefresh {
     if (this.read === null || this.running || this.invalidated) return;
     this.clearTimer();
     if (!waiting) this.timer = window.setTimeout(() => this.refresh(), this.backstop());
+  }
+
+  setLive(live: boolean): void {
+    if (this.live === live) return;
+    this.live = live;
+    if (!live || this.read === null || this.running || !this.invalidated || this.timer === undefined) return;
+    // An invalidation timer may still be waiting on the slower idle cadence: reschedule promptly
+    // under LIVE_INVALIDATION_MS (or drain immediately if that shorter interval has already elapsed).
+    this.clearTimer();
+    void this.drain();
   }
 
   get reading(): boolean {
@@ -114,6 +129,10 @@ export class ConversationRefresh {
     return this.pushes ? BACKSTOP_MS : POLL_MS;
   }
 
+  private invalidationDelay(): number {
+    return this.live ? LIVE_INVALIDATION_MS : INVALIDATION_MS;
+  }
+
   private clearTimer(): void {
     window.clearTimeout(this.timer);
     this.timer = undefined;
@@ -130,7 +149,7 @@ export class ConversationRefresh {
           continue;
         }
         if (this.read === null || (!this.pending && !this.invalidated)) break;
-        if (!this.pending && performance.now() < this.newestAt + INVALIDATION_MS) break;
+        if (!this.pending && performance.now() < this.newestAt + this.invalidationDelay()) break;
         this.pending = false;
         this.invalidated = false;
         this.newestAt = performance.now();
@@ -155,7 +174,7 @@ export class ConversationRefresh {
           ? window.setTimeout(() => {
             this.timer = undefined;
             void this.drain();
-          }, Math.max(0, this.newestAt + INVALIDATION_MS - performance.now()))
+          }, Math.max(0, this.newestAt + this.invalidationDelay() - performance.now()))
           : this.waiting ? undefined : window.setTimeout(() => this.refresh(), this.backstop());
       }
     }

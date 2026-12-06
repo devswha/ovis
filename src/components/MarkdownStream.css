@@ -1,0 +1,29 @@
+/* Opacity-only arrival reveal for newly mounted blocks while a reply streams (zero layout shift). */
+.markdown[data-streaming="true"] > * {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+@starting-style {
+  .markdown[data-streaming="true"] > * {
+    opacity: 0;
+  }
+}
+
+/* Soft zero-latency opacity fade-in for freshly arrived one-shot assistant answers (no fake typing delay). */
+.chat-turn-agent[data-fresh="true"] > .markdown {
+  animation: chat-answer-arrive var(--dur-base) var(--ease-out) both;
+}
+
+@keyframes chat-answer-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown[data-streaming="true"] > * {
+    transition: none;
+  }
+  .chat-turn-agent[data-fresh="true"] > .markdown {
+    animation: none;
+  }
+}

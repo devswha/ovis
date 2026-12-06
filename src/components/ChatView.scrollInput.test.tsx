@@ -5,6 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import * as i18n from "../lib/i18n.ts";
 import { paneStorageId } from "../../shared/machines.ts";
 import { readChatPosition } from "../lib/chatScrollMemory.ts";
+import type { ConversationDeltaFrame } from "../lib/conversationStream.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { ChatView } from "./ChatView.tsx";
 import { loadChatTimeline } from "./chatTimelineLoader.ts";
@@ -172,7 +173,7 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
   expect(changes).toEqual([true, false, true]);
 });
 
-test("the open terminal preview follows the end when only the background wait footer appears", async () => {
+test("the open terminal preview stays pinned at the end when backgroundWait toggles without adding a footer row", async () => {
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("pane/conversation?")) return Response.json({ source: "scrollback", turns: [], unavailable: "unreadable" });
@@ -193,9 +194,8 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(page.one(".chat-terminal-fallback pre").textContent).toBe("Terminal output");
 
   const node = box();
-  // The simulated browser gives the footer one line of height only when it's rendered.
   Object.defineProperties(node, {
-    scrollHeight: { get: () => scroller.scrollHeight + (node.querySelector(".chat-activity-line") === null ? 0 : 24) },
+    scrollHeight: { get: () => scroller.scrollHeight },
     scrollTop: {
       get: () => scroller.top,
       set: (top: number) => { scroller.top = Math.max(0, Math.min(top, node.scrollHeight - node.clientHeight)); },
@@ -206,7 +206,7 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(gap()).toBe(0);
 
   await render(true);
-  expect(page.one(".chat-activity-line").textContent).toBe("Waiting for background tasks…");
+  expect(node.querySelector(".chat-activity")).toBeNull();
   expect(gap()).toBe(0);
 });
 
@@ -351,4 +351,114 @@ test("scrolling away captures reading position synchronously before immediate un
   expect(saved).toBeDefined();
   expect(saved?.atEnd).toBe(false);
   expect(saved?.offset).toBe(-26);
+});
+
+test.each([
+  ["task_result", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "task_result", tasks: [{ id: "t1", title: "run tests", status: "completed", agent: "command", model: null, duration_ms: 100, turns: null, tool_calls: null, tokens: null, result: "line 1\nline 2" }] }] }],
+  ["notice", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "notice", source: "async-result", text: "Finished\nLots of output" }] }],
+  ["teammate", { role: "user", ts: "2026-01-01T12:00:00Z", parts: [{ kind: "text", text: '<teammate-message teammate_id="verifier" summary="Done">Long report</teammate-message>' }] }],
+] as const)("opening a %s row inside ChatTimeline pauses chat auto-scroll", async (kind, turn) => {
+  await loadChatTimeline();
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/commands")) return Response.json({ commands: [] });
+    if (url.includes("/prompt")) return Response.json({ prompt: null });
+    return Response.json({ source: "claude-transcript", history_id: `h-${kind}`, turns: [turn] });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  scroller.scrollTop = scroller.scrollHeight;
+  await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+    paneId: `open-disclosure-${kind}`, refreshKey: 0, connected: true, ended: false, agent: "claude", agentStatus: "idle",
+  })));
+  await act(async () => { scroll(); });
+  const beforeTop = scroller.scrollTop;
+  expect(jumps()).toHaveLength(0);
+
+  const head = page.one<HTMLButtonElement>(".chat-task-result-head");
+  await act(async () => { head.click(); });
+  expect(head.getAttribute("aria-expanded")).toBe("true");
+  expect(jumps()).toHaveLength(1);
+
+  // Expanding long output grows scrollHeight, but end-following stays paused at the reader's position.
+  await act(async () => {
+    scroller.scrollHeight = 2800;
+    measure(900);
+  });
+  expect(scroller.scrollTop).toBe(beforeTop);
+});
+
+test("hiding ChatView discards an active live-stream overlay so a missed final reset never leaves stale text below the final answer", async () => {
+  await loadChatTimeline();
+  const prevWindowRaf = page.window.requestAnimationFrame;
+  const prevGlobalRaf = globalThis.requestAnimationFrame;
+  const runRaf = (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 0);
+  Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: runRaf });
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, writable: true, value: runRaf });
+  try {
+    let phase: "running" | "done" = "running";
+    let deltaListener: ((frame: ConversationDeltaFrame) => void) | null = null;
+    const onConversationDelta = (listener: typeof deltaListener) => { deltaListener = listener; };
+
+    let doneFetches = 0;
+    fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes("pane/conversation")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+      if (phase === "done") doneFetches += 1;
+      return Response.json(
+        phase === "running"
+          ? { source: "codex-transcript", history_id: "h-hide", turns: [{ role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Check" }] }] }
+          : {
+            source: "codex-transcript",
+            history_id: "h-hide",
+            turns: [
+              { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Check" }] },
+              { role: "assistant", ts: "2026-01-01T00:00:01Z", end_ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", phase: "final_answer", text: "Done." }] },
+            ],
+          },
+      );
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    let readTurns = 0;
+    const onRead = (_pane: string, info: { turns: number } | null) => { if (info) readTurns = info.turns; };
+    const renderView = async (visible: boolean, agentStatus: "working" | "idle", refreshKey = 0) => {
+      await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+        paneId: "hide-overlay-pane",
+        visible,
+        refreshKey,
+        connected: true,
+        ended: false,
+        agent: "codex",
+        agentStatus,
+        onConversationDelta,
+        onRead,
+      })));
+    };
+
+    await renderView(true, "working", 0);
+    expect(deltaListener).not.toBeNull();
+    await act(async () => {
+      deltaListener?.({ type: "conversation-delta", pane_id: "hide-overlay-pane", kind: "text", delta: "Checking" });
+    });
+    expect(page.container.textContent).toContain("Checking");
+
+    // Hide the tab while Codex finishes without delivering a final reset frame.
+    await renderView(false, "working", 0);
+    expect(deltaListener).toBeNull();
+    phase = "done";
+
+    // Return to the tab: final answer appears and stale "Checking" commentary is gone.
+    await renderView(true, "idle", 1);
+    const deadline = Date.now() + 2_000;
+    while (!page.container.textContent?.includes("Done.")) {
+      if (Date.now() > deadline) throw new Error(`Final answer did not render: ${page.container.textContent}`);
+      await Bun.sleep(10);
+      await act(async () => {});
+    }
+    expect(doneFetches).toBeGreaterThanOrEqual(1);
+    expect(readTurns).toBe(2);
+    expect(page.container.textContent).toContain("Done.");
+    expect(page.container.textContent).not.toContain("Checking");
+  } finally {
+    Object.defineProperty(page.window, "requestAnimationFrame", { configurable: true, value: prevWindowRaf });
+    Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, writable: true, value: prevGlobalRaf });
+  }
 });
