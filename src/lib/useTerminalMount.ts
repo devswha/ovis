@@ -1077,7 +1077,17 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // what judges a typed key against the prompt (onData, the keys caught before an attach, typing lost with a
       // connection) runs promptReads.now() first
       const promptReads = throttledReads(PROMPT_READ_GAP_MS);
-      secretNowRef.current = () => { promptReads.now(); return secretRef.current; };
+      // A watched pane's screen is read once each of its frames is parsed (watch-data below), and a key can come after
+      // a frame drew a masked prompt but before that read, or take the pane back first, when the read no longer runs:
+      // while a watched frame is unread, whatever judges a key reads the screen as it is now, only ever to find a
+      // prompt there, so a password is never taken for text to hold
+      let unreadWatched: { pane: string; frames: number } | null = null;
+      const readPromptNow = (): void => {
+        promptReads.now();
+        const pane = paneRef.current;
+        if (secretRef.current === null && pane !== null && unreadWatched?.pane === pane) secretRef.current = secretScreen.read(pane);
+      };
+      secretNowRef.current = () => { readPromptNow(); return secretRef.current; };
       // What the field shows: the prompt, and whether its answer is typed unchecked (HerdrSocket.typesSecret). That
       // changes when the bridge says what it takes, which can come after the prompt was drawn
       const showSecret = (pane: string, prompt: string | null): void => {
@@ -1087,6 +1097,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       };
       const retireOutput = (): void => {
         outputOwner++;
+        unreadWatched = null;
         invalidateArrowModes();
         outputFrames.length = 0;
         outputHead = 0;
@@ -1107,14 +1118,24 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         let peakInFlight = 0;
         let writes = 0;
         let written = "";
+        // holdParsed(true) keeps the callbacks of frames parsed from now on until holdParsed(false): their text is on
+        // screen while what runs once a frame is parsed (a watched pane's prompt read) has not run yet, as for a
+        // frame still parsing on a slow device
+        let heldCallbacks: (() => void)[] | null = null;
         const write = writeFrame;
         writeFrame = (data, callback) => {
           inFlight++;
           writes++;
           if (typeof data === "string") written = (written + data).slice(-4096);
           peakInFlight = Math.max(peakInFlight, inFlight);
-          write(data, () => { inFlight--; callback(); });
+          write(data, () => { inFlight--; if (heldCallbacks !== null) heldCallbacks.push(callback); else callback(); });
         };
+        Object.assign(host, { holdParsed: (hold: boolean) => {
+          if (hold) { heldCallbacks ??= []; return; }
+          const waiting = heldCallbacks ?? [];
+          heldCallbacks = null;
+          for (const callback of waiting) callback();
+        } });
         Object.assign(host, { failTerminal: () => term.failForTest() });
         Object.assign(host, { outputProbe: () => ({ ...term.oscStringState(), parsingReplay, replayOscOpen, retired: writingOutput && parsingOwner !== outputOwner, queued: outputFrames.length - outputHead, inFlight, peakInFlight, writes, written, frameSettled: frameGateRef.current.current,
           history: ((rows) => ({ scrollback: term.options.scrollback ?? 0, length: rows.length, viewportY: rows.viewportY, baseY: rows.baseY }))(screenRows(term)),
@@ -1251,11 +1272,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const failResume = (): void => {
         const resumed = takeResume();
         if (resumed === null) return;
+        readPromptNow();
         for (const typed of resumed.items) retainTyped(resumed.pane, typed, secretRef.current !== null);
       };
       const flushResume = (): void => {
         const resumed = takeResume();
         if (resumed === null) return;
+        readPromptNow();
         const late = performance.now() - resumed.since > RESUME_INPUT_WAIT_MS;
         sendInOrder(resumed.items, late || draftHeldForRef.current === resumed.pane, (typed) => sendTyped(resumed.pane, typed),
           (typed) => retainTyped(resumed.pane, typed, secretRef.current !== null));
@@ -1274,7 +1297,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const adoptTypeAhead = (pane: string): void => {
         let held = false;
         const take = (items: CaughtKey[], heldNow: boolean): void => {
-          promptReads.now();
+          readPromptNow();
           held ||= heldNow || !socket.connected;
           // a key typed before the link that is up now was confirmed holds every key after it, whichever way it goes
           // (the resume queue refuses it without telling the catch)
@@ -1479,7 +1502,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           }
           const owner = message.pane_id;
           // a masked prompt drawn while the tab only watches: what is typed to take the pane back is not kept for it
+          unreadWatched = unreadWatched?.pane === owner ? { pane: owner, frames: unreadWatched.frames + 1 } : { pane: owner, frames: 1 };
           writeOutput(message.data, false, () => {
+            if (unreadWatched?.pane === owner) unreadWatched = unreadWatched.frames > 1 ? { pane: owner, frames: unreadWatched.frames - 1 } : null;
             if (!disposed && paneRef.current === owner && releasedRef.current) secretRef.current = secretScreen.read(owner);
           });
         } else if (message.type === "watch-end") {
@@ -1856,7 +1881,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (!current || !presentedRef.current || !shownRef.current || observeRef.current || heldRef.current) return;
         // while a masked prompt is on screen, what is typed goes to the program or nowhere: never
         // into a draft, which is kept in the clear and offered back for review
-        promptReads.now();
+        readPromptNow();
         const secret = secretRef.current !== null || promptUnknownFor === current;
         const input = data;
         const key = keyFromData(data);
