@@ -19,6 +19,8 @@ import { useResourceUrl } from "../lib/useResourceUrl.ts";
 import { getTransport } from "../lib/transport.ts";
 import { FIT, MAX_ZOOM, MIN_ZOOM, PAN_STEP, STEP, zoomAt, type View } from "./MermaidLightbox.tsx";
 
+const CLICK_DRAG_PX = 4;
+
 function LightboxThumb({ image, active, label, onSelect }: {
   readonly image: GalleryImage;
   readonly active: boolean;
@@ -31,14 +33,14 @@ function LightboxThumb({ image, active, label, onSelect }: {
     if (active) ref.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, [active]);
   return (
-    <button ref={ref} type="button" className="image-lightbox-thumb" aria-label={label}
+    <button ref={ref} type="button" className={`image-lightbox-thumb${active ? " is-active" : ""}`} aria-label={label}
       aria-current={active ? "true" : undefined} title={image.name} onClick={onSelect}>
       <img src={src ?? undefined} alt="" draggable={false} />
     </button>
   );
 }
 
-export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
+export function ImageLightbox({ images, index, onClose, filmstrip = true }: {
   readonly images: GalleryImage[];
   readonly index: number;
   readonly onClose: () => void;
@@ -60,6 +62,7 @@ export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
   const [copied, setCopied] = useState<"done" | "failed" | null>(null);
   const [dragging, setDragging] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ primary: boolean; downOnImage: boolean; moved: boolean; multi: boolean; x: number; y: number } | null>(null);
   const count = images.length;
   const activeIndex = Math.min(current, Math.max(0, count - 1));
   const image = images[activeIndex];
@@ -186,8 +189,24 @@ export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
     return () => node.removeEventListener("wheel", onWheel);
   }, []);
 
+  const isOnImage = (target: EventTarget | null): boolean =>
+    picture.current !== null && target instanceof Node && (target === picture.current || picture.current.contains(target));
+
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (pointers.current.size === 0) {
+      gesture.current = {
+        primary: event.button === 0,
+        downOnImage: isOnImage(event.target),
+        moved: false,
+        multi: false,
+        x: event.clientX,
+        y: event.clientY,
+      };
+    } else if (gesture.current !== null) {
+      gesture.current.multi = true;
+    }
+    try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch {}
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     setDragging(true);
   };
@@ -196,6 +215,10 @@ export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
     const before = held.get(event.pointerId);
     if (!before) return;
     const after = { x: event.clientX, y: event.clientY };
+    if (gesture.current !== null && !gesture.current.moved
+      && Math.hypot(after.x - gesture.current.x, after.y - gesture.current.y) > CLICK_DRAG_PX) {
+      gesture.current.moved = true;
+    }
     const box = event.currentTarget.getBoundingClientRect();
     if (held.size === 2) {
       const other = [...held.entries()].find(([id]) => id !== event.pointerId)![1];
@@ -212,6 +235,24 @@ export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
   const up = (event: ReactPointerEvent<HTMLDivElement>): void => {
     pointers.current.delete(event.pointerId);
     if (pointers.current.size === 0) setDragging(false);
+  };
+  const cancel = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size === 0) {
+      setDragging(false);
+      gesture.current = null;
+    }
+  };
+  const onStageClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const currentGesture = gesture.current;
+    gesture.current = null;
+    if (currentGesture !== null) {
+      if (!currentGesture.primary || currentGesture.downOnImage || currentGesture.moved || currentGesture.multi) return;
+      onClose();
+      return;
+    }
+    if (isOnImage(event.target)) return;
+    onClose();
   };
   const toggle = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -250,7 +291,8 @@ export function ImageLightbox({ images, index, onClose, filmstrip = false }: {
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
-          onPointerCancel={up}
+          onPointerCancel={cancel}
+          onClick={onStageClick}
           onDoubleClick={toggle}
         >
           <div className="image-lightbox-canvas" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
