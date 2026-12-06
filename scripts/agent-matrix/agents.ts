@@ -253,7 +253,13 @@ const gjc: AgentSpec = {
   async setup(context) {
     const version = await script(context, "https://raw.githubusercontent.com/Yeachan-Heo/gajae-code/main/scripts/install.sh", { GJC_INSTALL_DIR: join(context.dirs.prefix, "bin") }, [], prefixed(context, "gjc"));
     put(join(context.dirs.home, ".gjc", "agent", "models.yml"), piFamilyYaml(context));
-    return { version, launchEnv: { DEEPSEEK_API_KEY: key(context) }, launchArgs: ["--model", `agent-matrix/${model(context)}`] };
+    return {
+      version,
+      launchEnv: { DEEPSEEK_API_KEY: key(context) },
+      launchArgs: ["--model", `agent-matrix/${model(context)}`],
+      // 0.22 first asks for a language (Esc keeps English), then offers its onboarding (the third choice is "Later")
+      startKeys: [{ when: "Esc use English", keys: ["Escape"] }, { when: "Open the GJC command guide", keys: ["Down", "Down", "Enter"] }],
+    };
   },
 };
 
