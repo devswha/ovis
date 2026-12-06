@@ -2,6 +2,7 @@
  * A relay client's side of a connection to a PC: Noise NK to its key, then Ovis Mux v1 admission with a device key
  * (docs/relay.md).
  */
+import type { DeviceKind } from "./access.ts";
 import { PENDING_MS, pairFingerprint, signPairProof } from "./pair-fingerprint.ts";
 import { ACCOUNT_APPROVAL } from "./relay-mux.ts";
 import { channelBinding, openClientSecureChannel } from "./relay-e2ee.ts";
@@ -131,6 +132,7 @@ export interface RelayChannelOptions {
   readonly store: RelayDeviceStore;
   readonly socket?: (url: string) => RelaySocket;
   readonly label?: string;
+  readonly kind?: DeviceKind;
   readonly signal?: AbortSignal;
   readonly onClose?: (error: Error) => void;
   readonly pcAnswerMs?: number;
@@ -308,6 +310,7 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
     let server: RelayServerInfo = { version: "", relayProtocol: RELAY_PROTOCOL };
     let receipt: Uint8Array | undefined;
     let incoming = Promise.resolve();
+    const isClosed = (): boolean => phase === "closed";
     const stop = (error: Error): void => {
       if (phase === "closed") return;
       const admitted = phase === "ready";
@@ -316,6 +319,8 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
       options.signal?.removeEventListener("abort", aborted);
       mux?.carrierLost();
       secure?.close(4000, "relay channel closed");
+      // a handshake that never finished keeps retrying until its carrier says it closed
+      transport.onclose?.(4000, "relay channel closed");
       socket.close(4000, "relay channel closed");
       if (admitted) options.onClose?.(error);
       else reject(error);
@@ -382,11 +387,11 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           expect(PAIR_APPROVAL_MS + PAIR_APPROVAL_GRACE_MS, () => new RelayAdmissionTimeoutError("auth"));
           mux?.extendSetup(PAIR_APPROVAL_MS + PAIR_APPROVAL_GRACE_MS);
           await send({ type: FrameType.PAIR_REQUEST, flags: 0, stream_id: 0,
-            payload: { label: device.label, public_key: device.public_spki, commitment: toBase64Url(pairCommitment(binding, device.public_spki, phoneNonce)), ...(options.pcProof ? { server_key: options.pcProof.publicKey } : {}) } });
+            payload: { label: device.label, public_key: device.public_spki, commitment: toBase64Url(pairCommitment(binding, device.public_spki, phoneNonce)), ...(options.pcProof ? { server_key: options.pcProof.publicKey } : {}), ...(options.kind === undefined ? {} : { kind: options.kind }) } });
         } else if (offer.code !== undefined) {
           if (options.pcCodeAdd && frame.payload.features.includes(PC_CODE_ACCOUNT_ONLY)) throw new TargetAccountPcError();
           await send({ type: FrameType.PAIR, flags: 0, stream_id: 0,
-            payload: { code: offer.code, label: device.label, public_key: device.public_spki } });
+            payload: { code: offer.code, label: device.label, public_key: device.public_spki, ...(options.kind === undefined ? {} : { kind: options.kind }) } });
         } else {
           if (device.device_id === null) throw new MuxProtocolError("auth_failed", "Pair this device first");
           const nonce = Uint8Array.from(atob(frame.payload.nonce.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -538,7 +543,9 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
           expect(options.pcAnswerMs ?? PC_ANSWER_MS, () => new RelayPcOfflineError());
         }
         const opened = Promise.withResolvers<void>();
-        secure = await openClientSecureChannel(transport, {
+        // stop() can close the carrier before `await opened.promise` is reached, rejecting `opened` synchronously
+        opened.promise.catch(() => {});
+        const channel = await openClientSecureChannel(transport, {
           daemonPublicKeyB64: offer.server_public_key,
           events: {
             onopen: () => opened.resolve(),
@@ -547,6 +554,12 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
             onclose: () => { const error = new MuxProtocolError("internal_error", "Secure relay channel closed"); opened.reject(error); stop(error); },
           },
         });
+        secure = channel;
+        if (isClosed()) {
+          channel.close(4000, "relay channel closed");
+          transport.onclose?.(4000, "relay channel closed");
+          return;
+        }
         await opened.promise;
         if (!secure.isOpen()) return;
         const carrier = secure;

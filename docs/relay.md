@@ -910,7 +910,8 @@ The phone gives up on a step after 10 seconds without an answer from the relay (
 machine", saying it could not reach the relay), 15 seconds without one from the PC ("Machine offline"; 25 seconds on
 a reconnect, `RECONNECT_PC_ANSWER_MS`), or 10 seconds for the PC to finish admitting it ("Could not reach this
 machine", saying the PC answered but did not finish connecting). A connection that drops later comes back by
-itself, after 1 second and then twice as long each time up to 30 seconds, and at once when the phone
+itself — at once if it had been up for 10 seconds, otherwise after 0.25 seconds and then twice as long each
+time up to 30 seconds (step 2 above) — and at once when the phone
 is back online or the app back in front. Nothing is sent again: a request that was under way fails,
 and text you typed waits as a draft, as after any disconnect.
 
@@ -946,8 +947,8 @@ For reviewers and other clients: `FrameType` and the payload types in
 | `0x01` | `HELLO` | phone | `protocol: "ovis-mux"`, the versions and the features it offers (the feature strings in `shared/relay-mux.ts`; `relay-hints` and `direct-carrier`, for one, are answered in `AUTH_OK`) |
 | `0x02` | `WELCOME` | PC | version 1, the limits, `nonce` (32 random bytes), `server_version`, `relay_protocol`, `min_supported_client`; `provisional` on the one sent before `HELLO` |
 | `0x03` | `AUTH` | phone | `scheme: "device-key"`, `device_id`, `signature` (64 bytes, P-256 `r` and `s`, base64url) |
-| `0x0A` | `PAIR` | phone | the six-digit `code`, a `label` of up to 64 characters, `public_key` (P-256 SPKI, base64url) |
-| `0x0B` | `PAIR_REQUEST` | phone | with `pair-sas`: `label`, `public_key` and `commitment` (32 bytes, base64url) ([comparing digits](#who-gets-in)) |
+| `0x0A` | `PAIR` | phone | the six-digit `code`, a `label` of up to 64 characters, `public_key` (P-256 SPKI, base64url), and optionally `kind` (`phone` or `computer`, shown only; an older PC ignores it and an unknown value is dropped) |
+| `0x0B` | `PAIR_REQUEST` | phone | with `pair-sas`: `label`, `public_key` and `commitment` (32 bytes, base64url), and optionally `kind` as in `PAIR` ([comparing digits](#who-gets-in)) |
 | `0x0C` | `PAIR_CHALLENGE` | PC | `nonce`: the PC's 32 random bytes |
 | `0x0D` | `PAIR_REVEAL` | phone | `nonce`: the 32 bytes the commitment was made with |
 | `0x0E` | `PAIR_CONFIRM` | phone | `confirmed: true`: the person said both screens show the same digits |
