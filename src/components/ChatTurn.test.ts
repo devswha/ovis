@@ -467,6 +467,24 @@ describe("a user message's images", () => {
   });
 });
 
+describe("completed background work", () => {
+  it("summarizes a mixed batch and previews a failed command without its boilerplate", () => {
+    const failed = {
+      id: "cmd", title: "bun test", agent: "command", status: "failed" as const,
+      result: "Command exited with code 1.\nCommand output:\nA regression failed.\nStack trace details.",
+      duration_ms: 1000, model: null, turns: null, tool_calls: null, tokens: null,
+    };
+    const done = { ...failed, id: "agent", title: "Review the diff", agent: "reviewer", status: "completed" as const, result: "Two checks passed.", duration_ms: 2000 };
+    const html = render([{ kind: "task_result", tasks: [failed, done] }], { live: false }).replaceAll("<!-- -->", "");
+    expect(html).toContain("A regression failed.");
+    expect(html).not.toContain("Stack trace details.");
+    expect(html).toContain("exit 1");
+    expect(html).toContain("1 done");
+    expect(html).toContain("1 failed");
+    expect(html).toContain("3s");
+  });
+});
+
 describe("turn changed-files summary and patch stats", () => {
   it("avoids running lineDiff on live turns or turns without an answer, and computes it once settled", () => {
     const editTool: ConversationPart = {
