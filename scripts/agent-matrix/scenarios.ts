@@ -4,7 +4,7 @@
  * --model on. Model prompts ask for a fixed token, so a reply is checked by the token alone, and a scenario that runs
  * long is stopped with the agent's own interrupt key, so a looping agent spends little.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { appContext } from "../app-context.ts";
@@ -634,6 +634,12 @@ export const SCENARIOS: readonly Scenario[] = [
       if (code === 400 || code === 404) return na(`no history for ${context.spec.kind}: ${JSON.stringify(body).slice(0, 200)}`);
       const sessions: any[] = body?.sessions ?? [];
       const ours = sessions.find((row) => JSON.stringify(row).includes("MATRIXALPHA"));
+      if (!ours) {
+        // what the agent's own store holds, for a pi-family agent whose folder naming may differ from the listing's
+        const roots = [".omp/agent/sessions", ".pi/agent/sessions", ".gjc/agent/sessions", ".omo/agent/sessions"].map((rel) => join(context.dirs["home"]!, rel));
+        const held = roots.flatMap((root) => { try { return readdirSync(root).map((name) => `${root.slice(context.dirs["home"]!.length + 1)}/${name}`); } catch { return []; } });
+        return fail(`${code}; ${sessions.length} sessions, none with our first message; work folder ${context.dirs["work"]}; store folders: ${held.join(", ").slice(0, 400) || "(none)"}`);
+      }
       return ours ? pass(`${sessions.length} session(s); ours "${(ours.title ?? ours.firstMessage ?? "").slice(0, 60)}"`) : fail(`${code}; ${sessions.length} sessions, none with our first message`);
     },
   },
