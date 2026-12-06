@@ -175,7 +175,7 @@ test("a mounted Chat withdraws its card watch during Terminal peek and restores 
   expect(changes).toEqual([true, false, true]);
 });
 
-test("the open terminal preview follows the end when only the background wait footer appears", async () => {
+test("the open terminal preview follows the end when only the background wait line appears, where no composer says the wait", async () => {
   fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes("pane/conversation?")) return Response.json({ source: "scrollback", turns: [], unavailable: "unreadable" });
@@ -183,7 +183,7 @@ test("the open terminal preview follows the end when only the background wait fo
     return Response.json({ commands: [], prompt: null });
   }, { preconnect: globalThis.fetch.preconnect }));
   const render = (backgroundWait: boolean) => page.render(createElement(SettingsProvider, null, createElement(ChatView, {
-    paneId: "fallback-background-wait", refreshKey: 0, connected: true, ended: false, agent: "claude", agentStatus: "idle", backgroundWait,
+    paneId: "fallback-background-wait", refreshKey: 0, connected: true, ended: false, agent: "claude", agentStatus: "idle", backgroundWait, backgroundWaitLine: true,
   })));
   await render(false);
   await act(async () => {
@@ -196,7 +196,7 @@ test("the open terminal preview follows the end when only the background wait fo
   expect(page.one(".chat-terminal-fallback pre").textContent).toBe("Terminal output");
 
   const node = box();
-  // The simulated browser gives the footer one line of height only when it's rendered.
+  // The simulated browser gives the line one line of height only when it's rendered.
   Object.defineProperties(node, {
     scrollHeight: { get: () => scroller.scrollHeight + (node.querySelector(".chat-activity-line") === null ? 0 : 24) },
     scrollTop: {
@@ -401,6 +401,43 @@ test.each(["extend", "append"] as const)("a streaming delta can %s the live repl
       expect(timelineData).toHaveLength(4);
       expect(timelineData.at(-1)?.key).not.toBe(removedKey);
     }
+  } finally {
+    loader.mockRestore();
+  }
+});
+
+test("an answer is marked as arriving only when it lands after the chat was opened", async () => {
+  function drawRows<Row extends ChatTimelineRow>(props: ChatTimelineProps<Row>) {
+    return <>{props.rows.map((row, index) => <Fragment key={row.key}>{props.renderRow(row, index)}</Fragment>)}</>;
+  }
+  const loader = spyOn(timelineLoader, "useChatTimeline").mockReturnValue(drawRows);
+  const paneId = "arriving-answer";
+  const turns = [
+    { role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Earlier question" }] },
+    { role: "assistant", ts: "2026-01-01T00:00:01Z", parts: [{ kind: "text", phase: "final_answer", text: "Earlier answer" }] },
+  ];
+  fetchSpy.mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+    if (!String(input).includes("pane/conversation?")) return Response.json({ commands: [], prompt: null, outcomes: [] });
+    return Response.json({ source: "codex-transcript", history_id: paneId, turns });
+  }, { preconnect: globalThis.fetch.preconnect }));
+  const landed = Promise.withResolvers<void>();
+  const view = (refreshKey: number) => page.render(<SettingsProvider><ChatView paneId={paneId} refreshKey={refreshKey} connected ended={false}
+    agent="codex" agentStatus="idle" onRead={(_pane, read) => { if (read?.turns === 4) landed.resolve(); }} /></SettingsProvider>);
+  const marked = () => [...page.container.querySelectorAll(".chat-turn-agent")].map((node) => node.getAttribute("data-fresh"));
+  try {
+    await view(0);
+    expect(page.container.textContent).toContain("Earlier answer");
+    expect(marked()).toEqual([null]);
+    turns.push(
+      { role: "user", ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", text: "Another question" }] },
+      { role: "assistant", ts: "2026-01-01T00:00:03Z", parts: [{ kind: "text", phase: "final_answer", text: "New answer" }] },
+    );
+    await view(1);
+    await landed.promise;
+    await act(async () => {});
+    expect(page.container.textContent).toContain("New answer");
+    expect(marked().at(-1)).toBe("true");
+    expect(marked().slice(0, -1)).toEqual([null]);
   } finally {
     loader.mockRestore();
   }

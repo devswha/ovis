@@ -7,6 +7,13 @@
   margin: var(--space-2) 0;
 }
 
+/* every task ended well and no row is open: the batch steps back to the dim ink, which still reads at 4.5:1
+   where a faded batch (opacity) did not, and comes forward under the pointer, with the focus, or once a row opens */
+.chat-task-results.is-settled:not(:hover, :focus-within) .chat-task-result-title,
+.chat-task-results.is-settled:not(:hover, :focus-within) .chat-task-result.is-completed .chat-task-result-icon {
+  color: var(--text-dim);
+}
+
 .chat-task-results-head {
   display: flex;
   flex-wrap: wrap;
@@ -340,6 +347,17 @@
   overflow-wrap: anywhere;
 }
 
+/* a row nobody typed that lands on an open chat fades in as an answer does (MarkdownStream.css) */
+:is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"] {
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+@starting-style {
+  :is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"] {
+    opacity: 0;
+  }
+}
+
 @media (pointer: coarse) {
   .chat-task-result-head,
   .chat-task-result-copy,
@@ -354,6 +372,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :is(.chat-task-results, .chat-notice, .chat-teammate-messages)[data-fresh="true"],
   .chat-task-result-head,
   .chat-task-result-caret {
     transition: none;

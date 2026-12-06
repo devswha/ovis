@@ -664,8 +664,7 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   Settings and keeps that choice. When enabled, pastes of
   1,500 characters or 25 lines become a text attachment. The note above the composer offers **Paste
   as text** even if the upload fails; there is no new control in the empty composer.
-- Composer images open the existing image viewer. With more than one image, a scrollable thumbnail
-  strip sits below the caption and marks the current image. Files without an image preview stay in
+- Composer images open the chat's image viewer (Chat, below). Files without an image preview stay in
   the attachment row and do not appear in the viewer. Remove stays separate from Preview.
 - File viewer: `wrapCode` (wrap long lines instead of scrolling sideways; default off),
   `diffStyle`: `unified` (default) or `split` for a repository diff, set by the diff viewer's own
@@ -1089,6 +1088,14 @@ Component-level implementation details live in `src/components/` and Git history
   code and Pair with a code, whose digits are made only on a press, since a code drawn at once admits whoever sees it.
 - An absent Windows herdr waits for the desktop sign-in; the PC's notice offers **Review startup options**, whose
   **Start without Windows sign-in** authorizes one start and keeps no preference (VS Code Workspace Trust's explicit override).
+- Settings → PCs & devices opens on the connection map, above the list (owner, 2026-12-06): this PC in the middle,
+  its devices and other PCs on one ring around it, eight at most (six at a phone's width) so no name lies over a
+  node. Its place (`.relay-orbit-card`: a one-line head, the box the drawing fills, the legend) is taken at full
+  size in the page's first frame, before the devices are read and before the drawing's own chunk is in, and is as
+  tall whatever it holds, so nothing under it moves when either arrives. Only a first read that finds nothing to
+  draw gives the place back, which the browser remembers for its next visit, and a PC that says nothing was ever
+  paired takes none. **Open map** shows the same drawing over the app, where a wide screen has room for the rest.
+  A block set above a list that waits on a read follows this rule: it takes its place before the read.
 
 ### Header
 
@@ -1098,16 +1105,34 @@ Component-level implementation details live in `src/components/` and Git history
 ### Chat
 
 - **Collapse work** (`foldWork`, Settings → Chat → Conversation) defaults to on (#5358): a live turn starts
-  folded to one borderless line showing the pulsing indicator, active tool icon and step, and elapsed time,
-  opening automatically only when work waits on the user.
+  folded to one borderless line showing the pulsing indicator, active tool icon and step, and elapsed time.
+  It stays folded while work waits on the user, its line reading **Needs you**: the prompt card docked over
+  the composer carries the question (#5476). With the setting off, a waiting block is open as any live one is.
+- What runs beside the answer is the composer's one chip to say (`.bg-tasks-toggle`, its `data-state`): the
+  working tint while the agent works, the blocked tint while it asks, a neutral fill with a still dot once the
+  agent rests and tasks go on, and no fill while nothing runs and no plan step is left, whatever the agent does.
+  A turn at rest that waits on background work gets no line of its own in the transcript (#5476); only a chat
+  with no composer under it (an observed pane) keeps **Waiting for background tasks…** as its last line.
 - Live elapsed labels in chat and background work share a one-second clock that stops while the page
   is hidden. In live regions, announce state changes without repeating the elapsed label every second.
 - Work blocks (`.work-block`, `.work-row`) are boxless: expanding one reveals a `1px` vertical timeline rail,
   borderless semantic tool icons, directory/basename path contrast, and compact `+N -M` diff stats
   (`.work-row-diffstat`). Command rows merge the `$` header and output into one console well (`.chat-cmd-shell`).
+- A folded work block shows its tools' pictures in a strip under its line (`.work-images.is-strip`): one or two
+  at their own shape, three or more as a two-column grid of cropped tiles, the newest four (three on a touch
+  screen) with two or more others behind a `+N` tile (one other is shown: a `+1` tile would take its cell). A
+  tile holds a screenshot's shape until its picture arrives. Opened, each row carries its own pictures. A user's attachments (`.chat-user-images`) follow their count too: one at
+  its own shape, two and four or more in two columns, three as one large tile beside two small.
+- The image viewer (`.image-lightbox`) lies over the page on glass: `--bg` at 82% over the page blurred by 8px
+  (opaque `--bg` and no blur under `prefers-contrast: more`). With more than one picture a scrollable thumbnail
+  strip under the caption marks the current one, and a thumbnail's picture is read only once it comes into the
+  strip's view. A press on the backdrop closes it, as Escape and Close do; a drag pans, and a press on the
+  picture leaves it open.
 - Completed background tasks, notices, and teammate deliveries use frameless disclosure rows with a kind
   icon and a one-line outcome preview. Failed commands show an exit-code chip; task batches show outcome
   counts and total known duration. Expanded rows scroll with the chat, not in a separate vertical pane.
+  A batch whose tasks all succeeded steps back to the dim ink (`--text-dim`, never an opacity: its small
+  print would fall under 4.5:1) until it is hovered, focused or a row is opened (#5476).
 - Assistant turns open with a quiet agent avatar and label header (`.chat-agent-head`, hidden from assistive
   tech and omitted on clipboard copy), and settled turns that modified files end with a collapsed changed-files
   summary bar (`.chat-turn-files`, with `.chat-turn-files-head` keeping `--touch-target` on coarse pointers)
@@ -1135,7 +1160,9 @@ Component-level implementation details live in `src/components/` and Git history
   phone's sheet (`MarkdownLinkMenu.tsx`) with Copy link, Open link and, where the phone can share, Share link:
   those WebViews draw no usable link menu of their own, so the sheet follows Android Chrome's, cut to three.
 - A local `![alt](path)` in an answer shows the image in place, as the Codex app does, through the file viewer's
-  image component; images above 20 MiB offer a download, and external URLs stay links.
+  image component; images above 20 MiB offer a download, and external URLs stay links. In the chat it is bounded
+  (`--chat-inline-image-w` by `--chat-inline-image-h`) and round-cornered; a Markdown file's preview keeps it
+  at the document's width, or at the width its `<img width>` asks for.
 - Web links open in a new tab by default; **In the app** opens only pages this PC serves, in the web panel, and
   other hosts keep the new tab, as T3 Code keeps external page links in the browser.
 - Copying a selection with rendered math in a Markdown file's preview uses the chat's TeX extraction and Markdown
@@ -1157,7 +1184,7 @@ The values are the ones in `src/styles.css`.
 | Type | Token | Value | Usage |
 |------|-------|-------|-------|
 | Micro | `--dur-fast` | `120ms` | Hover, active, toggle and control state |
-| Standard | `--dur-base` | `180ms` | Drawer slide; reserved dialog timing token |
+| Standard | `--dur-base` | `180ms` | Drawer slide; the chat's arrival fade; reserved dialog timing token |
 | Pulse | `--dur-pulse` | `1600ms` | Working and reconnecting dots (trough opacity 0.35; text never pulses) |
 | Spin | `--dur-spin` | `1600ms` | One turn of a stepped spinner (the command palette's busy arc); the step count sets the frame rate |
 | Breathe | `--dur-breathe` | `2000ms` | The working dot of a sidebar row and of its tab, and the status badge's Working dot with it (`badge-breathe`, down to `--breathe-min-opacity`): full for 40% of the cycle, six steps down to that opacity (`0.68`), held, six steps back; every dot shares the document clock's phase, so several runs breathe together. It replaced a spinning arc that read as flicker beside the rows |
@@ -1169,15 +1196,22 @@ The values are the ones in `src/styles.css`.
 
 ### Rules
 - Only state changes move: hover/press, the drawer, a phone's sheets, settings switches, working and
-  reconnecting.
+  reconnecting. What arrives in a chat only fades (next).
+- What arrives while a chat is open fades in once: a block of a reply as it streams, and an answer,
+  a task result, a notice or a teammate's message that lands whole. Opacity only over `--dur-base`
+  (`--ease-out`), in the room the content already takes, so nothing moves and the chat stays at its
+  end. Only what is new to the reader fades, as it is first drawn (`@starting-style`): a reply that
+  ends fades nothing, and what was there when the chat opened, a pane switched to and a row the
+  list draws again as the reader scrolls back stay still. A browser without `@starting-style` shows
+  the content at once.
 - From `641px` dialogs and their scrims snap open and closed; they have no entrance or exit
   animation. At `<=640px` they are bottom sheets and move as an iPhone's do (Modal, above): what a
   finger drags follows the finger, and the rest rises and drops.
 - The voice recording waveform is the one surface allowed to draw every frame: only while
   recording, driven by the live microphone level, transform-only (`scaleY` on 7 bars). The pill is
   a state change, not a dialog, so the snap rule above does not apply to it.
-- `prefers-reduced-motion: reduce` removes pulses, drawer/control transitions, sheet rise and drop,
-  smooth chat scrolling and settings toggle motion; a drag still follows the finger. State remains legible without animation.
+- `prefers-reduced-motion: reduce` removes pulses, drawer/control transitions, the chat's arrival fade,
+  sheet rise and drop, smooth chat scrolling and settings toggle motion; a drag still follows the finger. State remains legible without animation.
   One exception: the sidebar's working dot keeps its stepped breath, opacity only and nothing moving,
   so a running agent does not look frozen.
 - Under reduced motion the voice pill swaps its bars for one level bar updated at 4 Hz and drops
@@ -1189,11 +1223,12 @@ The values are the ones in `src/styles.css`.
   still under reduced motion. React's first frame replaces it. It follows T3 Code's `index.html`
   boot shell, which React also replaces; Ovis draws a spinner rather than a still logo, because
   on a slow link a still picture is what looked frozen.
-- The connection map (Settings → PCs & devices, opened from its row under the list) is still until
+- The connection map (Settings → PCs & devices, on the page and over the app) is still until
   **Agents & motion** is switched on. Then a working agent's mark and a connecting PC's line pulse as
   the working and reconnecting dots do (`--dur-pulse`, `--ease-pulse`); nothing else in it moves by
   itself. A dragged node follows the pointer and springs back when let go; under reduced motion it
-  returns at once and nothing pulses.
+  returns at once and nothing pulses. On the page a finger moving up or down on the map scrolls the
+  page, from a node too; over the app one finger drags a node whichever way it moves.
 
 ## 7. Depth & Surface
 
