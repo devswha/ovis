@@ -7,6 +7,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
+import { appContext } from "../app-context.ts";
+import { waitForAnimations } from "../browser-page.ts";
 import type { AgentSpec, ModelEndpoint } from "./agents.ts";
 
 export type Verdict = "PASS" | "FAIL" | "N/A" | "SKIP";
@@ -107,14 +109,13 @@ async function settle(context: Context): Promise<void> {
     await until(async () => (await prompt(context)) === null, 10_000, 1000);
   }
   if ((await status(context)) !== "working") return;
-  await Bun.sleep(2000);
-  if ((await status(context)) !== "working") return;
+  if (await until(async () => (await status(context)) !== "working", 2000, 500)) return;
   await keys(context, ["Escape"]);
   await until(async () => (await status(context)) !== "working", 30_000);
 }
 
 async function withPage<T>(context: Context, viewport: { width: number; height: number }, view: "chat" | "terminal", run: (page: Page) => Promise<T>, locale = "en-US"): Promise<T> {
-  const browserContext = await context.browser.newContext({ viewport, locale, deviceScaleFactor: 1, hasTouch: viewport.width < 600, isMobile: viewport.width < 600 });
+  const browserContext = await appContext(context.browser, { viewport, locale, deviceScaleFactor: 1, hasTouch: viewport.width < 600, isMobile: viewport.width < 600 });
   try {
     const page = await browserContext.newPage();
     const query = new URLSearchParams({ ws: context.state.workspaceId ?? "", pane: pane(context), view });
@@ -145,7 +146,6 @@ async function send(context: Context, text: string, verify = true): Promise<void
     const head = text.slice(0, 40);
     if (!verify) {
       await until(async () => (await box.inputValue().catch(() => "")) === "", 20_000, 250);
-      await Bun.sleep(3000);
       return;
     }
     const delivered = await until(async () => (await conversation(context)).text.includes(head) || (await screen(context)).includes(head), 30_000, 1000);
@@ -154,8 +154,8 @@ async function send(context: Context, text: string, verify = true): Promise<void
       const toast = await page.locator("[role=alert], [role=status], .toast").allInnerTexts().catch(() => []);
       throw new Error(`message not delivered within 30 s; composer holds ${JSON.stringify(held.slice(0, 80))}; page notices ${JSON.stringify(toast.join(" | ").slice(0, 200))}; screen bottom: ${(await screen(context)).split("\n").filter((line) => line.trim()).slice(-6).join(" | ").slice(0, 400)}`);
     }
-    // the page stays a moment after the send, as a person's does, so its draft store settles
-    await Bun.sleep(3000);
+    // the page stays until its composer is empty, so its draft store holds no sent text when it closes
+    await until(async () => (await box.inputValue().catch(() => "")) === "", 10_000, 250);
   });
 }
 
@@ -259,7 +259,7 @@ export const SCENARIOS: readonly Scenario[] = [
           context.state.paneId = created.body.pane_id;
           context.state.workspaceId = created.body.workspace_id;
           lines = (await screen(context)).split("\n").filter((line) => line.trim()).slice(-15).join(" | ");
-          await withPage(context, { width: 1280, height: 860 }, "terminal", async (page) => { await Bun.sleep(1500); evidence.push(await shot(context, page, "launch-failed")); });
+          await withPage(context, { width: 1280, height: 860 }, "terminal", async (page) => { await waitForAnimations(page); evidence.push(await shot(context, page, "launch-failed")); });
         }
         context.state.paneId = undefined;
         return fail(`create ${created.status}: ${JSON.stringify(created.body).slice(0, 300)}; terminal: ${lines.slice(0, 700)}`, evidence);
@@ -272,16 +272,16 @@ export const SCENARIOS: readonly Scenario[] = [
         if (await until(async () => (await screen(context)).includes(step.when), 30_000, 1000)) {
           let times = 0;
           do {
+            const before = await screen(context);
             await keys(context, step.keys);
             times++;
-            await Bun.sleep(2500);
+            await until(async () => (await screen(context)) !== before, 5000, 250);
           } while (times < (step.repeat ?? 1) && (await screen(context)).includes(step.when));
           passed.push(`${step.keys.join("+")} x${times} at "${step.when}"`);
         }
       }
       if (!row) return fail(`pane never read as ${context.spec.kind}: ${JSON.stringify(await paneRow(context)).slice(0, 300)}`);
       const resting = await until(async () => { const value = await status(context); return value === "idle" || value === "done" ? value : null; }, 60_000);
-      await Bun.sleep(3000);
       return pass(`agent ${row.agent} in ${created.body.pane_id}, status ${resting ?? `${await status(context)} (never idle/done within 60 s)`}${passed.length ? `; first-run keys: ${passed.join(", ")}` : ""}`);
     },
   },
@@ -303,7 +303,7 @@ export const SCENARIOS: readonly Scenario[] = [
     async run(context) {
       return withPage(context, { width: 1280, height: 860 }, "terminal", async (page) => {
         const drawn = await until(async () => page.locator(".pane-terminal:not(.is-idle)").first().evaluate((el) => el.getBoundingClientRect().height > 100 && el.childElementCount > 0).catch(() => false), 20_000, 500);
-        await Bun.sleep(1500);
+        await waitForAnimations(page);
         const evidence = [await shot(context, page, "terminal")];
         const text = await screen(context);
         return drawn && text.trim().length > 0 ? pass(`terminal drawn; screen has ${text.trim().split("\n").length} lines`, evidence) : fail(`terminal element drawn: ${drawn}; screen ${text.length} chars`, evidence);
@@ -318,7 +318,7 @@ export const SCENARIOS: readonly Scenario[] = [
       const widths: number[] = [];
       for (const view of ["chat", "terminal"] as const) {
         await withPage(context, { width: 390, height: 844 }, view, async (page) => {
-          await Bun.sleep(1500);
+          await waitForAnimations(page);
           widths.push(await page.evaluate(() => document.scrollingElement?.scrollWidth ?? 0));
           evidence.push(await shot(context, page, `phone-${view}`));
         });
@@ -331,15 +331,15 @@ export const SCENARIOS: readonly Scenario[] = [
     title: "Two viewers of different sizes on the terminal at once",
     async run(context) {
       const evidence: string[] = [];
-      const desktop = await context.browser.newContext({ viewport: { width: 1400, height: 900 } });
-      const phone = await context.browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      const desktop = await appContext(context.browser, { viewport: { width: 1400, height: 900 } });
+      const phone = await appContext(context.browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
       try {
         const query = new URLSearchParams({ ws: context.state.workspaceId ?? "", pane: pane(context), view: "terminal" });
         const [a, b] = await Promise.all([desktop.newPage(), phone.newPage()]);
         await Promise.all([a!.goto(`${context.origin}/?${query}`), b!.goto(`${context.origin}/?${query}`)]);
-        await Bun.sleep(4000);
-        evidence.push(await shot(context, a!, "two-viewers-desktop"), await shot(context, b!, "two-viewers-phone"));
         const terminalIn = (page: Page) => page.locator(".pane-terminal:not(.is-idle)").first().evaluate((el) => el.getBoundingClientRect().height > 100 && el.childElementCount > 0).then((ok) => ok ? 1 : 0, () => 0);
+        await until(async () => (await terminalIn(a!)) + (await terminalIn(b!)) === 2, 20_000, 500);
+        evidence.push(await shot(context, a!, "two-viewers-desktop"), await shot(context, b!, "two-viewers-phone"));
         const canvases = [await terminalIn(a!), await terminalIn(b!)];
         const alive = (await status(context)) !== "gone";
         return canvases.every((count) => count > 0) && alive ? pass(`both draw the terminal (${canvases.join("/")})`, evidence) : fail(`terminal drawn desktop/phone ${canvases.join("/")}, pane alive ${alive}`, evidence);
@@ -367,7 +367,7 @@ export const SCENARIOS: readonly Scenario[] = [
         await api(context, "/api/pane/input", { body: { pane_id: pane(context), text } });
         const seen = await until(async () => (await screen(context)).includes(text), 10_000, 500);
         await keys(context, Array(text.length + 2).fill("Backspace"));
-        await Bun.sleep(800);
+        await until(async () => !(await screen(context)).includes(text), 5000, 250);
         return seen !== null;
       };
       // the ASCII control tells a pane that draws no typed text from one that breaks Hangul
@@ -404,7 +404,6 @@ export const SCENARIOS: readonly Scenario[] = [
         await send(context, "Write two short sentences about the sea, then end your reply with the word MATRIXSEA. Do not use any tools.");
         const where = await reply(context, "MATRIXSEA");
         await until(async () => { const value = await status(context); return value === "idle" || value === "done" ? value : null; }, 60_000);
-        await Bun.sleep(1500);
         const ok = where !== null && seen.includes("working") && ["idle", "done"].includes(seen.at(-1) ?? "");
         return ok ? pass(`status sequence ${seen.join(" -> ")}`) : fail(`reply ${where ?? "missing"}; status sequence ${seen.join(" -> ")}`);
       } finally {
@@ -431,7 +430,8 @@ export const SCENARIOS: readonly Scenario[] = [
       const outcome = await ask(context, "Reply with a markdown table of two columns (Name, Value) and two rows, then a python code block that prints \"matrixcode\". After the code block write MATRIXMD. Do not use any tools.", "MATRIXMD");
       if (outcome.verdict !== "PASS") return outcome;
       return withPage(context, { width: 1280, height: 860 }, "chat", async (page) => {
-        await Bun.sleep(1500);
+        await page.locator(".chat-turn").last().waitFor({ timeout: 20_000 }).catch(() => {});
+        await waitForAnimations(page);
         const tables = await page.locator(".chat-turn table").count();
         const code = await page.locator(".chat-turn pre").count();
         const evidence = [await shot(context, page, "markdown")];
@@ -451,7 +451,8 @@ export const SCENARIOS: readonly Scenario[] = [
       const { assistant } = await conversation(context);
       const whole = ["\\n60\\n", "\\n119\\n", "120"].every((part) => assistant.includes(part)) || assistant.includes("119");
       return withPage(context, { width: 1280, height: 860 }, "chat", async (page) => {
-        await Bun.sleep(2500);
+        await page.locator(".chat-turn").last().waitFor({ timeout: 20_000 }).catch(() => {});
+        await waitForAnimations(page);
         const atBottom = await page.evaluate(() => {
           const scrollers = [...document.querySelectorAll<HTMLElement>("*")].filter((el) => el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY));
           const chat = scrollers.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
@@ -485,7 +486,7 @@ export const SCENARIOS: readonly Scenario[] = [
       const result = await approval(context, "Use your shell tool to run exactly this command: echo matrix > denied.txt", NO, ALWAYS, "approval-deny", "denied.txt");
       if (result.note.includes("without asking")) { await settle(context); return na(result.note); }
       if (!result.card || !result.answered) { await settle(context); return fail(result.note, result.evidence); }
-      await Bun.sleep(8000);
+      await until(async () => { const value = await status(context); return value === "idle" || value === "done" ? value : null; }, 60_000, 1000);
       await settle(context);
       const ran = existsSync(file(context, "denied.txt"));
       const titled = result.title && /\(\d+\)|^\d+ /.test(result.title) ? `title "${result.title}"` : `title without a count: "${result.title}"`;
@@ -547,7 +548,7 @@ export const SCENARIOS: readonly Scenario[] = [
         return plain ? na("the agent asked in plain text: it has no question tool, or did not use it") : fail(`no question card; screen: ${(await screen(context)).split("\n").filter((l) => l.trim()).slice(-8).join(" | ").slice(0, 400)}`);
       }
       const evidence: string[] = [];
-      await withPage(context, { width: 390, height: 844 }, "chat", async (page) => { await Bun.sleep(1500); evidence.push(await shot(context, page, "question-card-phone")); });
+      await withPage(context, { width: 390, height: 844 }, "chat", async (page) => { await page.locator(".prompt-card").first().waitFor({ timeout: 20_000 }).catch(() => {}); await waitForAnimations(page); evidence.push(await shot(context, page, "question-card-phone")); });
       const index = optionIndex(card, /blue/i);
       if (index < 0) return fail(`card options ${card.options.map((o: any) => o.label).join(" / ")}`, evidence);
       const answer = await api(context, "/api/pane/prompt/answer", { body: { pane_id: pane(context), prompt_id: card.id, option_index: index } });
@@ -567,7 +568,8 @@ export const SCENARIOS: readonly Scenario[] = [
       await send(context, "Write a numbered list of 300 different animals, one per line, with a sentence about each. Do not use any tools.");
       const working = await until(async () => (await status(context)) === "working", 120_000, 500);
       if (!working) return fail(`never read as working (status ${await status(context)})`);
-      await Bun.sleep(3000);
+      // interrupted once the list has begun, so the Escape lands mid-reply
+      await until(async () => /\b[1-3]\.\s/.test(await screen(context)), 60_000, 500);
       await keys(context, ["Escape"]);
       const stopped = await until(async () => (await status(context)) !== "working", 30_000, 500);
       const after = await status(context);
@@ -633,7 +635,7 @@ export const SCENARIOS: readonly Scenario[] = [
     timeoutMs: 300_000,
     async run(context) {
       const draft = "matrix draft not to be sent";
-      const page = await (await context.browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+      const page = await (await appContext(context.browser, { viewport: { width: 1280, height: 860 } })).newPage();
       try {
         const query = new URLSearchParams({ ws: context.state.workspaceId ?? "", pane: pane(context), view: "chat" });
         await page.goto(`${context.origin}/?${query}`);
@@ -642,7 +644,8 @@ export const SCENARIOS: readonly Scenario[] = [
         await box.fill(draft);
         const before = await conversation(context);
         await context.restartServer();
-        await Bun.sleep(10_000);
+        // the page reconnects by itself; its footer says Connected again once it has
+        await until(async () => (await page.locator("body").innerText().catch(() => "")).includes("Connected") && (await paneRow(context)) !== null, 60_000, 1000);
         const kept = (await page.locator(COMPOSER).last().inputValue().catch(() => "")) === draft;
         const row = await until(async () => { const found = await paneRow(context); return found?.agent === context.spec.kind ? found : null; }, 60_000);
         const after = await conversation(context);
@@ -671,7 +674,8 @@ export const SCENARIOS: readonly Scenario[] = [
       for (const [name, path] of [["md", text], ["pdf", pdf]] as const) {
         await withPage(context, { width: 1280, height: 860 }, "chat", async (page) => {
           await page.goto(`${context.origin}/?file=${encodeURIComponent(path)}`);
-          await Bun.sleep(4000);
+          await until(async () => name === "md" ? (await page.locator("body").innerText().catch(() => "")).includes("Matrix notes") : (await page.locator("embed, iframe, object, canvas").count()) > 0, 20_000, 500);
+          await waitForAnimations(page);
           evidence.push(await shot(context, page, `file-${name}`));
           const body = await page.locator("body").innerText().catch(() => "");
           // a desktop opens a PDF in the browser's own viewer (an embed); a phone draws pages with pdf.js (canvas)

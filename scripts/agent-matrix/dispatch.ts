@@ -93,7 +93,9 @@ const unclaim = (host: string) => rmSync(join(claims, host), { force: true });
 
 // each queued agent goes to a host of the list that runs none of ours and answers the probe (no CI job there now)
 const running: Promise<void>[] = [];
-while (queue.length > 0) {
+// a host may stay busy with CI for hours; past this the queue left is printed, not waited on
+const giveUp = Date.now() + 12 * 3600_000;
+while (queue.length > 0 && Date.now() < giveUp) {
   let placed = false;
   for (const host of hosts) {
     if (!claim(host)) continue;
@@ -105,4 +107,5 @@ while (queue.length > 0) {
   }
   if (!placed) await Bun.sleep(20_000);
 }
+if (queue.length > 0) console.log(`no free host within 12 h for: ${queue.join(", ")}`);
 await Promise.all(running);

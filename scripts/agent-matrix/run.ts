@@ -140,8 +140,7 @@ async function startServer(): Promise<string> {
     })();
   }
   const exited = server.exited.then((code) => { throw new Error(`the server exited ${code} before it listened`); });
-  const timeout = Bun.sleep(120_000).then(() => { throw new Error("the server did not listen within 120 s"); });
-  await Promise.race([ready, exited, timeout]);
+  await Promise.race([ready, exited, Bun.sleep(120_000).then(() => { throw new Error("the server did not listen within 120 s"); })]);
   return `http://127.0.0.1:${port}`;
 }
 
