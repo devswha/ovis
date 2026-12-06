@@ -21,7 +21,8 @@ export function copilotOtherEditor(screen: string): boolean {
 /**
  * Match the whole live single-choice panel, not the same question quoted in a turn above the composer. The field's
  * description, when the call gives one, is drawn under its title (1.0.121: "Pick a color:" then "Choose Red or Blue,
- * or type your own"), above the choices.
+ * or type your own"), above the choices. The field's default, when it gives one, is marked "✓" while the cursor is on
+ * another row (" ✓ Red" above " ❯ Blue").
  */
 export function copilotQuestion(screen: string, call: string): ParsedPrompt | null {
   const lines = screen.replace(ANSI_RE, "").trimEnd().split(/\r?\n/).map(line => line.trimEnd());
@@ -32,10 +33,11 @@ export function copilotQuestion(screen: string, call: string): ParsedPrompt | nu
   const split = panel.indexOf("");
   if (split !== 1 || !panel[0]!.trim() || !/^ [^ ].*:$/.test(panel[2] ?? "")) return null;
   let first = 3;
-  while (/^ [^ ❯]/u.test(panel[first] ?? "")) first++;
+  while (/^ [^ ❯✓]/u.test(panel[first] ?? "")) first++;
   const description = panel.slice(3, first).map(line => line.trim()).join(" ") || null;
-  const rows = panel.slice(first).map(line => /^ (❯ |  )(\S.*)$/u.exec(line));
-  if (rows.length === 0 || rows.some(row => !row) || rows.filter(row => row?.[1] === "❯ ").length !== 1) return null;
+  const rows = panel.slice(first).map(line => /^ (❯ |✓ |  )(\S.*)$/u.exec(line));
+  if (rows.length === 0 || rows.some(row => !row) || rows.filter(row => row?.[1] === "❯ ").length !== 1
+    || rows.filter(row => row?.[1] === "✓ ").length > 1) return null;
   const labels = rows.map(row => row![2]!);
   if (new Set(labels).size !== labels.length) return null;
   const choices = labels.at(-1) === other ? labels.slice(0, -1) : labels;

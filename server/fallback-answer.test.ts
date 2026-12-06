@@ -126,6 +126,25 @@ test.each([
   } finally { calls.mockRestore(); }
 });
 
+// a field with a default marks it "✓ Red" once the cursor leaves it: the move to Blue is that redraw (recorded, 1.0.121)
+test("answers Copilot 1.0.121's question whose default is marked once the cursor leaves it", async () => {
+  const screen = recorded("copilot-1.0.121-ask-default");
+  const moved = recorded("copilot-1.0.121-ask-default-moved");
+  expect(moved).toContain(" ✓ Red\n ❯ Blue");
+  const calls = spyOn(recordCards, "recordRequest").mockImplementation(async (_pane, source) =>
+    source === "copilot-question" ? { id: "session\0ask", command: JSON.stringify(["Pick a color", ["Red", "Blue"]]), unchanged: () => true, stillForeground: async () => true, foregroundUnchanged: () => true } : null);
+  try {
+    await withPane("copilot", "blocked", moved, async pane => {
+      expect(labels((await card())!)).toEqual(["Red", "Blue", "Decline", "Cancel"]);
+      pane.screen = screen;
+      const prompt = (await card())!;
+      pane.onRead = () => { if (pane.sent.includes("down")) pane.screen = moved; };
+      expect((await answer(prompt.id, { option_index: 1 })).status).toBe(200);
+      expect(pane.sent).toEqual(["down", "enter"]);
+    });
+  } finally { calls.mockRestore(); }
+});
+
 test.each(["cursor", "completion", "foreground", "post-lookup-cursor", "post-lookup-foreground"] as const)("rejects a Copilot %s change during the last screen read before Enter", async change => {
   const screen = recorded("copilot-1.0.109-ask-32s");
   let open = true;
