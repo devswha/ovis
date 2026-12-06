@@ -5,21 +5,13 @@
   flex-direction: column;
   gap: var(--space-half);
   margin: var(--space-2) 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
 }
 
-.chat-task-results.is-settled {
-  opacity: 0.82;
-}
-
-.chat-task-results.is-settled:focus-within {
-  opacity: 1;
-}
-
-@media (hover: hover) {
-  .chat-task-results.is-settled:hover {
-    opacity: 1;
-  }
+/* every task ended well and no row is open: the batch steps back to the dim ink, which still reads at 4.5:1
+   where a faded batch (opacity) did not, and comes forward under the pointer, with the focus, or once a row opens */
+.chat-task-results.is-settled:not(:hover, :focus-within) .chat-task-result-title,
+.chat-task-results.is-settled:not(:hover, :focus-within) .chat-task-result.is-completed .chat-task-result-icon {
+  color: var(--text-dim);
 }
 
 .chat-task-results-head {
@@ -369,7 +361,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-task-results,
   .chat-task-result-head,
   .chat-task-result-caret {
     transition: none;
