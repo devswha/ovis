@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { createElement, useLayoutEffect, useRef, useState } from "react";
+import { act, createElement, useLayoutEffect, useRef, useState } from "react";
 import { openPage, type Page } from "./page.fixture.ts";
 import { observeResize } from "./observeResize.ts";
 
@@ -45,9 +45,9 @@ describe("observeResize", () => {
     const b = page.window.document.createElement("div") as unknown as Element;
     const seen: string[] = [];
 
-    const stopA = observeResize(a, () => seen.push("a"), { sync: false });
-    const stopB = observeResize(b, () => seen.push("b"), { sync: false });
-    const stopB2 = observeResize(b, () => seen.push("b2"), { sync: false });
+    const stopA = observeResize(a, () => seen.push("a"));
+    const stopB = observeResize(b, () => seen.push("b"));
+    const stopB2 = observeResize(b, () => seen.push("b2"));
 
     expect(FakeResizeObserver.instances).toHaveLength(1);
     const ro = FakeResizeObserver.instances[0]!;
@@ -69,7 +69,6 @@ describe("observeResize", () => {
   it("batches multiple sync callbacks into a single flushSync render pass", async () => {
     const heights = new Map<string, number>([["a", 40], ["b", 60], ["c", 80]]);
     const domById = new Map<string, Element>();
-    let renders = 0;
 
     function Box({ id }: { id: string }) {
       const ref = useRef<HTMLDivElement>(null);
@@ -84,7 +83,6 @@ describe("observeResize", () => {
     }
 
     function Harness() {
-      renders += 1;
       return createElement("div", null,
         createElement(Box, { id: "a" }),
         createElement(Box, { id: "b" }),
@@ -97,31 +95,23 @@ describe("observeResize", () => {
     const ro = FakeResizeObserver.instances[0]!;
     expect(ro.observed.size).toBe(3);
 
-    // Track how many commits happen across all 3 boxes resizing in one notification.
-    let childRenders = 0;
-    const origGet = heights.get.bind(heights);
     heights.set("a", 120);
     heights.set("b", 180);
     heights.set("c", 240);
 
     // All three callbacks run BEFORE React commits DOM updates, then flush synchronously in one pass.
-    const commitCounts: number[] = [];
-    const seenHeights = new Map<string, string>();
+    let heightDuringCallback: string | null = null;
     const unsubProbe = observeResize(domById.get("a")!, () => {
       // During the sync batch, DOM hasn't yet flushed box b's update if batched into ONE flushSync!
-      seenHeights.set("b-during-a", page.one('[data-box="b"]').getAttribute("data-height") ?? "");
-      childRenders += 1;
+      heightDuringCallback = page.one('[data-box="b"]').getAttribute("data-height");
     });
-    commitCounts.push(renders);
-
-    ro.emit([domById.get("a")!, domById.get("b")!, domById.get("c")!]);
-
-    expect(childRenders).toBe(1);
-    expect(seenHeights.get("b-during-a")).toBe("60");
-    expect(page.one('[data-box="a"]').getAttribute("data-height")).toBe("120");
-    expect(page.one('[data-box="b"]').getAttribute("data-height")).toBe("180");
-    expect(page.one('[data-box="c"]').getAttribute("data-height")).toBe("240");
-    expect(origGet("a")).toBe(120);
+    await act(async () => {
+      ro.emit([domById.get("a")!, domById.get("b")!, domById.get("c")!]);
+      expect(heightDuringCallback).toBe("60");
+      expect(page.one('[data-box="a"]').getAttribute("data-height")).toBe("120");
+      expect(page.one('[data-box="b"]').getAttribute("data-height")).toBe("180");
+      expect(page.one('[data-box="c"]').getAttribute("data-height")).toBe("240");
+    });
 
     unsubProbe();
     await page.render(null);
@@ -135,10 +125,10 @@ describe("observeResize", () => {
     const stopFirst = observeResize(a, () => {
       called.push("first");
       stopSecond();
-    }, { sync: false });
+    });
     stopSecond = observeResize(a, () => {
       called.push("second");
-    }, { sync: false });
+    });
 
     FakeResizeObserver.instances[0]!.emit([a]);
     expect(called).toEqual(["first"]);

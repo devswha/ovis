@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { ConversationTurn } from "../../shared/protocol.ts";
-import { getItemType, type ChatTimelineRow } from "./ChatTimeline.tsx";
+import { createChatItemTypes, getItemType, type ChatTimelineRow } from "./ChatTimeline.tsx";
 
 const row = (turn?: ConversationTurn | null): ChatTimelineRow => ({
   key: "k1",
@@ -9,6 +9,20 @@ const row = (turn?: ConversationTurn | null): ChatTimelineRow => ({
 });
 
 describe("ChatTimeline getItemType", () => {
+  it("retains the bucket of a surviving row and forgets the bucket of a removed row", () => {
+    const types = createChatItemTypes();
+    const short = row({ role: "assistant", ts: null, parts: [{ kind: "text", text: "ok" }] });
+    const long = row({ role: "assistant", ts: null, parts: [{ kind: "text", text: "x".repeat(1500) }] });
+    const removed = "removed";
+    expect(types.get(short)).toBe("agent:0:0");
+    expect(types.get({ ...short, key: removed })).toBe("agent:0:0");
+
+    types.prune(new Map([[short.key, 0]]));
+
+    expect(types.get(long)).toBe("agent:0:0");
+    expect(types.get({ ...long, key: removed })).toBe("agent:2:0");
+  });
+
   it("classifies rows without turns, outcome rows, and user turns", () => {
     expect(getItemType({ key: "k0", beforeUser: false })).toBe("default");
     expect(getItemType(row(null))).toBe("outcome");

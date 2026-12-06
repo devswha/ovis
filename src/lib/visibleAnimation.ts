@@ -8,21 +8,21 @@ interface Entry {
   intersecting: boolean;
   state: PlayState | null;
   count: number;
+  onResume?: (element: HTMLElement) => void;
 }
 
 const entries = new Map<HTMLElement, Entry>();
 let observer: IntersectionObserver | null = null;
-let observerCtor: typeof IntersectionObserver | null = null;
 let activeDoc: Document | null = null;
-let mediaQuery: MediaQueryList | null = null;
 let pageVisible = true;
-let reducedMotion = false;
 
 function applyState(element: HTMLElement, entry: Entry): void {
-  const next: PlayState = pageVisible && !reducedMotion && entry.intersecting ? "running" : "paused";
+  const next: PlayState = pageVisible && entry.intersecting ? "running" : "paused";
   if (entry.state === next) return;
+  const resumed = entry.state === "paused" && next === "running";
   entry.state = next;
   element.style.setProperty(VISIBLE_ANIMATION_VAR, next);
+  if (resumed) entry.onResume?.(element);
 }
 
 function syncAll(): void {
@@ -31,11 +31,6 @@ function syncAll(): void {
 
 function onVisibilityChange(): void {
   pageVisible = activeDoc === null || activeDoc.visibilityState !== "hidden";
-  syncAll();
-}
-
-function onMotionChange(): void {
-  reducedMotion = mediaQuery?.matches === true;
   syncAll();
 }
 
@@ -55,23 +50,12 @@ function attachGlobals(doc: Document | null): void {
   doc?.addEventListener("visibilitychange", onVisibilityChange);
 
   const win = typeof window !== "undefined" ? window : doc?.defaultView ?? null;
-  if (win !== null && typeof win.matchMedia === "function") {
-    mediaQuery = win.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMotion = mediaQuery?.matches === true;
-    mediaQuery?.addEventListener?.("change", onMotionChange);
-  } else {
-    mediaQuery = null;
-    reducedMotion = false;
-  }
-
   const IO = typeof IntersectionObserver === "function"
     ? IntersectionObserver
     : (win as (Window & { IntersectionObserver?: typeof IntersectionObserver }) | null)?.IntersectionObserver;
   if (typeof IO === "function") {
-    observerCtor = IO;
     observer = new IO(onIntersect);
   } else {
-    observerCtor = null;
     observer = null;
   }
 }
@@ -79,21 +63,17 @@ function attachGlobals(doc: Document | null): void {
 function detachGlobals(): void {
   observer?.disconnect();
   observer = null;
-  observerCtor = null;
   activeDoc?.removeEventListener("visibilitychange", onVisibilityChange);
   activeDoc = null;
-  mediaQuery?.removeEventListener?.("change", onMotionChange);
-  mediaQuery = null;
   pageVisible = true;
-  reducedMotion = false;
 }
 
 /**
- * Registers an element on a shared IntersectionObserver + visibilitychange + prefers-reduced-motion
+ * Registers an element on a shared IntersectionObserver and visibilitychange
  * tracker that sets `--visible-animation-state` to `running` or `paused`, so off-viewport and
  * background-tab CSS animations draw zero compositor frames.
  */
-export function observeVisibleAnimation(element: HTMLElement): () => void {
+export function observeVisibleAnimation(element: HTMLElement, onResume?: (element: HTMLElement) => void): () => void {
   const existing = entries.get(element);
   if (existing) {
     existing.count += 1;
@@ -101,13 +81,8 @@ export function observeVisibleAnimation(element: HTMLElement): () => void {
     const doc = typeof document !== "undefined" ? document : element.ownerDocument;
     if (entries.size === 0) {
       attachGlobals(doc);
-    } else if (typeof IntersectionObserver === "function" && observerCtor !== IntersectionObserver) {
-      observer?.disconnect();
-      observerCtor = IntersectionObserver;
-      observer = new IntersectionObserver(onIntersect);
-      for (const el of entries.keys()) observer.observe(el);
     }
-    const entry: Entry = { intersecting: true, state: null, count: 1 };
+    const entry: Entry = { intersecting: true, state: null, count: 1, onResume };
     entries.set(element, entry);
     applyState(element, entry);
     observer?.observe(element);
@@ -129,9 +104,9 @@ export function observeVisibleAnimation(element: HTMLElement): () => void {
 }
 
 /** React ref callback that tracks an element while `active` is true and cleans up when false or unmounted. */
-export function useVisibleAnimation(active = true): (node: HTMLElement | null) => (() => void) | void {
+export function useVisibleAnimation(active = true, onResume?: (element: HTMLElement) => void): (node: HTMLElement | null) => (() => void) | void {
   return useCallback((node: HTMLElement | null) => {
     if (!active || node === null) return;
-    return observeVisibleAnimation(node);
-  }, [active]);
+    return observeVisibleAnimation(node, onResume);
+  }, [active, onResume]);
 }

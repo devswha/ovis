@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { act, createElement } from "react";
+import { StatusMark } from "../components/StatusMark.tsx";
 import { openPage, type Page } from "./page.fixture.ts";
 import { observeVisibleAnimation, VISIBLE_ANIMATION_VAR } from "./visibleAnimation.ts";
 
@@ -24,30 +26,17 @@ class FakeIntersectionObserver {
 describe("visibleAnimation", () => {
   let page: Page;
   let visibilityState: DocumentVisibilityState;
-  let reducedMotion: boolean;
-  let motionListeners: Set<() => void>;
   let savedIO: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     FakeIntersectionObserver.instances = [];
     page = openPage();
     visibilityState = "visible";
-    reducedMotion = false;
-    motionListeners = new Set();
     savedIO = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
 
     Object.defineProperty(page.window.document, "visibilityState", {
       configurable: true,
       get: () => visibilityState,
-    });
-    Object.defineProperty(page.window, "matchMedia", {
-      configurable: true,
-      writable: true,
-      value: () => ({
-        get matches() { return reducedMotion; },
-        addEventListener: (_type: string, listener: () => void) => { motionListeners.add(listener); },
-        removeEventListener: (_type: string, listener: () => void) => { motionListeners.delete(listener); },
-      }),
     });
     Object.defineProperty(globalThis, "IntersectionObserver", {
       configurable: true,
@@ -67,6 +56,27 @@ describe("visibleAnimation", () => {
     page.container.appendChild(el as unknown as Node);
     return el;
   };
+
+  it.each([true, false])("realigns the breathing dot after it becomes visible (mounted offscreen: %s)", async (offscreen) => {
+    await page.render(createElement(StatusMark, { status: "working", indicators: "classic" }));
+    const dot = page.one<HTMLSpanElement>(".sidebar-status-dot");
+    const breathing = { animationName: "sidebar-breathe", startTime: 150 };
+    Object.defineProperty(dot, "getAnimations", { value: () => [breathing] });
+    const io = FakeIntersectionObserver.instances[0]!;
+    if (!offscreen) {
+      const event = new page.window.Event("animationstart", { bubbles: true });
+      Object.defineProperty(event, "animationName", { value: "sidebar-breathe" });
+      await act(async () => { dot.dispatchEvent(event as unknown as Event); });
+      expect(breathing.startTime).toBe(0);
+    }
+    io.emit([{ target: dot, isIntersecting: false }]);
+    expect(dot.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
+    // The same CSSAnimation resumed at its own saved offset, without a second animationstart.
+    breathing.startTime = 400;
+    io.emit([{ target: dot, isIntersecting: true }]);
+    expect(dot.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
+    expect(breathing.startTime).toBe(0);
+  });
 
   it("shares a single IntersectionObserver across elements and toggles paused/running on intersection", () => {
     const a = makeEl();
@@ -95,7 +105,6 @@ describe("visibleAnimation", () => {
     stopB();
     expect(b.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("");
     expect(io.disconnected).toBe(true);
-    expect(motionListeners.size).toBe(0);
   });
 
   it("pauses all registered elements while the document is hidden and resumes only intersecting ones", () => {
@@ -118,23 +127,6 @@ describe("visibleAnimation", () => {
 
     stopA();
     stopB();
-  });
-
-  it("pauses animations when prefers-reduced-motion matches and responds to media changes", () => {
-    reducedMotion = true;
-    const el = makeEl();
-    const stop = observeVisibleAnimation(el);
-    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
-
-    reducedMotion = false;
-    for (const listener of motionListeners) listener();
-    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("running");
-
-    reducedMotion = true;
-    for (const listener of motionListeners) listener();
-    expect(el.style.getPropertyValue(VISIBLE_ANIMATION_VAR)).toBe("paused");
-
-    stop();
   });
 
   it("degrades gracefully when IntersectionObserver is unavailable while still tracking visibility", () => {

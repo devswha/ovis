@@ -5,9 +5,12 @@ import { indicatorGlyph, type KnownStatus, type StatusIndicators } from "../lib/
 import { useVisibleAnimation } from "../lib/visibleAnimation.ts";
 import "./StatusMark.css";
 
-function alignBreath(event: AnimationEvent<HTMLSpanElement>) {
-  if (event.animationName !== "sidebar-breathe") return;
-  for (const animation of event.currentTarget.getAnimations()) animation.startTime = 0;
+function alignBreath(element: HTMLElement) {
+  for (const animation of element.getAnimations()) animation.startTime = 0;
+}
+
+function alignOnStart(event: AnimationEvent<HTMLSpanElement>) {
+  if (event.animationName === "sidebar-breathe") alignBreath(event.currentTarget);
 }
 
 /**
@@ -18,8 +21,8 @@ function alignBreath(event: AnimationEvent<HTMLSpanElement>) {
  */
 export function StatusMark({ status, indicators }: { status: KnownStatus; indicators: StatusIndicators }): ReactNode {
   const working = status === "working";
-  const visibleRef = useVisibleAnimation(working);
-  const breathes = working ? alignBreath : undefined;
+  const visibleRef = useVisibleAnimation(working, alignBreath);
+  const breathes = working ? alignOnStart : undefined;
   if (indicators !== "classic") return <span ref={working ? visibleRef : undefined} className="sidebar-status-glyph" aria-hidden="true" onAnimationStart={breathes}>{indicatorGlyph(status, indicators)}</span>;
   if (status === "blocked") return <span className="sidebar-status-mark" aria-hidden="true">?</span>;
   if (status === "failed") return <TriangleAlert className="sidebar-status-alert" aria-hidden="true" />;

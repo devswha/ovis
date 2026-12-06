@@ -35,6 +35,22 @@ export function getItemType(row: ChatTimelineRow): string {
   return `agent:${sizeBucket}:${hasWork ? 1 : 0}`;
 }
 
+export function createChatItemTypes() {
+  const types = new Map<string, string>();
+  return {
+    get(row: ChatTimelineRow): string {
+      const cached = types.get(row.key);
+      if (cached !== undefined) return cached;
+      const type = getItemType(row);
+      types.set(row.key, type);
+      return type;
+    },
+    prune(positions: ReadonlyMap<string, number>): void {
+      for (const key of types.keys()) if (!positions.has(key)) types.delete(key);
+    },
+  };
+}
+
 /**
  * A point in the held words: a live range, which moves with them as the transcript changes, and
  * the node and offset it was made at. Text rewritten around it (an answer streaming into the same
@@ -108,16 +124,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   }, [scope]);
   const rowKeys = useMemo(() => rows.map((row) => row.key), [rows]);
   const positions = useMemo(() => new Map(rowKeys.map((key, index) => [key, index])), [rowKeys]);
-  const itemTypes = useRef<{ scope: string; values: Map<string, string> }>({ scope, values: new Map() });
-  if (itemTypes.current.scope !== scope) itemTypes.current = { scope, values: new Map() };
-  const stableItemType = useCallback((row: Row): string => {
-    const { values } = itemTypes.current;
-    const previous = values.get(row.key);
-    if (previous !== undefined) return previous;
-    const type = getItemType(row);
-    values.set(row.key, type);
-    return type;
-  }, []);
+  const itemTypes = useMemo(createChatItemTypes, [scope]);
   const pinned = useMemo(() => {
     if (selectionKeys.length === 0 && focusKey === null) return EMPTY_KEYS;
     return [...new Set(focusKey === null ? selectionKeys : [...selectionKeys, focusKey])];
@@ -139,9 +146,8 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
   useLayoutEffect(() => {
     manualLayout.current = false;
     for (const key of memories.keys()) if (!positions.has(key)) memories.delete(key);
-    const { values } = itemTypes.current;
-    for (const key of values.keys()) if (!positions.has(key)) values.delete(key);
-  }, [rows, memories, positions, manualLayout]);
+    itemTypes.prune(positions);
+  }, [rows, memories, positions, manualLayout, itemTypes]);
 
   useEffect(() => {
     const node = scroller.current;
@@ -468,7 +474,7 @@ export function ChatTimeline<Row extends ChatTimelineRow>(given: ChatTimelinePro
     data={rows}
     extraData={extraData}
     keyExtractor={rowKey}
-    getItemType={stableItemType}
+    getItemType={itemTypes.get}
     renderItem={rendered}
     estimatedItemSize={120}
     drawDistance={400}
