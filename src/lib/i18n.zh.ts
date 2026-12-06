@@ -333,6 +333,7 @@ const BASE: Record<string, string> = {
   "Files": "文件",
   "This image is {size}; download it to view.": "此图片大小为 {size}；请下载后查看。",
   "Download": "下载",
+  "Attached files": "已附加的文件",
   "Saved to Downloads.": "已保存到“下载”。",
   "Open {path}": "打开 {path}",
 
@@ -740,6 +741,7 @@ const BASE: Record<string, string> = {
   "The clipboard could not be read. Use the keyboard's own paste in the input line.": "无法读取剪贴板。请在输入行中使用键盘自带的粘贴。",
   "Not pasted: the line or the terminal changed meanwhile. Paste again.": "未粘贴：期间输入行或终端已发生变化。请重新粘贴。",
   "Nothing to paste: the clipboard is empty.": "没有可粘贴的内容：剪贴板为空。",
+  "Reopen closed panel": "重新打开关闭的面板",
   "Last seen {when}": "上次在线 {when}",
   "Offline · last seen {when}": "离线 · 上次在线 {when}",
 };

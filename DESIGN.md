@@ -643,6 +643,9 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   note and a page's More settings line start where the rows' content does. On a phone a stacked
   stepper ends on that edge and a row's drawing stays at the end of its name's line
   (`SettingsControls.css`).
+- Plan limits put the label and value on the first line in the sidebar popover and in Settings
+  at 480px or narrower, then the full-width bar and reset caption. Wider Settings keeps the
+  values right-aligned in a reserved numeric column.
 - `markdownStyle` is picked from a row of four miniature preview cards
   under Settings → Appearance → Chat Markdown (following the Theme picker's card strip rather than a
   binary toggle). `editorial` follows Claude and
@@ -657,6 +660,12 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   built-in fonts, never in place of them: the terminal's (after the bundled Symbols Nerd Font Mono,
   which only draws icons) and `--font-ui` in the chat's prose (as `--font-chat`).
 - Composer Enter behavior and folded thinking visibility are preferences, not typography tokens.
+- Attach long pastes is off by default and applies only on this device. When enabled, pastes of
+  1,500 characters or 25 lines become a text attachment. The note above the composer offers **Paste
+  as text** even if the upload fails; there is no new control in the empty composer.
+- Composer images open the existing image viewer. With more than one image, a scrollable thumbnail
+  strip sits below the caption and marks the current image. Files without an image preview stay in
+  the attachment row and do not appear in the viewer. Remove stays separate from Preview.
 - File viewer: `wrapCode` (wrap long lines instead of scrolling sideways; default off),
   `diffStyle`: `unified` (default) or `split` for a repository diff, set by the diff viewer's own
   Unified and Split switch (a phone draws one column whatever it says, and the viewer says so). The
@@ -1208,6 +1217,9 @@ until then the card's hairline is its edge in light.
   Ctrl+key still reaches the terminal.
 - Close pane (#3286) and Close tab (#3751) have no default key: ⌘W and Ctrl+W close the browser tab, and Record
   refuses them.
+- Reopen closed panel is offered in the Files header and command palette only when a closed file,
+  diff, or web panel is available. It has no default key: Mod+Shift+T is the browser's restore-tab key.
+  Users can assign their own shortcut in Settings.
 - A Markdown task box (`.markdown-task-box`) is a read-only indicator, not a control: the agent's text owns the
   task, so the box is exempt from the target-size floors and a design-gate `target` hit on it is allowlisted.
 - On a touch screen the app's chrome is not selectable and opens no link callout, while the transcript, code,
