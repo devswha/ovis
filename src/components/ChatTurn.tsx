@@ -7,7 +7,7 @@ import { AnimatedHeight } from "./AnimatedHeight.tsx";
 import { linkFilePaths } from "./FilePathLink.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import { InlineImagesContext, Markdown, type InlineImages } from "./Markdown.tsx";
-import { CHAT_DISCLOSURE_EVENT, ChatDetails, ChatRowMemoryContext, useChatRowToggle } from "../lib/chatRowState.tsx";
+import { ChatDetails, ChatRowMemoryContext, useChatRowToggle } from "../lib/chatRowState.tsx";
 import { OpenFileContext } from "../lib/filePaths.ts";
 import { formatCompactCount, splitDisplayPath, turnChangedFiles } from "../lib/toolMeta.ts";
 import { toolPathLabel } from "../lib/workspacePath.ts";
@@ -258,23 +258,15 @@ interface TurnProps {
 }
 
 /** Guards disclosure buttons so drag-selecting text in a row header never toggles collapse. */
-function useSelectionGuardedToggle(open: boolean, onToggle: () => void) {
+function useSelectionGuardedToggle(onToggle: () => void) {
   const hadSelection = useRef(false);
   const onPointerDown = (): void => {
     hadSelection.current = window.getSelection()?.isCollapsed === false;
   };
-  const onClick = (event: MouseEvent<HTMLButtonElement>): void => {
+  const onClick = (): void => {
     const blocked = hadSelection.current || window.getSelection()?.isCollapsed === false;
     hadSelection.current = false;
-    if (blocked) return;
-    const ViewCustomEvent = event.currentTarget.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
-    event.currentTarget.dispatchEvent(
-      new ViewCustomEvent<{ opening: boolean }>(CHAT_DISCLOSURE_EVENT, {
-        bubbles: true,
-        detail: { opening: !open },
-      }),
-    );
-    onToggle();
+    if (!blocked) onToggle();
   };
   return { onPointerDown, onClick };
 }
@@ -303,7 +295,7 @@ function TaskResultRow({ task, time = null, onOpenChange }: { task: OmoTaskResul
   const [copyFailed, setCopyFailed] = useState(false);
   const titleRef = useRef<HTMLSpanElement>(null);
   const [titleClipped, setTitleClipped] = useState(false);
-  const toggleHandlers = useSelectionGuardedToggle(open, () => {
+  const toggleHandlers = useSelectionGuardedToggle(() => {
     if (!open && isCommand && titleRef.current !== null) {
       setTitleClipped(titleRef.current.scrollWidth > titleRef.current.clientWidth);
     }
@@ -402,7 +394,7 @@ function TeammateMessageRow({ message, stateKey }: { message: TeammateMessage; s
   const [chosen, setOpen] = useChatRowToggle(`teammate:${stateKey}`, false);
   const open = chosen === true;
   const [copyFailed, setCopyFailed] = useState(false);
-  const toggleHandlers = useSelectionGuardedToggle(open, () => setOpen(!open));
+  const toggleHandlers = useSelectionGuardedToggle(() => setOpen(!open));
   const preview = useMemo(() => message.summary || extractNoticePreview(message.text) || "", [message.summary, message.text]);
   const copyPayload = message.text || message.raw;
   return <div className={`chat-task-result chat-teammate-message${message.status === "idle" ? " is-idle" : " is-completed"}${open ? " is-open" : ""}`}>
@@ -481,7 +473,7 @@ function NoticeRow({ notice, time }: { notice: Extract<ConversationPart, { kind:
   const [chosen, setOpen] = useChatRowToggle("notice", false);
   const open = chosen === true;
   const [copyFailed, setCopyFailed] = useState(false);
-  const toggleHandlers = useSelectionGuardedToggle(open, () => setOpen(!open));
+  const toggleHandlers = useSelectionGuardedToggle(() => setOpen(!open));
   const isError = notice.source === "error";
   const isShell = notice.source === "shell" || notice.source === "local-command";
   const label = noticeLabel(t, notice);
