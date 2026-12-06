@@ -517,7 +517,8 @@ it("looks at no PC's agents until the map is open", async () => {
   let looked = 0;
   // not enumerable: React's development build walks the props of a component it drew again to log what changed
   const watched = (): Machine => Object.defineProperty({ ...gpuPc }, "snapshot", { enumerable: false, get: () => { looked += 1; return gpuPc.snapshot; } });
-  const draw = () => page.render(<SettingsProvider>{map({ machines: [localPc, watched()] })}</SettingsProvider>);
+  // no device: the row is there for the PC alone, so the roster is what it asks
+  const draw = () => page.render(<SettingsProvider>{map({ machines: [localPc, watched()], devices: [] })}</SettingsProvider>);
   await draw();
   // a tick of the roster: the same PCs in a new list
   await draw();
