@@ -133,7 +133,9 @@ async function shot(context: Context, page: Page, name: string): Promise<string>
   return file;
 }
 
-const COMPOSER = "textarea:not(.composer-measure):not([readonly])";
+// the chat composer's own field only: the terminal's xterm-helper-textarea is a textarea too, and a page showing the
+// terminal would take typed text straight into the pane
+const COMPOSER = "textarea.composer-text";
 
 async function send(context: Context, text: string, verify = true): Promise<void> {
   await withPage(context, { width: 1280, height: 860 }, "chat", async (page) => {
