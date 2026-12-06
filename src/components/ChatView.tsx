@@ -485,7 +485,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       slots.current = { ...slots.current, nextSlot: slots.current.nextSlot + 1 };
     }
   };
-  const settledScopeRef = useRef<{ scope: string; initialLastKey: string | null } | null>(null);
   const [screenRead, setScreenRead] = useState(false);
   // Native Grok/Agy events can arrive while Herdr still reports ready/done. This is display
   // feedback only: sending, queuing and stopping retain the server's input authority.
@@ -695,10 +694,10 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
         turns: next.turns,
         liveStatus: liveNow,
       });
-      if (reconciled.overlay !== liveStreamRef.current) {
-        if (reconciled.overlay === null) burnUnclaimedSyntheticSlot();
-        liveStreamRef.current = reconciled.overlay;
-        setLiveStream(reconciled.overlay);
+      if (reconciled !== liveStreamRef.current) {
+        if (reconciled === null) burnUnclaimedSyntheticSlot();
+        liveStreamRef.current = reconciled;
+        setLiveStream(reconciled);
       }
     }
     const compared = sameChatState(renderedState.current, next);
@@ -974,7 +973,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       if (next !== liveStreamRef.current && frame.reset !== true) conversationRefresh.noteDelta();
       liveStreamRef.current = next;
       setLiveStream(next);
-      if ((frame.reset === true && frame.final === true) || needsLiveStreamSync(currentTurns, next)) {
+      if ((frame.reset === true && (frame.final === true || frame.resync === true)) || needsLiveStreamSync(currentTurns, next)) {
         conversationRefresh.invalidate();
       }
     });
@@ -992,16 +991,6 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
     liveStreamRef.current = null;
     setLiveStream(null);
   }, [connected, ended]);
-
-  useEffect(() => {
-    if (liveStream === null || !liveStream.settling) return;
-    const timer = window.setTimeout(() => {
-      burnUnclaimedSyntheticSlot();
-      liveStreamRef.current = null;
-      setLiveStream(null);
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [liveStream]);
 
   useEffect(() => {
     if ((state.source !== "scrollback" && !screenRead && !stale) || !visible || onTerminalOutput === undefined) return;
@@ -1591,6 +1580,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [outcomes, historyMove, historyId, shownTurns]);
   const withOutcomes = useMemo(() => outcomeRows(shownTurns, shownOutcomes, { restored: hiddenSend, beginningLoaded: olderCursor === null }), [shownTurns, shownOutcomes, hiddenSend, olderCursor]);
   const syntheticKey = syntheticAssistant ? nextChatRowSlotKey(slots.current) : null;
+  const syntheticScope = slots.current.scope;
+  const syntheticSlot = slots.current.nextSlot;
   const transcriptRows = useMemo((): ChatRow[] => {
     const rows = withOutcomes.map((row): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
@@ -1605,14 +1596,16 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [withOutcomes, shownTurns, rowSlots]);
   const timelineRows = useMemo((): ChatRow[] => {
     if (syntheticKey === null) return transcriptRows;
-    syntheticSlotRef.current = { scope: slots.current.scope, slot: slots.current.nextSlot };
     return [...transcriptRows, { key: syntheticKey, turn: EMPTY_LIVE_TURN, index: shownTurns.length, outcome: null, beforeUser: false }];
   }, [syntheticKey, shownTurns.length, transcriptRows]);
   const [liveTail] = useState(createLiveChatTail);
   const liveRowKey = syntheticKey ?? rowSlots[lastShownIndex]?.key;
   // Publish after the matching list/snapshot commits, before paint. A delta must not
   // propagate context through the list, and a stale overlay must not paint on a new row.
-  useLayoutEffect(() => { liveTail.publish(liveRowKey, liveTurn); }, [liveTail, liveRowKey, liveTurn]);
+  useLayoutEffect(() => {
+    if (syntheticKey !== null) syntheticSlotRef.current = { scope: syntheticScope, slot: syntheticSlot };
+    liveTail.publish(liveRowKey, liveTurn);
+  }, [liveTail, liveRowKey, liveTurn, syntheticKey, syntheticScope, syntheticSlot]);
   const timelineRowByKey = useMemo(() => new Map(timelineRows.map((row) => [row.key, row])), [timelineRows]);
   const placeRow = (list: LegendListRef, node: HTMLDivElement, position: { readonly index: number; readonly offset: number; readonly layoutScroll?: boolean }): void => {
     const { index, offset, layoutScroll } = position;
@@ -1786,20 +1779,14 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   }, [peek, outcomes, turns, agent, onCommandScreenClosed]);
   const openTerminal = useMemo(() => onOpenTerminal ? () => onOpenTerminal("") : undefined, [onOpenTerminal]);
   const outcomeActions = useMemo((): OutcomeActions => ({ answer: promptUp ? focusPrompt : null, terminal: onOpenTerminal ?? null, commands }), [promptUp, focusPrompt, onOpenTerminal, commands]);
-  useEffect(() => {
-    if (loaded && ChatTimeline !== null && state.source === "conversation" && settledScopeRef.current?.scope !== timelineScope) {
-      settledScopeRef.current = { scope: timelineScope, initialLastKey: timelineRows.at(-1)?.key ?? null };
-    }
-  }, [loaded, ChatTimeline, state.source, timelineScope, timelineRows]);
+
   const renderTranscriptTurn = useCallback((row: TranscriptRow, turn: ConversationTurn, isLast: boolean) => {
     const live = isLiveWorkTurn(turn, isLast, workStatus, finishedBeforeSend) || (isLast && liveStreamActive);
-    const settled = settledScopeRef.current;
-    const fresh = isLast && !live && settled !== null && settled.scope === timelineScope && row.key !== settled.initialLastKey;
     return <RenderBoundary resetKey={live ? turn : turnRevision(turn, true)} fallback={() => <p className="chat-inline-state chat-inline-error" data-pane-content-error>{t("This message can't be shown here. The terminal has it.")}</p>}>
       <Turn paneId={paneId} agent={agent} turn={turn} rowKey={row.key} live={live} waiting={isWaitingWorkTurn(live, agentStatus)} showThinking={settings.showThinking}
-        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} fresh={fresh} />
+        expandThinking={settings.expandThinking} foldWork={settings.foldWork} requestDetails skills={skillMatcher} userSkills={skillMatcher} outcome={row.outcome} outcomeActions={outcomeActions} />
     </RenderBoundary>;
-  }, [liveStreamActive, timelineScope, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
+  }, [liveStreamActive, workStatus, finishedBeforeSend, t, paneId, agent, agentStatus, settings.showThinking, settings.expandThinking, settings.foldWork, skillMatcher, outcomeActions]);
   const renderTurn = useCallback((row: ChatRow) => row.turn === null
     ? <OutcomeRow outcome={row.outcome} actions={outcomeActions} skills={skillMatcher} />
     : <ChatTranscriptRow row={row} tail={row.index === lastShownIndex ? liveTail : null} render={renderTranscriptTurn} />,

@@ -429,7 +429,11 @@ test("hiding ChatView discards an active live-stream overlay so a missed final r
     }, { preconnect: globalThis.fetch.preconnect }));
 
     let readTurns = 0;
-    const onRead = (_pane: string, info: { turns: number } | null) => { if (info) readTurns = info.turns; };
+    const finalRead = Promise.withResolvers<void>();
+    const onRead = (_pane: string, info: { turns: number } | null) => {
+      if (info) readTurns = info.turns;
+      if (info?.turns === 2) finalRead.resolve();
+    };
     const renderView = async (visible: boolean, agentStatus: "working" | "idle", refreshKey = 0) => {
       await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
         paneId: "hide-overlay-pane",
@@ -458,12 +462,8 @@ test("hiding ChatView discards an active live-stream overlay so a missed final r
 
     // Return to the tab: final answer appears and stale "Checking" commentary is gone.
     await renderView(true, "idle", 1);
-    const deadline = Date.now() + 2_000;
-    while (!page.container.textContent?.includes("Done.")) {
-      if (Date.now() > deadline) throw new Error(`Final answer did not render: ${page.container.textContent}`);
-      await Bun.sleep(10);
-      await act(async () => {});
-    }
+    await finalRead.promise;
+    await act(async () => {});
     expect(doneFetches).toBeGreaterThanOrEqual(1);
     expect(readTurns).toBe(2);
     expect(page.container.textContent).toContain("Done.");

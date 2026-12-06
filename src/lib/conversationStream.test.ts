@@ -2,13 +2,28 @@ import { describe, expect, it } from "bun:test";
 import type { ConversationTurn } from "../../shared/protocol.ts";
 import {
   applyConversationDelta,
-  matchesAbsorbedStreamText,
   mergeLiveStreamTail,
   needsLiveStreamSync,
   reconcileLiveStreamOverlay,
 } from "./conversationStream.ts";
 
 describe("conversationStream", () => {
+  it.each(["text", "thinking"] as const)("does not repeat an item-ID %s suffix after a dropped delta", (kind) => {
+    const partial: ConversationTurn = { role: "assistant", ts: null, parts: [{ kind, text: "First." }] };
+    const ctx = { historyId: "h1", turnCount: 1, lastTurn: partial };
+    const delta = { type: "conversation-delta", pane_id: "p1", kind, item_id: "item-1" } as const;
+    const dropped = { type: "conversation-delta", pane_id: "p1", reset: true, resync: true } as const;
+    let value = applyConversationDelta(null, { ...delta, delta: "First." }, ctx);
+    value = applyConversationDelta(value, dropped, ctx);
+    value = applyConversationDelta(value, { ...delta, delta: " Third." }, ctx);
+    expect(mergeLiveStreamTail(partial, value, null).turn?.parts).toEqual(partial.parts);
+
+    const refreshed: ConversationTurn = { ...partial, parts: [{ kind, text: "First. Second. Third." }] };
+    const rebased = reconcileLiveStreamOverlay(value, { historyId: "h1", turns: [refreshed], liveStatus: true });
+    value = applyConversationDelta(rebased, { ...delta, delta: " Fourth." }, { ...ctx, lastTurn: refreshed });
+    expect(mergeLiveStreamTail(refreshed, value, null).turn?.parts).toEqual([{ kind, text: "First. Second. Third. Fourth." }]);
+  });
+
   it("accumulates live text and thinking deltas and holds settling preview on final reset", () => {
     let overlay = applyConversationDelta(null, { type: "conversation-delta", pane_id: "p1", kind: "thinking", delta: "Inspecting " }, { historyId: "h1", turnCount: 1 });
     overlay = applyConversationDelta(overlay, { type: "conversation-delta", pane_id: "p1", kind: "thinking", delta: "diff..." }, { historyId: "h1", turnCount: 1 });
@@ -65,24 +80,20 @@ describe("conversationStream", () => {
     expect(extended.turn).toEqual({ ...activeAssistant, parts: [{ kind: "text", text: "Streaming reply" }] });
   });
 
-  it("keeps settling overlay until the authoritative transcript catches up, then absorbs text to prevent double reveal", () => {
+  it("keeps settling overlay until the authoritative transcript catches up, then uses only the HTTP answer", () => {
     let overlay = applyConversationDelta(null, { type: "conversation-delta", pane_id: "p1", kind: "text", delta: "All 12 tests pass." }, { historyId: "h1", turnCount: 1 });
     overlay = applyConversationDelta(overlay, { type: "conversation-delta", pane_id: "p1", reset: true, final: true }, { historyId: "h1", turnCount: 1 });
 
     const userOnly: ConversationTurn[] = [{ role: "user", ts: "2026-01-01T00:00:00Z", parts: [{ kind: "text", text: "Run tests" }] }];
     const stillWaiting = reconcileLiveStreamOverlay(overlay, { historyId: "h1", turns: userOnly, liveStatus: true });
-    expect(stillWaiting.overlay).toBe(overlay);
-    expect(stillWaiting.absorbedText).toBeNull();
+    expect(stillWaiting).toBe(overlay);
 
     const landed: ConversationTurn[] = [
       ...userOnly,
       { role: "assistant", ts: "2026-01-01T00:00:01Z", end_ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", phase: "final_answer", text: "All 12 tests pass." }] },
     ];
     const settled = reconcileLiveStreamOverlay(overlay, { historyId: "h1", turns: landed, liveStatus: false });
-    expect(settled.overlay).toBeNull();
-    expect(settled.absorbedText).toBe("All 12 tests pass.");
-    expect(matchesAbsorbedStreamText("All 12 tests pass.", settled.absorbedText)).toBe(true);
-    expect(matchesAbsorbedStreamText("A completely unrelated answer.", settled.absorbedText)).toBe(false);
+    expect(settled).toBeNull();
   });
 
   it("retires a non-settling stale overlay when the authoritative turn finishes with different text", () => {
@@ -107,10 +118,9 @@ describe("conversationStream", () => {
       turns: finishedTurns,
       liveStatus: false,
     });
-    expect(reconciled.overlay).toBeNull();
-    expect(reconciled.absorbedText).toBeNull();
+    expect(reconciled).toBeNull();
 
-    const merged = mergeLiveStreamTail(finishedTurns.at(-1), reconciled.overlay, null);
+    const merged = mergeLiveStreamTail(finishedTurns.at(-1), reconciled, null);
     expect(merged).toEqual({ turn: finishedTurns[1], syntheticAssistant: false });
   });
 
@@ -144,9 +154,9 @@ describe("conversationStream", () => {
       turns: refreshedTurns,
       liveStatus: true,
     });
-    expect(rebased.overlay?.text).toBe("First half. Second half.");
+    expect(rebased?.text).toBe("First half. Second half.");
     overlay = applyConversationDelta(
-      rebased.overlay,
+      rebased,
       { type: "conversation-delta", pane_id: "p1", kind: "text", delta: " Third part." },
       { historyId: "h1", turnCount: refreshedTurns.length, lastTurn: refreshedAssistant },
     );
@@ -174,14 +184,12 @@ describe("conversationStream", () => {
       { role: "assistant", ts: "2026-01-01T00:00:01Z", end_ts: "2026-01-01T00:00:01Z", parts: [{ kind: "text", text: "First half." }] },
     ];
     const whilePartialLive = reconcileLiveStreamOverlay(overlay, { historyId: "h1", turns: stalePartialTurns, liveStatus: true });
-    expect(whilePartialLive.overlay).toBe(overlay);
-    expect(whilePartialLive.absorbedText).toBeNull();
+    expect(whilePartialLive).toBe(overlay);
 
     const whilePartialDone = reconcileLiveStreamOverlay(overlay, { historyId: "h1", turns: stalePartialTurns, liveStatus: false });
-    expect(whilePartialDone.overlay).toBe(overlay);
-    expect(whilePartialDone.absorbedText).toBeNull();
+    expect(whilePartialDone).toBe(overlay);
 
-    const shownWhileSettling = mergeLiveStreamTail(stalePartialTurns.at(-1), whilePartialDone.overlay, null);
+    const shownWhileSettling = mergeLiveStreamTail(stalePartialTurns.at(-1), whilePartialDone, null);
     expect(shownWhileSettling.turn?.parts).toEqual([{ kind: "text", text: "First half. Second half." }]);
 
     const fullTurns: ConversationTurn[] = [
@@ -189,7 +197,6 @@ describe("conversationStream", () => {
       { role: "assistant", ts: "2026-01-01T00:00:01Z", end_ts: "2026-01-01T00:00:02Z", parts: [{ kind: "text", text: "First half. Second half." }] },
     ];
     const settled = reconcileLiveStreamOverlay(overlay, { historyId: "h1", turns: fullTurns, liveStatus: false });
-    expect(settled.overlay).toBeNull();
-    expect(settled.absorbedText).toBe("First half. Second half.");
+    expect(settled).toBeNull();
   });
 });

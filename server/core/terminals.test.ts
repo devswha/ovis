@@ -54,7 +54,7 @@ it("drops a failed conversation delta without closing the socket and resets the 
   accept = true;
   registry.drainOutput(client);
   expect(closed).toEqual([]);
-  expect(frames).toEqual([delta("first"), { type: "conversation-delta", pane_id: pane, reset: true }]);
+  expect(frames).toEqual([delta("first"), { type: "conversation-delta", pane_id: pane, reset: true, resync: true }]);
   registry.notifyConversationDelta(delta("next"));
   expect(frames.at(-1)).toEqual(delta("next"));
 });

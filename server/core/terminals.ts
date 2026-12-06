@@ -78,7 +78,7 @@ export function createTerminalRegistry({ options, clients, stopped, terminalAtta
   function clearDirtyPreview(client: Client, paneId: string): boolean {
     const dirty = dirtyPreviews.get(client);
     if (!dirty?.has(paneId)) return true;
-    if (follows(client, paneId) && send(client, { type: "conversation-delta", pane_id: paneId, reset: true }, () => {}) === 0) return false;
+    if (follows(client, paneId) && send(client, { type: "conversation-delta", pane_id: paneId, reset: true, resync: true }, () => {}) === 0) return false;
     dirty.delete(paneId);
     return true;
   }

@@ -16,6 +16,8 @@ export interface LiveStreamOverlay {
   readonly textItemId?: string;
   readonly thinkingItemId?: string;
   readonly settling: boolean;
+  readonly recoverText?: boolean;
+  readonly recoverThinking?: boolean;
 }
 
 export function applyConversationDelta(
@@ -28,6 +30,12 @@ export function applyConversationDelta(
   },
 ): LiveStreamOverlay | null {
   if (frame.reset === true) {
+    // A socket drop may omit any part of either item. Keep each suffix off screen
+    // until a snapshot supplies its prefix; a normal lifecycle reset still clears it.
+    if (frame.resync === true) return {
+      historyId: context.historyId, baseTurnCount: context.turnCount,
+      text: "", thinking: "", settling: false, recoverText: true, recoverThinking: true,
+    };
     if (current === null) return null;
     if (frame.final === true) {
       if (current.text === "" && current.thinking === "") return null;
@@ -131,9 +139,9 @@ export function reconcileLiveStreamOverlay(
     readonly turns: readonly ConversationTurn[];
     readonly liveStatus: boolean;
   },
-): { readonly overlay: LiveStreamOverlay | null; readonly absorbedText: string | null } {
-  if (overlay === null) return { overlay: null, absorbedText: null };
-  if (overlay.historyId !== context.historyId) return { overlay: null, absorbedText: null };
+): LiveStreamOverlay | null {
+  if (overlay === null) return null;
+  if (overlay.historyId !== context.historyId) return null;
 
   const last = context.turns.at(-1);
   const authoritativeText = assistantTailText(last, "text");
@@ -153,55 +161,56 @@ export function reconcileLiveStreamOverlay(
 
   if (overlay.settling) {
     if (freshAssistant && textCaughtUp && thinkingCaughtUp) {
-      return { overlay: null, absorbedText: overlay.text !== "" ? overlay.text : null };
+      return null;
     }
     if (confirmedCompletion && !partialPrefix) {
-      return { overlay: null, absorbedText: textCaughtUp && overlay.text !== "" ? overlay.text : null };
+      return null;
     }
-    return { overlay, absorbedText: null };
+    return overlay;
   }
 
   if (!context.liveStatus && freshAssistant) {
     if (textCaughtUp && thinkingCaughtUp) {
-      return { overlay: null, absorbedText: overlay.text !== "" ? overlay.text : null };
+      return null;
     }
     if (!partialPrefix && (confirmedCompletion || last.end_ts !== undefined || newAssistantLanded)) {
-      return { overlay: null, absorbedText: textCaughtUp && overlay.text !== "" ? overlay.text : null };
+      return null;
     }
   }
 
-  // Once an authoritative refresh incorporates a mid-reply item-ID-less suffix, rebase the overlay
-  // onto the full authoritative prefix so subsequent deltas stream seamlessly in place.
+  // A refresh that includes a recovered suffix gives it a complete prefix again.
   if (freshAssistant && !endedOnAnswer(last)) {
     let rebasedText = overlay.text;
     let rebasedThinking = overlay.thinking;
+    let recoverText = overlay.recoverText;
+    let recoverThinking = overlay.recoverThinking;
     if (
       overlay.text !== ""
-      && overlay.textItemId === undefined
-      && authoritativeText.length > overlay.text.length
+      && (recoverText || overlay.textItemId === undefined)
+      && authoritativeText.length >= overlay.text.length
       && authoritativeText.endsWith(overlay.text)
       && (overlay.baseAssistantText === undefined || authoritativeText.length > overlay.baseAssistantText.length)
     ) {
       rebasedText = authoritativeText;
+      recoverText = undefined;
     }
     if (
       overlay.thinking !== ""
-      && overlay.thinkingItemId === undefined
-      && authoritativeThinking.length > overlay.thinking.length
+      && (recoverThinking || overlay.thinkingItemId === undefined)
+      && authoritativeThinking.length >= overlay.thinking.length
       && authoritativeThinking.endsWith(overlay.thinking)
       && (overlay.baseAssistantThinking === undefined || authoritativeThinking.length > overlay.baseAssistantThinking.length)
     ) {
       rebasedThinking = authoritativeThinking;
+      recoverThinking = undefined;
     }
-    if (rebasedText !== overlay.text || rebasedThinking !== overlay.thinking) {
-      return {
-        overlay: { ...overlay, text: rebasedText, thinking: rebasedThinking },
-        absorbedText: null,
-      };
+    if (rebasedText !== overlay.text || rebasedThinking !== overlay.thinking
+        || recoverText !== overlay.recoverText || recoverThinking !== overlay.recoverThinking) {
+      return { ...overlay, text: rebasedText, thinking: rebasedThinking, recoverText, recoverThinking };
     }
   }
 
-  return { overlay, absorbedText: null };
+  return overlay;
 }
 
 /**
@@ -215,9 +224,10 @@ export function mergeLiveStreamTail(
   overlay: LiveStreamOverlay | null,
   finishedBeforeSend: ConversationTurn | null,
 ): { readonly turn: ConversationTurn | undefined; readonly syntheticAssistant: boolean } {
-  if (overlay === null || (overlay.text === "" && overlay.thinking === "")) {
-    return { turn: last, syntheticAssistant: false };
-  }
+  if (overlay === null) return { turn: last, syntheticAssistant: false };
+  const streamedText = overlay.recoverText ? "" : overlay.text;
+  const streamedThinking = overlay.recoverThinking ? "" : overlay.thinking;
+  if (streamedText === "" && streamedThinking === "") return { turn: last, syntheticAssistant: false };
 
   const extendExisting = last !== undefined
     && last.role === "assistant"
@@ -226,8 +236,8 @@ export function mergeLiveStreamTail(
 
   if (!extendExisting) {
     const parts: ConversationPart[] = [];
-    if (overlay.thinking !== "") parts.push({ kind: "thinking", text: overlay.thinking });
-    if (overlay.text !== "") parts.push({ kind: "text", text: overlay.text });
+    if (streamedThinking !== "") parts.push({ kind: "thinking", text: streamedThinking });
+    if (streamedText !== "") parts.push({ kind: "text", text: streamedText });
     return {
       turn: { role: "assistant", ts: null, parts },
       syntheticAssistant: true,
@@ -237,52 +247,37 @@ export function mergeLiveStreamTail(
   const parts: ConversationPart[] = [...last.parts];
   let changed = false;
 
-  if (overlay.thinking !== "") {
+  if (streamedThinking !== "") {
     const tail = parts.at(-1);
     if (tail?.kind === "thinking") {
-      if (overlay.thinking.length > tail.text.length && overlay.thinking.startsWith(tail.text)) {
-        parts[parts.length - 1] = { ...tail, text: overlay.thinking };
+      if (streamedThinking.length > tail.text.length && streamedThinking.startsWith(tail.text)) {
+        parts[parts.length - 1] = { ...tail, text: streamedThinking };
         changed = true;
-      } else if (!textCovers(tail.text, overlay.thinking) && overlay.thinkingItemId !== undefined) {
-        parts.push({ kind: "thinking", text: overlay.thinking });
+      } else if (!textCovers(tail.text, streamedThinking) && overlay.thinkingItemId !== undefined) {
+        parts.push({ kind: "thinking", text: streamedThinking });
         changed = true;
       }
-    } else if (overlay.text === "" && !textCovers(assistantTailText(last, "thinking"), overlay.thinking)) {
-      parts.push({ kind: "thinking", text: overlay.thinking });
+    } else if (streamedText === "" && !textCovers(assistantTailText(last, "thinking"), streamedThinking)) {
+      parts.push({ kind: "thinking", text: streamedThinking });
       changed = true;
     }
   }
 
-  if (overlay.text !== "") {
+  if (streamedText !== "") {
     const tail = parts.at(-1);
     if (tail?.kind === "text") {
-      if (overlay.text.length > tail.text.length && overlay.text.startsWith(tail.text)) {
-        parts[parts.length - 1] = { ...tail, text: overlay.text };
+      if (streamedText.length > tail.text.length && streamedText.startsWith(tail.text)) {
+        parts[parts.length - 1] = { ...tail, text: streamedText };
         changed = true;
-      } else if (!textCovers(tail.text, overlay.text) && overlay.textItemId !== undefined) {
-        parts.push({ kind: "text", text: overlay.text });
+      } else if (!textCovers(tail.text, streamedText) && overlay.textItemId !== undefined) {
+        parts.push({ kind: "text", text: streamedText });
         changed = true;
       }
     } else {
-      parts.push({ kind: "text", text: overlay.text });
+      parts.push({ kind: "text", text: streamedText });
       changed = true;
     }
   }
 
   return { turn: changed ? { ...last, parts } : last, syntheticAssistant: false };
-}
-
-/**
- * Checks whether a newly arrived authoritative answer text was already shown live via
- * WebSocket `conversation-delta` so Option A smooth reveal does not replay it from character 0.
- */
-export function matchesAbsorbedStreamText(answerText: string, absorbedText: string | null): boolean {
-  if (absorbedText === null || absorbedText === "" || answerText === "") return false;
-  const normalizedAnswer = answerText.trim();
-  const normalizedAbsorbed = absorbedText.trim();
-  if (normalizedAnswer === "" || normalizedAbsorbed === "") return false;
-  return normalizedAnswer === normalizedAbsorbed
-    || normalizedAnswer.startsWith(normalizedAbsorbed)
-    || normalizedAbsorbed.startsWith(normalizedAnswer)
-    || normalizedAnswer.endsWith(normalizedAbsorbed);
 }

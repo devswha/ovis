@@ -90,17 +90,6 @@ export class ConversationDeltaCoalescer {
     entry.timer.unref?.();
   }
 
-  flush(paneId?: string): void {
-    if (paneId !== undefined) {
-      this.flushPane(paneId);
-      return;
-    }
-    for (const id of [...this.pending.keys()]) this.flushPane(id);
-  }
-
-  clear(paneId: string): void {
-    this.dropPane(paneId);
-  }
 
   stop(): void {
     this.stopped = true;
@@ -145,9 +134,6 @@ export function onConversationDelta(listener: (frame: ConversationDeltaMessage) 
   return () => { listeners.delete(listener); };
 }
 
-export function flushConversationDeltas(): void {
-  coalescer.flush();
-}
 
 export function resetConversationDeltasForTest(): void {
   coalescer.stop();

@@ -9,7 +9,7 @@ import * as markdownCache from "../lib/markdownCache.ts";
 import { SettingsProvider, useSettings } from "../lib/settings.ts";
 import * as svgFigure from "../lib/svgFigure.ts";
 import { PREVIEW_CHUNK_ELEMENTS } from "../lib/textPreview.ts";
-import { clearSeenStreamingText, Markdown, ProgressiveMarkdown, seenStreamingRetentionForTest } from "./Markdown.tsx";
+import { Markdown, ProgressiveMarkdown } from "./Markdown.tsx";
 
 let page: Page;
 
@@ -17,7 +17,6 @@ beforeEach(() => {
   page = openPage();
   Object.defineProperty(page.window.navigator, "languages", { configurable: true, value: ["en"] });
   jest.useFakeTimers();
-  clearSeenStreamingText();
 });
 
 afterEach(async () => {
@@ -35,8 +34,6 @@ test("streaming Markdown splits settled prefix blocks, preserves DOM nodes, and 
     await page.render(createElement(SettingsProvider, {
       children: createElement(Markdown, { children: first, streaming: true }),
     }));
-    const wrapper = page.one(".markdown");
-    expect(wrapper.getAttribute("data-streaming")).toBe("true");
     const firstParagraphNode = page.container.querySelectorAll("p")[0];
     expect(firstParagraphNode?.textContent).toBe(first);
 
@@ -44,7 +41,6 @@ test("streaming Markdown splits settled prefix blocks, preserves DOM nodes, and 
     await page.render(createElement(SettingsProvider, {
       children: createElement(Markdown, { children: `${first}\n\n${secondInitial}`, streaming: true }),
     }));
-    await act(async () => { jest.advanceTimersByTime(320); });
 
     const paragraphsAfterSplit = page.container.querySelectorAll("p");
     expect(paragraphsAfterSplit).toHaveLength(2);
@@ -58,7 +54,6 @@ test("streaming Markdown splits settled prefix blocks, preserves DOM nodes, and 
     await page.render(createElement(SettingsProvider, {
       children: createElement(Markdown, { children: `${first}\n\n${secondNext}`, streaming: true }),
     }));
-    await act(async () => { jest.advanceTimersByTime(320); });
 
     expect(page.container.querySelectorAll("p")[0]).toBe(firstParagraphNode);
     expect(cacheSpy).not.toHaveBeenCalled();
@@ -70,33 +65,17 @@ test("streaming Markdown splits settled prefix blocks, preserves DOM nodes, and 
   }
 });
 
-test("streaming Markdown suppresses entry fade on remount of already-seen text and omits data-streaming when settled", async () => {
+test("streaming Markdown keeps the settled prefix node when the reply finishes", async () => {
   const text = "Settled prefix.\n\nActive tail.";
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: text, streaming: true }),
   }));
-  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
-
-  // Unmount (e.g. switch pane) and remount with the exact same still-streaming text: no re-fade.
-  await page.render(null);
+  const prefix = page.one(".markdown p");
   await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: text, streaming: true }),
+    children: createElement(Markdown, { children: text, streaming: false }),
   }));
-  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
-
-  // As soon as new text appends, data-streaming activates so newly appended blocks fade in.
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${text}\n\nNewly arrived block.`, streaming: true }),
-  }));
-  await act(async () => { jest.advanceTimersByTime(320); });
-  expect(page.one(".markdown").getAttribute("data-streaming")).toBe("true");
-  expect(page.container.querySelectorAll("p")).toHaveLength(3);
-
-  // Completed turns never set data-streaming.
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${text}\n\nNewly arrived block.`, streaming: false }),
-  }));
-  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+  expect(page.one(".markdown p")).toBe(prefix);
+  expect([...page.container.querySelectorAll(".markdown p")].map((node) => node.textContent)).toEqual(["Settled prefix.", "Active tail."]);
 });
 
 test("streaming Markdown falls back to single-pass parse when reference links or footnotes appear", async () => {
@@ -104,29 +83,7 @@ test("streaming Markdown falls back to single-pass parse when reference links or
   await page.render(createElement(SettingsProvider, {
     children: createElement(Markdown, { children: doc, streaming: true }),
   }));
-  const wrapper = page.one(".markdown");
-  expect(wrapper.getAttribute("data-streaming")).toBe("true");
-  expect(wrapper.textContent).toContain("Read [the docs][d].");
-});
-
-test("streaming Markdown bounds seen-streaming memory across long streams and after unmount", async () => {
-  const base = "a".repeat(65_000);
-  for (let i = 1; i <= 64; i += 1) {
-    await page.render(createElement(SettingsProvider, {
-      children: createElement(Markdown, { children: `${base} rev-${i}`, streaming: true }),
-    }));
-  }
-  await page.render(null);
-
-  const retention = seenStreamingRetentionForTest();
-  expect(retention.entries).toBe(1);
-  expect(retention.chars).toBeLessThan(100);
-
-  // Revisiting the latest streaming revision still suppresses entry fade until new text arrives.
-  await page.render(createElement(SettingsProvider, {
-    children: createElement(Markdown, { children: `${base} rev-64`, streaming: true }),
-  }));
-  expect(page.one(".markdown").getAttribute("data-streaming")).toBeNull();
+  expect(page.one(".markdown").textContent).toContain("Read [the docs][d].");
 });
 
 test("streamed, settled, and remounted code blocks render identical contents with a four-backtick line", async () => {

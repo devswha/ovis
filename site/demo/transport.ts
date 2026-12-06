@@ -399,61 +399,25 @@ const DELTA_STREAM_AGENTS = new Set(["codex", "gemini", "opencode", "gjc", "copi
 function demoAnswerText(agent: string, userText: string): string {
   const base = `This is the demo, so nothing ran. In the real app that message went to ${agent} in this pane, and its answer would be written here as it arrives, with its commands and edits folded above it.`;
   if (!STREAM_DEMO) return base;
-  const isDelta = DELTA_STREAM_AGENTS.has(agent);
-  const mode = isDelta
-    ? "Real-time WebSocket `conversation-delta` streaming (ACP / Codex app-server / OpenCode SSE)"
-    : "Instant zero-latency delivery + soft CSS fade for one-shot JSONL answers (Terminal Claude Code / Pi / Omp)";
-  const topic = userText.trim().slice(0, 60) || "live streaming walkthrough";
+  const mode = DELTA_STREAM_AGENTS.has(agent) ? "A reply as it arrives" : "A reply when it is ready";
+  const topic = userText.trim().slice(0, 60) || "how replies appear";
   return [
     `### ${mode}`,
     "",
-    `Here is a full-length streaming walkthrough for **"${topic}"** so you can watch headings, paragraphs, fenced code blocks, tables, and lists arrive cleanly in real time. ${base}`,
+    `Here is a sample reply about **"${topic}"**. ${base}`,
     "",
-    "### 1. How the streaming pipeline works",
+    "### Follow at your own pace",
     "",
-    isDelta
-      ? "As soon as the server receives live token chunks from the agent process (ACP `agent_message_chunk`, Codex `item/agentMessage/delta`, or OpenCode SSE `message.part.delta`), a **40ms coalescer** batches bursts into compact `conversation-delta` frames on the existing WebSocket. The chat renders every chunk immediately without waiting for `/api/pane/conversation` HTTP round-trips."
-      : "Terminal harnesses such as Claude Code, Pi, and Omp write each completed assistant reply to `.jsonl` in a single block rather than exposing a live token socket. Instead of adding artificial typing delay, Ovis displays the complete answer immediately with a soft 180ms CSS opacity fade-in so there is zero fake latency.",
+    "Stay at the end of the chat to follow the answer, or scroll up to keep reading where you were. The button above the composer takes you back to the latest message.",
     "",
     "```ts",
-    "export interface ConversationDeltaFrame {",
-    "  type: \"conversation-delta\";",
-    "  pane_id: string;",
-    "  kind?: \"text\" | \"thinking\";",
-    "  delta?: string;",
-    "  reset?: true;",
-    "  final?: true;",
-    "}",
-    "",
-    "export function reconcileStream(overlay: string, snapshot: string): string {",
-    "  // Keep the exact same row key and split-block DOM tree so active text",
-    "  // selections survive the handoff from live deltas to the final transcript.",
-    "  return snapshot.length >= overlay.length ? snapshot : overlay;",
-    "}",
+    'const steps = ["Read the request", "Work through the details", "Share the result"];',
     "```",
     "",
-    "### 2. Streaming coverage by harness",
-    "",
-    "| Harness / transport | Streaming path | First-token latency | Selection stability |",
-    "| --- | --- | --- | --- |",
-    "| Codex (`codex app-server`) | Option B (`item/agentMessage/delta` -> WS) | ~40ms | Zero-unmount handoff |",
-    "| ACP (`claude-agent-acp`, `gemini`, `agy`, etc.) | Option B (`agent_message_chunk` -> WS) | ~40ms | Zero-unmount handoff |",
-    "| OpenCode v2 (`GET /api/event` SSE) | Option B (`message.part.delta` + lifecycle) | ~40ms | Zero-unmount handoff |",
-    "| Terminal Claude Code / Pi / Omp | Instant JSONL delivery + 180ms CSS opacity fade | Zero fake latency | No remounts |",
-    "",
-    "### 3. Rendering and regression guardrails",
-    "",
-    "1. **Never animates stale history**: initial pane load, tab switching, background completions, and loading older pages always render immediately at 100%.",
-    "2. **Selection stays anchored**: settled Markdown blocks stay cached in place while only the active trailing block re-parses, so dragging to select text mid-stream never detaches when the turn ends.",
-    "3. **Respects reading position**: stick-to-bottom follows smoothly while you stay at the end of the chat, and immediately yields if you scroll up to read earlier messages.",
-    "",
-    "```diff",
-    "- const streaming = live && !waiting ? turn.parts.at(-1) : undefined;",
-    "+ const streaming = (live || liveStreamActive) && !waiting ? turn.parts.at(-1) : undefined;",
-    "+ const [fadeArrival] = useState(() => fresh && !live);",
-    "```",
-    "",
-    "Watch the headings, syntax-highlighted blocks, table rows, and final settlement transition — there should be zero flash when the authoritative transcript lands.",
+    "| Step | What you see |",
+    "| --- | --- |",
+    "| Working | The latest progress in the chat |",
+    "| Finished | The full reply, ready to copy or revisit |",
   ].join("\n");
 }
 
@@ -911,7 +875,7 @@ function submitToChat(paneId: string, text: string): void {
   const answerText = demoAnswerText(agent, text);
   const streamsViaDelta = DELTA_STREAM_AGENTS.has(agent);
   const thoughtText = STREAM_DEMO && streamsViaDelta
-    ? "Reviewing the live WebSocket conversation-delta pipeline, harness streaming matrix, and zero-unmount reconciliation path before composing the walkthrough..."
+    ? "Checking the request and working through the details before writing the reply…"
     : null;
   const finishDelay = STREAM_DEMO ? (streamsViaDelta ? 7200 : 800) : CHAT_ANSWER_MS;
   if (streamsViaDelta) {
