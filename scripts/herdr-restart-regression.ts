@@ -135,7 +135,9 @@ try {
       }
 
       await page.locator(`[data-layout-pane="${pane}"] .xterm-helper-textarea`).focus();
-      const output = frame(socket, "fresh command output", (m) => m.type === "pty-data" && m.pane_id === pane && m.data.includes("REATTACH-OK"));
+      // herdr sends a drawn screen in frames cut at any byte: the output line can come split across two
+      let drawn = "";
+      const output = frame(socket, "fresh command output", (m) => m.type === "pty-data" && m.pane_id === pane && (drawn += m.data).includes("REATTACH-OK"));
       // The echoed command does not contain the output sentinel, so only execution satisfies it.
       await page.keyboard.type("printf 'REATTACH-%s\\n' OK");
       await page.keyboard.press("Enter");
@@ -143,7 +145,7 @@ try {
       await output.catch(async (error: unknown) => {
         // a held draft is one of these banners
         const banners = await page.locator(".terminal-banner").allTextContents();
-        throw new Error(`${error instanceof Error ? error.message : String(error)}; input sent: ${JSON.stringify(typed.join(""))}; banners: ${JSON.stringify(banners)}`);
+        throw new Error(`${error instanceof Error ? error.message : String(error)}; input sent: ${JSON.stringify(typed.join(""))}; banners: ${JSON.stringify(banners)}; drawn since: ${JSON.stringify(drawn.slice(-300))}`);
       });
       const read = await paneRead({ paneId: pane, source: "visible" }, socketPath);
       assert.match(read.text, /(?:^|\n)REATTACH-OK(?:\r?\n|$)/);
