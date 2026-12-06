@@ -485,3 +485,37 @@ test("syncNativeScroll refreshes Kitty image placements when scrolling out of vi
     else delete (globalThis as { ImageData?: unknown }).ImageData;
   }
 });
+
+test("the cursor stays on its row while a legacy view scrolled back still shows that row", async () => {
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: { createElement: (tag: string) => makeElement(tag) },
+  });
+  const vt = await GhosttyVt.create(20, 4);
+  try {
+    vt.resize(20, 4, 8, 16);
+    vt.setScrollback(50);
+    const screen = makeElement("div");
+    const renderer = createRowsRenderer(screen as unknown as HTMLElement, vt, () => ({
+      fontFamily: "monospace",
+      fontSize: 13,
+      minimumContrastRatio: 4.5,
+    }));
+    renderer.fit(20, 4, 8, 16);
+    // Six lines on a four-row screen, then the cursor two rows up: it stands on the screen's second row.
+    vt.write("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[2A");
+    renderer.draw(() => null, true, false);
+    const cursor = screen.children[0]!.children[3]!;
+    expect(cursor.style["display"]).toBe("block");
+    expect(cursor.style["top"]).toBe("16px");
+
+    // One row back in the history, the cursor's row is the view's third.
+    vt.scrollFromBottom(1);
+    renderer.draw(() => null, false, false);
+    expect(cursor.style["display"]).toBe("block");
+    expect(cursor.style["top"]).toBe("32px");
+    renderer.dispose();
+  } finally {
+    vt.dispose();
+  }
+});

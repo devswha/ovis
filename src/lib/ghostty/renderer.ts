@@ -702,7 +702,8 @@ export function createRowsRenderer(screen: HTMLElement, vt: GhosttyVt, style: ()
         if (rowSelected[y] !== selKey) paintRow(y, runs, selection);
       }
       announceBottom(atBottom, announceNew);
-      if (changed || repainted) paintCursor(atBottom);
+      // these rows move with the view, so the cursor stays on its row while that row is in a view scrolled back
+      if (changed || repainted) paintCursor(true);
       const images = vt.placedImages();
       if (images) drawImages(images);
       return changed || repainted;
