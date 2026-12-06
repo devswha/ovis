@@ -10,6 +10,7 @@
  * selectors and hit-testing.
  */
 import { layoutScroll } from "../layoutScroll.ts";
+import { FLING_STOPPED_MS } from "../touchFling.ts";
 import type { GhosttyRun } from "./vt.ts";
 import type { RowSelection } from "./renderer.ts";
 
@@ -62,6 +63,7 @@ const selKeyOf = (sel: readonly [number, number] | null): string => (sel === nul
 
 export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
   const { container } = host;
+  const tracksScrollEnd = "onscrollend" in container;
   const spacer = document.createElement("div");
   spacer.className = "ghostty-scroll-spacer";
   spacer.setAttribute("aria-hidden", "true");
@@ -71,6 +73,9 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
   let programmaticTarget: number | null = null;
   let pinnedTarget: number | null = null;
   let pinRaf = 0;
+  let userScrolling = false;
+  let lastUserScroll = -Infinity;
+  let layoutEndTop: number | null = null;
 
   let baseY = 0;
   let hidden = 0;
@@ -223,6 +228,21 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
     if (pinnedTarget !== null) clearPin();
   };
 
+  const startTouch = (event: TouchEvent): void => {
+    // Claim a fling-stopping touch before Chromium can generate a tap. Its tap can show the
+    // keyboard of the already-focused textarea even when we suppress the compatibility mouse events.
+    if ((userScrolling || performance.now() - lastUserScroll <= FLING_STOPPED_MS) && event.cancelable) event.preventDefault();
+    cancelPinOnGesture();
+  };
+
+  const scrollEnded = (): void => {
+    userScrolling = false;
+    // Layout scroll writes also queue scrollend. If the compositor already moved beyond that
+    // write, do not let its trailing event erase the movement just observed under an incoming touch.
+    if (layoutEndTop === null || layoutEndTop === container.scrollTop) lastUserScroll = -Infinity;
+    layoutEndTop = null;
+  };
+
   const computeMaxScrollTop = (): number => (
     container.clientHeight > 0
       ? Math.max(0, container.scrollHeight - container.clientHeight)
@@ -231,12 +251,14 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
 
   const applyScrollTop = (target: number, instant: boolean): void => {
     const write = (): void => {
+      const before = container.scrollTop;
       if (instant && typeof container.scrollTo === "function") {
         // `scrollTo` with `behavior: "instant"` cancels any active Chromium compositor fling.
         container.scrollTo({ top: target, behavior: "instant" });
       } else {
         container.scrollTop = target;
       }
+      if (tracksScrollEnd && container.scrollTop !== before) layoutEndTop = container.scrollTop;
     };
     // Told as a layout scroll (layoutScroll.ts): the drawer swipe reads a move of its origin it was not told of as
     // the reader's own scroll and gives the stroke back, so it would not open while output is followed.
@@ -295,6 +317,10 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
       programmaticTarget = null;
       if (Math.abs(st - expected) <= 1) return;
     }
+    if (tracksScrollEnd) {
+      userScrolling = true;
+      lastUserScroll = performance.now();
+    }
     const maxScrollTop = computeMaxScrollTop();
     const pxAbove = Math.max(0, maxScrollTop - st);
     let nextFromBottom = Math.floor(pxAbove / cellH);
@@ -311,7 +337,8 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
 
   if (typeof container.addEventListener === "function") {
     container.addEventListener("scroll", onScroll, { passive: true });
-    container.addEventListener("touchstart", cancelPinOnGesture, { passive: true });
+    container.addEventListener("scrollend", scrollEnded, { passive: true });
+    container.addEventListener("touchstart", startTouch, { passive: !tracksScrollEnd });
     container.addEventListener("pointerdown", cancelPinOnGesture, { passive: true });
     container.addEventListener("wheel", cancelPinOnGesture, { passive: true });
   }
@@ -339,12 +366,16 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
       renderedStart = 0;
       renderedEnd = -1;
       programmaticTarget = null;
+      scrollEnded();
+      lastUserScroll = -Infinity;
       container.scrollTop = 0;
     },
     reset() {
       if (!active) return;
       clearPin();
       clearPool();
+      scrollEnded();
+      lastUserScroll = -Infinity;
       spacerHeight = -1;
       baseY = 0;
       hidden = 0;
@@ -470,7 +501,8 @@ export function createNativeScroller(host: NativeScrollerHost): NativeScroller {
       clearPin();
       if (typeof container.removeEventListener === "function") {
         container.removeEventListener("scroll", onScroll);
-        container.removeEventListener("touchstart", cancelPinOnGesture);
+        container.removeEventListener("scrollend", scrollEnded);
+        container.removeEventListener("touchstart", startTouch);
         container.removeEventListener("pointerdown", cancelPinOnGesture);
         container.removeEventListener("wheel", cancelPinOnGesture);
       }
