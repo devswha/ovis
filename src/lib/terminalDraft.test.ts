@@ -215,3 +215,13 @@ it("stamps held input it keeps for recovery, so the load-time sweep leaves it", 
   paneLifetimes.forgetUncheckedHeldInput();
   expect(data.has(record![0])).toBe(true);
 }));
+
+it("keeps the stamp of a held recovery record a discard undoes, so the next load keeps it", () => withStorage((data) => {
+  herdr("undo", "undo-herdr");
+  const id = paneLifetimes.keep("undo", "w1:p1", "held", "make release");
+  expect(id).not.toBeNull();
+  paneLifetimes.discard(id!);
+  expect(paneLifetimes.restore(id!)).toBe(true);
+  paneLifetimes.forgetUncheckedHeldInput();
+  expect(paneLifetimes.unsent().some((item) => item.id === id && item.text === "make release")).toBe(true);
+}));

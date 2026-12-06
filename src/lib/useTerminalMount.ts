@@ -1079,15 +1079,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const promptReads = throttledReads(PROMPT_READ_GAP_MS);
       // A watched pane's screen is read once each of its frames is parsed (watch-data below), and a key can come after
       // a frame drew a masked prompt but before that read, or take the pane back first, when the read no longer runs:
-      // while a watched frame is unread, whatever judges a key reads the screen as it is now, only ever to find a
-      // prompt there, so a password is never taken for text to hold
+      // while a watched frame of this output is unread, whatever judges a key also asks whether the screen's text ends in
+      // a masked prompt now (secretScreen.peek, which keeps nothing), so a password is never taken for text to hold. The
+      // answer judges that key alone: kept nowhere, it cannot outlive the screen it was read from.
       let unreadWatched: { pane: string; owner: number; frames: number } | null = null;
-      const readPromptNow = (): void => {
-        promptReads.now();
-        const pane = paneRef.current;
-        if (secretRef.current === null && pane !== null && unreadWatched?.pane === pane && unreadWatched.owner === outputOwner) secretRef.current = secretScreen.peek();
-      };
-      secretNowRef.current = () => { readPromptNow(); return secretRef.current; };
+      const watchedPrompt = (pane: string | null): boolean => pane !== null && unreadWatched?.pane === pane && unreadWatched.owner === outputOwner && secretScreen.peek() !== null;
+      secretNowRef.current = () => { promptReads.now(); return secretRef.current ?? (watchedPrompt(paneRef.current) ? secretScreen.peek() : null); };
       // What the field shows: the prompt, and whether its answer is typed unchecked (HerdrSocket.typesSecret). That
       // changes when the bridge says what it takes, which can come after the prompt was drawn
       const showSecret = (pane: string, prompt: string | null): void => {
@@ -1272,16 +1269,18 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const failResume = (): void => {
         const resumed = takeResume();
         if (resumed === null) return;
-        readPromptNow();
-        for (const typed of resumed.items) retainTyped(resumed.pane, typed, secretRef.current !== null);
+        promptReads.now();
+        const secretNow = secretRef.current !== null || watchedPrompt(resumed.pane);
+        for (const typed of resumed.items) retainTyped(resumed.pane, typed, secretNow);
       };
       const flushResume = (): void => {
         const resumed = takeResume();
         if (resumed === null) return;
-        readPromptNow();
+        promptReads.now();
+        const secretNow = secretRef.current !== null || watchedPrompt(resumed.pane);
         const late = performance.now() - resumed.since > RESUME_INPUT_WAIT_MS;
         sendInOrder(resumed.items, late || draftHeldForRef.current === resumed.pane, (typed) => sendTyped(resumed.pane, typed),
-          (typed) => retainTyped(resumed.pane, typed, secretRef.current !== null));
+          (typed) => retainTyped(resumed.pane, typed, secretNow));
       };
       const startResume = (pane: string, since = performance.now()): void => {
         failResume();
@@ -1297,7 +1296,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       const adoptTypeAhead = (pane: string): void => {
         let held = false;
         const take = (items: CaughtKey[], heldNow: boolean): void => {
-          readPromptNow();
+          promptReads.now();
           held ||= heldNow || !socket.connected;
           // a key typed before the link that is up now was confirmed holds every key after it, whichever way it goes
           // (the resume queue refuses it without telling the catch)
@@ -1305,7 +1304,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
             if (!socket.linkedSince(item.typedAt)) held = true;
             // as typing here: a masked prompt on screen now makes it secret (never held, never kept for a receipt),
             // and a draft held for this pane (a late attach held what came first) takes what follows it
-            const secret = secretRef.current !== null;
+            const secret = secretRef.current !== null || watchedPrompt(pane);
             const arrow = item.arrow !== undefined ? terminalChord(item.arrow, NO_STICKY_MODIFIERS) : null;
             const typed: Typed = { input: item.input, keys: arrow !== null ? [arrow] : null, chord: false, stop: false, secret, typedAt: item.typedAt, ...(arrow !== null ? { arrowModeEpoch: null } : {}) };
             if (held || draftHeldForRef.current === pane) retainTyped(pane, typed, secret);
@@ -1638,8 +1637,9 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       });
       const offDisconnect = session.onDisconnect(() => {
         // the screen still shows what was parsed: its prompt decides what is kept of the typing the connection lost,
-        // read before retireOutput forgets which watched frames were unread
-        readPromptNow();
+        // asked before retireOutput forgets which watched frames were unread
+        promptReads.now();
+        const watchedSecret = watchedPrompt(paneRef.current);
         cancelTouchRef.current();
         rereadHerdrUi = true;
         clearModifiers();
@@ -1669,7 +1669,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           setInputError(t("A key may not have reached the terminal: the connection ended before it was confirmed."));
         }
         promptReads.now();
-        if (current !== null && secretRef.current === null && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
+        if (current !== null && secretRef.current === null && !watchedSecret && !draftIsEmpty(holdBefore(lost, EMPTY_DRAFT))) {
           const samePane = draftPaneRef.current === current;
           draftPaneRef.current = current;
           setDraft((prev) => holdBefore(lost, samePane ? prev : EMPTY_DRAFT));
@@ -1883,8 +1883,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         if (!current || !presentedRef.current || !shownRef.current || observeRef.current || heldRef.current) return;
         // while a masked prompt is on screen, what is typed goes to the program or nowhere: never
         // into a draft, which is kept in the clear and offered back for review
-        readPromptNow();
-        const secret = secretRef.current !== null || promptUnknownFor === current;
+        promptReads.now();
+        const secret = secretRef.current !== null || promptUnknownFor === current || watchedPrompt(current);
         const input = data;
         const key = keyFromData(data);
         const composed = composedChord !== null && input === composedChord.letter ? composedChord.chord : null;

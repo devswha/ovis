@@ -23,7 +23,8 @@ import { serverIdOfPath } from "./shellMode.ts";
  */
 export type UnsentKind = "message" | "line" | "held" | "pending";
 /** `agent_only`: a message box's draft that was for an agent alone (#511), which goes back into a box as one */
-export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true; message_id?: string }
+/** `v`: HELD_RECORD_VERSION on held input kept since the masked-prompt fix (lib/draft.ts); a held record without it reads as nothing */
+export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true; message_id?: string; v?: number }
 
 export const CARD_TEXT_PREFIX = "ovis:card-text:";
 export const REPLY_COMMENTS_PREFIX = "ovis:reply-comments:";
@@ -73,9 +74,9 @@ function parseUnsent(id: string, raw: string | null): UnsentText | null {
   try {
     const value: unknown = JSON.parse(raw ?? "null");
     if (typeof value !== "object" || value === null) return null;
-    const { machine_id, pane_id, pane_title, kind, text, at, agent_only, message_id } = value as Partial<UnsentText>;
+    const { machine_id, pane_id, pane_title, kind, text, at, agent_only, message_id, v } = value as Partial<UnsentText>;
     if (typeof machine_id !== "string" || typeof pane_id !== "string" || typeof text !== "string" || typeof at !== "number"
-      || (kind !== "message" && kind !== "line" && kind !== "held" && kind !== "pending")) return null;
+      || (kind !== "message" && kind !== "line" && kind !== "held" && kind !== "pending") || (kind === "held" && v !== HELD_RECORD_VERSION)) return null;
     return {
       id,
       machine_id,
@@ -86,6 +87,7 @@ function parseUnsent(id: string, raw: string | null): UnsentText | null {
       at,
       ...(agent_only === true ? { agent_only } : {}),
       ...(typeof message_id === "string" && message_id ? { message_id } : {}),
+      ...(kind === "held" ? { v } : {}),
     };
   } catch { return null; }
 }
@@ -415,9 +417,9 @@ export class PaneLifetimes {
         at: this.now(),
         ...(agentOnly ? { agent_only: true as const } : {}),
         ...(msgId ? { message_id: msgId } : {}),
+        ...(kind === "held" ? { v: HELD_RECORD_VERSION } : {}),
       };
-      const { id, ...kept } = record;
-      const stored = kind === "held" ? { ...kept, v: HELD_RECORD_VERSION } : kept;
+      const { id, ...stored } = record;
       try {
         if (storage === null) throw new Error("no storage");
         storage.setItem(UNSENT_PREFIX + id, JSON.stringify(stored));
@@ -454,6 +456,9 @@ export class PaneLifetimes {
    * still open on such a release can write it back.
    */
   forgetUncheckedHeldInput(): void {
+    const heldRecord = (raw: string): boolean => {
+      try { return (JSON.parse(raw) as { kind?: unknown } | null)?.kind === "held"; } catch { return false; }
+    };
     const unchecked = (raw: string): boolean => {
       try {
         const value: unknown = JSON.parse(raw);
@@ -470,7 +475,7 @@ export class PaneLifetimes {
       for (const key of keys) {
         const value = storage.getItem(key) ?? "";
         if (key.startsWith(UNSENT_PREFIX)) {
-          if (parseUnsent(key.slice(UNSENT_PREFIX.length), value)?.kind === "held" && unchecked(value)) storage.removeItem(key);
+          if (heldRecord(value) && unchecked(value)) storage.removeItem(key);
         } else if (key.startsWith(CARRIED_PREFIX)) {
           const carried = Object.entries(readCarried(value));
           const kept = carried.filter(([entry, held]) => paneStateKey(entry)?.kind !== "held" || !unchecked(held));
