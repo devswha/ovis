@@ -122,7 +122,8 @@ function useKeptSet(key: string): [ReadonlySet<string>, (id: string) => void] {
     none), changes asked for under its title, and a draft's title dimmed. */
 const checkMarks = { failing: [CircleX, "failing"], pending: [CircleDot, "pending"] } as const;
 
-export function GithubInbox({ wide, watching, onOpened }: ViewProps) {
+/** `back`: the wide head's leading Workspace list button, when the navigation has no rail. */
+export function GithubInbox({ wide, watching, onOpened, back }: ViewProps & { back?: ReactNode }) {
   const t = useT();
   const open = useOpenPull();
   const [listing, setListing] = useState<GithubPulls | null>(() => listingCache?.value ?? null);
@@ -237,6 +238,7 @@ export function GithubInbox({ wide, watching, onOpened }: ViewProps) {
   return <section className={`fork-github${wide ? " is-wide" : ""}`} aria-label={t("Pull requests")}>
     <header className={`inbox-top${wide && searchOpen ? " is-search-open" : ""}`}>
       {wide ? <>
+        {back}
         {searchField}
         <button type="button" ref={searchToggle} className="icon-button inbox-round inbox-search-toggle" aria-label={searchLabel} title={searchLabel} aria-expanded={searchOpen}
           onClick={() => { if (!searchOpen) setSearchAsked(true); else if (query === "") setSearchAsked(false); else search.current?.focus(); }}><Search aria-hidden="true" /></button>

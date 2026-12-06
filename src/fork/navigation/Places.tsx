@@ -17,9 +17,11 @@ export function ForkPlaceSection({ children, drawerOpen, ...props }: ViewProps &
   const shown = current && (props.wide || drawerOpen);
   usePhoneSheetBack(closePlace, shown && !props.wide, true);
   useEffect(() => { if (!props.wide && !drawerOpen) closePlace(); }, [props.wide, drawerOpen]);
+  const back = props.wide && settings.navigation !== "rail"
+    ? <button type="button" className="icon-button inbox-round fork-place-button" aria-label={t("Workspace list")} title={t("Workspace list")} onClick={closePlace}><ArrowLeft aria-hidden="true" /></button>
+    : undefined;
   if (shown) return <div className="fork-github-slot">
-    {props.wide && settings.navigation !== "rail" && <button type="button" className="icon-button fork-place-button" aria-label={t("Workspace list")} title={t("Workspace list")} onClick={closePlace}><ArrowLeft aria-hidden="true" /></button>}
-    {place === "github" ? <GithubInbox {...props} /> : <NotesInbox wide={props.wide} watching={props.watching} />}
+    {place === "github" ? <GithubInbox {...props} back={back} /> : <NotesInbox wide={props.wide} watching={props.watching} back={back} />}
   </div>;
   return children;
 }

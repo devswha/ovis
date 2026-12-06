@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ChevronRight, Plus, Search, Trash2, X } from "lucide-react";
 
 import { noteTitle, type Note, type NoteFile } from "../../../shared/fork/notes.ts";
@@ -51,7 +51,7 @@ const inAgents = (note: Note): boolean => note.folder === AGENTS_FOLDER || note.
 const loadAgentsOpen = (): boolean => { try { return window.localStorage.getItem(AGENTS_OPEN_KEY) === "1"; } catch { return false; } };
 
 /** The Notes list, newest first, with search and New. */
-export function NotesInbox({ wide, watching }: ViewProps) {
+export function NotesInbox({ wide, watching, back }: ViewProps & { back?: ReactNode }) {
   const t = useT();
   const list = useNotes();
   const current = useOpen();
@@ -114,6 +114,7 @@ export function NotesInbox({ wide, watching }: ViewProps) {
   return <section className={`fork-github fork-notes${wide ? " is-wide" : ""}`} aria-label={t("Notes")}>
     <header className={`inbox-top${wide && searchOpen ? " is-search-open" : ""}`}>
       {wide ? <>
+        {back}
         {searchField}
         <button type="button" ref={searchToggle} className="icon-button inbox-round inbox-search-toggle" aria-label={searchLabel} title={searchLabel} aria-expanded={searchOpen}
           onClick={() => { if (!searchOpen) setSearchAsked(true); else if (query === "") setSearchAsked(false); else search.current?.focus(); }}><Search aria-hidden="true" /></button>

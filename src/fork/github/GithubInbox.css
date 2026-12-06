@@ -23,7 +23,6 @@
   }
 }
 
-.fork-github-slot > .fork-place-button { align-self: flex-start; margin-inline-start: var(--space-2); }
 .fork-github {
   --fs-row-sub: calc(15px * var(--ui-scale));
   container-type: inline-size;
@@ -264,5 +263,5 @@
 
 @container (max-width: 255.98px) {
   .fork-github.is-wide .inbox-top:not(.is-search-open) > .inbox-search { display: none; }
-  .fork-github.is-wide .inbox-top.is-search-open > :is(.fork-github-refresh, .inbox-filter-toggle) { display: none; }
+  .fork-github.is-wide .inbox-top.is-search-open > :is(.fork-place-button, .fork-github-refresh, .inbox-filter-toggle) { display: none; }
 }
