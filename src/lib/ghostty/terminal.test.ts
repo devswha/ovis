@@ -180,6 +180,36 @@ test("output that never goes quiet after a resize this terminal sent waits out o
   t.term.dispose();
 });
 
+test("a hold that ends at the cap on a screen still erased ends the second: later output is drawn in the next frame", async () => {
+  const t = await framedTerminal(136, 48);
+  t.at(0, AGY_SCREEN);
+  t.until(50);
+  t.term.resizeSent();
+  t.at(130, AGY_ERASE);
+  t.at(500, "\r\nlater output");
+  t.until(700);
+  const next = t.since(500)[0];
+  expect(next).toBeDefined();
+  expect(next!.t - 500).toBeLessThanOrEqual(16);
+  t.term.dispose();
+});
+
+test("a mouse report while a redraw's hold is open keeps the hold, a key typed does not", async () => {
+  const t = await framedTerminal(136, 48);
+  t.at(0, AGY_SCREEN);
+  t.until(50);
+  t.term.resizeSent();
+  t.at(130, AGY_ERASE);
+  t.until(150);
+  t.term.noteTyping(false);
+  t.until(250);
+  expect(t.since(130).map((frame) => frame.filled)).toEqual([]);
+  t.term.noteTyping();
+  t.until(300);
+  expect(t.since(250)[0]?.filled).toBe(1);
+  t.term.dispose();
+});
+
 test("a key typed while a redraw's hold is open has the program's answer drawn in the next frame", async () => {
   const t = await framedTerminal(136, 48);
   const origin = performance.now();

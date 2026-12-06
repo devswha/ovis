@@ -475,7 +475,7 @@ export class GhosttyTerminal {
       input.onData((data) => this.onDataEmitter.fire(data)).dispose,
       input.onBinary((data) => this.onBinaryEmitter.fire(data)).dispose,
       input.onKey((event) => this.onKeyEmitter.fire(event)).dispose,
-      input.onUserInput(() => { this.noteTyping(); this.onUserInputEmitter.fire(); }).dispose,
+      input.onUserInput((mouse) => { this.noteTyping(!mouse); this.onUserInputEmitter.fire(); }).dispose,
     );
 
     const linkifier = createLinkifier({
@@ -581,7 +581,8 @@ export class GhosttyTerminal {
    * update holds, until output has been quiet for a frame on a screen not erased, at most REDRAW_HOLD_MS: herdr's own
    * repaint of the old screen comes first and goes quiet before the program erases. A resize another viewer sent holds
    * nothing here. Output that keeps coming up to the cap is a stream, not a redraw, and a key typed or a scroll wants its
-   * frame now: either ends the hold and the second, so a streaming agent is never held more than once per resize.
+   * frame now (a mouse report the program reads does not): either ends the hold and the second, so a streaming agent is
+   * never held more than once per resize.
    */
   resizeSent(): void {
     this.redrawArmed = performance.now() + SYNC_HOLD_MS;
@@ -1123,9 +1124,12 @@ export class GhosttyTerminal {
     });
   }
 
-  /** the user typed, here or in a field that sends to this terminal: what the program answers is drawn at once */
-  noteTyping(): void {
-    this.endRedrawHold();
+  /**
+   * the user typed, here or in a field that sends to this terminal: what the program answers is drawn at once. A mouse
+   * report (`typed` false) is paced the same, but leaves a redraw's hold open: a click is how a viewer takes the pane back.
+   */
+  noteTyping(typed = true): void {
+    if (typed) this.endRedrawHold();
     this.pace.typed();
     // inside a synchronized update the waiting frame stays: its end asks for the frame (held)
     if (this.paced && !this.syncOutputMode()) this.schedule();
