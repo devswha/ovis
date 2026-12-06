@@ -369,12 +369,6 @@
   color: var(--text-strong);
 }
 
-.relay-orbit-inspector-url {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  color: var(--text-dim);
-}
-
 .relay-orbit-footer {
   display: flex;
   flex-wrap: wrap;
@@ -429,6 +423,7 @@
   outline: none;
 }
 
+/* a row of the list, marked by a pick in this map and by nothing else: so its mark comes with the map, not with Settings */
 .devices-row.is-orbit-selected {
   background: var(--accent-tint);
   margin: 0 calc(var(--space-4) * -1);

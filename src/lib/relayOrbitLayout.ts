@@ -5,18 +5,18 @@
  * model (this PC at the center, paired devices & remote PCs on the inner orbit,
  * and optional active agents on the outer orbit).
  */
-import type { DeviceRoute, PairedDevice } from "../../shared/access.ts";
+import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { HerdrPane, RelayStatus } from "../../shared/protocol.ts";
-import { GLOBAL_RELAY, SEOUL_RELAY } from "../../shared/relay-regions.ts";
+import { routeWords } from "../components/ConnectionLine.tsx";
 import { machineStatusDot, STATE_WORD } from "../components/MachineSidebar.tsx";
+import { isOrbitPc } from "../components/RelayOrbitMap.tsx";
 import type { StatusDotState } from "../components/StatusDot.tsx";
 import { fallbackInitial } from "./agentMark.ts";
 import { currentLocale, type Translate } from "./i18n.ts";
 import { lastSeen } from "./lastSeen.ts";
 import { pcWay, pcWayWord } from "./pcWay.ts";
 import { labelDevice } from "./phone.ts";
-import { otherPcServer } from "./relay/otherPcs.ts";
 import { paneStatus } from "./status.ts";
 
 export const MAX_ORBIT_NODES = 40;
@@ -87,7 +87,6 @@ export interface OrbitNode {
   readonly kind: OrbitNodeKind;
   readonly label: string;
   readonly route: OrbitRouteKind;
-  readonly relay?: string;
   readonly rttMs: number | null;
   /** Null when live presence cannot be verified (cookie browser, Watch/Portal caller, or recently seen without an active session). */
   readonly status: StatusDotState | null;
@@ -156,16 +155,6 @@ export function orbitEdge(center: OrbitPoint, point: OrbitPoint): string {
   return `M${round(center.x)} ${round(center.y)} Q${cx} ${cy} ${round(point.x)} ${round(point.y)}`;
 }
 
-function relayPlaceLabel(relay: string | undefined, t: Translate): string {
-  if (relay === SEOUL_RELAY) return t("Seoul relay");
-  if (relay === GLOBAL_RELAY || relay === undefined) return t("Through the relay");
-  try {
-    return new URL(relay).host;
-  } catch {
-    return t("Through the relay");
-  }
-}
-
 function deviceKindOf(label: string): OrbitNodeKind {
   const kind = labelDevice(label);
   if (kind === "iPhone" || kind === "Android") return "phone";
@@ -209,12 +198,6 @@ function seenWhen(device: PairedDevice, now: number): string {
   return lastSeen(device.last_seen_at, now);
 }
 
-function deviceRouteLabel(route: DeviceRoute, relay: string | undefined, t: Translate): string {
-  if (route === "lan") return t("Same Wi-Fi, direct");
-  if (route === "tailscale") return t("Tailscale, direct");
-  return relayPlaceLabel(relay, t);
-}
-
 function nodePriority(node: OrbitNode): number {
   if (node.blocked > 0) return 0;
   if (node.working > 0) return 1;
@@ -241,7 +224,7 @@ export function buildOrbitModel({
   readonly now?: number;
 }): OrbitModel {
   const local = machines.find((machine) => machine.kind === "local");
-  const remotes = machines.filter((machine) => machine.kind !== "local" && otherPcServer(machine.id) === null);
+  const remotes = machines.filter(isOrbitPc);
   const nodes: OrbitNode[] = [];
 
   for (const device of devices) {
@@ -252,8 +235,9 @@ export function buildOrbitModel({
     const offline = !connected && device.via_relay === true && !watching && !guest && !seenLately;
     const route: OrbitRouteKind = confirmed ? conn.route : offline ? "offline" : "unknown";
     const when = connected ? "" : seenWhen(device, now);
+    // the words of this device's row in the list, so a relay is named there and here alike
     const routeText = confirmed
-      ? deviceRouteLabel(conn.route, conn.relay, t)
+      ? routeWords(conn.route, conn.relay, t)
       : connected
         ? t("Connected")
         : offline
@@ -269,7 +253,6 @@ export function buildOrbitModel({
       kind: deviceKindOf(device.label),
       label: device.label,
       route,
-      ...(conn?.relay !== undefined ? { relay: conn.relay } : {}),
       rttMs: conn?.rtt_ms ?? null,
       status: connected ? "ready" : offline ? "offline" : null,
       subtitle,
@@ -306,7 +289,6 @@ export function buildOrbitModel({
       kind: "pc",
       label: machine.name,
       route,
-      ...(machine.relay?.relay !== undefined ? { relay: machine.relay.relay } : {}),
       rttMs: null,
       status,
       subtitle: words,
@@ -325,7 +307,7 @@ export function buildOrbitModel({
     center: {
       label: local?.name ?? t("This PC"),
       relayPhase: relayStatus?.phase ?? null,
-      relayLabel: relayStatus && relayStatus.phase !== "off" ? relayPlaceLabel(relayStatus.relay, t) : null,
+      relayLabel: relayStatus && relayStatus.phase !== "off" ? routeWords("relay", relayStatus.relay, t) : null,
       connectedCount: nodes.filter((node) => node.connected).length,
       totalCount: nodes.length,
     },

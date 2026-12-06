@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
-import { act, useState } from "react";
+import { afterEach, beforeEach, expect, it, jest, mock, spyOn } from "bun:test";
+import { act, Profiler, useState } from "react";
 
 import type { PairedDevice } from "../../shared/access.ts";
 import type { Machine } from "../../shared/machines.ts";
@@ -11,7 +11,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { DEVICES_CHANGED_EVENT } from "../lib/useRelay.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
-import { RelayOrbitMap, useOrbitSelection, type RelayOrbitMapProps } from "./RelayOrbitMap.tsx";
+import { createDeviceListStore, RelayOrbitDialog, RelayOrbitMap, useOrbitSelection, type RelayOrbitMapProps } from "./RelayOrbitMap.tsx";
 import { SettingsQuery } from "./SettingsControls.tsx";
 import { MyPcRow } from "./SettingsDevicesPage.tsx";
 
@@ -73,7 +73,7 @@ const relayStatus: RelayStatus = {
 
 const STYLES_CSS = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
 const SETTINGS_DIALOG_CSS = readFileSync(join(import.meta.dir, "SettingsDialog.css"), "utf8");
-const ORBIT_MAP_CSS = readFileSync(join(import.meta.dir, "RelayOrbitMap.css"), "utf8");
+const ORBIT_MAP_CSS = readFileSync(join(import.meta.dir, "RelayOrbitDialog.css"), "utf8");
 
 function resolveCssInt(value: string): number {
   const plain = Number(value);
@@ -105,12 +105,32 @@ afterEach(async () => {
   }
 });
 
-const map = (props: Partial<RelayOrbitMapProps> = {}) => (
-  <RelayOrbitMap machines={[localPc, gpuPc]} devices={[iphone]} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={() => {}} {...props} />
-);
+type RowProps = Partial<Omit<RelayOrbitMapProps, "devices">>;
+/** The row over the given devices, held outside the page's state as the page holds them. */
+const map = ({ devices = [iphone], ...props }: RowProps & { readonly devices?: readonly PairedDevice[] } = {}) => {
+  const list = createDeviceListStore();
+  list.set(devices);
+  return <RelayOrbitMap machines={[localPc, gpuPc]} devices={list} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={() => {}} {...props} />;
+};
 const opener = () => document.querySelector<HTMLButtonElement>('[data-testid="relay-orbit-open"]');
 const dialog = () => document.querySelector<HTMLElement>('[data-testid="relay-orbit-fullscreen"]');
-const openMap = () => act(async () => { opener()!.click(); });
+/** Presses the row's button and waits, as the row does, for the map's own chunk. */
+const openMap = () => act(async () => { opener()!.click(); await RelayOrbitDialog.preload(); });
+const closeMap = () => act(async () => { window.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event); });
+const node = (id: string) => document.querySelector<SVGGElement>(`[data-orbit-node="${id}"]`)!;
+const pick = (id: string) => act(async () => { node(id).dispatchEvent(new page.window.MouseEvent("click", { bubbles: true }) as unknown as Event); });
+
+/** The device list and the map's row as the page wires them: the map draws what the list read. */
+function ListAndMap(props: RowProps) {
+  const [list] = useState(createDeviceListStore);
+  const [selected, select] = useOrbitSelection();
+  return (
+    <div className="settings-dialog">
+      <DevicesPanel auth={null} onDevices={list.set} selectedDeviceId={selected?.kind === "device" ? selected.id : null} />
+      <RelayOrbitMap machines={[localPc]} devices={list} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={selected} onSelectTarget={select} {...props} />
+    </div>
+  );
+}
 const agentsSwitch = () => dialog()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
 const pulsing = () => document.querySelectorAll(".is-pulsing").length;
 
@@ -427,25 +447,13 @@ it("brings the picked node's row into view after the row is drawn as picked", as
   page.window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: unknown) {
     scrolled.push({ device: this.getAttribute("data-device"), picked: this.classList.contains("is-orbit-selected"), options });
   };
-  function Harness() {
-    const [list, setList] = useState<readonly PairedDevice[]>([]);
-    const [selected, select] = useOrbitSelection();
-    return (
-      <div className="settings-dialog">
-        <DevicesPanel auth={null} onDevices={setList} selectedDeviceId={selected?.kind === "device" ? selected.id : null} />
-        {map({ machines: [localPc], devices: list, selectedTarget: selected, onSelectTarget: select })}
-      </div>
-    );
-  }
   try {
-    await page.render(<SettingsProvider><Harness /></SettingsProvider>);
+    await page.render(<SettingsProvider><ListAndMap /></SettingsProvider>);
     await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
     await openMap();
     expect(scrolled).toEqual([]);
 
-    await act(async () => {
-      document.querySelector('[data-orbit-node="device:dev-lan"]')!.dispatchEvent(new page.window.MouseEvent("click", { bubbles: true }) as unknown as Event);
-    });
+    await pick("device:dev-lan");
     expect(scrolled).toEqual([{ device: "dev-lan", picked: true, options: { block: "nearest" } }]);
   } finally {
     devices.restore();
@@ -454,19 +462,10 @@ it("brings the picked node's row into view after the row is drawn as picked", as
 
 it("keeps the list and the map as they were when a background read of the devices fails", async () => {
   const devices = heldDeviceReads();
-  function Harness() {
-    const [list, setList] = useState<readonly PairedDevice[]>([]);
-    return (
-      <>
-        <DevicesPanel auth={null} onDevices={setList} />
-        {map({ machines: [localPc], devices: list })}
-      </>
-    );
-  }
   const row = () => document.querySelector<HTMLLIElement>('[data-device="dev-lan"]');
   const summary = () => document.querySelector(".relay-orbit-summary")?.textContent ?? "";
   try {
-    await page.render(<SettingsProvider><Harness /></SettingsProvider>);
+    await page.render(<SettingsProvider><ListAndMap /></SettingsProvider>);
     await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
     await openMap();
     const drawn = () => [summary(), row()?.textContent?.includes("Same Wi-Fi, direct"), document.querySelectorAll(".relay-orbit-edge.is-direct").length, document.querySelectorAll('.relay-orbit-status[data-state="ready"]').length];
@@ -483,6 +482,144 @@ it("keeps the list and the map as they were when a background read of the device
     expect(drawn()).toEqual(["1 of 1 connected", true, 1, 1]);
     expect(row()!.textContent).toContain("9 ms");
   } finally {
+    devices.restore();
+  }
+});
+
+const ownRelay = "wss://relay.example.org:8443";
+const relayPhone = (id: string, relay: string, rtt_ms: number): PairedDevice => ({ ...iphone, id, label: id, current: false, connection: { route: "relay", relay, rtt_ms, since: "2026-12-06T00:00:00Z" } });
+
+it("says of each device what its row of the list says, and shows no relay's address", async () => {
+  const devices = heldDeviceReads();
+  const farPc = { ...gpuPc, id: "far-box", name: "far-box", relay: { server_id: "c".repeat(32), relay: ownRelay } } as unknown as Machine;
+  const list = [relayPhone("seoul", SEOUL_RELAY, 22), relayPhone("own", ownRelay, 31), lanPhone];
+  try {
+    await page.render(<SettingsProvider><ListAndMap machines={[localPc, farPc]} relayStatus={{ ...relayStatus, relay: ownRelay }} /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer(list); });
+    await openMap();
+    for (const device of list) {
+      const inRow = document.querySelector(`[data-device="${device.id}"] .connection-text`)!.textContent!;
+      const inMap = node(`device:${device.id}`).getAttribute("aria-label")!.slice(`${device.label}, `.length);
+      expect([device.id, inRow.endsWith(inMap)]).toEqual([device.id, true]);
+    }
+    const shown = [dialog()!.textContent];
+    for (const id of ["device:own", "machine:far-box"]) {
+      await pick(id);
+      shown.push(dialog()!.textContent);
+    }
+    expect(shown.filter((text) => /relay\.example\.org|wss:/.test(text ?? ""))).toEqual([]);
+  } finally {
+    devices.restore();
+  }
+});
+
+it("looks at no PC's agents until the map is open", async () => {
+  let looked = 0;
+  // not enumerable: React's development build walks the props of a component it drew again to log what changed
+  const watched = (): Machine => Object.defineProperty({ ...gpuPc }, "snapshot", { enumerable: false, get: () => { looked += 1; return gpuPc.snapshot; } });
+  const draw = () => page.render(<SettingsProvider>{map({ machines: [localPc, watched()] })}</SettingsProvider>);
+  await draw();
+  // a tick of the roster: the same PCs in a new list
+  await draw();
+  expect(opener()).not.toBeNull();
+  expect(looked).toBe(0);
+
+  await openMap();
+  expect(looked).toBeGreaterThan(0);
+});
+
+it("hears of the devices from the list only when a read finds them changed", async () => {
+  const devices = heldDeviceReads();
+  const told = mock((_list: readonly PairedDevice[]) => {});
+  const readAgain = () => act(async () => { window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event); });
+  try {
+    await page.render(<SettingsProvider><DevicesPanel auth={null} onDevices={told} /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
+    expect(told).toHaveBeenCalledTimes(1);
+
+    await readAgain();
+    await act(async () => { devices.reads.shift()!.answer([{ ...lanPhone }]); });
+    await readAgain();
+    await act(async () => { devices.reads.shift()!.fail(); });
+    expect(told).toHaveBeenCalledTimes(1);
+
+    await readAgain();
+    await act(async () => { devices.reads.shift()!.answer([{ ...lanPhone, connection: { route: "lan", rtt_ms: 9, since: "2026-12-06T00:00:00Z" } }]); });
+    expect(told).toHaveBeenCalledTimes(2);
+    expect(told.mock.calls[1]![0][0]!.connection?.rtt_ms).toBe(9);
+  } finally {
+    devices.restore();
+  }
+});
+
+it("draws neither the page nor the row again when the list reads its devices once more", async () => {
+  const devices = heldDeviceReads();
+  const drawn = { page: 0, row: 0 };
+  function Page() {
+    const [list] = useState(createDeviceListStore);
+    drawn.page += 1;
+    return (
+      <>
+        <DevicesPanel auth={null} onDevices={list.set} />
+        <Profiler id="row" onRender={() => { drawn.row += 1; }}>
+          <RelayOrbitMap machines={[localPc]} devices={list} relayStatus={relayStatus} watching={false} guest={false} selectedTarget={null} onSelectTarget={() => {}} />
+        </Profiler>
+      </>
+    );
+  }
+  try {
+    await page.render(<SettingsProvider><Page /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
+    expect(opener()).not.toBeNull();
+    const before = { ...drawn };
+
+    await act(async () => { window.dispatchEvent(new page.window.Event(DEVICES_CHANGED_EVENT) as unknown as Event); });
+    await act(async () => { devices.reads.shift()!.answer([{ ...lanPhone, connection: { route: "lan", rtt_ms: 9, since: "2026-12-06T00:00:00Z" } }]); });
+    // the list did draw what it read; nothing else did
+    expect(document.querySelector('[data-device="dev-lan"]')!.textContent).toContain("9 ms");
+    expect(drawn).toEqual(before);
+  } finally {
+    devices.restore();
+  }
+});
+
+it("keeps its row, and the map if it is open, when a check of the devices fails", async () => {
+  const devices = heldDeviceReads();
+  try {
+    await page.render(<SettingsProvider><ListAndMap /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([iphone]); });
+    await act(async () => { document.querySelector<HTMLButtonElement>(".devices-check button")!.click(); });
+    await openMap();
+    await act(async () => { devices.reads.shift()!.fail(); });
+    // the list is left empty, as before; the map goes on showing what was last read
+    expect(document.querySelector("[data-device]")).toBeNull();
+    expect([opener() !== null, dialog() !== null, document.querySelectorAll("[data-orbit-node]").length]).toEqual([true, true, 1]);
+  } finally {
+    devices.restore();
+  }
+});
+
+it("leaves the picked node's row marked for a moment after the map closes, and no longer", async () => {
+  const devices = heldDeviceReads();
+  const marked = () => document.querySelectorAll(".is-orbit-selected").length;
+  const pass = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+  jest.useFakeTimers();
+  try {
+    await page.render(<SettingsProvider><ListAndMap /></SettingsProvider>);
+    await act(async () => { devices.reads.shift()!.answer([lanPhone]); });
+    await openMap();
+    await pick("device:dev-lan");
+    // while the map is open the pick stays, however long
+    await pass(10_000);
+    expect(marked()).toBe(1);
+
+    await closeMap();
+    await pass(1_000);
+    expect(marked()).toBe(1);
+    await pass(9_000);
+    expect(marked()).toBe(0);
+  } finally {
+    jest.useRealTimers();
     devices.restore();
   }
 });

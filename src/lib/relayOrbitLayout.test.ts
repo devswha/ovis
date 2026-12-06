@@ -161,6 +161,23 @@ describe("buildOrbitModel", () => {
     expect(oldIpad.routeLabel).toContain("Offline · last seen");
   });
 
+  it("keeps a relay's address out of everything the map can draw", () => {
+    const own = "wss://relay.example.org:8443";
+    const model = buildOrbitModel({
+      machines: [
+        makeMachine({ id: "local", name: "Desk", kind: "local" }),
+        makeMachine({ id: "far", name: "far-box", kind: "relay", route: "relay", relay: { server_id: "c".repeat(32), relay: own } }),
+      ],
+      devices: [makeDevice({ id: "d-own", label: "Pixel", via_relay: true, connection: { route: "relay", relay: own, rtt_ms: 31, since: "2026-12-06T00:00:00Z" } })],
+      relayStatus: { ...onlineRelay, relay: own },
+      watching: false,
+      guest: false,
+      t,
+    });
+    expect(model.nodes).toHaveLength(2);
+    expect(JSON.stringify(model)).not.toMatch(/relay\.example\.org|wss:/);
+  });
+
   it("does not count unverified devices or reconnecting PCs as connected, and preserves last-seen state", () => {
     const now = Date.parse("2026-12-06T01:00:00Z");
     const machines: Machine[] = [

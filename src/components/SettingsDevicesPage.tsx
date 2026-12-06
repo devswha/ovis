@@ -19,11 +19,11 @@ import { pairedPc, type Machine, type MachineSettings } from "../../shared/machi
 import { canHideMachine, isMachineShown, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
 import { fetchMachines, fetchRemoteAccess, requestRelayOffer, machineRequest } from "../lib/api.ts";
 import { isLoopbackHost, labelDevice, phonePlan, tailnetHost, tailscalePlan } from "../lib/phone.ts";
-import type { HealthAuth, PairedDevice, RemoteAccess } from "../../shared/protocol.ts";
+import type { HealthAuth, RemoteAccess } from "../../shared/protocol.ts";
 import type { SecurityFacts } from "../lib/useAccess.ts";
 import { DevicesPanel } from "./DevicesPanel.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { RelayOrbitMap, useOrbitSelection } from "./RelayOrbitMap.tsx";
+import { createDeviceListStore, RelayOrbitMap, useOrbitSelection } from "./RelayOrbitMap.tsx";
 import { SignOutRow } from "./SignOutRow.tsx";
 import { failureText, openOwnOffer, RelayDirectRow, statusText } from "./RelayPanel.tsx";
 import { AccountSection, type AccountState } from "./AccountSection.tsx";
@@ -168,7 +168,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
     onPairingHeld: holdPairing, onRevokedAll,
   };
   const watching = auth?.role === "watch";
-  const [pairedDevices, setPairedDevices] = useState<readonly PairedDevice[]>([]);
+  const [pairedDevices] = useState(createDeviceListStore);
   const [selectedOrbit, selectOrbit] = useOrbitSelection();
   const accountGroups = <>
     {/* a PC page the hosted app opened has no PC sign-in of its own: the hosted one, with its Sign out and Manage account */}
@@ -189,7 +189,7 @@ export function DevicesPage({ auth, security, onSignOut, onRevokedAll, machines,
           <MyPcRows machines={machines} account={account.account} accountPcs={account.pcs} accountReachable={account.reachable} onAccountChanged={readAccountAgain} watching={watching}
             selectedMachineId={selectedOrbit?.kind === "machine" ? selectedOrbit.id : null}
             relayKey={`${relay.status?.phase ?? ""}:${identityResets}`} onSetup={connectPc}>
-            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={setPairedDevices} selectedDeviceId={selectedOrbit?.kind === "device" ? selectedOrbit.id : null} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
+            <DevicesPanel onDevicePaired={closeConnectOnPair} auth={auth} onRevokedAll={onRevokedAll} onDevices={pairedDevices.set} selectedDeviceId={selectedOrbit?.kind === "device" ? selectedOrbit.id : null} kindOf={(label) => deviceKind(label, t)} currentAction={selfRelay} more={devicesMore} />
           </MyPcRows>
           {account.noPcs && account.provider !== null && <NoAccountPcHint provider={account.provider} />}
         </div>

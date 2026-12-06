@@ -35,7 +35,7 @@ export interface DevicesPanelProps {
   auth: HealthAuth | null;
   onPaired?: () => void;
   onRevokedAll?: () => void;
-  /** the list as last read, for the connection map, which draws what this list says */
+  /** each list this one reads that differs from the one before, for the connection map, which draws what this list says */
   onDevices?: (devices: readonly PairedDevice[]) => void;
   /** the device picked in the connection map: its row is drawn as picked */
   selectedDeviceId?: string | null;
@@ -69,6 +69,18 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
   const pairingSelfLock = useRef(false);
   const reads = useRef({ started: 0, landed: 0 });
   const inFlight = useRef(0);
+  const tellDevices = useRef(onDevices);
+  tellDevices.current = onDevices;
+  const told = useRef<string | null>(null);
+  // a list that was read is shown here and, when it is not the one read before, told to the page: a poll that finds
+  // nothing new tells it nothing, and a read that failed leaves it with the last one that did not
+  const show = useCallback((list: PairedDevice[]) => {
+    setDevices(list);
+    const text = JSON.stringify(list);
+    if (text === told.current) return;
+    told.current = text;
+    tellDevices.current?.(list);
+  }, []);
 
   const load = useCallback(async ({ quiet = false, check = false } = {}) => {
     const started = generation.current;
@@ -79,7 +91,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
       const list = await fetchDevices(check);
       if (stale()) return;
       reads.current.landed = read;
-      setDevices(list);
+      show(list);
       if (!quiet) setError(null);
       // a device the account's list let in spent no code here: the PC's own banner tells of it, and a code shown stays
       const fresh = list.filter((d) => !d.through_account && !known.current.has(d.id));
@@ -97,10 +109,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     } finally {
       inFlight.current--;
     }
-  }, [t, onDevicePaired]);
-  const tellDevices = useRef(onDevices);
-  tellDevices.current = onDevices;
-  useEffect(() => { if (devices !== null) tellDevices.current?.(devices); }, [devices]);
+  }, [t, onDevicePaired, show]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     // never over a read still on its way: a later quiet read landing first would make a Check now's answer stale
@@ -148,14 +157,14 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     setError(null);
     try {
       const list = await pairThisBrowser();
-      setDevices(list);
+      show(list);
       known.current = new Set(list.map((device) => device.id));
       setJustPaired(list.find((device) => device.current)!.label);
       onPaired?.();
     } catch (e) {
       if (e instanceof UnconfirmedPairing) {
         setError(t("Could not confirm this browser is paired. Check that cookies are enabled, then try again."));
-        void fetchDevices().then((list) => { setDevices(list); known.current = new Set(list.map((device) => device.id)); }, () => undefined);
+        void fetchDevices().then((list) => { show(list); known.current = new Set(list.map((device) => device.id)); }, () => undefined);
       } else setError(e instanceof Error ? e.message : String(e));
     }
     finally {
@@ -209,7 +218,7 @@ export function DevicesPanel({ onDevicePaired, auth, onPaired, onRevokedAll, onD
     }
     generation.current += 1;
     setConfirmingAll(false);
-    setDevices([]);
+    show([]);
     known.current = new Set();
     setCode(null);
     setJustPaired(null);

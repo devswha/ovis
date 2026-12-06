@@ -85,7 +85,7 @@ Copyright (c) 2026 Altan Sarisin. The MIT license text below applies. The sessio
 
 ## GOAT FleetGraph orbit layout and spring drag
 
-`src/lib/relayOrbitLayout.ts` and `src/components/RelayOrbitMap.tsx` adapt the radial orbit
+`src/lib/relayOrbitLayout.ts` and `src/components/RelayOrbitDialog.tsx` adapt the radial orbit
 geometry, compact overflow folding, and rubber-band / damped-spring drag motion from
 [`goat-si/goat`](https://github.com/goat-si/goat):
 `packages/v1/client-runtime/src/state/fleetLayout.ts`, and `fleetDrag.ts` and `FleetGraph.tsx` in
