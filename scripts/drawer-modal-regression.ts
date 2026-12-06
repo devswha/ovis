@@ -197,24 +197,33 @@ try {
     }, { capture: true, passive: true });
   });
   await observeMoves();
-  const moves = () => page.evaluate(() => (window as unknown as { drawerTouchMoves: { trusted: boolean; cancelled: boolean; drawerMoved: boolean; x: number }[] }).drawerTouchMoves.splice(0));
+  // moves() hands a stroke's moves to the check and keeps a copy for a timed-out wait to report (named below)
+  const moves = () => page.evaluate(() => {
+    const seen = window as unknown as { drawerTouchMoves: { trusted: boolean; cancelled: boolean; drawerMoved: boolean; x: number }[]; drawerLastStroke?: unknown[] };
+    seen.drawerLastStroke = seen.drawerTouchMoves.slice();
+    return seen.drawerTouchMoves.splice(0);
+  });
   console.log("PASS edge opening and closing");
   // A merge queue run timed out on one of the native scrolling waits below once (#5454), and ~150 runs under
   // load did not repeat it: a timed-out wait says which one it was and what the page held then.
   const named = (label: string) => async (error: unknown): Promise<never> => {
-    const state = await page.evaluate(() => {
+    // a page that no longer answers still lets the original failure through
+    const state = await Promise.race([page.evaluate(() => {
       const view = document.querySelector<HTMLElement>(".chat-view");
       const sheet = document.getElementById("workspace-drawer");
       const box = sheet?.getBoundingClientRect();
       const at = (x: number, y: number) => { const hit = document.elementFromPoint(x, y); return hit ? `${hit.tagName}.${hit.className}` : null; };
+      type Move = { cancelled: boolean; cancelable: boolean; drawerMoved: boolean; x: number };
+      const seen = window as unknown as { drawerTouchMoves?: Move[]; drawerLastStroke?: Move[] };
+      const summary = (list: Move[] | undefined) => list && { count: list.length, cancelled: list.filter((move) => move.cancelled).length,
+        uncancelable: list.filter((move) => !move.cancelable).length, drawerMoved: list.filter((move) => move.drawerMoved).length, x: list.map((move) => Math.round(move.x)).join(",") };
       return {
         scroll: view && { top: view.scrollTop, height: view.scrollHeight, client: view.clientHeight, overflowY: getComputedStyle(view).overflowY, inline: view.style.cssText },
         drawer: sheet && { className: sheet.className, left: box?.left, right: box?.right, transform: sheet.style.transform },
         hitAt170x240: at(170, 240), hitAt170x330: at(170, 330),
-        moves: ((list) => list && { count: list.length, cancelled: list.filter((move) => move.cancelled).length, uncancelable: list.filter((move) => !move.cancelable).length,
-          drawerMoved: list.filter((move) => move.drawerMoved).length, x: list.map((move) => Math.round(move.x)).join(",") })((window as unknown as { drawerTouchMoves?: { cancelled: boolean; cancelable: boolean; drawerMoved: boolean; x: number }[] }).drawerTouchMoves),
+        moves: summary(seen.drawerTouchMoves), lastStroke: summary(seen.drawerLastStroke),
       };
-    }).catch((reason: unknown) => String(reason));
+    }), Bun.sleep(5_000).then(() => "the page did not answer within 5 s")]).catch((reason: unknown) => String(reason));
     throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}; page: ${JSON.stringify(state)}`);
   };
   await swipe(170, 370);
